@@ -1,74 +1,116 @@
-# worldkit
+# WorldKit
 
-WorldKit builds a playable Godot world from OpenStreetMap, survey terrain
-and dated photographic evidence. The harness ships without place data.
+WorldKit is an open set of tools and conventions for building real places
+in 3D. It helps your coding agent turn map and survey data into a playable
+Godot world, and keeps track of what was measured, seen or guessed.
 
-Follow [the build and release pipeline](docs/PIPELINES.md) from one bridge
-to a playable world. See [the global grid and authored inputs](docs/WORLD.md) for the current
-addressing rules and the [storage contracts](docs/WORLD_STORAGE.md) for the repository
-layout and [decision log](docs/STORAGE_DECISIONS.md).
+The terrain, roads and walls are worked out by rule. Your agent can spend
+its effort on the buildings and details that make a place recognizable.
 
-**Avoid new app downloads and Apple notarization for world updates.**
-See [Publishing WorldKit](docs/PUBLISHING.md) for the Blob publishing workflow
-and the checks that keep a world compatible with an installed player.
+| Before | With fitted walls (trial) |
+| --- | --- |
+| ![A service road between two rounded banks of earth](https://worldkit.build/pipelines/walls/moscone-ramp-before.png) | ![The same service road between two upright retaining walls](https://worldkit.build/pipelines/walls/moscone-ramp-lidar.png) |
 
-**[From a survey to a playable world](docs/REFINING.md)** covers the
-[terrain and wall fit](docs/REFINING.md#terrain-and-structures),
-[decorating a block](docs/REFINING.md#refining-a-block) and
-[hero buildings and bridges](docs/REFINING.md#heroes). Open the
-[build diagram](docs/build-pipeline.html) locally to follow the steps.
+*The same service ramp in San Francisco. Lidar points supply the wall
+heights. The far end is still blocked.
+[How the wall solver works](https://worldkit.build/pipelines/walls/)*
 
-[Project site](https://worldkit.build) · [Roadmap](docs/ROADMAP.md) ·
-[Lessons from earlier builds](docs/LEARNINGS.md)
+**[Model your hometown](docs/HOMETOWN.md)** ·
+[See more pictures](https://worldkit.build) ·
+[Tell us where you got stuck](https://github.com/pcomans/worldkit-harness/issues)
 
-## Building a place
+## What goes in, what comes out
 
-Read the [working agreement](AGENTS.md) first. Install Node 26.9+ and
-`osmium-tool` (`brew install osmium-tool` on macOS), run `npm ci` and
-[set up your paths](docs/PRACTICES.md#setup). Check the
-[tool versions](docs/VERSIONS.md). Run `npm run tools` to see the commands.
+| You bring | WorldKit makes |
+| --- | --- |
+| A place you know | Ground, roads, water and building shapes from OpenStreetMap and survey elevation |
+| Lidar, where it exists | Better roof, bridge and wall heights |
+| Dated photos, for reference only | Evidence for windows, shopfronts and landmarks |
+| A coding agent | A world of [3D Tiles](docs/TILES3D_FORMAT.md) to walk, drive and fly through in Godot |
 
-1. Define the place in [`place.json`](docs/PLACE.md).
-   [Plan the fetch](docs/FETCH.md) with `tools/fetch_place.mjs`. It covers
-   map data, terrain, attribution, a [building catalog](docs/CATALOG.md)
-   and, with `--ept`, the survey point cloud. Downloads require
-   `--download` and a byte limit.
-2. Prepare any [roof measurements](docs/HEIGHTS.md),
-   [deck measurements](docs/DECKS.md) and
-   [authored inputs](docs/WORLD.md) in the place's world tree.
-   A graded build with mapped walls and a fetched cloud also needs the
-   [connected wall solver](docs/MAPPED_WALLS.md#running-a-surveyed-build).
-3. [Build and play](docs/REFINING.md#run-a-place).
-   `npm run build -- <place.json> <output-dir> [--grade]` runs
-   [the place builder](pipeline/build-slice.mjs). Use the machine lock
-   for heavy runs. A place with pieces needs `--grade`. The native
-   [Godot game](game/README.md) streams the resulting
-   [3D Tiles](docs/TILES3D_FORMAT.md). Web work is postponed.
+## Build your first place
 
-## Checking the result
+Start with a short walk you know by heart. You'll need
+[Node 26.9+](https://nodejs.org), `osmium-tool`
+(`brew install osmium-tool` on macOS) and Godot 4.7.2.
 
-The builder records guesses, open problems and missing photos. Keep failures
-visible. Check the game against dated views, fix the input or the rule,
-then rebuild. Keep place data and imagery outside the harness repository.
+```sh
+git clone https://github.com/pcomans/worldkit-harness.git
+cd worldkit-harness
+npm ci
+```
 
-- `node pipeline/suspects.mjs <place.json> <build-dir>` ranks
-  [likely errors](docs/SUSPECTS.md) by family. Explained cases and
-  known omissions stay in the lists.
-- Record decisions and [hand-made pieces](docs/PIECES.md) in the place's
-  [world tree](docs/WORLD.md). The [artist handoff](docs/HANDOFF.md)
-  describes how to take on a spot. Recompute summaries after a merge with
-  `node pipeline/world-lists.mjs <tree>/selections/<id>`.
-- Use `node tools/shot.mjs` for [matched game views](.claude/skills/human-visual-review/SKILL.md).
-  For model selection, see the [blind comparisons](docs/SHOOTOUTS.md)
-  and [dated results](docs/model-notes/README.md).
-- [Run the tests](docs/PRACTICES.md#running-the-tests) with `npm test`.
-  `node tools/godot-tests.mjs` includes the Godot checks.
-  `npm run fuzz -- <seed> <trials>` exercises the ground partition.
-  See [Landing research](docs/LANDING_RESEARCH.md) for bringing a verified
-  experiment into the regular build.
+Then open the folder in your coding agent and ask:
+
+> Read docs/HOMETOWN.md. Model the walk from [starting point] to
+> [landmark] in [town] with WorldKit. I want to walk it in Godot on this
+> computer. My download budget is [size]. Keep the work local and give me
+> a command to reopen it.
+
+[Model your hometown](docs/HOMETOWN.md) covers the remaining setup, the
+commands behind that prompt, and how to refine a street or a landmark.
+
+## The conventions
+
+You can use these in your own project without running WorldKit.
+
+- **Say how you know.** Record whether a value was
+  [measured, seen or guessed](docs/TERMINOLOGY.md).
+- **Keep gaps visible.** Mark missing data. Don't quietly fill it in.
+- **Give every place one address.** Records sit on a
+  [global grid](docs/WORLD.md), so places built separately can fit together.
+- **Fix the rule, not the output.** Built worlds are never edited by hand.
+  Corrections go in as inputs, so the next build keeps them.
+
+## What to expect today
+
+WorldKit is pre-alpha, and its file formats still change.
+
+- **Survey data:** the fetcher gets elevation for places covered by
+  [USGS 3DEP](docs/FETCH.md) in the United States. Elsewhere you need to
+  supply a [local elevation raster](docs/PLACE.md).
+- **Setup:** desktop playback needs a
+  [native mesh decoder](game/addons/meshopt_decoder/README.md#build) that
+  you compile yourself.
+- **Walls:** the [wall solver](docs/MAPPED_WALLS.md) has been tested on
+  Linux only. A basic build doesn't use it.
+- **Looks:** ordinary buildings start as plain shapes. Street furniture and
+  finished bridges are [still to come](docs/ROADMAP.md).
+
+If something stops you, [open an issue](https://github.com/pcomans/worldkit-harness/issues).
+Tell us the place, the step and what you saw. That helps even if you don't
+finish the build.
+
+## The three repositories
+
+| Repository | What it holds |
+| --- | --- |
+| **worldkit-harness** (this one) | The tools, solvers and Godot game |
+| [worldkit-places](https://github.com/pcomans/worldkit-places) | The data behind the shared world, starting with the San Francisco Bay Area |
+| [worldkit-assets](https://github.com/pcomans/worldkit-assets) | Tree models and building materials you can reuse |
+
+## Working on WorldKit itself
+
+Read the [working agreement](AGENTS.md), then
+[setup and tests](docs/PRACTICES.md). `npm run tools` lists every command.
+
+- **How it works:** [pipeline](docs/PIPELINES.md),
+  [from survey to playable world](docs/REFINING.md),
+  [world grid and inputs](docs/WORLD.md), [Godot game](game/README.md)
+- **Place inputs:** [building catalog](docs/CATALOG.md),
+  [roof heights](docs/HEIGHTS.md), [bridge decks](docs/DECKS.md),
+  [hand-made pieces](docs/PIECES.md), [artist handoff](docs/HANDOFF.md)
+- **Checking a build:** [likely errors](docs/SUSPECTS.md),
+  [visual review](.claude/skills/human-visual-review/SKILL.md),
+  [model comparisons](docs/SHOOTOUTS.md)
+- **Storage and releases:** [storage](docs/WORLD_STORAGE.md),
+  [storage decisions](docs/STORAGE_DECISIONS.md),
+  [publishing](docs/PUBLISHING.md), [tool versions](docs/VERSIONS.md)
+- **Background:** [roadmap](docs/ROADMAP.md),
+  [lessons](docs/LEARNINGS.md), [landing research](docs/LANDING_RESEARCH.md)
 
 ## Licences
 
 The code is under the [MIT licence](LICENSE). Assets made from scratch, such
 as the tree models, are under [CC BY 4.0](LICENSE-ASSETS.md). Place data
-built from OpenStreetMap is under the ODbL and lives outside this repository.
+built from OpenStreetMap is under the ODbL and lives in worldkit-places.
