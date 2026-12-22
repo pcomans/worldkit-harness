@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What happened to the ground? · Worldkit field notes</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5ef;color:#182f39;font:17px/1.58 system-ui,sans-serif}
+main,header,nav{margin:auto;width:min(1150px,92%)}header{padding:5vw 0 1rem}
+h1,h2,h3{line-height:1.12;letter-spacing:-.035em;text-wrap:balance}h1{font-size:clamp(42px,7vw,88px);margin:.3em 0;max-width:15ch}
+h2{font-size:clamp(30px,4vw,49px);margin:.4em 0}h3{font-size:24px;margin-top:2em}
+p,li{max-width:78ch}li{margin:.6em 0}a{color:#036557;text-underline-offset:3px}
+nav{display:flex;gap:.5rem 1.5rem;flex-wrap:wrap;padding:1em 0}section{border-top:1px solid #aebfb9;padding:3em 0}
+small,.tag{font:bold 13px/1.5 ui-monospace,monospace;text-transform:uppercase;letter-spacing:.09em;color:#006857}
+.lead{font:clamp(21px,2.4vw,30px)/1.35 Georgia,serif;max-width:58ch}
+aside{padding:1em 1.3em;background:#e0ece5;border-left:4px solid #147559;max-width:82ch;margin:1.5em 0}
+.pair{display:grid;grid-template-columns:repeat(2,1fr);gap:1em;margin:1.5rem 0}
+figure{margin:0}img{display:block;width:100%;background:#162735;cursor:zoom-in}
+figcaption,footer{font-size:15px;line-height:1.4;padding:.6em 0}figcaption b{display:block}
+.scroll{overflow:auto;margin:1.4rem 0}table{border-collapse:collapse;width:100%;white-space:nowrap;font:15px/1.4 system-ui;font-variant-numeric:tabular-nums;background:white}
+th,td{padding:.75em;text-align:right;border-bottom:1px solid #d2dcd7}th:first-child,td:first-child{text-align:left}
+thead{background:#183743;color:white}caption{text-align:left;padding-bottom:.7em;color:#375459;font-weight:600}
+tr.mark{background:#daeee2}code{overflow-wrap:anywhere;font-size:.88em}footer{padding:2em 0}
+@media(max-width:720px){.pair{grid-template-columns:1fr}section{padding:2em 0}}
+@media print{body{font-size:11pt;background:white}.pair,table,aside{break-inside:avoid}h2,h3{break-after:avoid}table{font-size:9pt}thead{color:black}}
+
+dialog{background:#112933;color:#fff;border:none;width:98vw;max-width:98vw;padding:1rem}
+dialog::backdrop{background:#07141be8}dialog div{display:flex;align-items:center;justify-content:center;gap:.7em;flex-wrap:wrap}
+dialog button,dialog a{background:#d4efe3;color:#102d34;padding:.4em .8em;font:inherit;border:0;border-radius:.3em;cursor:pointer}
+dialog img{margin:1em auto 0;max-height:72vh;object-fit:contain;cursor:pointer}dialog p{text-align:center;max-width:none;margin:.5em 0 0}
+.pin,summary{font-weight:600;font-size:15px;padding:.6em 0;border-top:1px solid #afbfba}
+.pin+.pair{margin-top:.25rem}summary{cursor:pointer;color:#006857}
+details{margin:1.1em 0}details[open]>summary{margin-bottom:.8em}
+#archive .pair{margin-bottom:1em}#archive .pin{scroll-margin-top:1em}
+@media(min-width:920px){#archive{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}#archive .pin{font-size:13px}}
+</style>
+<body>
+<header id="top"><div class="tag">Worldkit / Terrain research &nbsp; · &nbsp; 15 December 2026</div>
+<h1>What happened to the ground?</h1>
+<p class="lead">Under the same bridge, one reconstruction left a hole and another drew continuous pavement. We could tell which looked better. Establishing the height of the road underneath was much harder.</p>
+<p><strong>Surface First is our leading candidate for further testing.</strong> It made many streets look more continuous and reduced abrupt pedestrian steps. It also rounded real walls, moved well-measured ground and sometimes created new pits. Keep the existing Worldkit grader while we test where to trust the correction.</p>
+<p><b>Why the results differ.</b> Start with <a href="#angles">the exposed faces at footway 05</a> or <a href="#all-pins">the original 29 pairs</a>. The underpass pictures show how input preparation helped 3dfier. Worldkit won the blind San Francisco review against those variants. Surface First entered later and leads our research because of the Helsinki votes, the San Francisco street review and fewer pedestrian jumps. It has yet to win a blind San Francisco comparison against Worldkit.</p></header>
+<nav aria-label="Contents"><a href="#stock">01 Worldkit &amp; 3dfier</a><a href="#angles">Sharp faces</a><a href="#all-pins">All 29 pairs</a><a href="#variants">02 Input trials</a><a href="#votes">03 Human &amp; AI review</a><a href="#surface">04 Surface First</a><a href="#city">05 City tools</a><a href="#confidence">06 Missing data</a><a href="#sim">07 Simulation</a><a href="#audit">08 Pavement audit</a><a href="#world">09 World build</a><a href="#record">Decisions &amp; sources</a></nav>
+<main>
+<section id="stock"><small>01 / Starting point</small><h2>A hole, a pit or a real drop?</h2>
+<p>Look at the road ahead under the elevated deck at the <a href="https://www.google.com/maps/search/?api=1&amp;query=37.7850077,-122.3942012">downtown underpass · P4</a>. Both pictures use the same camera. Green and black checks show where the viewer sees through to the diagnostic background. Open a picture and use ← and → to flip between methods. Press Esc to close. The original PNG is also linked in the viewer.</p>
+<div class="pair">
+<figure><a href="images/B-P4.png"><img loading="lazy" src="images/B-P4.png" alt="Stock 3dfier · B · Checks show through the broad break across the road."></a><figcaption><b>Stock 3dfier · B</b>Checks show through the broad break across the road.</figcaption></figure>
+<figure><a href="images/F-P4.png"><img loading="lazy" src="images/F-P4.png" alt="Prepared 3dfier · F · The visible break closes. The bank on the left changes too."></a><figcaption><b>Prepared 3dfier · F</b>The visible break closes. The bank on the left changes too.</figcaption></figure>
+</div>
+<p>Three problems looked similar from street level. A ray can pass through an opening, a connected mesh can plunge to a bad elevation, or the camera can see a legitimate lower level. A checker identifies the first symptom. A height profile finds the second. The third requires evidence about which levels should connect. Collision needs a separate test in every case.</p>
+<h3 id="angles">The path improved. The trench beside it got steeper.</h3>
+<p>We started with a suspicion that airborne LiDAR missed ground under roofs and bridges. The first thing we needed to know was what the mesh actually did there. We stripped away buildings, decks and street materials. At footway 05, look at the upper lip of the trench and the pointed faces dropping from it. The nearly vertical triangles are easy to miss in the street scene.</p>
+<p><b>Reading the original renders.</b> Blue is lower than the local Worldkit reference, gold is higher. The colours saturate at −4 and +5 m. The dark navy background shows through wherever this diagnostic has no surface, including excluded interiors. These captures predate the checker. The camera looks northwest from 9 m east, 13 m south and 16 m above the reference, with a 49° field of view. Each pair shares the same camera, scale and light. Depth below is the median height in a 7–10 m ring minus the lowest sampled height within 3 m, using shared coverage.</p>
+<div class="pin" id="pin-05"><a href="https://www.openstreetmap.org/?mlat=37.79039128&amp;mlon=-122.39643567#map=19/37.79039128/-122.39643567">Pin 05 · map ↗</a> &nbsp; 96/113 centre samples and 391/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-05main.jpg"><img loading="lazy" src="images/pin-05main.jpg" alt="Worldkit at pin 05. Two depressions meet at a narrow ridge. Depth 5.22 m · steep faces 0.0 m² · max 67.94°"></a><figcaption><b>Worldkit · 05</b>Two depressions meet at a narrow ridge. Depth 5.22 m · steep faces 0.0 m² · max 67.94°</figcaption></figure>
+<figure><a href="images/pin-05stock.jpg"><img loading="lazy" src="images/pin-05stock.jpg" alt="Stock 3dfier at pin 05. The upper edge breaks into pointed, near-vertical faces. Depth 5.99 m · steep faces 152.27 m² · max 89.95°"></a><figcaption><b>Stock 3dfier · 05</b>The upper edge breaks into pointed, near-vertical faces. Depth 5.99 m · steep faces 152.27 m² · max 89.95°</figcaption></figure>
+</div>
+<p>On the 58 shared one-metre intervals along <a href="https://www.openstreetmap.org/way/772253562">this footway</a>, jumps above 30 cm fell from 21 to eight and the worst jump fell from 2.22 to 0.55 m. In the neighbourhood, depth grew from 5.22 to 5.99 m. Both statements are true. The centreline samples did not tell us what happened beside the path.</p>
+<p><b>How we measured the faces.</b> For this retrospective we reopened the triangle buffers behind all 29 pairs. We counted full 3D area for faces tilted at least 80° from horizontal whose centroids fall within 10 m of the pin in plan. “Max” is the largest tilt for an individual face of at least 0.25 m². For face normal <code>n</code> in Godot’s Y-up coordinates we used <code>atan2(hypot(nx,nz), abs(ny))</code>. These are face slopes, not the corner angles inside triangles. Edge-crossing faces count in full, and the meshes include wall faces. A real wall can legitimately score 90°. The thresholds were chosen after inspection and played no part in the votes.</p>
+<details><summary>Put the buildings back · stock and prepared 3dfier at the same footway</summary>
+<p>These later cameras look down the <a href="https://www.openstreetmap.org/?mlat=37.79039128&amp;mlon=-122.39643567#map=19/37.79039128/-122.39643567">same site</a> from the south. Follow the dark diagonal at the base of the glass façade. The changes to the lip are subtle from here. We never established the true cross-section.</p>
+<div class="pair">
+<figure><a href="images/B-T05.png"><img loading="lazy" src="images/B-T05.png" alt="Stock 3dfier trench along the glass building"></a><figcaption><b>Stock · T05</b>A deep channel runs along the façade.</figcaption></figure>
+<figure><a href="images/F-T05.png"><img loading="lazy" src="images/F-T05.png" alt="Prepared 3dfier channel beside the same façade"></a><figcaption><b>Fill + merge · T05</b>The channel survives the input changes.</figcaption></figure>
+</div></details>
+<h3>What we started with</h3>
+<p>Worldkit starts with surveyed terrain, fits road elevations and grades the surrounding ground. It cuts the mesh along surface boundaries and checks travel along multiple lines across a way. In the frozen reference, 118 cells yielded 2,539 tiles, including 1,888 detailed tiles, in about 4,430 seconds. It reported zero open edges and folds yet failed 27 checks, including survey displacement and unread widths. Our baseline was already diagnostic.</p>
+<p>We suspected airborne LiDAR shadows beneath elevated structures. We ran unmodified 3dfier separately on the same region. The inputs differed materially. Worldkit used a processed survey product and grading. Stock 3dfier received ground and water returns and centimetre-rounded polygons with road ribbons taking precedence. We used 400 m cores, 35 m halos and extra 80 m cuts over 51 land windows covering 4.349 km². We compared ground geometry in a shared scene. This first comparison changed the input and the algorithm together.</p>
+<p>Before spatial clipping, the cache contained 223,923,967 ground and 56,112,147 water points. Stock Road used a median height, outlier filtering and flattening. Terrain used a 0.1 m simplification tolerance. We excluded building interiors outside roads. This run omitted Worldkit’s separate treatment of structures and sea surfaces. Plan extraction, point preparation and stock processing took roughly 52, 333 and 552 seconds respectively. Comparing that subtotal to a complete city build would overstate any speed advantage.</p>
+<h3>The most useful failure was an impossible height</h3>
+<div class="pin" id="pin-04"><a href="https://www.openstreetmap.org/?mlat=37.81098049&amp;mlon=-122.36371785#map=19/37.81098049/-122.36371785">Pin 04 · map ↗</a> &nbsp; 113/113 centre samples and 648/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-04main.jpg"><img loading="lazy" src="images/pin-04main.jpg" alt="Worldkit at pin 04. The ramp has visible relief on both sides. Depth 4.17 m · steep faces 164.69 m² · max 90.0°"></a><figcaption><b>Worldkit · 04</b>The ramp has visible relief on both sides. Depth 4.17 m · steep faces 164.69 m² · max 90.0°</figcaption></figure>
+<figure><a href="images/pin-04stock.jpg"><img loading="lazy" src="images/pin-04stock.jpg" alt="Stock 3dfier at pin 04. Look at the dark transverse slit and thin diagonal across the blue road. Depth 128.35 m · steep faces 281.59 m² · max 90.0°"></a><figcaption><b>Stock 3dfier · 04</b>Look at the dark transverse slit and thin diagonal across the blue road. Depth 128.35 m · steep faces 281.59 m² · max 90.0°</figcaption></figure>
+</div>
+<p>Ramp 04 had been marked acceptable in an earlier Worldkit review. It was a useful test for damage we could introduce ourselves. Even the ground-only view conceals the scale of the problem because the blue saturates. A 128.35 m neighbourhood depth and a 147.15 m route jump describe different samples. Neither is an estimate of the real drop.</p>
+<ul><li>At <a href="https://www.openstreetmap.org/way/1034687991">ramp 04 (a different site from camera P4)</a>, the largest adjacent change rose from 0.27 to 147.15 m. We traced a vertex at −99.99 m in the exported OBJ to the program’s missing-height marker. Our comparison had let that value count as geometry. Sparse returns and tiny polygons were plausible triggers. We did not isolate their contributions.</li>
+<li>Increasing the search radius from 1 to 3 m left a 3.05 m jump in the ramp window. At <a href="https://www.openstreetmap.org/?mlat=37.78767976&amp;mlon=-122.39796875#map=20/37.78767976/-122.39796875">Transit Center pin 02</a>, the depression stayed 6.74 m deep versus 4.43 m in Worldkit, despite rim medians only 2 cm apart. We reran only those two windows.</li>
+<li>We estimated depth by subtracting the minimum height within 3 m from the median in a 7–10 m ring. Of 20 complaint locations, 15 measured deeper, three shallower and two lacked common central samples. Each apparent improvement shared at most 27 of 113 central samples. All seven with complete central coverage measured deeper, once by just 2 cm. A real ramp can score as a depression.</li>
+<li>Footways 05 and 06 improved from 2.22 and 1.77 m maximum steps to 0.55 m each. On one, the adjacent trench remained. Checking only the route centre can miss a serious edge problem.</li></ul>
+<p>On common coverage, vehicle jumps went from 61 to 738 across 78,825 common steps and pedestrian jumps from 485 to 605 across 93,751 common steps. Excluding triangles below −50 m changed the shared coverage and the counts to 52 versus 148 on 77,682 common vehicle steps and 482 versus 284 on 92,997 pedestrian steps. The pedestrian ranking reversed. Filtering the results was a sensitivity check, never a repair.</p>
+</section>
+<section id="all-pins"><small>01b / Original field notes</small><h2>When the pictures and measurements disagree</h2>
+<div class="pin" id="pin-02"><a href="https://www.openstreetmap.org/?mlat=37.78767976&amp;mlon=-122.39796875#map=19/37.78767976/-122.39796875">Pin 02 · map ↗</a> &nbsp; 113/113 centre samples and 648/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-02main.jpg"><img loading="lazy" src="images/pin-02main.jpg" alt="Worldkit at pin 02. The low point is already present near the middle. Depth 4.43 m · steep faces 47.72 m² · max 90.0°"></a><figcaption><b>Worldkit · 02</b>The low point is already present near the middle. Depth 4.43 m · steep faces 47.72 m² · max 90.0°</figcaption></figure>
+<figure><a href="images/pin-02stock.jpg"><img loading="lazy" src="images/pin-02stock.jpg" alt="Stock 3dfier at pin 02. The centre drops further. The left rim becomes serrated. Depth 6.74 m · steep faces 39.86 m² · max 88.36°"></a><figcaption><b>Stock 3dfier · 02</b>The centre drops further. The left rim becomes serrated. Depth 6.74 m · steep faces 39.86 m² · max 88.36°</figcaption></figure>
+</div>
+<p>At 02 the stock pit was deeper despite <em>less</em> steep face area nearby. A face-area alarm alone would have favoured stock. This was also a place where a mapped descent might explain some relief. Repairing every low point would be a risky policy.</p>
+<div class="pin" id="pin-09"><a href="https://www.openstreetmap.org/?mlat=37.79003125&amp;mlon=-122.3894842#map=19/37.79003125/-122.3894842">Pin 09 · map ↗</a> &nbsp; 70/113 centre samples and 608/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-09main.jpg"><img loading="lazy" src="images/pin-09main.jpg" alt="Worldkit at pin 09. The side slopes reach about 60°. Depth 2.49 m · steep faces 0.0 m² · max 60.28°"></a><figcaption><b>Worldkit · 09</b>The side slopes reach about 60°. Depth 2.49 m · steep faces 0.0 m² · max 60.28°</figcaption></figure>
+<figure><a href="images/pin-09stock.jpg"><img loading="lazy" src="images/pin-09stock.jpg" alt="Stock 3dfier at pin 09. A triangular blade appears beside the dark slot. Depth 3.55 m · steep faces 29.76 m² · max 88.92°"></a><figcaption><b>Stock 3dfier · 09</b>A triangular blade appears beside the dark slot. Depth 3.55 m · steep faces 29.76 m² · max 88.92°</figcaption></figure>
+</div>
+<p>At 09 only 70 of 113 centre positions were shared. The blade is visible, but the absent samples make the depth comparison fragile. In the rasterizer, vertical faces project to zero horizontal area and are skipped. At overlaps we kept the highest triangle. A height raster can therefore lose both a wall and the road underneath a deck.</p>
+<details><summary>Open the other 25 original pairs · including obstructed and incomplete cases</summary>
+<p>All are selected trouble spots or earlier controls. The other four pairs are <a href="#pin-05">05</a>, <a href="#pin-04">04</a>, <a href="#pin-02">02</a> and <a href="#pin-09">09</a>. The <a href="data/pins.csv">29-pin measurement sheet</a> includes coordinates and earlier labels. “No jank” and “Jank” refer to the preceding review, before this comparison. Blank values mean no usable reading. A negative depth means the sampled centre minimum exceeded the rim median.</p>
+<div id="archive"><div><div class="pin" id="pin-01"><a href="https://www.openstreetmap.org/?mlat=37.78762692&amp;mlon=-122.39813059#map=19/37.78762692/-122.39813059">Pin 01 · map ↗</a> &nbsp; 113/113 centre samples and 648/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-01main.jpg"><img loading="lazy" src="images/pin-01main.jpg" alt="Worldkit at pin 01. Depth 2.60 m · steep faces 0.0 m² · max 69.98°"></a><figcaption><b>Worldkit · 01</b>Depth 2.60 m · steep faces 0.0 m² · max 69.98°</figcaption></figure>
+<figure><a href="images/pin-01stock.jpg"><img loading="lazy" src="images/pin-01stock.jpg" alt="Stock 3dfier at pin 01. Depth 3.99 m · steep faces 35.09 m² · max 89.73°"></a><figcaption><b>Stock 3dfier · 01</b>Depth 3.99 m · steep faces 35.09 m² · max 89.73°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-03"><a href="https://www.openstreetmap.org/?mlat=37.81017046&amp;mlon=-122.36395679#map=19/37.81017046/-122.36395679">Pin 03 · map ↗</a> &nbsp; 113/113 centre samples and 648/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-03main.jpg"><img loading="lazy" src="images/pin-03main.jpg" alt="Worldkit at pin 03. Depth 0.65 m · steep faces 43.68 m² · max 90.0°"></a><figcaption><b>Worldkit · 03</b>Depth 0.65 m · steep faces 43.68 m² · max 90.0°</figcaption></figure>
+<figure><a href="images/pin-03stock.jpg"><img loading="lazy" src="images/pin-03stock.jpg" alt="Stock 3dfier at pin 03. Depth 0.57 m · steep faces 224.02 m² · max 89.95°"></a><figcaption><b>Stock 3dfier · 03</b>Depth 0.57 m · steep faces 224.02 m² · max 89.95°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-06"><a href="https://www.openstreetmap.org/?mlat=37.79052575&amp;mlon=-122.39645155#map=19/37.79052575/-122.39645155">Pin 06 · map ↗</a> &nbsp; 78/113 centre samples and 417/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-06main.jpg"><img loading="lazy" src="images/pin-06main.jpg" alt="Worldkit at pin 06. Depth 5.07 m · steep faces 0.0 m² · max 67.32°"></a><figcaption><b>Worldkit · 06</b>Depth 5.07 m · steep faces 0.0 m² · max 67.32°</figcaption></figure>
+<figure><a href="images/pin-06stock.jpg"><img loading="lazy" src="images/pin-06stock.jpg" alt="Stock 3dfier at pin 06. Depth 5.03 m · steep faces 79.56 m² · max 90.0°"></a><figcaption><b>Stock 3dfier · 06</b>Depth 5.03 m · steep faces 79.56 m² · max 90.0°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-07"><a href="https://www.openstreetmap.org/?mlat=37.79181225&amp;mlon=-122.39717828#map=19/37.79181225/-122.39717828">Pin 07 · map ↗</a> &nbsp; 113/113 centre samples and 473/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-07main.jpg"><img loading="lazy" src="images/pin-07main.jpg" alt="Worldkit at pin 07. Depth 2.58 m · steep faces 0.0 m² · max 78.87°"></a><figcaption><b>Worldkit · 07</b>Depth 2.58 m · steep faces 0.0 m² · max 78.87°</figcaption></figure>
+<figure><a href="images/pin-07stock.jpg"><img loading="lazy" src="images/pin-07stock.jpg" alt="Stock 3dfier at pin 07. Depth 3.30 m · steep faces 96.06 m² · max 89.93°"></a><figcaption><b>Stock 3dfier · 07</b>Depth 3.30 m · steep faces 96.06 m² · max 89.93°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-08"><a href="https://www.openstreetmap.org/?mlat=37.7894186&amp;mlon=-122.39043828#map=19/37.7894186/-122.39043828">Pin 08 · map ↗</a> &nbsp; 10/113 centre samples and 384/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-08main.jpg"><img loading="lazy" src="images/pin-08main.jpg" alt="Worldkit at pin 08. Depth 9.85 m · steep faces 87.49 m² · max 90.0°"></a><figcaption><b>Worldkit · 08</b>Depth 9.85 m · steep faces 87.49 m² · max 90.0°</figcaption></figure>
+<figure><a href="images/pin-08stock.jpg"><img loading="lazy" src="images/pin-08stock.jpg" alt="Stock 3dfier at pin 08. Depth 14.84 m · steep faces 181.53 m² · max 89.88°"></a><figcaption><b>Stock 3dfier · 08</b>Depth 14.84 m · steep faces 181.53 m² · max 89.88°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-10"><a href="https://www.openstreetmap.org/?mlat=37.78984205&amp;mlon=-122.39151731#map=19/37.78984205/-122.39151731">Pin 10 · map ↗</a> &nbsp; 27/113 centre samples and 293/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-10main.jpg"><img loading="lazy" src="images/pin-10main.jpg" alt="Worldkit at pin 10. Depth 0.53 m · steep faces 0.0 m² · max 78.18°"></a><figcaption><b>Worldkit · 10</b>Depth 0.53 m · steep faces 0.0 m² · max 78.18°</figcaption></figure>
+<figure><a href="images/pin-10stock.jpg"><img loading="lazy" src="images/pin-10stock.jpg" alt="Stock 3dfier at pin 10. Depth -0.02 m · steep faces 0.0 m² · max 31.84°"></a><figcaption><b>Stock 3dfier · 10</b>Depth -0.02 m · steep faces 0.0 m² · max 31.84°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-11"><a href="https://www.openstreetmap.org/?mlat=37.79286927&amp;mlon=-122.39667392#map=19/37.79286927/-122.39667392">Pin 11 · map ↗</a> &nbsp; 113/113 centre samples and 447/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-11main.jpg"><img loading="lazy" src="images/pin-11main.jpg" alt="Worldkit at pin 11. Depth 3.36 m · steep faces 38.5 m² · max 90.0°"></a><figcaption><b>Worldkit · 11</b>Depth 3.36 m · steep faces 38.5 m² · max 90.0°</figcaption></figure>
+<figure><a href="images/pin-11stock.jpg"><img loading="lazy" src="images/pin-11stock.jpg" alt="Stock 3dfier at pin 11. Depth 4.39 m · steep faces 96.57 m² · max 89.99°"></a><figcaption><b>Stock 3dfier · 11</b>Depth 4.39 m · steep faces 96.57 m² · max 89.99°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-12"><a href="https://www.openstreetmap.org/?mlat=37.79031956&amp;mlon=-122.39970655#map=19/37.79031956/-122.39970655">Pin 12 · map ↗</a> &nbsp; 113/113 centre samples and 643/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-12main.jpg"><img loading="lazy" src="images/pin-12main.jpg" alt="Worldkit at pin 12. Depth 3.08 m · steep faces 0.0 m² · max 52.54°"></a><figcaption><b>Worldkit · 12</b>Depth 3.08 m · steep faces 0.0 m² · max 52.54°</figcaption></figure>
+<figure><a href="images/pin-12stock.jpg"><img loading="lazy" src="images/pin-12stock.jpg" alt="Stock 3dfier at pin 12. Depth 3.46 m · steep faces 10.99 m² · max 89.69°"></a><figcaption><b>Stock 3dfier · 12</b>Depth 3.46 m · steep faces 10.99 m² · max 89.69°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-13"><a href="https://www.openstreetmap.org/?mlat=37.78706711&amp;mlon=-122.39306202#map=19/37.78706711/-122.39306202">Pin 13 · map ↗</a> &nbsp; No common centre · depth unavailable</div>
+<div class="pair">
+<figure><a href="images/pin-13main.jpg"><img loading="lazy" src="images/pin-13main.jpg" alt="Worldkit at pin 13. Depth unavailable · steep faces 0.0 m² · max 73.16°"></a><figcaption><b>Worldkit · 13</b>Depth unavailable · steep faces 0.0 m² · max 73.16°</figcaption></figure>
+<figure><a href="images/pin-13stock.jpg"><img loading="lazy" src="images/pin-13stock.jpg" alt="Stock 3dfier at pin 13. Depth unavailable · steep faces 0.0 m² · no qualifying maximum"></a><figcaption><b>Stock 3dfier · 13</b>Depth unavailable · steep faces 0.0 m² · no qualifying maximum</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-14"><a href="https://www.openstreetmap.org/?mlat=37.78695899&amp;mlon=-122.3930961#map=19/37.78695899/-122.3930961">Pin 14 · map ↗</a> &nbsp; 3/113 centre samples and 257/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-14main.jpg"><img loading="lazy" src="images/pin-14main.jpg" alt="Worldkit at pin 14. Depth -1.56 m · steep faces 26.4 m² · max 90.0°"></a><figcaption><b>Worldkit · 14</b>Depth -1.56 m · steep faces 26.4 m² · max 90.0°</figcaption></figure>
+<figure><a href="images/pin-14stock.jpg"><img loading="lazy" src="images/pin-14stock.jpg" alt="Stock 3dfier at pin 14. Depth -2.19 m · steep faces 74.27 m² · max 89.99°"></a><figcaption><b>Stock 3dfier · 14</b>Depth -2.19 m · steep faces 74.27 m² · max 89.99°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-15"><a href="https://www.openstreetmap.org/?mlat=37.79049074&amp;mlon=-122.39644676#map=19/37.79049074/-122.39644676">Pin 15 · map ↗</a> &nbsp; 14/113 centre samples and 413/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-15main.jpg"><img loading="lazy" src="images/pin-15main.jpg" alt="Worldkit at pin 15. Depth 4.78 m · steep faces 0.0 m² · max 67.94°"></a><figcaption><b>Worldkit · 15</b>Depth 4.78 m · steep faces 0.0 m² · max 67.94°</figcaption></figure>
+<figure><a href="images/pin-15stock.jpg"><img loading="lazy" src="images/pin-15stock.jpg" alt="Stock 3dfier at pin 15. Depth 4.30 m · steep faces 147.18 m² · max 90.0°"></a><figcaption><b>Stock 3dfier · 15</b>Depth 4.30 m · steep faces 147.18 m² · max 90.0°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-16"><a href="https://www.openstreetmap.org/?mlat=37.78685088&amp;mlon=-122.39272128#map=19/37.78685088/-122.39272128">Pin 16 · map ↗</a> &nbsp; No common centre · depth unavailable</div>
+<div class="pair">
+<figure><a href="images/pin-16main.jpg"><img loading="lazy" src="images/pin-16main.jpg" alt="Worldkit at pin 16. Depth unavailable · steep faces 31.9 m² · max 90.0°"></a><figcaption><b>Worldkit · 16</b>Depth unavailable · steep faces 31.9 m² · max 90.0°</figcaption></figure>
+<figure><a href="images/pin-16stock.jpg"><img loading="lazy" src="images/pin-16stock.jpg" alt="Stock 3dfier at pin 16. Depth unavailable · steep faces 114.34 m² · max 89.98°"></a><figcaption><b>Stock 3dfier · 16</b>Depth unavailable · steep faces 114.34 m² · max 89.98°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-17"><a href="https://www.openstreetmap.org/?mlat=37.79025649&amp;mlon=-122.39098348#map=19/37.79025649/-122.39098348">Pin 17 · map ↗</a> &nbsp; 113/113 centre samples and 537/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-17main.jpg"><img loading="lazy" src="images/pin-17main.jpg" alt="Worldkit at pin 17. Depth 1.93 m · steep faces 45.1 m² · max 90.0°"></a><figcaption><b>Worldkit · 17</b>Depth 1.93 m · steep faces 45.1 m² · max 90.0°</figcaption></figure>
+<figure><a href="images/pin-17stock.jpg"><img loading="lazy" src="images/pin-17stock.jpg" alt="Stock 3dfier at pin 17. Depth 5.05 m · steep faces 41.45 m² · max 89.98°"></a><figcaption><b>Stock 3dfier · 17</b>Depth 5.05 m · steep faces 41.45 m² · max 89.98°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-18"><a href="https://www.openstreetmap.org/?mlat=37.78653554&amp;mlon=-122.39092669#map=19/37.78653554/-122.39092669">Pin 18 · map ↗</a> &nbsp; No common centre · depth unavailable</div>
+<div class="pair">
+<figure><a href="images/pin-18main.jpg"><img loading="lazy" src="images/pin-18main.jpg" alt="Worldkit at pin 18. Depth unavailable · steep faces 0.0 m² · max 64.37°"></a><figcaption><b>Worldkit · 18</b>Depth unavailable · steep faces 0.0 m² · max 64.37°</figcaption></figure>
+<figure><a href="images/pin-18stock.jpg"><img loading="lazy" src="images/pin-18stock.jpg" alt="Stock 3dfier at pin 18. Depth unavailable · steep faces 6.67 m² · max 89.72°"></a><figcaption><b>Stock 3dfier · 18</b>Depth unavailable · steep faces 6.67 m² · max 89.72°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-19"><a href="https://www.openstreetmap.org/?mlat=37.79031055&amp;mlon=-122.39150595#map=19/37.79031055/-122.39150595">Pin 19 · map ↗</a> &nbsp; 27/113 centre samples and 294/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-19main.jpg"><img loading="lazy" src="images/pin-19main.jpg" alt="Worldkit at pin 19. Depth 1.40 m · steep faces 7.49 m² · max 90.0°"></a><figcaption><b>Worldkit · 19</b>Depth 1.40 m · steep faces 7.49 m² · max 90.0°</figcaption></figure>
+<figure><a href="images/pin-19stock.jpg"><img loading="lazy" src="images/pin-19stock.jpg" alt="Stock 3dfier at pin 19. Depth -0.02 m · steep faces 3.18 m² · max 89.91°"></a><figcaption><b>Stock 3dfier · 19</b>Depth -0.02 m · steep faces 3.18 m² · max 89.91°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-20"><a href="https://www.openstreetmap.org/?mlat=37.79119349&amp;mlon=-122.39140373#map=19/37.79119349/-122.39140373">Pin 20 · map ↗</a> &nbsp; 113/113 centre samples and 648/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-20main.jpg"><img loading="lazy" src="images/pin-20main.jpg" alt="Worldkit at pin 20. Depth 3.32 m · steep faces 0.0 m² · max 71.9°"></a><figcaption><b>Worldkit · 20</b>Depth 3.32 m · steep faces 0.0 m² · max 71.9°</figcaption></figure>
+<figure><a href="images/pin-20stock.jpg"><img loading="lazy" src="images/pin-20stock.jpg" alt="Stock 3dfier at pin 20. Depth 6.00 m · steep faces 31.09 m² · max 88.12°"></a><figcaption><b>Stock 3dfier · 20</b>Depth 6.00 m · steep faces 31.09 m² · max 88.12°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-21"><a href="https://www.openstreetmap.org/?mlat=37.78666168&amp;mlon=-122.3910857#map=19/37.78666168/-122.3910857">Pin 21 · map ↗</a> &nbsp; No common centre · depth unavailable</div>
+<div class="pair">
+<figure><a href="images/pin-21main.jpg"><img loading="lazy" src="images/pin-21main.jpg" alt="Worldkit at pin 21. Depth unavailable · steep faces 40.98 m² · max 90.0°"></a><figcaption><b>Worldkit · 21</b>Depth unavailable · steep faces 40.98 m² · max 90.0°</figcaption></figure>
+<figure><a href="images/pin-21stock.jpg"><img loading="lazy" src="images/pin-21stock.jpg" alt="Stock 3dfier at pin 21. Depth unavailable · steep faces 21.0 m² · max 88.81°"></a><figcaption><b>Stock 3dfier · 21</b>Depth unavailable · steep faces 21.0 m² · max 88.81°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-22"><a href="https://www.openstreetmap.org/?mlat=37.7898871&amp;mlon=-122.39099483#map=19/37.7898871/-122.39099483">Pin 22 · map ↗</a> &nbsp; 65/113 centre samples and 431/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-22main.jpg"><img loading="lazy" src="images/pin-22main.jpg" alt="Worldkit at pin 22. Depth 3.27 m · steep faces 0.0 m² · max 64.5°"></a><figcaption><b>Worldkit · 22</b>Depth 3.27 m · steep faces 0.0 m² · max 64.5°</figcaption></figure>
+<figure><a href="images/pin-22stock.jpg"><img loading="lazy" src="images/pin-22stock.jpg" alt="Stock 3dfier at pin 22. Depth 3.42 m · steep faces 63.96 m² · max 89.94°"></a><figcaption><b>Stock 3dfier · 22</b>Depth 3.42 m · steep faces 63.96 m² · max 89.94°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-23"><a href="https://www.openstreetmap.org/?mlat=37.83122299&amp;mlon=-122.36943702#map=19/37.83122299/-122.36943702">Pin 23 · map ↗</a> &nbsp; 113/113 centre samples and 648/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-23main.jpg"><img loading="lazy" src="images/pin-23main.jpg" alt="Worldkit at pin 23. Depth 1.71 m · steep faces 0.0 m² · max 42.28°"></a><figcaption><b>Worldkit · 23</b>Depth 1.71 m · steep faces 0.0 m² · max 42.28°</figcaption></figure>
+<figure><a href="images/pin-23stock.jpg"><img loading="lazy" src="images/pin-23stock.jpg" alt="Stock 3dfier at pin 23. Depth 1.73 m · steep faces 57.33 m² · max 89.96°"></a><figcaption><b>Stock 3dfier · 23</b>Depth 1.73 m · steep faces 57.33 m² · max 89.96°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-24"><a href="https://www.openstreetmap.org/?mlat=37.78767976&amp;mlon=-122.39209658#map=19/37.78767976/-122.39209658">Pin 24 · map ↗</a> &nbsp; No common centre · depth unavailable</div>
+<div class="pair">
+<figure><a href="images/pin-24main.jpg"><img loading="lazy" src="images/pin-24main.jpg" alt="Worldkit at pin 24. Depth unavailable · steep faces 0.0 m² · max 49.94°"></a><figcaption><b>Worldkit · 24</b>Depth unavailable · steep faces 0.0 m² · max 49.94°</figcaption></figure>
+<figure><a href="images/pin-24stock.jpg"><img loading="lazy" src="images/pin-24stock.jpg" alt="Stock 3dfier at pin 24. Depth unavailable · steep faces 0.0 m² · no qualifying maximum"></a><figcaption><b>Stock 3dfier · 24</b>Depth unavailable · steep faces 0.0 m² · no qualifying maximum</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-25"><a href="https://www.openstreetmap.org/?mlat=37.82173591&amp;mlon=-122.36434856#map=19/37.82173591/-122.36434856">Pin 25 · map ↗</a> &nbsp; 113/113 centre samples and 648/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-25main.jpg"><img loading="lazy" src="images/pin-25main.jpg" alt="Worldkit at pin 25. Depth 1.63 m · steep faces 48.53 m² · max 90.0°"></a><figcaption><b>Worldkit · 25</b>Depth 1.63 m · steep faces 48.53 m² · max 90.0°</figcaption></figure>
+<figure><a href="images/pin-25stock.jpg"><img loading="lazy" src="images/pin-25stock.jpg" alt="Stock 3dfier at pin 25. Depth 2.40 m · steep faces 15.81 m² · max 87.38°"></a><figcaption><b>Stock 3dfier · 25</b>Depth 2.40 m · steep faces 15.81 m² · max 87.38°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-26"><a href="https://www.openstreetmap.org/?mlat=37.79023847&amp;mlon=-122.39176719#map=19/37.79023847/-122.39176719">Pin 26 · map ↗</a> &nbsp; 52/113 centre samples and 319/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-26main.jpg"><img loading="lazy" src="images/pin-26main.jpg" alt="Worldkit at pin 26. Depth 2.90 m · steep faces 83.26 m² · max 90.0°"></a><figcaption><b>Worldkit · 26</b>Depth 2.90 m · steep faces 83.26 m² · max 90.0°</figcaption></figure>
+<figure><a href="images/pin-26stock.jpg"><img loading="lazy" src="images/pin-26stock.jpg" alt="Stock 3dfier at pin 26. Depth 5.35 m · steep faces 65.64 m² · max 89.99°"></a><figcaption><b>Stock 3dfier · 26</b>Depth 5.35 m · steep faces 65.64 m² · max 89.99°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-27"><a href="https://www.openstreetmap.org/?mlat=37.78956276&amp;mlon=-122.39105163#map=19/37.78956276/-122.39105163">Pin 27 · map ↗</a> &nbsp; 44/113 centre samples and 308/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-27main.jpg"><img loading="lazy" src="images/pin-27main.jpg" alt="Worldkit at pin 27. Depth 3.36 m · steep faces 75.98 m² · max 90.0°"></a><figcaption><b>Worldkit · 27</b>Depth 3.36 m · steep faces 75.98 m² · max 90.0°</figcaption></figure>
+<figure><a href="images/pin-27stock.jpg"><img loading="lazy" src="images/pin-27stock.jpg" alt="Stock 3dfier at pin 27. Depth 3.45 m · steep faces 57.5 m² · max 87.55°"></a><figcaption><b>Stock 3dfier · 27</b>Depth 3.45 m · steep faces 57.5 m² · max 87.55°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-28"><a href="https://www.openstreetmap.org/?mlat=37.78598596&amp;mlon=-122.3978211#map=19/37.78598596/-122.3978211">Pin 28 · map ↗</a> &nbsp; 62/113 centre samples and 328/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-28main.jpg"><img loading="lazy" src="images/pin-28main.jpg" alt="Worldkit at pin 28. Depth 1.93 m · steep faces 0.0 m² · max 52.66°"></a><figcaption><b>Worldkit · 28</b>Depth 1.93 m · steep faces 0.0 m² · max 52.66°</figcaption></figure>
+<figure><a href="images/pin-28stock.jpg"><img loading="lazy" src="images/pin-28stock.jpg" alt="Stock 3dfier at pin 28. Depth 2.21 m · steep faces 4.03 m² · max 81.53°"></a><figcaption><b>Stock 3dfier · 28</b>Depth 2.21 m · steep faces 4.03 m² · max 81.53°</figcaption></figure>
+</div></div>
+<div><div class="pin" id="pin-29"><a href="https://www.openstreetmap.org/?mlat=37.78676078&amp;mlon=-122.39439093#map=19/37.78676078/-122.39439093">Pin 29 · map ↗</a> &nbsp; 97/113 centre samples and 293/648 rim samples shared</div>
+<div class="pair">
+<figure><a href="images/pin-29main.jpg"><img loading="lazy" src="images/pin-29main.jpg" alt="Worldkit at pin 29. Depth 2.65 m · steep faces 40.7 m² · max 90.0°"></a><figcaption><b>Worldkit · 29</b>Depth 2.65 m · steep faces 40.7 m² · max 90.0°</figcaption></figure>
+<figure><a href="images/pin-29stock.jpg"><img loading="lazy" src="images/pin-29stock.jpg" alt="Stock 3dfier at pin 29. Depth 4.09 m · steep faces 12.74 m² · max 85.08°"></a><figcaption><b>Stock 3dfier · 29</b>Depth 4.09 m · steep faces 12.74 m² · max 85.08°</figcaption></figure>
+</div></div>
+</div></details>
+<p><b>Replaying the numbers.</b> The original study built 800 × 800 rasters per 400 m core at 0.5 m spacing. It looked up a 41 × 41 array of sample positions around each pin, using only positions covered by both meshes for the centre and rim. The pictures used a single buffered stock window to avoid showing neighbouring cuts. The depth samples could cross core boundaries. The separate seam test compared overlapping reconstructions 25 cm inside an edge. The pictures alone cannot clear a seam failure.</p>
+</section>
+<section id="variants"><small>02 / Investigating a single bad vertex</small><h2>What changed at the exact same coordinate?</h2>
+<p>In window <code>2_-4</code>, we checked the original OBJ vertex records at local plan coordinates <code>(625.040, −1409.960)</code>. Multiple heights can coexist at a wall. A missing-value marker in the middle of the list is a different problem.</p>
+<div class="scroll"><table><caption>Ramp 04 · all exported vertex heights at that XY, in metres</caption><thead><tr><th>Run</th><th>Heights</th><th>What changed</th></tr></thead><tbody>
+<tr><th>B · stock</th><td>44.88, −99.99, 43.77</td><td>1 m radius</td></tr>
+<tr><th>Radius probe</th><td>51.82</td><td>3 m radius</td></tr>
+<tr><th>C · synthetic fill</th><td>49.55</td><td>Nearest eligible return 3.987 m away</td></tr>
+<tr><th>D · Terrain lifting</th><td>44.88, −28.11, 43.77</td><td>Same road boundaries</td></tr>
+<tr><th>E and F · merged</th><td>No exact vertex</td><td>Changed subdivision</td></tr>
+</tbody></table></div>
+<p>Changing the radius and adding an estimate each removed the sentinel here, but the resulting heights differed by 2.27 m. We lack an independent measurement of the lower road. In E and F the vertex disappeared from the triangulation, so comparing vertex lists cannot establish whether the surface improved. The correct comparison samples both meshes at fixed XY and checks which road level was hit.</p>
+<p><b>A mistake in the first interpretation.</b> The 147.15 m maximum came from 123 common intervals on the original ramp. The 3 m sensitivity run covered 38 intervals in the test window. Stock still exceeded 30 cm on 17 of those 38. Quoting 147.15 → 3.05 as a paired reduction would imply more evidence than we collected. Our first rasterizer accepted missing-height markers as elevations. The extreme-triangle exclusion rerun changed the denominator, which is why we kept both results.</p>
+<details><summary>Exact 3dfier preparation and lifting settings</summary>
+<p>We snapped the polygon linework to 1 cm, intersected land with a square 35 m buffer around each core and included returns up to 40 m outside it. We polygonized the road, footprint and region boundaries with extra grid lines at 80 m spacing. A point inside each face assigned its label. Road won overlaps. Tagged bridges and tunnels were excluded from the road ribbons. Building faces were skipped at export, even though a Building configuration existed.</p>
+<p>LAS 1.4, point format 6, 1 cm scale. Road used class 2, percentile 50, outlier filtering and flattening. Terrain used classes 2 and 9 with <code>simplification=0</code> and <code>simplification_tinsimp=0.1</code>. The ordinary vertex radius was 1 m and <code>threshold_jump_edges=0.5</code>. The separately configured 3 m building radius had no role in this ground-only run. We read the Terrain, Road, RoadWall and TerrainWall triangles from the OBJ.</p>
+<p>The original advice to try a larger radius was cheap to test. It could also collect observations on the wrong level. That risk and the unchanged Transit Center depth justified testing targeted input changes next.</p>
+</details>
+<small>02b / Same executable, changed inputs</small><h2>How far could better inputs get us?</h2>
+<p>We kept stock 3dfier and varied the preparation or lifting configuration. The table counts steps above 30 cm per metre on mapped routes outside tagged bridges and tunnels, tracking missing samples per build on the full schedule. This explains the different totals from the common-coverage test above.</p>
+<div class="scroll"><table><caption>79,963 vehicle and 95,940 pedestrian samples · jumps / missing samples</caption>
+<thead><tr><th>Run</th><th>Low triangles</th><th>Deep m²</th><th>Seams</th><th>Vehicle</th><th>Pedestrian</th><th>Survey P95</th></tr></thead>
+<tbody><tr><th>A · Worldkit</th><td>0</td><td>0.75</td><td>—</td><td>61 / 2</td><td>487 / 321</td><td>13 cm</td></tr>
+<tr><th>B · Stock</th><td>7,261</td><td>18,899</td><td>325</td><td>738 / 22</td><td>824 / 16</td><td>12 cm</td></tr>
+<tr><th>C · Fill</th><td>0</td><td>18</td><td>19</td><td>190 / 22</td><td>285 / 16</td><td>12 cm</td></tr>
+<tr><th>D · Road as Terrain</th><td>6,231</td><td>25,290.75</td><td>322</td><td>1,243 / 22</td><td>1,398 / 16</td><td>8 cm</td></tr>
+<tr><th>E · Merge</th><td>4,709</td><td>6,853.25</td><td>337</td><td>524 / 22</td><td>614 / 16</td><td>14 cm</td></tr>
+<tr class="mark"><th>F · Fill + merge</th><td>0</td><td>2.25</td><td>226</td><td>105 / 22</td><td>246 / 16</td><td>14 cm</td></tr></tbody></table></div>
+<p>Low triangles reach below −50 m. Deep area lies below −5 m. These thresholds served this local investigation. Seams count discrepancies above 30 cm between adjacent windows, including 325 of 31,392 comparisons for stock. The worst disagreement was 103.20 m. We never welded those windows into one collision-tested world. Survey P95 is the 95th percentile of absolute vertical differences against data seen during reconstruction. It rewards following the input even where the input is misleading.</p>
+<ul><li><b>C</b> located road and terrain vertices without an eligible ground return within about a metre. It sampled nearby ground in eight directions and weighted it by inverse squared distance. We logged the estimates and nearest distances in <code>invented.csv</code>. The stock tool received them as ordinary class 2 points. Provenance survived only in the sidecar. The method could borrow across a wall.</li>
+<li><b>D</b> used Terrain lifting for roads. It had the closest in-sample fit and the most jumps in both travel categories.</li>
+<li><b>E</b> merged road pieces within each mapped way, preserving junctions and removing artificial road cuts. <b>F</b> combined E with C. It reduced vehicle jumps substantially while giving back much of C’s seam improvement.</li></ul>
+<p>Coverage was especially misleading. Of 13,396,283 half-metre samples outside footprints, Worldkit covered 12,532,096 and stock covered 13,395,906. Even the impossible heights counted as covered. Water masks, exclusions and clip boundaries differed. Also, our viewer painted both vehicle and footway ribbons as asphalt in B–F. Light bands between them could be leftover terrain. Dark sidewalks alone told us little about ground shape.</p>
+<h3>How far away was “nearby”?</h3>
+<p>For C and F the process rounded polygon coordinates to centimetres, merged duplicate vertices within a window and queried a tree of last class 2 returns. At an unsupported vertex it measured the distance <i>d</i> to the nearest such return. It placed eight probes on a circle of radius <i>d</i>, 45° apart, and chose the nearest return to each probe. It averaged the chosen heights with weights proportional to one over squared distance from the original vertex. It rounded the result to a centimetre. Several probes could choose the same return.</p>
+<div class="scroll"><table><caption>Retrospective count of records in per-window invented.csv files · distance to nearest eligible ground</caption><thead><tr><th>Run</th><th>Rows</th><th>Median</th><th>P95</th><th>Over 10 m</th><th>Farthest</th></tr></thead><tbody>
+<tr><th>C · fill</th><td>10,588</td><td>4.45 m</td><td>36.25 m</td><td>2,782</td><td>273.10 m</td></tr>
+<tr><th>F · fill + merge</th><td>8,670</td><td>4.44 m</td><td>32.29 m</td><td>2,205</td><td>273.10 m</td></tr>
+</tbody></table></div>
+<p>We had a minimum distance that triggered filling and no maximum distance that stopped it. The farthest row lay in the overlap of window <code>-4_-8</code>. Nearest means nearest in the points loaded for that window. Overlaps can repeat rows, and these counts do not say how many estimates survived clipping or appeared on a road. They do show why removing every extreme triangle cannot count as proof of accurate repair.</p>
+<p>One window exposed an assumption in our code. With no eligible ground, the nearest-neighbour distance became infinite and the first C run failed when querying the probes. The retry marked <code>-4_-7</code> as lacking ground and skipped synthesis there. The window contained Terrain only and 2,406,768 input points. A high point count did not guarantee a single usable ground observation. F also marked this window and skipped synthesis there.</p>
+<p>We initially added the 80 m cuts to limit large polygons. Removing them in E and F affected open terrain as well as roads, while we also merged road fragments. That bundled change makes it impossible to assign the improvement to merging alone. A future test should toggle each operation separately.</p>
+<aside><b>What “prepared 3dfier” means here.</b> F tested two parts of the proposal. It left open the questions of accessible ground beneath elevated buildings, boundary-aware interpolation and correct sidewalk classification. This experiment cannot rule out a fuller preparation strategy.</aside>
+<div class="pair">
+<figure><a href="images/F-P2.png"><img loading="lazy" src="images/F-P2.png" alt="Prepared 3dfier · F · Checks remain under the elevated structure."></a><figcaption><b>Prepared 3dfier · F</b>Checks remain under the elevated structure.</figcaption></figure>
+<figure><a href="images/firstcut-P2.png"><img loading="lazy" src="images/firstcut-P2.png" alt="Surface First · The same line of sight is covered."></a><figcaption><b>Surface First</b>The same line of sight is covered.</figcaption></figure>
+</div>
+<p>In a later cross-method comparison at the <a href="https://www.google.com/maps/search/?api=1&amp;query=37.7879251,-122.3988505">Transit Center · P2</a>, even F leaves a visible opening. A coverage score that excludes building footprints can miss exactly the area a player needs. Surface First covers this view. The correct route, level and clearance still need checking.</p>
+</section>
+<section id="votes"><small>03 / Blind comparison</small><h2>What people and models could see</h2>
+<p>The six-way review used 16 neutral downtown cameras (one named road per grid square, seed 20261215), five named problem views and 29 earlier diagnostic views. Each of 50 views allowed 15 pairings. We recovered the first 186 decisions from the seeded queue of 750 (62 neutral and 124 diagnostic), including 38 draws and 43 unclear calls. Elo started at 1,500 with K = 24, updated in saved order. Unclear calls had no effect. Each column below starts fresh. The combined result gives selected problem views considerable influence.</p>
+<div class="scroll"><table><caption>One human reviewer · 105 decisive choices · rounded Elo</caption><thead><tr><th>Method</th><th>Wins / losses</th><th>All</th><th>Neutral</th><th>Diagnostic</th></tr></thead><tbody>
+<tr><th>A · Worldkit</th><td>32 / 10</td><td>1,607</td><td>1,602</td><td>1,561</td></tr>
+<tr><th>F · Prepared</th><td>24 / 10</td><td>1,544</td><td>1,509</td><td>1,572</td></tr>
+<tr><th>C · Fill</th><td>15 / 19</td><td>1,524</td><td>1,514</td><td>1,493</td></tr>
+<tr><th>B · Stock</th><td>14 / 20</td><td>1,507</td><td>1,499</td><td>1,485</td></tr>
+<tr><th>E · Merge</th><td>17 / 15</td><td>1,486</td><td>1,511</td><td>1,479</td></tr>
+<tr><th>D · Road as Terrain</th><td>3 / 31</td><td>1,333</td><td>1,365</td><td>1,410</td></tr></tbody></table></div>
+<p>Worldkit led overall. Prepared 3dfier narrowly led on diagnostic views. Pair exposure varied and Elo depends on order. <strong>Surface First and the City tools entered later.</strong> This ranking says nothing about how they would have scored.</p>
+<p>AI reviewers saw three clean pairs per sheet at 640 × 400 per picture. At this size, small defects could be easy to miss. On 150 overlapping choices, the two locked AI reviews matched the exact human answer 98 and 91 times. When both sides picked a winner, agreement rose to 62/72 and 53/60. On 15 repeats with sides swapped, consistency was 15/15 and 14/15. Restricting the denominator to decisive cases hides much of the hard work. Use AI for triage until it can also handle ambiguous or mutually bad scenes.</p>
+<p>Small differences were hard to spot in a grid. A pixel diff also lit up asphalt colour changes. Keep cameras aligned, flip full-size images, make the diff optional and preserve comments by image. Hide previous notes during independent judging. Save choices to disk, show the queue length and distinguish “both good”, “both bad” and “cannot tell” in future reviews. Historical ties cannot recover those distinctions.</p>
+</section>
+<section id="surface"><small>04 / From Helsinki to San Francisco</small><h2>Fit the road first</h2>
+<p class="lead">Imagine laying a ruler along a sloping street. A few odd heights beneath it should have little influence. Now lay the same ruler across a retaining wall. There are two valid elevations, and averaging them creates a ramp.</p>
+<p>Our Surface First implementation fits overlapping local planes to pavement, reducing the influence of samples far from each fit. It smooths the background with a Gaussian filter, holds the fitted pavement heights fixed and spreads their corrections outward with 100 iterations of a screened Poisson solve. The correction fades with distance. A plane retains an incline. A single elevation per horizontal position still cannot describe two stacked roads.</p>
+<details open><summary>The actual Surface First recipe · values used in the metre-grid pilot</summary>
+<ol><li><b>Choose the support.</b> Within each pavement polygon’s bounding box, move a window in 12-cell strides. Take up to 25 × 25 cells at a time. Skip windows with fewer than eight inside cells. These cells contain interpolated grid heights. Eight occupied mask cells do not guarantee eight independent measurements.</li>
+<li><b>Estimate local grade.</b> Centre the horizontal coordinates and fit a plane by weighted least squares. Start with equal weights. Over six fits, use the previous height residual <i>r</i> in metres to set <code>w = 1 / (1 + (r / 0.15)²)</code>. A 15 cm residual gets half weight, a 45 cm residual one tenth. A coherent but wrong ramp can still fit a plane well.</li>
+<li><b>Join the patches.</b> Multiply each plane prediction by <code>(13 − |Δx|) × (13 − |Δy|)</code> inside the polygon and divide the accumulated heights by the accumulated weights. The offsets are in cells from the window centre. Only cells receiving weight are fixed as pavement.</li>
+<li><b>Move the surroundings.</b> Apply a Gaussian with σ = 2 cells to the whole starting grid. Set the correction at fitted cells to the plane estimate minus this smoothed background. Start other corrections at zero. For 100 synchronous updates replace each free correction with the sum of its four neighbours divided by 4.08, using reflected outer boundaries. Add the correction to the smoothed grid.</li></ol>
+<p>This last step explains a cost we underestimated. Even where the propagated correction is near zero, the background has already been blurred. A park outside the road mask can lose detail. A wall inside a merged pavement polygon can also supply samples to a single plane on both sides. To distinguish the two effects, inspect the starting grid, the blurred grid, fitted pavement and final blend separately.</p>
+</details>
+<h3>What made Helsinki persuasive</h3>
+<p>Across six roughly 300 m sites, sharp pavement centres fell from 1,321 to 674, steps above 25 cm from 2,181 to 1,525 and driving-limit readings from 155 to 103. The waterfront dominated counts. Mean site P95 discrepancy increased from 9.6 to 36.3 cm in the two-pixel band just outside building footprints and from 16.2 to 17.5 cm on withheld paving.</p>
+<p>In 42 selected comparisons Surface First received 30 wins, the baseline two, with nine draws and one unclear. All six extra cliff, hill and ditch views favoured Surface First. Both baseline wins were near mapped breaks, within 1.2 m of retaining walls in view 28 and 1.7 m of a cliff in view 34. Eight comments mentioned residual holes or odd walls. These votes strengthened the case for another trial after the initial report.</p>
+<p>Helsinki relied on a processed 2021 city grid. The 2017 reality mesh offered limited visible relief checks. We had no independent raw scan or driven routes. All 54 original builds failed validation while yielding diagnostic tiles. Downtown also required sorting hull points in a scratch viewer. Both later ditch builds passed. The visual preference is evidence about those views only.</p>
+<div class="scroll"><table><caption>Helsinki · six sites per method · counts summed, P95 averaged across sites</caption><thead><tr><th>Method</th><th>Sharp</th><th>Steps</th><th>Driving limits</th><th>Held paving</th><th>Building edge</th></tr></thead>
+<tbody><tr><th>Full grid</th><td>1333</td><td>2167</td><td>153</td><td>—</td><td>9.0 cm</td></tr>
+<tr><th>Matched baseline</th><td>1321</td><td>2181</td><td>155</td><td>16.2 cm</td><td>9.6 cm</td></tr>
+<tr><th>2 m blur</th><td>211</td><td>2367</td><td>65</td><td>22.4 cm</td><td>29.6 cm</td></tr>
+<tr><th>Local planes</th><td>769</td><td>1860</td><td>110</td><td>17.6 cm</td><td>16.8 cm</td></tr>
+<tr><th>Local planes · city</th><td>844</td><td>1999</td><td>149</td><td>16.3 cm</td><td>14.3 cm</td></tr>
+<tr><th>Surface First</th><td>674</td><td>1525</td><td>103</td><td>17.5 cm</td><td>36.3 cm</td></tr>
+<tr><th>Surface First · city</th><td>783</td><td>1531</td><td>150</td><td>15.6 cm</td><td>32.4 cm</td></tr>
+<tr><th>Bounded smoothing</th><td>1086</td><td>2086</td><td>156</td><td>17.0 cm</td><td>10.5 cm</td></tr>
+<tr><th>Bounded smoothing · city</th><td>1032</td><td>2057</td><td>155</td><td>17.5 cm</td><td>9.8 cm</td></tr></tbody></table></div>
+<p>The full grid used all cells. The matched baseline reserved patches just like the treatments. Local planes blended fits at the pavement border. Bounded smoothing limited how far pavement could move. City variants used municipal paving polygons, which also defined the scoring area and could favour them. At 89,510 pavement centres with four neighbours we flagged sharp changes when the absolute second difference exceeded 20 cm on either axis. Steps exceeded 25 cm to a neighbour. Blur had the fewest sharp changes and the most steps. A single score could have sent us toward the wrong treatment.</p>
+<p>Two examples show how the votes went in opposite directions. At the <a href="https://www.openstreetmap.org/?mlat=60.1835722&amp;mlon=24.9781855#map=19/60.1835722/24.9781855">coast · 28</a> the reviewer chose the baseline near mapped retaining walls.</p>
+<div class="pair">
+<figure><a href="images/helsinki-28-E.png"><img loading="lazy" src="images/helsinki-28-E.png" alt="Matched baseline · 28 · Preferred at this coastal site."></a><figcaption><b>Matched baseline · 28</b>Preferred at this building-edge site.</figcaption></figure>
+<figure><a href="images/helsinki-28-G.png"><img loading="lazy" src="images/helsinki-28-G.png" alt="Surface First · 28 · One of two losses in the Helsinki review."></a><figcaption><b>Surface First · 28</b>One of two losses in the Helsinki review.</figcaption></figure>
+</div>
+<p>At <a href="https://www.openstreetmap.org/?mlat=60.1547283&amp;mlon=24.9553019#map=19/60.1547283/24.9553019">Kaivopuisto · 37</a> the reviewer chose Surface First. The vote concerns the appearance of the rock face from the coastal path. Its precise profile remains unverified.</p>
+<div class="pair">
+<figure><a href="images/helsinki-37-A.png"><img loading="lazy" src="images/helsinki-37-A.png" alt="Matched baseline · 37 · Coastal path facing the rock."></a><figcaption><b>Matched baseline · 37</b>Coastal path facing the rock.</figcaption></figure>
+<figure><a href="images/helsinki-37-B.png"><img loading="lazy" src="images/helsinki-37-B.png" alt="Surface First · 37 · Preferred in this extra diagnostic view."></a><figcaption><b>Surface First · 37</b>Preferred in this extra diagnostic view.</figcaption></figure>
+</div>
+<h3>Helsinki follow-up · when protecting edges made streets worse</h3>
+<p>At 12 fresh 300 m sites, three each for cliffs, retaining walls, embankments and ditches, we ran two versions. The protected version retained interpolated training heights within 2 m of mapped breaks and capped movement at 10 cm within 2 m of buildings. Both constraints faded out by 9 m. This bundled two changes. We cannot say which caused each effect.</p>
+<p>Protection improved held-out break P95 at all 12 sites, from 134.1 to 105.9 cm as a mean of site percentiles. Near buildings it fell from 47.8 to 44.8 cm. On paving it rose from 27.5 to 31.7 cm. Sharp bends rose from 1,246 to 1,738, steps from 3,218 to 3,572, terrain warnings from 13 to 28 and omitted wall stretches from 16 to 36. Driving-limit readings fell from 825 to 779, largely at one cliff site. All 24 sampling runs succeeded. Eleven of 12 builds per method failed validation. <a href="data/helsinki-followup.csv">Site measurements</a> use the same 2021 city grid for holdouts.</p>
+<p>Of 36 blind views, ordinary Surface First won 21, protection one, with nine draws, four unclear and one unvoted. The decisive split was 8–1 at breaks, 10–0 at buildings and 3–0 on pavement. One reviewer judged clustered views of difficult locations. Four of five “both bad” comments concerned pavement. The vote export supersedes the preliminary report that still calls voting pending.</p>
+<p>At the <a href="https://www.openstreetmap.org/?mlat=60.1964809&amp;mlon=24.9028913#map=19/60.1964809/24.9028913">mapped cliff · 22</a>, protection earned its only win.</p>
+<div class="pair">
+<figure><a href="images/helsinki-22-A.png"><img loading="lazy" src="images/helsinki-22-A.png" alt="Surface First · 22 · Original fit at the mapped break."></a><figcaption><b>Surface First · 22</b>Original fit at the mapped break.</figcaption></figure>
+<figure><a href="images/helsinki-22-B.png"><img loading="lazy" src="images/helsinki-22-B.png" alt="Protected · 22 · Preferred at the cliff."></a><figcaption><b>Protected · 22</b>Preferred at the cliff.</figcaption></figure>
+</div>
+<p>At the nearby <a href="https://www.openstreetmap.org/?mlat=60.1961109&amp;mlon=24.9000801#map=19/60.1961109/24.9000801">building edge · 23</a>, the preference reversed. We show methods in the same order here, reversing the blind display order for 23.</p>
+<div class="pair">
+<figure><a href="images/helsinki-23-B.png"><img loading="lazy" src="images/helsinki-23-B.png" alt="Surface First · 23 · Preferred near the building."></a><figcaption><b>Surface First · 23</b>Preferred near the building.</figcaption></figure>
+<figure><a href="images/helsinki-23-A.png"><img loading="lazy" src="images/helsinki-23-A.png" alt="Protected · 23 · Same protected treatment as view 22."></a><figcaption><b>Protected · 23</b>Same protected treatment as view 22.</figcaption></figure>
+</div>
+<h3>What “grid control” actually means</h3>
+<p>We needed to isolate how much of the change came from Surface First itself. In a 1.2 km downtown square we retained one last ground return per occupied metre cell, withheld 4 m squares every 20 m and linearly interpolated the remaining 832,555 samples onto a 1 m grid. Beyond the convex hull we used the nearest measurement. <b>Grid control</b> is this starting surface. <b>Surface First</b> is the same grid after fitting the merged pavement mask and blending the surroundings. Both use Worldkit’s sampler and partitioner, including 184,015 cut cells. Neither control came from the Japanese projects.</p>
+<div class="pair">
+<figure><a href="images/A-N01.png"><img loading="lazy" src="images/A-N01.png" alt="Worldkit · N01 · Original graded reference at the intersection."></a><figcaption><b>Worldkit · N01</b>Original graded reference at the intersection.</figcaption></figure>
+<figure><a href="images/gridcut-N01.png"><img loading="lazy" src="images/gridcut-N01.png" alt="Grid control · N01 · Interpolated ground before fitting the pavement."></a><figcaption><b>Grid control · N01</b>Interpolated ground before fitting the pavement.</figcaption></figure>
+<figure><a href="images/firstcut-N01.png"><img loading="lazy" src="images/firstcut-N01.png" alt="Surface First · N01 · Replacement ground with the same surrounding buildings."></a><figcaption><b>Surface First · N01</b>Replacement ground with the same surrounding buildings.</figcaption></figure>
+</div>
+<p><a href="https://www.google.com/maps/search/?api=1&amp;query=37.78697548,-122.39851246">2nd Street · N01</a> is an ordinary camera from the neutral set. The Worldkit and Surface First frames answer the practical question of how the candidate looks beside existing Worldkit. Only the grid comparison isolates the fitting step. Ignore material colour when judging elevation. Our first previews assigned materials by triangle centre. We replaced them with polygon cuts for the final captures.</p>
+</section>
+<section id="city"><small>05 / Four playable builds and two controls</small><h2>Which ground would we walk on?</h2>
+<p>We swapped terrain beneath the same buildings, cars and elevated decks in Godot. The four playable builds were Worldkit, Surface First, City4CFD and CityLODer. Two additional references were the grid and prepared 3dfier. The reviewer preferred Surface First overall. We have no complete blind vote series for this comparison.</p>
+<div class="scroll"><table><caption>Downtown only · jumps / absent samples · last column measures a local rise</caption>
+<thead><tr><th>Ground</th><th>Vehicle</th><th>Pedestrian</th><th>Missing m²</th><th>Held-out P95</th><th>Essex</th></tr></thead>
+<tbody><tr><th>Worldkit</th><td>43 / 2</td><td>120 / 5</td><td>3,693</td><td>—</td><td>0.44 m</td></tr>
+<tr><th>Prepared 3dfier</th><td>54 / 17</td><td>39 / 8</td><td>37</td><td>—</td><td>1.96 m</td></tr>
+<tr><th>Grid control</th><td>65 / 2</td><td>171 / 5</td><td>0</td><td>13.5 cm</td><td>0.61 m</td></tr>
+<tr class="mark"><th>Surface First</th><td>59 / 2</td><td>107 / 5</td><td>0</td><td>26.4 cm</td><td>0.42 m</td></tr>
+<tr><th>City4CFD</th><td>82 / 2</td><td>142 / 5</td><td>0.25</td><td>35.4 cm</td><td>0.33 m</td></tr>
+<tr><th>CityLODer</th><td>39 / 36</td><td>78 / 140</td><td>2,911.5</td><td>100.7 cm</td><td>0.18 m</td></tr></tbody></table></div>
+<p>We rasterized the upper surface at 25 cm. A jump exceeded 30 cm between consecutive metre samples along mapped lines, excluding tagged bridges and tunnels. There were 27,875 vehicle and 38,087 pedestrian samples. Missing samples cannot record a jump. CityLODer’s low jump count comes with a large coverage penalty. Area used a half-metre grid over 672,536 m² outside footprints. Water and clipping also affect this number.</p>
+<p>We compared absolute elevation errors at 23,251 common held-out returns from the same survey. Existing Worldkit and prepared 3dfier had seen the survey, so we omitted both scores. Compared with grid, Surface First removed 64 pedestrian jumps but nearly doubled P95. Compared with Worldkit, it still had 16 more vehicle jumps. A smoother trip and closer agreement with individual returns are different goals.</p>
+<h3>How we made six different exports comparable</h3>
+<p>The systems could not all consume the same inputs. We held the visible city and cameras still and replaced the ground. We restored City4CFD coordinates, selected terrain and road OBJs, and used the CityLODer ground OBJ. For the new candidates we clipped to the shared footprint and split triangles at material boundaries by planar interpolation. Vehicle polygons took priority, then pedestrian polygons, then remaining ground. We checked projected area against the source. A cut can create more triangles without adding a single observation of terrain relief.</p>
+<p>Our early grid and Surface First previews coloured each triangle by its centre. A triangle crossing the curb could paint the wrong side of the street. We discarded those previews and used <code>gridcut</code> and <code>firstcut</code> with Worldkit’s boundary partition for the comparison. A checker change, a colour change and a change in ground height require separate explanations.</p>
+<h3>What we got wrong in the setup</h3>
+<ul><li>Both external tools rejected our terrain-only setup. With no surveyed class 6 building points, we inferred 500,288 roof candidates from unclassified first returns at least 3 m above nearby ground inside footprints. The labels were proxies. We kept the original scene buildings visible.</li>
+<li>City4CFD needed an influence region inset 40 m after a coincident boundary failed. We skipped one zero-area polygon. It reconstructed 517 buildings. Random thinning limits exact repeatability. Preserve the OBJ outputs.</li>
+<li>CityLODer received street lines while City4CFD received road polygons. The CityLODer reader skipped the first footprint, leaving 525 of 526. Its triangulator changed 553 edges and estimated heights for 67 new vertices. Our comparison measures the integrations we ran. We did not equalize mesh density or demonstrate a detail setting that solves the issue.</li>
+<li>Our first walk hit a parked car after 3.4 m. Turning around yielded a 7.84 m walk grounded for 120/120 ticks. That verified the start could be walked. It tells us little about the difficult routes.</li></ul>
+<h3>Essex needed a wall</h3>
+<p>At <a href="https://www.google.com/maps/search/?api=1&amp;query=37.7858939,-122.3951981">Essex · P5</a>, the September 2026 reference showed a vertical face beside a sidewalk. Follow the bank on the right under the deck. The table reports the median of the largest half-metre step on five transects. A spike could also score highly.</p>
+<div class="pair">
+<figure><a href="images/A-P5.png"><img loading="lazy" src="images/A-P5.png" alt="Worldkit · Fine repeated ridges trace the upper edge."></a><figcaption><b>Worldkit</b>Fine repeated ridges trace the upper edge.</figcaption></figure>
+<figure><a href="images/cl-P5.png"><img loading="lazy" src="images/cl-P5.png" alt="CityLODer · Broad facets replace much of the smaller relief."></a><figcaption><b>CityLODer</b>Broad facets replace much of the smaller relief.</figcaption></figure>
+<figure><a href="images/firstcut-P5.png"><img loading="lazy" src="images/firstcut-P5.png" alt="Surface First · A continuous bank runs toward the building."></a><figcaption><b>Surface First</b>A continuous bank runs toward the building.</figcaption></figure>
+<figure><a href="images/cf-P5.png"><img loading="lazy" src="images/cf-P5.png" alt="City4CFD · The horizontal distance between top and toe is still visible."></a><figcaption><b>City4CFD</b>The horizontal distance between top and toe is still visible.</figcaption></figure>
+<figure><a href="images/F-P5.png"><img loading="lazy" src="images/F-P5.png" alt="Prepared 3dfier · Sharper at the top, still sloped at the bottom."></a><figcaption><b>Prepared 3dfier</b>Sharper at the top, still sloped at the bottom.</figcaption></figure>
+</div>
+<p>We initially blamed the low-poly appearance on the source geometry. That attribution went too far. The Worldkit view shows finer features in the same area. We would need matched input density, triangulation counts and intermediate meshes to separate thinning, reconstruction and export. The reviewer also found CityLODer too coarse on Yerba Buena Island.</p>
+<h3>Two kinds of checker on the islands</h3>
+<div class="pair">
+<figure><a href="images/A-ports.png"><img loading="lazy" src="images/A-ports.png" alt="Worldkit · Treasure Island · Look under the three small roofs on the left."></a><figcaption><b>Worldkit · Treasure Island</b>Look under the three small roofs on the left.</figcaption></figure>
+<figure><a href="images/cl-ports.png"><img loading="lazy" src="images/cl-ports.png" alt="CityLODer · Treasure Island · Checks follow the open carport footprints."></a><figcaption><b>CityLODer · Treasure Island</b>Checks follow the open carport footprints.</figcaption></figure>
+</div>
+<p>At these <a href="https://www.google.com/maps/search/?api=1&amp;query=37.8266051,-122.378006">Treasure Island carports</a> the rectangles line up with three open shelters. A footprint cut that treats a roof as solid ground occupancy would explain the pattern. We have not isolated the operation that removed the surface. Check the source footprint, exported triangles and collision beneath the roof before changing a filter.</p>
+<div class="pair">
+<figure><a href="images/cl-shore.png"><img loading="lazy" src="images/cl-shore.png" alt="CityLODer · shoreline · Thin lines of checker are visible near water."></a><figcaption><b>CityLODer · shoreline</b>Thin lines of checker are visible near water.</figcaption></figure>
+<figure><a href="images/probe-shore.png"><img loading="lazy" src="images/probe-shore.png" alt="Temporary coastal faces · Some lines close. Other checks remain."></a><figcaption><b>Temporary coastal faces</b>Some lines close. Other checks remain.</figcaption></figure>
+</div>
+<p>At the <a href="https://www.google.com/maps/search/?api=1&amp;query=37.8113224,-122.3660044">island shoreline</a> we added temporary two-sided faces from coastal edges down to −1.07 m in a scratch copy. Bright green pixels fell from 4,727 to 2,961 in the same frame, compared with 2,785 in Worldkit. We counted green above 240 with red and blue below 20. This isolates part of the visible seam to the land–water join. The frame includes distant background. Pixel counts cannot establish missing area or collision. We kept the probe out of production.</p>
+</section>
+<section id="confidence"><small>06 / Missing measurements</small><h2>Can we tell where a correction helps?</h2>
+<p>The supplied Pro report tested a useful counterexample. A selective median reduced synthetic spike P95 from 64.2 to 2.1 cm while a real 2 m corner could nearly disappear. Its Worldkit observations came from our brief. We therefore replayed the filter on our own data. A nearby 16 ft municipal clearance record is a possible headroom check only. It cannot tell us the absolute lower-road elevation.</p>
+<p>We masked strips, wedges, squares and individual returns on straight road stretches downtown, on Treasure Island and on Yerba Buena Island. This experiment used a different grid recipe, with local medians and inverse-distance interpolation from eight occupied neighbours. A withheld ground return is our reference. It can itself be noisy or assigned to the wrong level. Real shadows lack that reference.</p>
+<div class="scroll"><table><caption>10,077 pre-grading point comparisons · conventional percentile · threshold above 30 cm</caption><thead><tr><th>Method</th><th>P95</th><th>Mean absolute error</th><th>Above threshold</th><th>Fixed</th><th>Introduced</th></tr></thead><tbody>
+<tr><th>Grid</th><td>12.04 cm</td><td>3.39 cm</td><td>123</td><td>—</td><td>—</td></tr>
+<tr><th>3 × 3 median</th><td>11.08 cm</td><td>3.32 cm</td><td>115</td><td>13</td><td>5</td></tr>
+<tr><th>Surface First</th><td>10.65 cm</td><td>4.24 cm</td><td>97</td><td>66</td><td>40</td></tr></tbody></table></div>
+<p><strong>The 40 new errors were point measurements across 18 stretches.</strong> We made 144 diagnostic frames including reverse angles and checker toggles. The reviewer still preferred Surface First overall. A point crossing a threshold may be visually subtle. Those previews used finite patches under the original scene before grading, so their outer edges can look like holes. On lightly masked ground, grid P95 was 2.68 cm and Surface First 8.64 cm. On wedges the same comparison was 12.58 versus 10.56 cm.</p>
+<div class="pair">
+<figure><a href="images/raw-mask.png"><img loading="lazy" src="images/raw-mask.png" alt="Masked grid · stretch 01 · The pavement by the building before fitting."></a><figcaption><b>Masked grid · stretch 01</b>The pavement by the building before fitting.</figcaption></figure>
+<figure><a href="images/surface-mask.png"><img loading="lazy" src="images/surface-mask.png" alt="Surface First · stretch 01 · Three held-out samples crossed the 30 cm threshold."></a><figcaption><b>Surface First · stretch 01</b>Three held-out samples crossed the 30 cm threshold.</figcaption></figure>
+</div>
+<p>At <a href="https://www.google.com/maps/search/?api=1&amp;query=37.7914800,-122.3933312">stretch 01</a> one sample went from 29 cm below a return to 1.38 m below it. Two others went from slightly above their returns to over 60 cm above. The same correction can miss in both directions.</p>
+<h3>Could perfect selection rescue a cheap filter?</h3>
+<p>The Pro replay estimated slope over 5 × 5 cells, took the median of eight detrended neighbours and required a residual above both 15 cm and three scaled median absolute deviations. Over all points it fixed five large errors and introduced two. Nearest-rank P95 moved from 12.05 to 12.00 cm. The small difference from 12.04 above is a percentile convention.</p>
+<p>We narrowed the question to 798 points on 80 strips near buildings or crossings with measurements supporting both ends. A 20% reduction required moving the 759th smallest error from 21.515 to 17.212 cm. We needed at least 16 net fixes at that target. We allowed an ideal selector to see the answers and choose between the grid and a treatment per patch. This establishes a best case for this edit set.</p>
+<div class="scroll"><table><caption>Supported strips · actual application versus ideal patch selection</caption><thead><tr><th>Treatment</th><th>Applied P95</th><th>Best possible P95</th><th>Best net fixes at target</th><th>Fixed / new above 30 cm</th></tr></thead>
+<tbody><tr><th>Median</th><td>21.34 cm</td><td>20.88 cm</td><td>1</td><td>1 / 2</td></tr>
+<tr><th>Selective residual median</th><td>20.94 cm</td><td>20.94 cm</td><td>2</td><td>0 / 0</td></tr>
+<tr class="mark"><th>Surface First</th><td>16.60 cm</td><td>12.64 cm</td><td>28</td><td>11 / 7</td></tr></tbody></table></div>
+<p>Neither median could meet the goal even with perfect selection. Surface First cleared it on this sample. Resampling 34 geographic blocks 10,000 times gave a 95% interval from 48.8% worse to 47.5% better. The observed 22.8% gain is provisional. Keep a median for isolated spike comparisons.</p>
+<h3>Prioritizing inspection after grading</h3>
+<p>We graded the masked grid with Worldkit. This separate detection trial did not grade Surface First. We sampled straight 10 m stretches of ground roads with centres at least 32 m apart. Within each populated metre along the stretch we withheld one ground return closest to the centreline within a metre either side. Error is the absolute height difference from that return at its location. Of 1,151 stretches, 235 were eligible. They lay within 10 m of a building or 20 m of a crossing and had support within 2 m of both anchors 8 m either side of centre. Square masks were excluded. Six had at least two bins above 30 cm error. Fewer than five scored bins meant unknown. With 25 inspection slots (10% rounded up by area), measurement support found four errors, proximity to buildings or crossings found one, the combination found three and existing flags found two. All missed a case above 1 m. Support used proximity to measurements, directional gaps, density, grade residuals and vertical spread. All four methods generated many false alarms.</p>
+<p>We recorded 22,299,850 height queries outside the finite masked grids. Those calls can include repeated locations. We cannot exclude an effect from distant unmasked anchors. At a Yerba Buena tunnel portal the ground extended 6 cm above the slab beyond the end wall. The portal check stopped this masked build before export. The whole-world experiment below used a separate input. These are graded field scores only. We cannot infer final mesh or vehicle performance from them. Proximity to a mapped bridge is useful context. It cannot identify precisely which rays reached the ground or establish that a predicted repair is safe.</p>
+</section>
+<section id="sim"><small>07 / Known ground truth</small><h2>The bridge hid the answer</h2>
+<p>In a synthetic first-hit scan, a steady 2% grade and the same grade with an 80 cm crest produced identical observations beneath complete cover. The bridge removed 8,805 pavement returns. Both estimators filled the 176 m² span and missed the crest. Surface First lowered P95 from 89.94 to 83.38 cm while increasing errors above 30 cm from 96 to 104. On the uncovered span P95 went from 1.93 to 24.20 cm.</p>
+<h3>Could a confidence rule protect good measurements?</h3>
+<p>The follow-up used 36 synthetic scans, with opposite viewing directions, zero or 3 cm range noise and known surface labels. We tested a flat road, a crest and a step. The gate required five hits in each of two neighbouring rows for support. It retained supported grid heights, used Surface First across gaps of 1–14 cells and flagged longer gaps. Where it abstained, we scored its provisional grid height. No missing prediction disappeared from scoring.</p>
+<p>The pictures below come from the follow-up’s 72 cm crest with full cover, an eastern scan and zero added range noise. The first pilot above used an 80 cm crest.</p>
+<div class="pair">
+<figure><a href="images/truth-crest.png"><img loading="lazy" src="images/truth-crest.png" alt="Synthetic truth · The centre of the hidden road rises."></a><figcaption><b>Synthetic truth</b>The centre of the hidden road rises.</figcaption></figure>
+<figure><a href="images/surface-crest.png"><img loading="lazy" src="images/surface-crest.png" alt="Surface First · full cover · The reconstruction misses the crest."></a><figcaption><b>Surface First · full cover</b>The reconstruction misses the crest.</figcaption></figure>
+</div>
+<p>These synthetic Godot cutaways hide the deck. Follow the orange edge of the road. Green checks outside the 8 m strip mark the extent of the experiment. Additional information is necessary to distinguish the two possible roads in complete shadow.</p>
+<div class="scroll"><table><caption>Absolute P95 in cm / count above 30 cm · cells repeated across scans</caption><thead><tr><th>Span</th><th>Cells</th><th>Grid</th><th>Surface First</th><th>Gate</th></tr></thead>
+<tbody><tr><th>Open</th><td>2,112</td><td>3.62 / 0</td><td>34.71 / 225</td><td>3.62 / 0</td></tr>
+<tr><th>Partial · observed</th><td>1,050</td><td>5.83 / 16</td><td>26.89 / 45</td><td>9.26 / 16</td></tr>
+<tr><th>Partial · no hits</th><td>1,062</td><td>64.93 / 160</td><td>60.58 / 216</td><td>60.58 / 216</td></tr>
+<tr><th>Partial · all</th><td>2,112</td><td>42.54 / 176</td><td>43.32 / 261</td><td>43.37 / 232</td></tr>
+<tr><th>Complete shadow</th><td>2,112</td><td>101.29 / 448</td><td>84.62 / 528</td><td>101.29 / 448</td></tr></tbody></table></div>
+<p>On observed partial cells, the gate fixed 29 errors relative to Surface First and introduced none. All fixes were on the step, yet the gate still rounded the step in every partial scan. Where no hits landed, the gate matched Surface First exactly. Both fixed 16 grid errors and introduced 72. The gate abstained on all fully shadowed span cells. These scans reused geometry and ray patterns. They test mechanisms before grading, with no driving evidence.</p>
+<h3>What happens if we protect every mapped edge?</h3>
+<p>In a separate ten-seed synthetic test with 3.5 cm noise we ran the fit independently on each side of a declared break. At a correctly placed 2 m wall, mean top error fell from 88.1 to 1.4 cm and toe error from 84.2 to 1.5 cm. Top errors fell from 220.3 to 1.4 cm for a cliff, 7.1 to 0.5 cm for wide stairs and 62.2 to 1.4 cm for a shore proxy.</p>
+<aside><b>A one-metre map offset reversed the wall result.</b> Top error rose to 92.2 cm. A deliberately false cut on a smooth 18% ramp created a step over 30 cm on all 41 transects. These injected errors establish a failure mechanism. Their real frequency remains unknown. The cut also changed fitting windows and padding. Require evidence on both sides and preserve ramp openings before trusting a mapped edge.</aside>
+</section>
+<section id="audit"><small>08 / A diagnostic borrowed from other projects</small><h2>Why we looked at eight dips</h2>
+<p>We wanted to find local damage that a citywide average could hide. The first experiment inspired by <a href="https://github.com/mkturkcan/valdrada">Valdrada</a> scanned existing downtown outputs for gaps and depressions. We explored <a href="https://github.com/jeantimex/tokyo">Tokyo</a>, <a href="https://info.tokyo-digitaltwin.metro.tokyo.lg.jp/3dmodel/">Tokyo Digital Twin</a> and <a href="https://www.mlit.go.jp/plateau/">PLATEAU</a> for ideas about draping, levels and surface boundaries. This audit introduced a measurement. No Japanese reconstruction method or Valdrada geometry repair was run on these streets.</p>
+<p>We sampled the topmost surface every 25 cm at 4,987,111 mapped pavement points, excluding buildings, tagged bridges and tunnels. A point had to lie over 30 cm below both neighbours one metre away along at least one map axis. We grouped touching cells including diagonals and retained groups of at least four cells. We counted absent surfaces separately.</p>
+<div class="scroll"><table><caption>Same pavement mask · qualifying dips only</caption><thead><tr><th>Mesh</th><th>Clusters</th><th>Area</th><th>Missing samples</th></tr></thead><tbody>
+<tr><th>Grid</th><td>42</td><td>30.875 m²</td><td>0</td></tr>
+<tr><th>Surface First</th><td>8</td><td>3.6875 m²</td><td>0</td></tr>
+<tr><th>City4CFD</th><td>2</td><td>0.8125 m²</td><td>0</td></tr>
+<tr><th>CityLODer</th><td>22</td><td>34.375 m²</td><td>4</td></tr></tbody></table></div>
+<div class="pair">
+<figure><a href="images/grid-D06.png"><img loading="lazy" src="images/grid-D06.png" alt="Grid control · Harrison · Look at the pale strip beside the red wall."></a><figcaption><b>Grid control · Harrison</b>Look at the pale strip beside the red wall.</figcaption></figure>
+<figure><a href="images/first-D06.png"><img loading="lazy" src="images/first-D06.png" alt="Surface First · Harrison · The strip pinches down just left of the raised slab."></a><figcaption><b>Surface First · Harrison</b>The strip pinches down just left of the raised slab.</figcaption></figure>
+</div>
+<p>Look just left of the raised slab at <a href="https://www.google.com/maps/search/?api=1&amp;query=37.7873633,-122.3915074">Harrison · D06</a>. The grid’s strip continues across the frame. Surface First creates a V-shaped dip. At the same coordinate the local dip went from zero to 52.1 cm. That measures shape relative to neighbours. We do not know the true elevation here.</p>
+<p>Our first gallery made the question hard to see. Some overhead views were blocked by roofs and the method labels lacked context. The revised audit included street views, projected markers and 96 captures. We picked all eight sites because Surface First triggered the detector. They are useful for finding failures and biased for ranking methods. Nobody needs to score them as a shootout.</p>
+</section>
+
+<section id="world"><small>09 / Integration</small><h2>Running the whole configured world</h2>
+<p>The full build covered downtown San Francisco, Treasure Island, Yerba Buena Island and Oakland. Here Surface First operated on the surveyed raster <em>before</em> the ordinary Worldkit road grader. The downtown trial had swapped finished ground meshes. Results from the two experiments cannot be pooled.</p>
+<p>Our first preflight encountered wholly empty padding rows. We cropped those rows outside the study area and retained at least 41 m of buffer. Road fitting took 9,643 seconds for 1,146 ways, with one conflict, 244 flagged spots and 2,068 unbuilt stretches. The previous build on the same places recorded 1,147 ways, five conflicts, 322 spots and 2,076 unbuilt stretches in 4,255 seconds. Its harness revision differed, so this comparison cannot isolate the effect of Surface First.</p>
+<aside><b>Export completed. Validation failed for 13 reasons.</b> In 13,333 seconds the run wrote 3,310 tiles across 154 grid cells, 25 subtrees and 152 drive legs. All five terrain levels passed the ground topology checks, including zero open edges, T-junctions and folds. A connected surface can still obstruct a road.</aside>
+<div class="scroll"><table><caption>Two whole-world runs · different harness revisions · <a href="data/world.json">saved measurements</a></caption>
+<thead><tr><th>Check</th><th>Earlier Worldkit</th><th>Surface First + grader</th></tr></thead><tbody>
+<tr><th>Driving-limit readings exceeded</th><td>47 on 11 ways</td><td>4 on 2 ways</td></tr>
+<tr><th>Grade change above design target</th><td>363</td><td>202</td></tr>
+<tr><th>Crossfall above design target</th><td>352</td><td>231</td></tr>
+<tr><th>Unbuilt length excluded</th><td>2,706.546 m</td><td>2,697.867 m</td></tr>
+<tr><th>Bridges passing / failing / omitted</th><td>4 / 68 / 15</td><td>3 / 69 / 15</td></tr>
+<tr><th>Validation failures</th><td>27</td><td>13</td></tr></tbody></table></div>
+<p>The design limits were 0.10 for longitudinal grade change and 0.40 for tilt across the road. The separate driving limits were 0.30 and 0.60. Readings can cluster on one stretch. These are geometric checks. We did not drive 152 routes. The bridge diagnostic is reported independently and does not block the build. Of 22 building passages, two also failed their diagnostic.</p>
+<p>The 13 blocking reasons were two guessed decks without safe placement, three instances of ground intruding into a road, one excessive ground movement, three roads under structures, two retaining walls, one unread width tag and the driving check. The four driving readings counted as one blocking reason. The worst grade changes on the two affected ways were 0.446 and 0.382.</p>
+<h3>A measurement trap in the full build</h3>
+<p>Surface First changed more than a centimetre at 1,556,755 grid points downtown, 1,709,980 on the islands and 113,684 in Oakland including padding. Maximum changes before grading were 7.90, 6.76 and 3.78 m respectively. The scratch sampler returned fitted values where the original raster was present within the fitted grids. A later check against that sampler can miss the movement that happened before grading. Keep a separate original survey reference for the next test.</p>
+<p>The same <a href="https://www.openstreetmap.org/way/1034687991">ramp 04</a> that exposed the stock missing-height marker still failed here. The log recorded 17 m without ground returns, and the under-structure check reported a 4.268 m discrepancy. A line between the observed ends supplies a guess. Neither its height nor the road’s true shape beneath the deck was independently verified.</p>
+<h3>Revisiting the original complaints</h3>
+<p>Here are the same cameras at the <a href="https://www.google.com/maps/search/?api=1&amp;query=37.7850077,-122.3942012">underpass</a>, <a href="https://www.google.com/maps/search/?api=1&amp;query=37.7879251,-122.3988505">Transit Center</a> and <a href="https://www.google.com/maps/search/?api=1&amp;query=37.7858939,-122.3951981">Essex wall</a>. These frames include the entire grading and scene pipeline. Some materials and structures also changed.</p>
+<div class="pair">
+<figure><a href="images/world-P4.png"><img loading="lazy" src="images/world-P4.png" alt="P4 · Underpass after grading · The road ahead is continuous in the view that opened this article."></a><figcaption><b>P4 · Underpass after grading</b>The road ahead is continuous in the view that opened this article.</figcaption></figure>
+<figure><a href="images/world-P2.png"><img loading="lazy" src="images/world-P2.png" alt="P2 · Transit Center after grading · Ground extends under the pillars. The green area deserves a material check."></a><figcaption><b>P2 · Transit Center after grading</b>Ground extends under the pillars. The green area deserves a material check.</figcaption></figure>
+<figure><a href="images/world-P5.png"><img loading="lazy" src="images/world-P5.png" alt="P5 · Essex after grading · A low vertical face appears at the toe. Above it the bank is still rounded."></a><figcaption><b>P5 · Essex after grading</b>A low vertical face appears at the toe. Above it the bank is still rounded.</figcaption></figure>
+</div>
+<h3>Four areas in the export</h3>
+<p>These are separate places. Check the <a href="https://www.google.com/maps/search/?api=1&amp;query=37.78697548,-122.39851246">downtown intersection</a>, <a href="https://www.google.com/maps/search/?api=1&amp;query=37.8266051,-122.378006">Treasure Island shelters</a>, <a href="https://www.google.com/maps/search/?api=1&amp;query=37.81133377,-122.365945">Yerba Buena hillside</a> and <a href="https://www.google.com/maps/search/?api=1&amp;query=37.82153,-122.3272">Oakland approach</a>. The checker remains on. These captures establish what the exported world renders. We have no matching independent elevation survey or dated visual check for all four.</p>
+<div class="pair">
+<figure><a href="images/world-N01.png"><img loading="lazy" src="images/world-N01.png" alt="Downtown · 2nd Street · The foreground pavement meets the cross street without visible checker."></a><figcaption><b>Downtown · 2nd Street</b>The foreground pavement meets the cross street without visible checker.</figcaption></figure>
+<figure><a href="images/world-TI.png"><img loading="lazy" src="images/world-TI.png" alt="Treasure Island · Ground is visible under the three carports from this angle."></a><figcaption><b>Treasure Island</b>Ground is visible under the three carports from this angle.</figcaption></figure>
+<figure><a href="images/world-YBI.png"><img loading="lazy" src="images/world-YBI.png" alt="Yerba Buena Island · A thin line of checks appears along the distant water edge."></a><figcaption><b>Yerba Buena Island</b>A thin line of checks appears along the distant water edge.</figcaption></figure>
+<figure><a href="images/world-OAK.png"><img loading="lazy" src="images/world-OAK.png" alt="Oakland · Checks trace the far perimeter beyond the approach."></a><figcaption><b>Oakland</b>Checks trace the far perimeter beyond the approach.</figcaption></figure>
+</div>
+</section>
+<section id="record"><small>Decision trail / What changed our minds</small><h2>Why we kept changing the experiment</h2>
+<ol>
+<li><b>Would another reconstructor solve our pits?</b> A few footways improved. An impossible height at ramp 04 made a general switch untenable. We kept the executable fixed and changed what we gave it.</li>
+<li><b>Could better inputs fix it?</b> Fill and merge removed extreme low triangles and won some difficult views. Fill alone had fewer seam disagreements. Neither result established lower-road height. The blind vote kept Worldkit as the reference.</li>
+<li><b>Could we fit pavement before grading?</b> Helsinki made the case for testing it in San Francisco. Introducing a grid control separated the effect of resampling from the effect of fitting. A full build then showed that the grader could still move the result, and the reference used by some checks had changed too.</li>
+<li><b>Could we just filter spikes?</b> Even choosing the better result for every supported patch with the answers in hand left the tested medians short of the target. That made a more elaborate selector for those two edits a poor next investment.</li>
+<li><b>Could we trust a mapped break or a confidence score?</b> Moving a synthetic wall line by a metre reversed the apparent benefit. A real Helsinki trial of a bundled buffer improved agreement at breaks while hurting streets. The simulator exposed a harder limit. With no returns, two different ground profiles can be equally consistent with the data.</li>
+</ol>
+<h3>Open hypothesis · vary the fit within a cell</h3>
+<p>One option is to vary local support, smoothing and maximum displacement using pavement type, mapped levels and actual return density. We have not tested an adaptive policy or an image model tuning it. Before adding either, freeze a same-revision control. Compare blanket fitting with a single change, such as keeping unsmoothed ground outside supported pavement and tapering the change at its boundary. Hold the grader fixed and measure seams, curb shape, vehicle jumps and displacement from the original survey. Include untouched parks and steep ramps as negative controls. Only then ask whether images improve on map and measurement features.</p>
+<small>10 / Decision record</small><h2>What to test next</h2>
+<p><b>Recommendation after the Helsinki follow-up.</b> Keep the existing Surface First benchmark. First compare the road and sidewalk join on a small set of problem sites with the same harness revision and the untouched survey kept separately. Check curb height, continuity, material edges and collision. The original three proposals below remain independent options. The Helsinki result argues against applying a uniform protective buffer everywhere.</p>
+<ol><li><b>Protect verified boundaries.</b> Test separate fits across supported height breaks. Include displaced lines, stairs, shorelines and ramps as controls. Check the wall top and toe against dated references and independent heights.</li>
+<li><b>Test confidence independently.</b> Preserve strongly supported measurements. Track every inferred height and abstention. Report observed and zero-hit cells separately, including new errors as well as fixes.</li>
+<li><b>Test structure constraints independently.</b> Use mapped bridges, tunnels and elevated buildings to anticipate shadow. Check actual returns. Evaluate the lower road, upper deck, openings and clearance separately. Require walk and drive checks on the exported collision mesh.</li></ol>
+<p>Use one frozen Surface First control for each trial. Keep grading, cameras, materials and validation fixed. Include neutral views alongside known failures. See the <a href="../TERRAIN_SURFACE_FIRST_V2.md">three experiment plans</a>, <a href="../TERRAIN_UNCERTAINTY_EXPERIMENT.md">uncertainty protocol</a> and <a href="../TERRAIN_RESEARCH_PROMPT.md">research brief</a>.</p>
+<h3>Evidence that travels with this article</h3>
+<ul><li><a href="data/variants.json">A–F measurements</a> and <a href="data/downtown.json">downtown results</a>. Travel arrays give jumps, missing and total samples. Use <code>shared95</code> for the common holdout. The <code>p95</code> values on A and F include data already seen.</li>
+<li><a href="data/filters.csv">Masked point results</a>, <a href="data/ceiling-local.csv">ideal selection</a> and <a href="data/field-scores.csv">graded detection</a>. Heights are metres. The denominators change between points and stretches.</li>
+<li><a href="data/simulation.csv">Simulator results</a> in centimetres and <a href="data/boundaries.csv">boundary stress tests</a> in metres. The latter includes ten seeds per treatment.</li>
+<li><a href="images/SHA256SUMS">Image checksums</a>. All images are local Godot renders. Map links point to the real locations. External photography and third-party reports stay outside the repository.</li></ul>
+<h3>How to trace the runs</h3>
+<p>The first comparison used harness <code>b0cabc00</code>, places <code>f5b01d5a</code> and stock 3dfier <code>9f7fece6</code>. In the data workspace look under <code>scratch/stock-3dfier-b0cabc00</code> for FINDINGS, REPRODUCE, the matrix variants and saved votes, trial metrics, islands and uncertainty. Retain original votes privately. Rebuild derived point bins using <code>cloud.py</code> in a fresh copy if missing. Helsinki results came from the experiment handoff at <code>a00f7c6f</code>. The later integrations used City4CFD <code>b0763985</code> and CityLODer <code>ad9872db</code>.</p>
+<p>The full-world run used harness <code>4522c782</code> and places <code>87a0ae2</code>. The previous comparison used <code>328e98c8</code>. In the separate data archive, <code>research/terrain/2026-12-15-surface-first</code> contains the Pro report and kit, plans, study, boundary tests, simulator runs and pavement audit. The archive records experiment inputs and limitations. Reproduction still requires the source survey, toolchain and generated assets.</p>
+<footer><a href="#top">Back to the beginning ↑</a> &nbsp; · &nbsp; Research record only. Production defaults unchanged.</footer>
+</section></main>
+<dialog aria-label="Compare original images"><div><button id="prev" aria-label="Previous image">←</button><strong id="label"></strong><button id="next" aria-label="Next image">→</button><a id="file">Original image</a><button id="close">Close</button></div><img id="full" alt=""><p id="detail"></p></dialog>
+
+<script>
+const box=document.querySelector('dialog'), byId=id=>document.getElementById(id)
+let group=[], pos=0
+function show(i){
+  pos=(i+group.length)%group.length
+  const frame=group[pos], photo=frame.querySelector('img')
+  byId('full').src=byId('file').href=photo.src
+  byId('full').alt=photo.alt
+  byId('label').textContent=frame.querySelector('b').textContent
+  byId('detail').textContent=frame.querySelector('figcaption').lastChild.textContent
+}
+document.querySelectorAll('figure a').forEach(link=>link.onclick=e=>{
+  if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||!box.showModal)return
+  e.preventDefault()
+  group=Array.from(link.closest('.pair').querySelectorAll('figure'))
+  show(group.indexOf(link.closest('figure')))
+  box.showModal()
+})
+byId('prev').onclick=()=>show(pos-1)
+byId('next').onclick=byId('full').onclick=()=>show(pos+1)
+byId('close').onclick=()=>box.close()
+box.onkeydown=e=>{
+  if(['ArrowLeft','ArrowRight'].includes(e.key)){
+    e.preventDefault()
+    show(pos+(e.key==='ArrowLeft'?-1:1))
+  }
+}
+</script>
+</body>
+</html>

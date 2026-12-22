@@ -1,0 +1,135 @@
+import { acceptGround } from "../walls/ground.mjs";
+import { paintBoxes } from "../lib/building-parts.mjs";
+import { farBarrier } from "../lib/far-levels.mjs";
+import { tileId, tilesUnder } from "../lib/quad-grid.mjs";
+import { LEVELS, buildQuarters, levelTolerances, quarterBarriers } from "../lib/slice.mjs";
+import { compareSourceKeys, round3 } from "../lib/util.mjs";
+import { compareIds } from "../lib/street-objects.mjs";
+
+/** Mesh levels 0 to 2 on a shared partition. Retain the actual road triangles for the gate. */
+export function meshNear({
+  site: { place, water, cellRect, cellIndex, clip, lattice, keepOffOf, gridCells },
+  world: { startCodes, quarters },
+  layers: { areas },
+  files: { fileBuildings },
+  terrain: { sea, nearSurface, tolerances, graded },
+  plans: { tubeOpenings },
+  walls: { barrierLines },
+  decks: { quarterDecks, drawnRoads },
+  writer: { fitting, L2, ALL_LEVELS, checks, worst, meshSeconds, levelSeconds, writeTile, openGround },
+  shapes: { quarterRecords },
+  buildings: { quarterPieces, quarterFileSolids, quarterLookSolids },
+  boxes: { shellsAt, nearBoxes, simplifiedBorder, onBorder, farFileSolids },
+  objects: { judged, quarterObjects },
+}) {
+  // Levels 0, 1 and 2: one exact partition of the full cells' quarters, each
+  // quarter at levels 0 and 1, each cell at level 2, on the same borders.
+  const startQuarters = new Map(startCodes.map((code) => [code, []]));
+  let lastTile = performance.now();
+  const tick = (label, k, n) => {
+    const now = performance.now();
+    meshSeconds.push(round3((now - lastTile) / 1000));
+    lastTile = now;
+    process.stdout.write(`\r${label} ${k + 1} / ${n}   `);
+  };
+  // Levels 0, 1 and 2 on the halving grid: one exact partition of the grid
+  // cells' sixteenths (T0, grid level 18), each a unit meshed at level 0;
+  // each quarter (T1, grid level 17) a group of its four sixteenths meshed
+  // at level 1, each cell (T2, grid level 16) a group of its sixteen at
+  // level 2, all on the same borders. A T1 or T2 tile takes its sixteenths'
+  // records, pieces, building files, decks and street objects.
+  // A kind held tighter than the land at level 0 (the graded road) is held
+  // as much tighter at levels 1 and 2 (slice.mjs, levelTolerances).
+  const withKinds = (settings) => ({ ...settings, tolerances: levelTolerances(tolerances, settings) });
+  const unitIndex = new Map(quarters.map((unit, k) => [unit.name, k]));
+  const unitsOf = (L, x, y) => (L === 18 ? [tileId(18, x, y)] : tilesUnder(L, x, y, 18).map((u) => tileId(18, u.x, u.y)));
+  const groupTiles = [
+    ...gridCells.flatMap((cell) => tilesUnder(16, cell.x, cell.y, 17)).map((t) => ({ ...t, settings: withKinds(LEVELS[1]) })),
+    ...gridCells.map((cell) => ({ L: 16, x: cell.x, y: cell.y, settings: withKinds(L2) })),
+  ];
+  const rectsMeet = ([a0, b0, a1, b1], [c0, d0, c1, d1]) => a0 < c1 && c0 < a1 && b0 < d1 && d0 < b1;
+  const t0 = performance.now();
+  buildQuarters({
+    quarters, clip, gridM: place.terrain_grid_m, surface: nearSurface, water, sea, roads: drawnRoads, areas, tolerances, openings: tubeOpenings,
+    levels: [LEVELS[0]],
+    groups: groupTiles.map((t) => ({
+      name: tileId(t.L, t.x, t.y), rect: lattice.rect(t.L, t.x, t.y), keepOff: keepOffOf(t.L, t.x, t.y), levels: [t.settings],
+      members: unitsOf(t.L, t.x, t.y).map((name) => ({ unit: unitIndex.get(name), label: "full" })),
+    })),
+    onQuarter: (k, [mesh]) => {
+      const unit = quarters[k];
+      const meshedIn = round3((performance.now() - lastTile) / 1000);
+      worst[0] = Math.max(worst[0], mesh.worst);
+      // A wall fit changes the partition and the shipped triangles. In
+      // that case check them once, after the last terrain edit.
+      if (!fitting) acceptGround(checks[0], mesh, graded);
+      openGround(mesh);
+      // Walls start a tolerance below the survey under the building, so they
+      // reach the mesh, and its roof stays.
+      // At T0 looks use their solids plus any retained passage base.
+      mesh.buildings = (quarterRecords.get(unit.name) ?? []).flatMap((record) => record.look
+        ? paintBoxes(record, fileBuildings.get(record.source_key).passageBase ?? [])
+        : nearBoxes(record, LEVELS[0].vertical_tolerance_m));
+      // Barriers' feet are lowered by level 1's tolerance at both levels, so a
+      // barrier's end on a tile's side has one height at either (slice.mjs).
+      mesh.barriers = quarterBarriers(barrierLines, mesh, clip, LEVELS[1].vertical_tolerance_m);
+      // A building file's near form at T0 (docs/BUILDINGS.md), a hero's or a look's.
+      mesh.pieces = [...(quarterPieces.get(unit.name) ?? []), ...(quarterFileSolids.get(unit.name) ?? []).map((f) => f.near), ...(quarterLookSolids.get(unit.name) ?? []).map((f) => f.near)];
+      mesh.decks = quarterDecks.get(unit.name) ?? [];
+      mesh.objects = quarterObjects(unit.name, mesh, 0);
+      writeTile(unit, mesh, { level: 0, skirt_m: ALL_LEVELS[0].skirt_m }, {
+        border_vertices: onBorder(mesh, unit.rect), border_vertices_simplified: simplifiedBorder(mesh, unit.rect, LEVELS[0].vertical_tolerance_m), quarter_seconds: meshedIn,
+      });
+      // The start's ground: the T0 tiles meeting its T2 cell.
+      for (const code of startCodes) if (rectsMeet(unit.rect, cellRect(...cellIndex(code)))) startQuarters.get(code).push(mesh);
+      tick("sixteenths (T0)", k, quarters.length);
+    },
+    onGroup: (k, [built]) => {
+      const t = groupTiles[k];
+      const id = tileId(t.L, t.x, t.y);
+      const rect = lattice.rect(t.L, t.x, t.y);
+      const names = unitsOf(t.L, t.x, t.y);
+      const level = t.L === 17 ? 1 : 2;
+      const mesh = { ...built.parts.full, bounds: rect, worst: built.worst };
+      worst[level] = Math.max(worst[level], built.worst);
+      if (!fitting) checks[level].add({ ...mesh, name: `${id} l${level}` });
+      openGround(mesh);
+      const records = names.flatMap((name) => quarterRecords.get(name) ?? []);
+      if (level === 1) {
+        mesh.buildings = records.flatMap((record) => nearBoxes(record, LEVELS[1].vertical_tolerance_m));
+        mesh.barriers = quarterBarriers(barrierLines, mesh, clip, LEVELS[1].vertical_tolerance_m);
+        // At T1 a hero's far form, the stand-in T2 to T4 draw (the cheap T1 form, docs/BUILDINGS.md); a look's building is its record's boxes.
+        mesh.pieces = names.flatMap((name) => [...(quarterPieces.get(name) ?? []).filter(p => (p.through ?? 4) >= 1), ...(quarterFileSolids.get(name) ?? []).map((f) => f.far)]);
+        mesh.objects = names.flatMap((name) => quarterObjects(name, mesh, 1));
+      } else {
+        mesh.buildings = shellsAt(records, L2);
+        mesh.barriers = quarterBarriers(barrierLines, mesh, clip, LEVELS[1].vertical_tolerance_m).map((b) => farBarrier(b, L2)).filter(Boolean);
+        mesh.pieces = [...names.flatMap((name) => quarterPieces.get(name) ?? []).filter(p => (p.through ?? 4) >= 2), ...farFileSolids(names.flatMap((name) => quarterFileSolids.get(name) ?? []), L2)];
+        mesh.objects = []; // street objects: levels 0 and 1 only (docs/CHUNK_FORMAT.md, Street objects)
+      }
+      mesh.decks = names.flatMap((name) => quarterDecks.get(name) ?? []);
+      writeTile(t, mesh, { level, skirt_m: ALL_LEVELS[level].skirt_m }, {
+        border_vertices: onBorder(mesh, rect), border_vertices_simplified: simplifiedBorder(mesh, rect, t.settings.vertical_tolerance_m),
+      });
+      tick("quarters and cells (T1, T2)", k, groupTiles.length);
+    },
+  });
+  console.log();
+  levelSeconds.levels_0_1_2 = round3((performance.now() - t0) / 1000);
+  // The street objects as built: one the drawn water stands under (level 0)
+  // moved to the list; the counts. (The library: write-world-tree, beside the tiles.)
+  for (const o of judged.drawn.filter((x) => x.water)) {
+    judged.listed.push({ id: o.id, kind: o.kind, reason: "on_water", why: o.water, at: o.at });
+    judged.counts[o.kind].drawn -= 1;
+    judged.counts[o.kind].listed.on_water = (judged.counts[o.kind].listed.on_water ?? 0) + 1;
+  }
+  const objectsDrawn = judged.drawn.filter((o) => !o.water).map(({ kind_index: _k, variant_index: _v, model_index: _m, flags: _f, at: _a, water: _w, ...o }) => o);
+  const objectsListed = judged.listed.sort((a, b) => compareIds(a.id, b.id));
+  const guessed = (what) => objectsDrawn.filter((o) => o.evidence[what] === "guess").length;
+  // A tag on a drawn object that no rule reads (a direction outside 0 to 360,
+  // a colour no variant has): listed, never quietly overruled.
+  const objectsTagsNotRead = objectsDrawn.filter((o) => o.tags_not_read).map((o) => ({ id: o.id, kind: o.kind, tags: o.tags_not_read }));
+  console.log(`street objects (todo.json objects, objects_listed, objects_by_kind): ${objectsDrawn.length} drawn (${guessed("heading")} with a guessed heading, ${guessed("form")} a guessed form), ${objectsListed.length} listed, not drawn; ${objectsTagsNotRead.length} with a tag not read (todo.json objects_tags_not_read): ${Object.entries(judged.counts).map(([kind, c]) => `${kind} ${c.drawn} drawn${Object.keys(c.listed).length ? ` (${Object.entries(c.listed).map(([why, n]) => `${n} ${why}`).join(", ")})` : ""}`).join("; ") || "none"}`);
+
+  return { startQuarters, tick, unitsOf, objectsDrawn, objectsListed, objectsTagsNotRead };
+}

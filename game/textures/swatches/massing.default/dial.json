@@ -1,0 +1,24 @@
+{
+ "swatch": "massing.default",
+ "target_colour": "#ccc4b5",
+ "colour_mean_before": [
+  235,
+  230,
+  216
+ ],
+ "colour_mean_after": [
+  204,
+  196,
+  181
+ ],
+ "gain": [
+  0.867,
+  0.853,
+  0.838
+ ],
+ "clipped_note": "gain > 1 can clip highlights",
+ "roughness_target": 0.92,
+ "roughness_mean_before": 0.154,
+ "roughness_mean_after": 0.919,
+ "spread": 0.5
+}

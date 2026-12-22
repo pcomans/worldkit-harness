@@ -1,0 +1,24 @@
+{
+ "swatch": "stone_terracotta.15",
+ "target_colour": "#dad7ce",
+ "colour_mean_before": [
+  246,
+  243,
+  227
+ ],
+ "colour_mean_after": [
+  218,
+  215,
+  206
+ ],
+ "gain": [
+  0.885,
+  0.886,
+  0.909
+ ],
+ "clipped_note": "gain > 1 can clip highlights",
+ "roughness_target": 0.48,
+ "roughness_mean_before": 0.171,
+ "roughness_mean_after": 0.481,
+ "spread": 0.5
+}

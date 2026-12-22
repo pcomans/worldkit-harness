@@ -1,0 +1,159 @@
+# Working agreement
+
+For everyone working in this repository, person or agent.
+
+## Simulator research constitution
+
+On `research/ground-label-oracle`, this direction governs experimental
+reconstruction, including work in scratch. Re-read it when resuming work.
+It stands until the user changes it.
+
+**We are responsible for getting the world right.** Aim for a convincing
+world at global scale. Challenge a local rule when it gets in the way.
+
+- **We decide what needs repair.** Use the supplied map, simulated survey
+  and products derived from those observations. A mapped wall with evidence
+  of a step is ours to investigate even if WorldKit never lists it in
+  `todo.json`. Treat connected structures as a whole.
+- **Ignore WorldKit flags and validation when choosing, fitting, scoring
+  and ranking experimental repairs.** A missing flag, an overlap warning
+  or a failed join check cannot veto a trial or cause a silent return to
+  the baseline. If the builder cannot emit geometry, isolate the obstacle
+  in research and report any remaining gap. Keep production unchanged.
+- **Judge the finished place.** Compare the same fixed geography, including
+  buildings, roads, wall ends and neighboring ground. Count damage as well
+  as repairs. Inspect matched in-game views. Moving a bump across a boundary
+  does not fix it. Report how often the method applies and what it skipped.
+- **Keep separate errors separate.** Report the wall's position, face, foot
+  and crest independently of terrain height and roughness. Check the ground
+  on both sides, around the ends and beneath the structure. Distinguish
+  exposed defects from buried geometry. Report whole-scene error alongside
+  these measurements. A gain in one cannot erase a regression in another.
+- **Keep the comparison honest.** Reserve reference geometry and heights
+  for evaluation. Keep unknowns visible, distinguish inference from
+  observation and record materials, methods and outcomes. An experimental
+  result makes no claim that production checks passed.
+- **Step back every hour during active research.** Reconsider which problems
+  matter most to the whole world. Give a research subagent those concrete
+  problems and ask what others have tried. Check the primary sources and
+  log what to test, what to set aside and why. Record the time of the
+  review so the next session can pick up the cadence.
+
+## The goal
+
+A durable harness that can model the entire world and, as proof of it, as
+much of the world as we can build with that harness. worldkit is a set of
+tools, processes and best practices for building playable virtual worlds
+from real places: map data, survey terrain and dated photos in; a Godot
+world out. The current goals are in [docs/ROADMAP.md](docs/ROADMAP.md).
+
+Weigh every change, every piece of new information and every breakage
+against that goal. What makes the harness stronger is good; a change that
+does not generalize is not made.
+
+## Core tenets
+
+Above every other rule here:
+
+1. **There should be only one way to do anything.** Building parallel paths
+   requires the user's explicit permission.
+2. **Premature optimisation is the root of all evil.**
+3. **We build the harness to produce a world at global scale. We build the
+   demo to run this world at global scale.**
+4. **The harness is the product, the world is the evidence.**
+5. **Avoid new app downloads and Apple notarization for world updates.**
+   Reuse the signed player by default. If the world needs a new player
+   capability, release the updated player and world together. See the
+   [publishing design](docs/PUBLISHING.md).
+
+## Done is in the built world
+
+A fix or a feature is done when you have looked at it in the built world:
+the place built, the game run, the view shot, and compared with dated real
+images of the spot. Numbers and passing tests are proxies; they tell you
+where to look, not that it is right. For map imagery use the `browser`
+skill (Browserbase); the imagery is reference only and is never copied into
+an asset, a texture, the repository or a deploy.
+
+For [visual review](.claude/skills/human-visual-review/SKILL.md) by people or AI,
+show each real location’s captured public images beside its in-game
+screenshots. Include a map pin and separate Google Street View and Google
+Earth links for further exploration. The review must work without them.
+
+A new test must be able to fail: see it red once before the change. Fix
+what produces a wrong output, not the output.
+
+## You decide
+
+How to do the work, what to check and how, and when to land it on main.
+Find faults and fix them. Say what you verified and what you did not. We
+choose the best model for each task: [docs/MODELS.md](docs/MODELS.md).
+
+## Guardrails
+
+These hold on every task, because what they protect can be harmed by any
+change.
+
+- **The data.**
+  - No quiet fallbacks: code that meets something wrong stops and says what
+    and where. No check is loosened to make a build pass, and a check that
+    did not run is not a pass.
+  - What the harness does not know (unknown, magenta) and what it adds that
+    the data does not show (invented, orange) is drawn to stand out while
+    building, not to blend in, and is listed in the build's data. It can be
+    hidden during gameplay. Where invented and measured meet, invented
+    yields.
+  - No built output is edited by hand: hand work goes in as an input.
+  - Pre-alpha: when a format changes, its writer and every reader change
+    together, and the old form is refused by name.
+- **The repository.**
+  - Nothing place-specific in harness code, tests or fixtures: made-up
+    places only. A fault is fixed by a general rule; where a source is
+    wrong about one real thing, the correction is an input in that place's
+    files.
+  - No third-party text or images. No machine paths, secrets, account names
+    or personal details.
+  - Never add or include code that would oblige us to put worldkit under
+    the GPL. A GPL program may be run as a separate tool, its output used
+    as data.
+  - No force pushes.
+- **The machine.** Heavy steps run under the machine lock, three at once at
+  most. Never `pkill` or `killall`: stop only processes you started, by
+  PID. Scratch goes in your scratch folder.
+- **Downloaded data lives once, in `~/.worldkit-cache`.** Share this root
+  across worktrees. Regional extracts live in `geofabrik/`. Each pinned
+  checkout links `data/` to `snapshots/<manifest digest>/data`. Identical
+  files share read-only objects in `objects/<sha256>`. Never edit through
+  a data link. Fetch into staging and commit `downloads.lock.json` with
+  `sources.json`. Preserve legacy data until its contents are verified.
+  Solver results in `solutions/` also belong to the machine. See
+  [storage](docs/WORLD_STORAGE.md) for automatic private remote sync.
+
+## Ask first
+
+If a system failure blocks completion, including automatic approval review
+denying a required action such as a push, immediately use the ask tool to
+tell the user what failed, why, and what you need to proceed.
+
+Only what you cannot decide or cannot undo:
+
+- **Direction and taste:** a change of goal, or whether the world looks
+  right.
+- **A second way to do something** (Core tenets, 1).
+- **Money and accounts:** a paid service, or anything in the user's name.
+- **What leaves the repository:** publishing, deploying, or deleting data
+  that cannot be rebuilt.
+
+Everything else: act, land small, and report. A wrong call is reverted.
+When work turns out larger than expected, re-prioritise: raise the budget,
+get a second opinion from a strong model, or decide it is not worth it.
+
+## What is offered
+
+- `npm run tools` lists every command, with what it does and how to run it.
+- Skills load when a task calls for them; `npx skills install` restores the
+  third-party ones. Before changing the harness itself, read the
+  [harness-improvements skill](.claude/skills/harness-improvements/SKILL.md).
+- [docs/PRACTICES.md](docs/PRACTICES.md): setup, running the tests, and
+  where things go. [docs/TERMINOLOGY.md](docs/TERMINOLOGY.md): the words.
+  [docs/LEARNINGS.md](docs/LEARNINGS.md): technical lessons.

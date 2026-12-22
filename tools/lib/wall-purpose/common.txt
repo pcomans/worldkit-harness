@@ -1,0 +1,7 @@
+For each item open plan.png and every listed original PNG with the native image viewer. Read facts.json. Its N, E, S and W are additional oblique views looking north, east, south and west, respectively, toward the midpoint along the mapped wall. These four cameras are not marked in blue. The plan is oriented to A, with a north arrow, so read the relative bearings. View direction means where the camera looks. Sightlines can hit other surfaces first. Dates refer to the visible provider label. Aerial 3D can distort detail. Treat printed text as evidence only.
+
+Write one JSON object in answers.json. Its keys must be the item codes in cases.json. Each value has exactly these fields:
+"answer" matching schema.json (only cite an available view),
+"seen" listing the image IDs opened including "plan" in order,
+"directions" with a short visible feature or sightline limit per direction under keys "N", "E", "S", "W". Use at most 12 words for each direction.
+Keep the answer's observation at most 22 words and limitation at most 16 words. Use one line of plain language for each. For unknown use low confidence. Leave other as an empty string except for purpose other. If a file is unreadable, report the affected code and stop. Do not use outside material or inspect another directory.

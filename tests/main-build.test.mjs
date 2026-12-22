@@ -1,0 +1,486 @@
+// tools/main-build.mjs, the always-built main (the owner, 2026-12-09): the
+// joined build of origin/main of the harness and the places, kept in a store
+// keyed by its inputs. Made-up harness and places repositories (each a clone
+// of an "upstream" one, so origin/main moves when upstream commits), a
+// made-up data folder and a fake build-slice.mjs in the made-up harness
+// that writes a few files and exits as FAKE_BUILD says. The command run is
+// the plain build (no machine lock: the tests must not wait on this
+// machine's load); the lock's command line is checked on its own.
+
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { BUILD_ARGS, dataDigest, inputKey, keepNewest, lockedBuild, lookup, mainBuild, readStore, toolchainNow } from "../tools/main-build.mjs";
+import { ownEnv } from "./own-env.mjs";
+
+const ROOT = new URL("../", import.meta.url).pathname;
+const KEY = /^[0-9a-f]{64}$/;
+
+// The fake build: <place.json> <out> [flags]. FAKE_BUILD: ok (exit 0),
+// fails-checks (its files, exit 1 with the build's verdict as its last
+// line), crash (one file, exit 3), nothing (no file, exit 0), sleep (waits
+// until the file FAKE_BUILD_GO is there, then ok), change-data (writes
+// FAKE_BUILD_DATA, a data file, then ok). Each run appends its arguments
+// to FAKE_BUILD_RUNS.
+const FAKE_BUILD = `
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+const [place, out, ...flags] = process.argv.slice(2);
+appendFileSync(process.env.FAKE_BUILD_RUNS, JSON.stringify({ place, out, flags }) + "\\n");
+const how = process.env.FAKE_BUILD ?? "ok";
+if (how === "pin" && process.env.WK_WORLD_ROOT !== dirname(dirname(place))) process.exit(3);
+if (how === "pin") {
+  mkdirSync(join(out,"player"),{recursive:true});
+  writeFileSync(join(out,"player","project.godot"),"demo");
+}
+if (how === "nothing") process.exit(0);
+// Asleep at most 60 s, and never once the test's folder is gone: a failed test leaves no build behind.
+if (how === "sleep") for (let i = 0; !existsSync(process.env.FAKE_BUILD_GO); i++) {
+  if (i > 1200 || !existsSync(dirname(process.env.FAKE_BUILD_GO))) process.exit(9);
+  await new Promise((r) => setTimeout(r, 50));
+}
+if (how === "change-data") writeFileSync(process.env.FAKE_BUILD_DATA, "changed while building");
+mkdirSync(join(out, "tiles"), { recursive: true });
+writeFileSync(join(out, "tiles", "tileset.json"), "{}");
+if (how === "crash") { console.error("RangeError: made-up crash"); process.exit(3); }
+writeFileSync(join(out, "stats.json"), JSON.stringify({ seconds: { all: Math.random() } }));
+if (how === "fails-checks") { console.log("the build fails: 2 reasons (above)"); process.exit(1); }
+console.log("built");
+`;
+
+const TOOLS = { node: "v0.0.0-made-up", osmium: "osmium version 0.0.0-made-up" };
+
+/** A made-up world: upstream and clone repositories for the harness and the
+ * places, a data folder, a store, and helpers to move main, run and look up. */
+function world(placesFiles = {}) {
+  const root = mkdtempSync(join(tmpdir(), "worldkit-main-build-"));
+  const git = (cwd, ...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...a], { cwd, encoding: "utf8" }).trim();
+  const repo = (name, files) => {
+    const up = join(root, `${name}-up`);
+    mkdirSync(up);
+    git(up, "init", "-q");
+    for (const [rel, body] of Object.entries(files)) {
+      mkdirSync(join(up, rel, ".."), { recursive: true });
+      writeFileSync(join(up, rel), body);
+    }
+    git(up, "add", "-A");
+    git(up, "commit", "-q", "-m", "first");
+    git(root, "clone", "-q", up, join(root, name));
+    return up;
+  };
+  const harnessUp = repo("harness", {
+    "package.json": JSON.stringify({ name: "made-up", private: true, type: "module" }),
+    "package-lock.json": JSON.stringify({ name: "made-up", lockfileVersion: 3, requires: true, packages: { "": { name: "made-up" } } }),
+    "pipeline/build-slice.mjs": FAKE_BUILD,
+  });
+  const placesUp = repo("places", { "made-up-place/place.json": JSON.stringify({ id: "made-up-place", osm: "data/map.osm.pbf" }), "README.md": "made-up", ...placesFiles });
+  const data = join(root, "data");
+  mkdirSync(join(data, "cloud", "tiles"), { recursive: true });
+  writeFileSync(join(data, "map.osm.pbf"), "made-up map");
+  writeFileSync(join(data, "terrain.tif"), "made-up terrain");
+  writeFileSync(join(data, "cloud", "tiles", "0-0-0.laz"), "made-up points");
+  const store = join(root, "store");
+  const runs = join(root, "runs.log");
+  const go = join(root, "go");
+  const commit = (up, rel, body) => {
+    writeFileSync(join(up, rel), body);
+    git(up, "add", "-A");
+    git(up, "commit", "-q", "-m", `change ${rel}`);
+    return git(up, "rev-parse", "HEAD");
+  };
+  const where = { harness: join(root, "harness"), places: join(root, "places"), place: "made-up-place", data, store };
+  const lines = [];
+  const run = (how = "ok", extra = {}) => {
+    lines.length = 0;
+    return mainBuild({
+      ...where,
+      toolchain: TOOLS,
+      env: ownEnv({ FAKE_BUILD: how, FAKE_BUILD_RUNS: runs, FAKE_BUILD_GO: go, FAKE_BUILD_DATA: join(data, "cloud", "tiles", "0-0-0.laz") }),
+      command: (src, placeJson, out, flags) => [process.execPath, join(src, "pipeline/build-slice.mjs"), placeJson, out, ...flags],
+      say: (l) => lines.push(l),
+      ...extra,
+    });
+  };
+  const find = (extra = {}) => lookup({ ...where, toolchain: TOOLS, ...extra });
+  const builds = () => (existsSync(runs) ? readFileSync(runs, "utf8").trim().split("\n").filter(Boolean).length : 0);
+  /** Waits until the fake build has started `n` builds in all. */
+  const started = async (n) => {
+    for (let i = 0; i < 400 && builds() < n; i++) await new Promise((r) => setTimeout(r, 25));
+    assert.equal(builds(), n, "the fake build started");
+  };
+  return { root, harnessUp, placesUp, data, store, go, commit, run, find, lines, builds, started, done: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+const record = (dir) => JSON.parse(readFileSync(join(dir, "complete.json"), "utf8"));
+
+test("the key: the same inputs give the same key; each input changed gives another", () => {
+  const base = { harness: "a".repeat(40), places: "b".repeat(40), place: "p", data: { files: 1, sha256: "c" }, toolchain: TOOLS, flags: ["--grade"] };
+  const k = inputKey(base);
+  assert.match(k, KEY);
+  assert.equal(inputKey({ ...base }), k);
+  for (const changed of [{ harness: "d".repeat(40) }, { places: "e".repeat(40) }, { place: "q" }, { data: { files: 1, sha256: "f" } }, { toolchain: { ...TOOLS, node: "v1" } }, { toolchain: { ...TOOLS, osmium: "osmium version 9" } }, { flags: [] }, { flags: ["--grade=0.02"] }]) {
+    assert.notEqual(inputKey({ ...base, ...changed }), k, JSON.stringify(changed));
+  }
+});
+
+test("a start cell (--start): passed to the build after the recipe's flags, in the key and the record; the lookup needs the same", async () => {
+  const w = world();
+  try {
+    const plain = await w.run();
+    assert.equal(plain.state, "built", w.lines.join("\n"));
+    const started = await w.run("ok", { start: "MADEUP23+" });
+    assert.equal(started.state, "built", w.lines.join("\n"));
+    assert.notEqual(started.key, plain.key, "another build, not the one without a start cell");
+    const flags = [...BUILD_ARGS, "--start=MADEUP23+"];
+    const last = readFileSync(join(w.root, "runs.log"), "utf8").trim().split("\n").pop();
+    assert.deepEqual(JSON.parse(last).flags, flags, "the build was given the start cell");
+    assert.deepEqual(record(started.dir).flags, flags);
+    assert.match(w.find({ start: "MADEUP23+" }), new RegExp(`^${join(started.dir, "out")}\\t`));
+    assert.match(w.find(), new RegExp(`^${join(plain.dir, "out")}\\t`));
+    assert.throws(() => w.find({ start: "MADEUP99+" }), /never built/);
+  } finally {
+    w.done();
+  }
+});
+
+test("the toolchain: node's version and osmium's first line", () => {
+  const t = toolchainNow();
+  assert.equal(t.node, process.version);
+  assert.match(t.osmium, /^osmium version \d/);
+});
+
+test("the data's digest: every file's bytes, nested ones too; refused when missing or empty", () => {
+  const w = world();
+  try {
+    const d0 = dataDigest(w.data);
+    assert.equal(d0.files, 3);
+    writeFileSync(join(w.data, "terrain.tif"), "made-up terraiN");
+    const d1 = dataDigest(w.data);
+    assert.notEqual(d1.sha256, d0.sha256, "a file's bytes, same size");
+    writeFileSync(join(w.data, "cloud", "tiles", "0-0-0.laz"), "made-up pointS");
+    const d2 = dataDigest(w.data);
+    assert.notEqual(d2.sha256, d1.sha256, "a nested file's bytes, same size");
+    writeFileSync(join(w.data, "cloud", "tiles", "0-0-1.laz"), "more points");
+    const d3 = dataDigest(w.data);
+    assert.equal(d3.files, 4);
+    assert.notEqual(d3.sha256, d2.sha256, "a nested file added");
+    assert.throws(() => dataDigest(join(w.root, "no-such")), /no-such.*not there/);
+    mkdirSync(join(w.root, "empty"));
+    assert.throws(() => dataDigest(join(w.root, "empty")), /empty.*no file/);
+  } finally {
+    w.done();
+  }
+});
+
+test("built once, then reused: a second run with the same inputs builds nothing; the lookup names it", async () => {
+  const w = world();
+  try {
+    const first = await w.run();
+    assert.equal(first.state, "built", w.lines.join("\n"));
+    assert.equal(first.dir, join(w.store, first.key), "the folder named by the whole key");
+    assert.equal(w.builds(), 1);
+    const c = record(first.dir);
+    assert.equal(c.key, first.key);
+    assert.equal(c.verdict, "");
+    assert.ok(c.bytes > 0, "its size on disk");
+    assert.deepEqual(c.toolchain, TOOLS);
+    assert.deepEqual(JSON.parse(readFileSync(join(w.root, "runs.log"), "utf8").trim()).flags, BUILD_ARGS);
+    assert.ok(!existsSync(join(first.dir, "run.json")), "the claim released after the rename");
+    const second = await w.run();
+    assert.equal(second.state, "reused", w.lines.join("\n"));
+    assert.equal(second.dir, first.dir);
+    assert.equal(w.builds(), 1, "nothing built again");
+    assert.match(w.lines.join("\n"), /REUSED/);
+    assert.match(w.find(), new RegExp(`^${join(first.dir, "out")}\\t${first.key}\\t`));
+  } finally {
+    w.done();
+  }
+});
+
+test("each input moved builds anew: harness main, places main, the data, the toolchain", async () => {
+  const w = world();
+  try {
+    const keys = new Set([(await w.run()).key]);
+    const sha = w.commit(w.harnessUp, "pipeline/other.mjs", "// changed");
+    const h = await w.run();
+    assert.equal(h.state, "built", w.lines.join("\n"));
+    assert.equal(record(h.dir).harness, sha, "origin/main fetched");
+    keys.add(h.key);
+    w.commit(w.placesUp, "README.md", "changed");
+    keys.add((await w.run()).key);
+    writeFileSync(join(w.data, "map.osm.pbf"), "made-up maP");
+    keys.add((await w.run()).key);
+    keys.add((await w.run("ok", { toolchain: { ...TOOLS, osmium: "osmium version 9" } })).key);
+    assert.equal(keys.size, 5);
+    assert.equal(w.builds(), 5);
+  } finally {
+    w.done();
+  }
+});
+
+test("a build failing its own checks (exit 1, its verdict, files written) is complete, its verdict recorded", async () => {
+  const w = world();
+  try {
+    const r = await w.run("fails-checks");
+    assert.equal(r.state, "built", w.lines.join("\n"));
+    assert.equal(record(r.dir).verdict, "the build fails: 2 reasons (above)");
+    assert.equal((await w.run("fails-checks")).state, "reused");
+    assert.match(w.find(), /verdict="the build fails: 2 reasons/);
+  } finally {
+    w.done();
+  }
+});
+
+test("a build that crashed or wrote nothing is never complete, the lookup says why, and it is built again", async () => {
+  const w = world();
+  try {
+    const crash = await w.run("crash");
+    assert.equal(crash.state, "failed");
+    assert.match(crash.why, /exit 3.*RangeError: made-up crash/);
+    assert.ok(!existsSync(join(w.store, crash.key)), "no complete build of the key");
+    assert.match(w.lines.join("\n"), /NOT COMPLETE.*exit 3/);
+    assert.throws(() => w.find(), /NOT COMPLETE.*exit 3.*RangeError/);
+    const nothing = await w.run("nothing");
+    assert.equal(nothing.state, "failed");
+    assert.match(nothing.why, /no files/);
+    assert.throws(() => w.find(), /NOT COMPLETE.*no files/, "the newest failure");
+    assert.equal((await w.run()).state, "built", "built again, not reused");
+    assert.equal(w.builds(), 3);
+    assert.ok(w.find());
+  } finally {
+    w.done();
+  }
+});
+
+test("a run that died is not reused: the lookup says so, the next run builds again", async () => {
+  const w = world();
+  try {
+    const r = await w.run("crash");
+    // As if the run had died mid-build: no failed.json, a claim whose process runs no more (its pid now another process).
+    rmSync(join(r.dir, "failed.json"));
+    writeFileSync(join(r.dir, "run.json"), JSON.stringify({ procs: [{ pid: process.pid, start: "a start long gone" }] }));
+    assert.throws(() => w.find(), /NOT COMPLETE.*died/);
+    const again = await w.run();
+    assert.equal(again.state, "built", w.lines.join("\n"));
+    assert.equal(again.key, r.key);
+    assert.equal(w.builds(), 2);
+  } finally {
+    w.done();
+  }
+});
+
+test("a build in progress (its fake build asleep): another run builds nothing, the lookup refuses; then it completes", async () => {
+  const w = world();
+  try {
+    const first = w.run("sleep");
+    await w.started(1);
+    const lines = [];
+    const second = await mainBuild({ harness: join(w.root, "harness"), places: join(w.root, "places"), place: "made-up-place", data: w.data, store: w.store, toolchain: TOOLS, say: (l) => lines.push(l), command: () => assert.fail("built while another run builds") });
+    assert.equal(second.state, "in-progress", lines.join("\n"));
+    assert.throws(() => w.find(), /IN PROGRESS/);
+    writeFileSync(w.go, "");
+    const r = await first;
+    assert.equal(r.state, "built", w.lines.join("\n"));
+    assert.equal(w.builds(), 1);
+    assert.ok(w.find());
+  } finally {
+    w.done();
+  }
+});
+
+test("a run that loses the rename (the key completed meanwhile) discards its copy", async () => {
+  const w = world();
+  try {
+    const first = w.run("sleep");
+    await w.started(1);
+    const runDir = readdirSync(w.store).find((n) => n.includes("."));
+    const key = runDir.split(".")[0];
+    // Another run completed the key meanwhile.
+    mkdirSync(join(w.store, key, "out"), { recursive: true });
+    writeFileSync(join(w.store, key, "out", "made-up"), "theirs");
+    writeFileSync(join(w.store, key, "complete.json"), JSON.stringify({ key, started: new Date().toISOString(), verdict: "", harness: "h", places: "p" }));
+    writeFileSync(w.go, "");
+    const r = await first;
+    assert.equal(r.state, "discarded", w.lines.join("\n"));
+    assert.ok(!existsSync(join(w.store, runDir)), "its copy gone");
+    assert.equal(readFileSync(join(w.store, key, "out", "made-up"), "utf8"), "theirs", "the winner's kept");
+  } finally {
+    w.done();
+  }
+});
+
+test("the data changed during the build: not complete, saying so", async () => {
+  const w = world();
+  try {
+    const r = await w.run("change-data");
+    assert.equal(r.state, "failed", w.lines.join("\n"));
+    assert.match(r.why, /data.*changed during the build/);
+    assert.throws(() => w.find(), /never built|NOT COMPLETE/);
+  } finally {
+    w.done();
+  }
+});
+
+test("places main holding the place's data folder itself is not built, saying why", async () => {
+  const w = world({ "made-up-place/data/stray.txt": "made-up" });
+  try {
+    const r = await w.run();
+    assert.equal(r.state, "failed");
+    assert.match(r.why, /holds made-up-place\/data itself/);
+    assert.equal(w.builds(), 0);
+  } finally {
+    w.done();
+  }
+});
+
+test("keep-N: only the newest N complete builds stay, with their sizes; failed and dead runs go, never a live one", async () => {
+  const w = world();
+  try {
+    const failed = await w.run("crash");
+    const keys = [];
+    for (let i = 0; i < 4; i++) {
+      w.commit(w.harnessUp, "pipeline/other.mjs", `// change ${i}`);
+      keys.push((await w.run("ok", { keep: 3 })).key);
+    }
+    assert.ok(!existsSync(failed.dir), "the failed run removed");
+    const kept = readStore(w.store).filter((e) => e.state === "complete").map((e) => e.key);
+    assert.deepEqual(kept.sort(), keys.slice(1).sort(), "the oldest removed");
+    assert.match(w.lines.join("\n"), new RegExp(`REMOVED ${keys[0]}`));
+    assert.match(w.lines.join("\n"), /KEPT .* MB/);
+    assert.ok(readdirSync(w.store).every((n) => !n.startsWith(keys[0])), "nothing of it left");
+    assert.ok(existsSync(join(w.data, "map.osm.pbf")) && existsSync(join(w.data, "cloud", "tiles", "0-0-0.laz")), "the data folder, linked from each build, untouched");
+    // A run in progress on another key: kept.
+    const live = join(w.store, `${"0".repeat(64)}.${process.pid}`);
+    mkdirSync(live);
+    const start = execFileSync("ps", ["-o", "lstart=", "-p", String(process.pid)], { encoding: "utf8" }).trim();
+    writeFileSync(join(live, "run.json"), JSON.stringify({ procs: [{ pid: process.pid, start }] }));
+    writeFileSync(join(live, "inputs.json"), JSON.stringify({ key: "0".repeat(64), started: "2000-01-01T00:00:00.000Z" }));
+    assert.equal(keepNewest(w.store, 3).length, 0, "nothing more to remove");
+    assert.ok(existsSync(live));
+  } finally {
+    w.done();
+  }
+});
+
+test("the claim is held through the rename: at the rename the run is still in progress", async () => {
+  const w = world();
+  try {
+    const seen = [];
+    const r = await w.run("ok", {
+      say: (l) => {
+        w.lines.push(l);
+        const m = l.match(/^RENAMING (\S+) to /);
+        if (m) seen.push({ claim: existsSync(join(m[1], "run.json")), state: readStore(w.store).find((e) => e.dir === m[1])?.state });
+      },
+    });
+    assert.equal(r.state, "built", w.lines.join("\n"));
+    assert.deepEqual(seen, [{ claim: true, state: "building" }], "said once, the claim live");
+    assert.ok(!existsSync(join(r.dir, "run.json")), "released after it");
+  } finally {
+    w.done();
+  }
+});
+
+test("keep-N renames a complete build out of its key before deleting it: a delete stopped partway leaves no <key>/", async () => {
+  const w = world();
+  try {
+    const old = await w.run();
+    w.commit(w.harnessUp, "pipeline/other.mjs", "// changed");
+    const kept = await w.run();
+    const stuck = join(old.dir, "out", "tiles");
+    chmodSync(stuck, 0o555);
+    try {
+      assert.throws(() => keepNewest(w.store, 1), /EACCES|ENOTEMPTY|permission/i, "the delete stopped, loudly");
+      assert.ok(!existsSync(old.dir), "no <key>/ left of it");
+      const e = readStore(w.store).filter((x) => x.key === old.key);
+      assert.deepEqual(e.map((x) => x.state), ["unfinished"], "what is left reads as a run that did not finish");
+      assert.match(w.find(), new RegExp(`^${join(kept.dir, "out")}\\t`), "the store still read, main's build named");
+    } finally {
+      for (const n of readdirSync(w.store)) if (existsSync(join(w.store, n, "out", "tiles"))) chmodSync(join(w.store, n, "out", "tiles"), 0o755);
+    }
+    keepNewest(w.store, 1);
+    assert.deepEqual(readStore(w.store).map((x) => x.key), [kept.key], "removed on the next pass");
+  } finally {
+    w.done();
+  }
+});
+
+test("the lookup: never the build of another main; --for with --places-sha names a branch's base build, else refuses", async () => {
+  const w = world();
+  try {
+    assert.throws(() => w.find(), /never built/);
+    const old = await w.run();
+    const oldSha = record(old.dir).harness;
+    const oldPlaces = record(old.dir).places;
+    w.commit(w.harnessUp, "pipeline/other.mjs", "// changed");
+    assert.throws(() => w.find(), /never built/, "main moved, not built: no fallback to the older build");
+    assert.throws(() => w.find({ forHarness: oldSha }), /--for needs --places-sha/, "the places commit never guessed");
+    assert.match(w.find({ forHarness: oldSha.slice(0, 10), placesSha: oldPlaces }), new RegExp(`^${join(old.dir, "out")}\\t`));
+    assert.throws(() => w.find({ forHarness: oldSha, placesSha: "f".repeat(40) }), /never built|not a commit/);
+    const newSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: w.harnessUp, encoding: "utf8" }).trim();
+    execFileSync("git", ["fetch", "-q", "origin"], { cwd: join(w.root, "harness") });
+    assert.throws(() => w.find({ forHarness: newSha, placesSha: oldPlaces }), /never built/);
+    assert.throws(() => w.find({ forHarness: "no-such-commit", placesSha: oldPlaces }), /not a commit/);
+    writeFileSync(join(w.data, "map.osm.pbf"), "made-up maP");
+    assert.throws(() => w.find({ forHarness: oldSha, placesSha: oldPlaces }), /never built/, "the data changed since: that build no longer matches");
+  } finally {
+    w.done();
+  }
+});
+
+test("the CLI refuses a wrong command", () => {
+  for (const [args, why] of [[[], /no --store/], [["--store=/x"], /no --places/], [["--store=/x", "--places-sha=abc"], /--places-sha only with --for/], [["--store=/x", "--places=/p", "--place=q", "--data=/d", "--for=abc"], /--for needs --places-sha/], [["--bogus"], /unknown/], [["--start="], /unknown or empty/]]) {
+    const r = spawnSync(process.execPath, [join(ROOT, "tools/main-build.mjs"), ...args], { encoding: "utf8", env: ownEnv() });
+    assert.equal(r.status, 2, args.join(" "));
+    assert.match(r.stderr, why);
+  }
+});
+
+test("the real command: the joined build under the machine lock, its heap and flags", () => {
+  const argv = lockedBuild("/src", "/p/place.json", "/o", "abcdef0123456789");
+  assert.deepEqual(argv.slice(1, 6), [join(ROOT, "tools/machine-lock.mjs"), "run", "--name=main-build-abcdef0123456789", "--max-wait-min=300", "--max-load-wait-min=300"]);
+  assert.deepEqual(argv.slice(6), ["--", process.execPath, "--max-old-space-size=14336", "/src/pipeline/build-slice.mjs", "/p/place.json", "/o", ...BUILD_ARGS]);
+  assert.deepEqual(BUILD_ARGS, ["--grade"]);
+  assert.deepEqual(lockedBuild("/src", "/p/place.json", "/o", "abcdef0123456789", [...BUILD_ARGS, "--start=MADEUP23+"]).slice(-2), ["--grade", "--start=MADEUP23+"]);
+});
+
+test("the joined build fingerprints the wall environment before reusing a surveyed result", async () => {
+  const w = world({ "made-up-place/sources.json": JSON.stringify({point_cloud:{nodes:1}}) });
+  try {
+    const build = version => w.run("ok", { wallToolchain: () => ["python", {solver: version}] });
+    const first = await build("one");
+    assert.equal((await build("one")).state, "reused");
+    const next = await build("two");
+    assert.notEqual(next.key, first.key);
+    assert.equal(next.state, "built");
+  } finally { w.done(); }
+});
+
+test("the archived world controls assets, even with a different ambient project", async () => {
+  const w = world({"assets.lock.json":JSON.stringify({commit:"c".repeat(40)})});
+  try {
+    const bin = join(w.root,"harness/game/addons/meshopt_decoder/bin");
+    mkdirSync(bin,{recursive:true});
+    writeFileSync(join(bin,"decoder"),"one");
+    const result = await w.run("pin", { env: { ...process.env, WK_WORLD_ROOT:w.root, FAKE_BUILD:"pin", FAKE_BUILD_RUNS:w.go } });
+    assert.equal(result.state, "built");
+    const proof = record(result.dir).release;
+    assert.equal(proof.assets,"c".repeat(40));
+    assert.match(proof.files.player["project.godot"],KEY);
+    assert.match(proof.files.tiles["tileset.json"],KEY);
+    writeFileSync(join(bin,"decoder"),"two");
+    assert.notEqual((await w.run("pin")).key,result.key);
+  } finally { w.done(); }
+});
+
+test("a joined build cannot ignore an orphaned snapshot pin and use unrelated local data", async () => {
+  const w = world({"made-up-place/downloads.lock.json":"{}"});
+  try {
+    await assert.rejects(w.run(),/sources.json/);
+    assert.equal(w.builds(),0);
+  } finally { w.done(); }
+});

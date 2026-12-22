@@ -1,0 +1,24 @@
+{
+ "swatch": "wood_siding.9",
+ "target_colour": "#3a3d40",
+ "colour_mean_before": [
+  92,
+  98,
+  101
+ ],
+ "colour_mean_after": [
+  58,
+  61,
+  64
+ ],
+ "gain": [
+  0.629,
+  0.625,
+  0.631
+ ],
+ "clipped_note": "gain > 1 can clip highlights",
+ "roughness_target": 0.85,
+ "roughness_mean_before": 0.541,
+ "roughness_mean_after": 0.85,
+ "spread": 0.5
+}

@@ -1,0 +1,20 @@
+{
+  "id": "synthetic",
+  "display_name": "Synthetic test place",
+  "origin": {
+    "lon": -30,
+    "lat": 40
+  },
+  "clip_polygon": [
+    [-30.001288149, 39.999189442],
+    [-29.998711851, 39.999189442],
+    [-29.998594747, 40.000360248],
+    [-30, 40.00090062],
+    [-30.001346701, 40.000540372]
+  ],
+  "osm": "place.osm",
+  "terrain": "terrain.tif",
+  "terrain_grid_m": 4,
+  "terrain_survey": "XX_Example_B23",
+  "water_level_m": "none"
+}

@@ -1,0 +1,24 @@
+{
+ "swatch": "metal_sheet.19",
+ "target_colour": "#65654a",
+ "colour_mean_before": [
+  170,
+  166,
+  132
+ ],
+ "colour_mean_after": [
+  101,
+  101,
+  74
+ ],
+ "gain": [
+  0.594,
+  0.609,
+  0.562
+ ],
+ "clipped_note": "gain > 1 can clip highlights",
+ "roughness_target": 0.54,
+ "roughness_mean_before": 0.355,
+ "roughness_mean_after": 0.539,
+ "spread": 0.5
+}

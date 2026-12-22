@@ -1,0 +1,14 @@
+[configuration]
+
+entry_symbol = "meshopt_decoder_init"
+compatibility_minimum = "4.7"
+reloadable = false
+
+[libraries]
+
+linux.debug.x86_64 = "res://addons/meshopt_decoder/bin/libmeshopt_decoder.linux.template_debug.x86_64.so"
+linux.release.x86_64 = "res://addons/meshopt_decoder/bin/libmeshopt_decoder.linux.template_release.x86_64.so"
+macos.debug = "res://addons/meshopt_decoder/bin/libmeshopt_decoder.macos.template_debug.arm64.dylib"
+macos.release = "res://addons/meshopt_decoder/bin/libmeshopt_decoder.macos.template_release.arm64.dylib"
+web.debug.wasm32.nothreads = "res://addons/meshopt_decoder/bin/libmeshopt_decoder.web.template_debug.wasm32.nothreads.wasm"
+web.release.wasm32.nothreads = "res://addons/meshopt_decoder/bin/libmeshopt_decoder.web.template_release.wasm32.nothreads.wasm"

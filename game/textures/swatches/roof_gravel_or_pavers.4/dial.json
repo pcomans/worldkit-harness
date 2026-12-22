@@ -1,0 +1,25 @@
+{
+ "swatch": "roof_gravel_or_pavers.4",
+ "source_material": "roof_gravel_or_pavers",
+ "target_colour": "#c19a6b",
+ "colour_mean_before": [
+  208,
+  210,
+  213
+ ],
+ "colour_mean_after": [
+  193,
+  154,
+  107
+ ],
+ "gain": [
+  0.927,
+  0.733,
+  0.503
+ ],
+ "clipped_note": "Contrast scaled around target mean to preserve highlights and shadows",
+ "roughness_target": 0.94,
+ "roughness_mean_before": 0.267,
+ "roughness_mean_after": 0.94,
+ "spread": 0.08180926215729918
+}

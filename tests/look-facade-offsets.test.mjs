@@ -1,0 +1,56 @@
+// Three small returns in made-up footprints. The offset rings can each
+// be simple but cross each other, or the strip itself can fold back.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { checkGenerated, fitRecord, lookFacade } from "../pipeline/lib/look-facade.mjs";
+import { readLook } from "../pipeline/lib/look-file.mjs";
+import { look, massing, zoned } from "./fixtures/look-outlines.mjs";
+
+function draw(outline, relief) {
+  const overrides = {
+    ground_frontage: { pick: ["ordinary_windows"] },
+    relief: { pick: [relief] },
+    roofline: { pick: ["plain_parapet"] },
+    window_panes: { pick: ["cannot_tell"] },
+    window_arrangement: zoned("grid_infill"),
+  };
+  const input = readLook(look({ fit: fitRecord(outline), overrides }), "made-up/look.json");
+  const out = lookFacade(input, massing({ outline, height: 12, levels: 3 }));
+  assert.deepEqual(out.report.checked, { near: out.report.triangles });
+  assert.deepEqual(checkGenerated(out), out.report.checked);
+  assert.deepEqual(out.massing.outline, outline);
+  return out.report;
+}
+
+const step = (rise) => [[0, 0], [10, 0], [10, rise], [11, rise], [11, 9], [0, 9]];
+const turn = [[0, 0], [10, 0], [10, 0.07], [10.01, 1], [10.41, 1], [10.41, 10], [0, 10]];
+const tooth = [[0, 0], [10, 0], [9.97, -0.11], [10.05, -0.055], [10.12, 0], [20, 0], [20, 10], [0, 10]];
+
+for (const [name, ring, relief, bays, reason] of [
+  ["a recessed frame crossing its core", step(0.14), "vertical", 12, /closed inset/u],
+  ["a recessed pier crossing the strip back", turn, "horizontal", 12, /pier set-back/u],
+  ["a loop on the back of a narrow strip", tooth, "flat", 18, /back loop/u],
+]) {
+  test(`look facade offsets recover ${name} without closing a window run`, () => {
+    for (const outline of [ring, [...ring.slice(2), ...ring.slice(0, 2)].map(([x, y]) => [42 - y, 13 + x])]) {
+      const report = draw(outline, relief);
+      assert.ok(report.listed.some((entry) => entry.what === "relief" && reason.test(entry.reason)));
+      assert.ok(!report.listed.some((entry) => entry.what === "windows"));
+      for (const storey of [0, 1, 2]) {
+        const row = report.openings.filter((o) => o.storey === storey);
+        assert.equal(row.length, bays);
+        assert.ok(new Set(row.map((o) => o.edge)).size >= 4);
+      }
+    }
+  });
+}
+
+test("a step with clearance keeps its prescribed offsets", () => {
+  const report = draw(step(0.35), "vertical");
+  assert.equal(report.openings.length, 33);
+  assert.ok(!report.listed.some((entry) => entry.what === "relief"));
+});
+
+test("a crossing beyond the local inset allowance still refuses and names the tier", () => {
+  assert.throws(() => draw(step(0.06), "vertical"), /w900300: base-0.*core.*frame.*e[0-9]+/u);
+});

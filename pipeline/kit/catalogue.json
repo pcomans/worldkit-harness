@@ -1,0 +1,1061 @@
+{
+ "catalogue": "worldkit configured-building catalogue",
+ "version": "1.6",
+ "date": "2026-12-14",
+ "derived_from": "set A of shootouts/2026-11-28-catalogue-pick as fixed after the independent check (8 downtown San Francisco buildings: b01, b04, b06, b08, b10, b11, b13, b16)",
+ "zones": {
+  "base": "The street-level part that is treated differently from the floors above: the ground floor and, where present, a taller base or podium. Its height is given by base_height.",
+  "body": "The repeating floors between base and top; on a tower with a podium, the tower shaft. If the building has several differently clad parts, the body is the largest one. Use the second_part criteria to decide whether to describe another part.",
+  "top": "The last floor or floors and the roof edge."
+ },
+ "special_answers": [
+  {
+   "id": "cannot_tell",
+   "meaning": "Use `[\"cannot_tell\"]` alone, without `better_option`, when the required evidence does not show the feature well enough to answer. Check all usable views for that field first. If you can identify the feature but are unsure which value fits, pick the closest one."
+  }
+ ],
+ "forbidden_roof_pairs": [
+  {
+   "roof_shape": "flat",
+   "roof_material": "tile",
+   "reason": "Clay or concrete roof tiles require a slope."
+  }
+ ],
+ "general_rules": [
+  "Use the red outline on `plan.png` to identify the target building. Ignore neighbours, vehicles, trees and street furniture.",
+  "Small round coloured icons (orange, teal, grey or blue discs with a white symbol) drawn over some street photos are map pins added by the photo source. They are not signs and not part of any building.",
+  "Describe the permanent building. Count papered-over shop windows as large glazing. Ignore graffiti, scaffolding and temporary hoardings.",
+  "Answer every parameter in order. Give a separate answer for each zone when a parameter lists multiple zones. For `one`, put exactly one value ID in `pick`, choosing the dominant treatment. For `several`, pick all clearly applicable IDs.",
+  "If you can see the feature but no value fits exactly, pick the closest listed value and add `better_option`. In one sentence, name the visible feature and explain what the closest pick misses. Cite the supporting photo in the basis. Omit `better_option` when a value fits, even if the renderer lacks the corresponding swatch.",
+  "Use `same_as_body` only in the base and top zones of `wall_material`, `wall_colour` and `window_arrangement`.",
+  "Use `none` or `bare` alone when the photographs establish absence. Cite the photograph that shows it.",
+  "Only the `family` answer may include a one-sentence `note`.",
+  "The map supplies the footprint, height and floor count. The only count to give here is the number of storeys in a multi-storey base."
+ ],
+ "second_part_details": {
+  "when": "If `second_part` is `lower_part` or `other_faces`, put `second_part_details` beside `answers` at the top level of the answer. Otherwise omit it.",
+  "parameters": [
+   "wall_material",
+   "wall_colour",
+   "window_arrangement",
+   "window_shape"
+  ],
+  "note": "Give one answer for each field below using its ordinary values. Do not use `same_as_body` here."
+ },
+ "changes_since_1_0": [
+  "family: short names now carry the usual style word; masonry_block redefined by what is seen (faced in stone, terracotta or brick); two families added: late_modern and plain_utilitarian (10 in all).",
+  "wall_material: stone_masonry renamed stone_terracotta; concrete_block added.",
+  "window_panes: three_part (Chicago window) added.",
+  "projections: balconies split into balconies_projecting and balconies_recessed; awning_or_canopy split into awning and canopy.",
+  "side_walls: names now say lot-line wall (ids unchanged).",
+  "vocabulary-map.json added (not for pickers)."
+ ],
+ "changes_since_1_1": [
+  "base_height: multi_storey is answered with its whole number of storeys (storeys, 2 to 20; PHP-330); one_storey covers a tall street storey with nothing different over it.",
+  "window_arrangement: answered per zone (base, body, top) like wall_material and wall_colour, with same_as_body for the base and top.",
+  "roofline: overhanging_eave added (PHP-331).",
+  "window_arrangement: vertical_strips added (PHP-331).",
+  "wall_colour: taupe added (PHP-331).",
+  "base_height: one_storey and multi_storey also answer tall_ground_storey, true or false: a street storey about two ordinary storeys high (PHP-334).",
+  "A value answered with more than its pick lists those fields in answered_with: base_height.multi_storey (storeys, tall_ground_storey) and base_height.one_storey (tall_ground_storey).",
+  "base_height: tall_ground_storey may be cannot_tell, as any pick may; it is then drawn not tall, as the family default one_storey is.",
+  "Looks written against 1.1 are converted to 1.2 by the migration catalogue-1.1-to-1.2 (retired with catalogue 1.3; in the repository's history), which marks each answer it touched carried, inferred or not_asked (docs/LOOKS.md, Catalogue migrations); they are not re-asked."
+ ],
+ "changes_since_1_2": [
+  "roof_material added: what the roof is covered with, one pick for the whole building, answered from the top-down aerial photo (aerial.jpg), not the street photos (the owner, 2026-12-10).",
+  "roof_colour added: the roof's colour, one pick for the whole building, from the same aerial; its values are wall_colour's words a roof shows (white, light_grey, mid_grey, charcoal, tan, terracotta_orange, green), so the palette has one set of colour words.",
+  "Both are cannot_tell when the bundle has no usable aerial; such a roof, and one the migration did not ask, is drawn in today's roof (the palette's roof_default).",
+  "Looks written against 1.2 are converted to 1.3 by the migration catalogue-1.2-to-1.3 (retired with catalogue 1.4, in the repository’s history), which marks roof_material and roof_colour not_asked in every part (docs/LOOKS.md, Catalogue migrations); they are re-asked from the aerial afterwards."
+ ],
+ "changes_since_1_3": [
+  "roof_shape and ridge_axis record the photographic evidence for each part. Roofline still describes how the wall ends.",
+  "The migration catalogue-1.3-to-1.4 marks both new answers not_asked on existing looks."
+ ],
+ "changes_since_1_4": [
+  "Added row housing, paired panes, blue-grey walls, brown roofs, stepped gables and small roof vents. Existing answers carry forward unless a reviewed suggestion supports a new choice."
+ ],
+ "parameters": [
+  {
+   "id": "family",
+   "question": "Which family of construction and era does the building belong to?",
+   "scope": "building",
+   "zones": null,
+   "select": "one",
+   "values": [
+    {
+     "id": "wood_frame_bays",
+     "name": "Wood-frame with bays (Victorian / Edwardian flats)",
+     "definition": "Low, narrow front, painted board siding or stucco, projecting bay windows above, a shopfront or garage below, a flat overhanging cornice. Hint: about 1870 to 1930."
+    },
+    {
+     "id": "row_housing",
+     "name": "Low-rise row housing",
+     "definition": "A low, continuous row of attached homes with repeated entrances or dwelling bays, often with horizontal siding, stepped fronts, garages or carports. Projecting bay windows are optional."
+    },
+    {
+     "id": "masonry_block",
+     "name": "Masonry-clad block (Commercial Style / Beaux-Arts)",
+     "definition": "Walls faced in stone, terracotta or brick, with separate upright windows in a regular grid, a distinct base, moulded or carved trim, and a cornice or decorated band at the top. Reads as a solid block with holes, plain or richly decorated. Hint: about 1890 to 1930."
+    },
+    {
+     "id": "deco_vertical",
+     "name": "Vertical masonry (Art Deco)",
+     "definition": "Faced in stone, terracotta or brick like the masonry-clad block, but the piers run unbroken to the top and the building ends in steps or a shaped crown instead of a cornice; ornament is flat and geometric. Hint: about 1925 to 1940."
+    },
+    {
+     "id": "industrial_loft",
+     "name": "Industrial loft / warehouse",
+     "definition": "Brick or concrete with large wide or arched windows of many small panes that nearly fill each bay, little or no ornament, a plain or stepped parapet, loading or roller doors at street level. Hint: about 1900 to 1940, whatever it is used for now."
+    },
+    {
+     "id": "midcentury_modern",
+     "name": "Mid-century glass and metal (Corporate Modern / International Style)",
+     "definition": "A flat-topped box whose skin is a thin regular grid of metal frames standing out around clear or lightly tinted glass and coloured panels, or continuous ribbons of windows; no ornament and no cornice; the ground floor is often open or all glass. Hint: about 1950 to 1975."
+    },
+    {
+     "id": "heavy_concrete",
+     "name": "Heavy concrete (Brutalist)",
+     "definition": "Bare or precast concrete in thick, deep members: windows set well back in a concrete grid, or long blank walls of board-marked concrete; rough or ribbed surfaces; a plain flat top; a closed or recessed street level. Hint: about 1960 to 1985."
+    },
+    {
+     "id": "late_modern",
+     "name": "Smooth dark-glass box (Late Modern)",
+     "definition": "A plain box or slab with a taut, flush skin: bands, bays or whole walls of dark, bronze or mirror glass lying in the same plane as smooth precast, metal or stone panels; nothing set deep, no ornament, usually a flat top; corners may be rounded or cut off. Hint: about 1970 to 1985."
+    },
+    {
+     "id": "postmodern_clad",
+     "name": "Clad and shaped (Postmodern)",
+     "definition": "A thin flat skin of polished stone, brick or stucco with separate windows or glass bay stacks, and a stepped, set-back or shaped top; often a nod to older buildings (a base, a cornice line, arches) without real carved detail. Hint: about 1980 to 2005."
+    },
+    {
+     "id": "contemporary_glass",
+     "name": "Contemporary glass and panel (Contemporary)",
+     "definition": "Floor-to-ceiling clear or lightly tinted glass in thin frames with flat metal or white panels between, glass balcony guards, a podium with lobby glass and a garage entry, a screen at the top. Hint: after about 2005."
+    },
+    {
+     "id": "plain_utilitarian",
+     "name": "Plain utilitarian (no style)",
+     "definition": "A plain box with no designed front: painted concrete block, plain stucco or ribbed metal sheet, a few ordinary windows or none, roller doors, a flat or low shed roof; nothing to date it by. Sheds, workshops, small garages and plain shops."
+    }
+   ],
+   "how_to_answer": "Pick this FIRST, from the overall look of the main body. It is about how the building is made and when, not about its use (office, hotel, garage, shops) or its size. Then answer every other parameter from the photos as if you had not picked a family: the family is not a shortcut for them. If the building mixes two families (an old warehouse with a new glass shopfront), pick the family of the main body and say so in one sentence in the answer's note. Three that are easily confused: heavy concrete has depth (windows set back in thick concrete); the smooth dark-glass box is flush (dark glass level with smooth panels); mid-century glass and metal shows a thin metal grid around lighter glass."
+  },
+  {
+   "id": "base_height",
+   "question": "How much of the bottom of the building is treated differently from the floors above?",
+   "scope": "building",
+   "zones": null,
+   "select": "one",
+   "values": [
+    {
+     "id": "no_distinct_base",
+     "name": "No distinct base",
+     "definition": "The street level looks like the floors above: same wall and the same kind of openings (or the building is one uniform wall all the way down)."
+    },
+    {
+     "id": "one_storey",
+     "name": "One-storey base",
+     "definition": "Only the street-level storey differs: bigger openings, shopfronts, or another material or colour. One storey, however tall: a double-height lobby with nothing different over it is one_storey. Answered with `tall_ground_storey`: true when the street storey is tall, about two ordinary storeys high (a double-height colonnade, arcade or lobby), else false.",
+     "answered_with": {
+      "tall_ground_storey": {
+       "kind": "true_or_false"
+      }
+     }
+    },
+    {
+     "id": "multi_storey",
+     "name": "Base of several storeys",
+     "definition": "The differing part is the street storey and one or more storeys over it, treated alike and differently from the floors above: a two-storey stone base, a band of several floors, or a podium of several floors under a tower. Answered with its whole number of storeys in `storeys`, the street storey counting as one however tall it is. Answered with `tall_ground_storey`: true when the street storey is tall, about two ordinary storeys high (a double-height colonnade, arcade or lobby), else false.",
+     "answered_with": {
+      "storeys": {
+       "kind": "whole_number",
+       "min": 2,
+       "max": 20
+      },
+      "tall_ground_storey": {
+       "kind": "true_or_false"
+      }
+     }
+    }
+   ],
+   "how_to_answer": "Count storeys by the window rows of the differing part, the street storey counting as one however tall. For multi_storey give the count as a whole number in storeys, from 2 to 20. Where the base is taller on one side than another, count it on the street front the photos show best and say so in better_option. No other answer carries storeys. one_storey and multi_storey also answer whether the street storey is tall, about two ordinary storeys high: { \"pick\": [\"one_storey\"], \"tall_ground_storey\": true }, { \"pick\": [\"multi_storey\"], \"storeys\": 3, \"tall_ground_storey\": false }. A tall street storey still counts as one storey. No other answer carries tall_ground_storey. Answer tall_ground_storey cannot_tell when no photo shows how tall the street storey is; a count is never cannot_tell (when the count cannot be told, base_height is cannot_tell)."
+  },
+  {
+   "id": "wall_material",
+   "question": "What is the solid part of the wall mostly made of?",
+   "scope": "zone",
+   "zones": [
+    "base",
+    "body",
+    "top"
+   ],
+   "select": "one",
+   "values": [
+    {
+     "id": "brick",
+     "name": "Brick",
+     "definition": "Small rectangular units with mortar joints visible up close; colour varies slightly from brick to brick."
+    },
+    {
+     "id": "stone_terracotta",
+     "name": "Stone or terracotta facing",
+     "definition": "Cut stone or moulded terracotta blocks with mouldings, sills, deep window reveals or carved detail; the traditional look of older office blocks. Includes glazed terracotta and cast stone. Not brick."
+    },
+    {
+     "id": "smooth_panel",
+     "name": "Flat panels",
+     "definition": "Large flat sheets of stone, precast concrete or metal with clear straight joints between them and no mouldings; a modern look."
+    },
+    {
+     "id": "painted_smooth",
+     "name": "Painted or stucco",
+     "definition": "One continuous painted or plastered surface with no real joints (faint score lines or board marks under the paint still count). Includes painted concrete."
+    },
+    {
+     "id": "concrete_block",
+     "name": "Concrete block",
+     "definition": "Large grey or painted blocks, each about twice as long as it is high and much bigger than a brick, laid in staggered rows with every joint showing through the paint."
+    },
+    {
+     "id": "exposed_concrete",
+     "name": "Bare concrete",
+     "definition": "Unpainted grey concrete, often with board marks, streaks or form joints."
+    },
+    {
+     "id": "glass",
+     "name": "Glass",
+     "definition": "The wall is glass: use this only where window_arrangement is curtain_wall, or for a base that is glass from pavement to ceiling with no solid wall between."
+    },
+    {
+     "id": "wood_siding",
+     "name": "Wood siding",
+     "definition": "Painted horizontal boards or shingles; the board lines are visible."
+    },
+    {
+     "id": "metal_sheet",
+     "name": "Ribbed metal sheet",
+     "definition": "Corrugated or ribbed sheet metal; fine regular parallel ribs."
+    },
+    {
+     "id": "same_as_body",
+     "name": "Same as body",
+     "definition": "Only for the base and top zones: this zone has the same wall as the main body."
+    }
+   ],
+   "how_to_answer": "Answer for base, body and top. If base_height is no_distinct_base, answer same_as_body for the base. For the top zone answer same_as_body unless the top storeys are visibly a different material. If the body is not a curtain wall, give the material of the solid parts (piers, floor bands), however much glass there is."
+  },
+  {
+   "id": "wall_colour",
+   "question": "What colour is the solid part of the wall?",
+   "scope": "zone",
+   "zones": [
+    "base",
+    "body",
+    "top"
+   ],
+   "select": "one",
+   "values": [
+    {
+     "id": "white",
+     "name": "White",
+     "definition": "White or off-white: white paint, white metal panels, white marble or very pale stone.",
+     "hex": "#F2F0EB"
+    },
+    {
+     "id": "cream",
+     "name": "Cream",
+     "definition": "Pale warm off-white with a clear yellow cast: cream paint, glazed terracotta.",
+     "hex": "#E6DCC3"
+    },
+    {
+     "id": "beige",
+     "name": "Beige",
+     "definition": "Light warm stone colour, slightly pink or grey: granite and limestone panels, sand-coloured precast.",
+     "hex": "#CDBBA8"
+    },
+    {
+     "id": "tan",
+     "name": "Tan",
+     "definition": "Clearly yellow-brown: buff brick, sandstone, ochre paint. Darker and more saturated than beige.",
+     "hex": "#C19A6B"
+    },
+    {
+     "id": "taupe",
+     "name": "Taupe or rose",
+     "definition": "Muted warm grey-brown with a pink or mauve cast, between beige and brown: rose or pinkish granite, taupe stucco or panels.",
+     "hex": "#9E8A80"
+    },
+    {
+     "id": "light_grey",
+     "name": "Light grey",
+     "definition": "Neutral light grey with no warmth: bare concrete, aluminium panels, pale grey paint.",
+     "hex": "#BFC0BD"
+    },
+    {
+     "id": "blue_grey",
+     "name": "Blue-grey",
+     "definition": "A muted blue cast across the grey wall surface in daylight. Look for the same cast away from shade or reflected sky.",
+     "hex": "#8196A5"
+    },
+    {
+     "id": "mid_grey",
+     "name": "Mid grey",
+     "definition": "Clearly darker grey, like slate or wet concrete, but not near black.",
+     "hex": "#85888A"
+    },
+    {
+     "id": "charcoal",
+     "name": "Charcoal",
+     "definition": "Very dark grey or dark bronze; details are still visible in shadow.",
+     "hex": "#3A3D40"
+    },
+    {
+     "id": "black",
+     "name": "Black",
+     "definition": "Black: black paint, black metal, black stone.",
+     "hex": "#1C1C1E"
+    },
+    {
+     "id": "red_brick",
+     "name": "Brick red",
+     "definition": "The red to red-brown of ordinary red brick.",
+     "hex": "#9A4A36"
+    },
+    {
+     "id": "brown",
+     "name": "Brown",
+     "definition": "Dark brown: brown brick, weathered steel, dark wood.",
+     "hex": "#6B4A35"
+    },
+    {
+     "id": "terracotta_orange",
+     "name": "Orange",
+     "definition": "Bright orange to rust: orange panels or tiles. Brighter than brick red.",
+     "hex": "#C46A3A"
+    },
+    {
+     "id": "navy",
+     "name": "Dark blue",
+     "definition": "Dark blue or blue-black paint or panels.",
+     "hex": "#2B3A52"
+    },
+    {
+     "id": "green",
+     "name": "Green",
+     "definition": "Any clearly green wall, from sage to dark green.",
+     "hex": "#5E7A5A"
+    },
+    {
+     "id": "same_as_body",
+     "name": "Same as body",
+     "definition": "Only for the base and top zones: this zone has the same wall as the main body."
+    }
+   ],
+   "how_to_answer": "Judge the dominant wall colour of each zone in daylight shade. For a glass wall use the frames and opaque panels. Record the glass itself in glass_look. For a colour far from the palette, pick the nearest and name the actual colour in better_option."
+  },
+  {
+   "id": "window_arrangement",
+   "question": "How are the windows arranged in each zone?",
+   "scope": "zone",
+   "zones": [
+    "base",
+    "body",
+    "top"
+   ],
+   "select": "one",
+   "values": [
+    {
+     "id": "none_blank",
+     "name": "No windows",
+     "definition": "A solid wall with no windows, or only a few vents or grilles."
+    },
+    {
+     "id": "punched",
+     "name": "Separate openings",
+     "definition": "Each window is an island in the wall: the solid wall between two neighbouring windows is more than half a window wide."
+    },
+    {
+     "id": "grid_infill",
+     "name": "Framed grid",
+     "definition": "A regular grid of piers and floor bands in which each cell is mostly window: the pier between two neighbouring windows is less than half a window wide, but it is a real pier of wall material, not just a window frame."
+    },
+    {
+     "id": "vertical_strips",
+     "name": "Vertical strips",
+     "definition": "Windows stacked one above another in tall unbroken strips between solid piers or fins that run the full height; between floors the strip has a dark spandrel panel set back level with the glass, not a floor band of wall, so the piers dominate."
+    },
+    {
+     "id": "ribbon",
+     "name": "Continuous ribbons",
+     "definition": "Windows touch one another in unbroken strips right across the facade, separated only by their own thin frames, with a solid band between the strips at each floor."
+    },
+    {
+     "id": "curtain_wall",
+     "name": "Glass curtain wall",
+     "definition": "The whole surface is glass in thin frames, floor after floor; no solid piers or bands wider than a frame."
+    },
+    {
+     "id": "open_decks",
+     "name": "Open decks",
+     "definition": "Unglazed openings a storey high, usually long and horizontal, through which you see into the building: parking decks, open galleries."
+    },
+    {
+     "id": "same_as_body",
+     "name": "Same as body",
+     "definition": "Only for the base and top zones: this zone has the same arrangement as the main body."
+    }
+   ],
+   "how_to_answer": "Answer for base, body and top. Look at two neighbouring windows on a typical floor of the zone and compare the solid between them with the width of one window. For the base, answer from its storeys over the street storey (the street storey is ground_frontage); if base_height is one_storey or no_distinct_base, answer same_as_body for the base. For the top answer same_as_body unless the top storeys are visibly arranged differently. Whether the piers or the floor bands stand out is a separate question (relief)."
+  },
+  {
+   "id": "window_shape",
+   "question": "What shape is a typical single window of the main body?",
+   "scope": "zone",
+   "zones": [
+    "body"
+   ],
+   "select": "one",
+   "values": [
+    {
+     "id": "upright",
+     "name": "Upright",
+     "definition": "Taller than wide or about square, with a flat top and a wall below the sill."
+    },
+    {
+     "id": "wide",
+     "name": "Wide",
+     "definition": "Clearly wider than tall (about one and a half times or more); includes the wide multi-pane windows of old warehouses and the long windows of office slabs."
+    },
+    {
+     "id": "full_height",
+     "name": "Floor to ceiling",
+     "definition": "Glass runs from floor to ceiling with no wall below the sill; the normal answer for curtain walls and modern apartment towers."
+    },
+    {
+     "id": "arched",
+     "name": "Arched top",
+     "definition": "The top of the opening is curved (round or segmental arch), whatever its proportion."
+    },
+    {
+     "id": "none",
+     "name": "None",
+     "definition": "No windows (window_arrangement is none_blank or open_decks)."
+    }
+   ],
+   "how_to_answer": "Judge one window opening between two solid piers, not a pair or a group, and allow for the camera looking up (windows high on a wall look squatter than they are). If windows differ, pick the most common one."
+  },
+  {
+   "id": "window_panes",
+   "question": "How is the glass inside one window divided?",
+   "scope": "zone",
+   "zones": [
+    "body"
+   ],
+   "select": "one",
+   "values": [
+    {
+     "id": "plain",
+     "name": "Undivided",
+     "definition": "One sheet of glass per opening or per curtain-wall cell."
+    },
+    {
+     "id": "sash",
+     "name": "Two stacked panes",
+     "definition": "One horizontal bar across the middle: an upper and a lower pane, as in a sliding sash window."
+    },
+    {
+     "id": "paired",
+     "name": "Two side-by-side panes",
+     "definition": "One vertical divider separates two panes in a single opening. Include sliding and casement pairs. Two separate windows each with a horizontal bar are sash windows."
+    },
+    {
+     "id": "three_part",
+     "name": "Wide centre, narrow sides (Chicago window)",
+     "definition": "Three panes side by side in one opening: a wide fixed pane in the middle and a narrow opening window on each side."
+    },
+    {
+     "id": "few_lights",
+     "name": "A few large panes",
+     "definition": "Divided by frames into about three to eight large panes in any other layout, for example a fixed pane with opening lights above it."
+    },
+    {
+     "id": "small_pane_grid",
+     "name": "Many small panes",
+     "definition": "A grid of many small panes on thin bars, as in industrial steel windows."
+    },
+    {
+     "id": "none",
+     "name": "None",
+     "definition": "No windows."
+    }
+   ]
+  },
+  {
+   "id": "frame_colour",
+   "question": "Are the window frames dark, light or coloured?",
+   "scope": "zone",
+   "zones": [
+    "body"
+   ],
+   "select": "one",
+   "values": [
+    {
+     "id": "dark",
+     "name": "Dark",
+     "definition": "Black, charcoal, dark bronze or dark brown frames."
+    },
+    {
+     "id": "light",
+     "name": "Light",
+     "definition": "White, cream or bright silver frames."
+    },
+    {
+     "id": "coloured",
+     "name": "Coloured",
+     "definition": "Frames in a clear colour such as green, red or blue."
+    },
+    {
+     "id": "none",
+     "name": "None",
+     "definition": "No windows."
+    }
+   ]
+  },
+  {
+   "id": "glass_look",
+   "question": "What does the glass look like from the street?",
+   "scope": "building",
+   "zones": null,
+   "select": "one",
+   "values": [
+    {
+     "id": "ordinary",
+     "name": "Ordinary",
+     "definition": "Ordinary windows: they look dark or show the room behind. The answer for separate windows in a wall unless the glass is obviously coloured."
+    },
+    {
+     "id": "tinted_blue_green",
+     "name": "Blue or green tint",
+     "definition": "The glass is blue, green or aqua in every photo, on sunlit and shaded faces alike."
+    },
+    {
+     "id": "dark_tinted",
+     "name": "Dark tint",
+     "definition": "Large areas of smoked grey-black glass that you cannot see into. It may look blue where it reflects the sky and dark elsewhere."
+    },
+    {
+     "id": "bronze_gold",
+     "name": "Bronze or gold tint",
+     "definition": "Warm brown, bronze or gold glass."
+    },
+    {
+     "id": "mirror",
+     "name": "Mirror",
+     "definition": "Across most of the facade you can make out the neighbouring buildings and clouds in the glass as in a mirror, whatever its colour."
+    },
+    {
+     "id": "none",
+     "name": "None",
+     "definition": "No glass to speak of."
+    }
+   ],
+   "how_to_answer": "Judge the main body; ignore shop windows. If the colour of the glass changes from photo to photo with the sky, it is not a tint: answer dark_tinted or mirror."
+  },
+  {
+   "id": "relief",
+   "question": "Which lines of the main body stand forward of the rest?",
+   "scope": "zone",
+   "zones": [
+    "body"
+   ],
+   "select": "one",
+   "values": [
+    {
+     "id": "flat",
+     "name": "Flat",
+     "definition": "Piers, floor bands and windows lie in about one plane, or the wall is plain: no repeated line casts a shadow. Sills and one or two belt lines do not count."
+    },
+    {
+     "id": "vertical",
+     "name": "Vertical",
+     "definition": "Piers, fins or ribs stand forward of the windows and floor bands and run up unbroken, casting vertical shadow lines."
+    },
+    {
+     "id": "horizontal",
+     "name": "Horizontal",
+     "definition": "Floor bands, slab edges, ledges or sunshades stand forward at every floor and run across unbroken, casting horizontal shadow lines."
+    },
+    {
+     "id": "grid",
+     "name": "Deep grid",
+     "definition": "Both stand well forward and the windows sit deep inside: an egg-crate."
+    }
+   ],
+   "how_to_answer": "This is about depth, not about the window pattern: a framed grid, a curtain wall or a wall of separate openings can each be flat, vertical or horizontal. Look at an oblique photo for shadows."
+  },
+  {
+   "id": "ornament",
+   "question": "How much decorative detail does the facade carry?",
+   "scope": "building",
+   "zones": null,
+   "select": "one",
+   "values": [
+    {
+     "id": "plain",
+     "name": "Plain",
+     "definition": "No decoration: flat surfaces and plain openings."
+    },
+    {
+     "id": "modest",
+     "name": "Modest",
+     "definition": "Simple traditional trim: a moulded cornice, window sills and heads, plain capitals on piers, perhaps one decorated doorway."
+    },
+    {
+     "id": "ornate",
+     "name": "Ornate",
+     "definition": "Carved or moulded decoration over much of the facade, or classical columns or pilasters: decorated bands, brackets, panels."
+    }
+   ]
+  },
+  {
+   "id": "ground_frontage",
+   "question": "What does the building present to the pavement at street level?",
+   "scope": "zone",
+   "zones": [
+    "base"
+   ],
+   "select": "several",
+   "values": [
+    {
+     "id": "large_glazing",
+     "name": "Large glazing",
+     "definition": "Shop windows or tall lobby glass: sheets of glass much larger than the windows above, reaching nearly to the pavement."
+    },
+    {
+     "id": "ordinary_windows",
+     "name": "Ordinary windows",
+     "definition": "The same kind of windows as on upper floors, set in wall, with a sill above pavement level."
+    },
+    {
+     "id": "blank_wall",
+     "name": "Blank wall",
+     "definition": "Stretches of solid wall with no openings, at least a few paces long."
+    },
+    {
+     "id": "vehicle_entry",
+     "name": "Vehicle entry",
+     "definition": "An opening for cars: garage door, ramp or drive-through, often with a parking sign."
+    },
+    {
+     "id": "service_doors",
+     "name": "Service doors and vents",
+     "definition": "Solid metal doors, roller shutters, loading docks, louvre grilles."
+    },
+    {
+     "id": "open_colonnade",
+     "name": "Open colonnade",
+     "definition": "The street level is open: you can walk in under the building between free-standing columns or piers; the enclosed front is set back."
+    }
+   ],
+   "how_to_answer": "Pick every kind that takes up a noticeable part of the street fronts shown, over all sides photographed."
+  },
+  {
+   "id": "main_entrance",
+   "question": "How is the main pedestrian entrance marked?",
+   "scope": "building",
+   "zones": null,
+   "select": "one",
+   "values": [
+    {
+     "id": "flush",
+     "name": "Plain doorway",
+     "definition": "Doors set in the line of the front with no special surround."
+    },
+    {
+     "id": "recessed",
+     "name": "Recessed",
+     "definition": "Doors set back in an alcove or deep recess in the front."
+    },
+    {
+     "id": "portal",
+     "name": "Framed portal",
+     "definition": "The doorway is emphasised by its own architecture: an arch, a stone surround, columns or a pediment."
+    },
+    {
+     "id": "canopy",
+     "name": "Canopy",
+     "definition": "The doorway is marked by a canopy or marquee projecting over the pavement."
+    },
+    {
+     "id": "none",
+     "name": "None",
+     "definition": "The building has no pedestrian entrance on the sides shown (only vehicle or service openings)."
+    }
+   ],
+   "how_to_answer": "If the entrance is both recessed or framed and has a canopy, pick canopy. If no photo shows a door, answer cannot_tell."
+  },
+  {
+   "id": "roofline",
+   "question": "How does the wall end at the top?",
+   "scope": "zone",
+   "zones": [
+    "top"
+   ],
+   "select": "one",
+   "values": [
+    {
+     "id": "plain_parapet",
+     "name": "Plain flat edge",
+     "definition": "The wall simply stops in a straight horizontal line; flat roof behind."
+    },
+    {
+     "id": "projecting_cornice",
+     "name": "Projecting cornice",
+     "definition": "A moulded ledge sticks out at the top and casts a shadow on the wall."
+    },
+    {
+     "id": "overhanging_eave",
+     "name": "Overhanging eave or roof slab",
+     "definition": "A thin flat or slightly sloped roof slab or eave reaches well out beyond the top wall on every side, often over a glazed, louvred or set-back top floor; thinner and deeper than a cornice, with no mouldings."
+    },
+    {
+     "id": "shaped_parapet",
+     "name": "Shaped parapet",
+     "definition": "The top edge is stepped, curved or raised in the middle rather than one straight line."
+    },
+    {
+     "id": "setback_top",
+     "name": "Set-back top",
+     "definition": "The top floor or floors step back from the wall below, or the tower narrows in steps towards the top."
+    },
+    {
+     "id": "screen_crown",
+     "name": "Screen or crown",
+     "definition": "A screen wall, open frame or sloped fin rises above the last floor to hide equipment or finish a tower."
+    },
+    {
+     "id": "pitched_roof",
+     "name": "Pitched roof",
+     "definition": "A sloping roof (gable, hip or mansard) is visible from the street."
+    }
+   ]
+  },
+  {
+   "id": "rooftop_features",
+   "question": "What stands on the roof?",
+   "scope": "building",
+   "zones": null,
+   "select": "several",
+   "values": [
+    {
+     "id": "equipment",
+     "name": "Equipment and roof boxes",
+     "definition": "Air-handling units, ducts, tanks, lift or stair boxes visible above the roofline."
+    },
+    {
+     "id": "vents",
+     "name": "Vent pipes and flues",
+     "definition": "Small visible vent stacks, pipe outlets or flues projecting above the roof. Reserve equipment for larger units or enclosures. Choose both when both are visible."
+    },
+    {
+     "id": "planted_terrace",
+     "name": "Terrace or planting",
+     "definition": "Green areas, trees or planters on the roof, or a terrace with paving and furniture."
+    },
+    {
+     "id": "solar_panels",
+     "name": "Solar panels",
+     "definition": "Regular rows of dark blue or black rectangular panels."
+    },
+    {
+     "id": "sign_or_billboard",
+     "name": "Sign or billboard",
+     "definition": "A billboard, a framework for one, or large letters standing on the roof, seen from the street."
+    },
+    {
+     "id": "bare",
+     "name": "Bare",
+     "definition": "The roof is clearly visible and forms one plain surface."
+    }
+   ],
+   "how_to_answer": "Use street photos only. Pick features visible on this building’s roof. Choose bare only if a clear view establishes that the roof is empty. If the street photos do not show the roof, answer cannot_tell."
+  },
+  {
+   "id": "roof_material",
+   "question": "What is the roof covered with, seen from straight above?",
+   "scope": "building",
+   "zones": null,
+   "select": "one",
+   "values": [
+    {
+     "id": "membrane",
+     "name": "Membrane or coated flat roof",
+     "definition": "One smooth, even surface on a flat roof: a single-ply or bitumen membrane, a painted or coated deck; seams or patches may show as faint lines."
+    },
+    {
+     "id": "gravel_or_pavers",
+     "name": "Gravel, ballast or pavers",
+     "definition": "A flat roof covered with loose stones (fine speckle) or a grid of paving slabs, as on a roof terrace."
+    },
+    {
+     "id": "tile",
+     "name": "Clay or concrete tiles",
+     "definition": "A pitched roof of rows of tiles: fine ridged stripes running down the slope, usually terracotta red or grey."
+    },
+    {
+     "id": "shingle",
+     "name": "Asphalt shingles",
+     "definition": "A pitched roof with a fine, even, slightly mottled texture and no clear rows, usually grey, black or brown."
+    },
+    {
+     "id": "metal",
+     "name": "Metal",
+     "definition": "Standing-seam or corrugated metal sheets: long straight parallel lines, often with a sheen."
+    },
+    {
+     "id": "planted",
+     "name": "Planted (green roof)",
+     "definition": "Grass, low plants or trees over most of the roof."
+    }
+   ],
+   "how_to_answer": "Answer from the aerial photo (aerial.jpg), the top-down view, not from the street photos: the roof inside the building's outline, as the material that covers most of it, ignoring equipment, boxes and solar panels standing on it (those are rooftop_features). Answer cannot_tell if the bundle has no aerial, or the roof inside the outline is in shadow, hidden by the lean of a tall building, or so small that it is only a blur (narrower than a street on the aerial)."
+  },
+  {
+   "id": "roof_colour",
+   "question": "What colour is the roof, seen from straight above?",
+   "scope": "building",
+   "zones": null,
+   "select": "one",
+   "values": [
+    {
+     "id": "white",
+     "name": "White",
+     "definition": "White or off-white: a white or reflective membrane, white coating.",
+     "hex": "#F2F0EB"
+    },
+    {
+     "id": "light_grey",
+     "name": "Light grey",
+     "definition": "Light neutral grey: a pale grey membrane, light concrete, pale gravel, bare metal.",
+     "hex": "#BFC0BD"
+    },
+    {
+     "id": "mid_grey",
+     "name": "Mid grey",
+     "definition": "Clearly darker grey: weathered membrane, grey gravel, grey slate or metal.",
+     "hex": "#85888A"
+    },
+    {
+     "id": "charcoal",
+     "name": "Dark grey or black",
+     "definition": "Dark grey or black: tar, black membrane, dark shingles or metal.",
+     "hex": "#3A3D40"
+    },
+    {
+     "id": "tan",
+     "name": "Tan",
+     "definition": "Sand to buff: tan gravel or pavers, a beige coating.",
+     "hex": "#C19A6B"
+    },
+    {
+     "id": "brown",
+     "name": "Brown",
+     "definition": "Medium to dark brown, including weathered reddish brown shingles. Use terracotta orange for distinctly orange clay.",
+     "hex": "#6B4A35"
+    },
+    {
+     "id": "terracotta_orange",
+     "name": "Terracotta or orange",
+     "definition": "Orange to red-brown: clay tiles, a red-brown coating.",
+     "hex": "#C46A3A"
+    },
+    {
+     "id": "green",
+     "name": "Green",
+     "definition": "Green: planting, or a green coating or weathered copper.",
+     "hex": "#5E7A5A"
+    }
+   ],
+   "how_to_answer": "Answer from the aerial photo (aerial.jpg), the top-down view, not from the street photos: the roof inside the building's outline, as the colour that covers most of it, ignoring equipment, shadows and solar panels; for a colour far from all of these pick the nearest and name it in better_option. Answer cannot_tell if the bundle has no aerial, or the roof inside the outline is in shadow, hidden by the lean of a tall building, or so small that it is only a blur (narrower than a street on the aerial)."
+  },
+  {
+   "id": "roof_shape",
+   "question": "What shape is the roof over this part?",
+   "scope": "building",
+   "zones": null,
+   "select": "one",
+   "values": [
+    {
+     "id": "flat",
+     "name": "Flat",
+     "definition": "A level or very gently drained deck, including a deck behind a parapet."
+    },
+    {
+     "id": "gabled",
+     "name": "Gabled",
+     "definition": "Two sloping faces meet along a ridge with vertical walls at the ends."
+    },
+    {
+     "id": "stepped_gable",
+     "name": "Stepped gable",
+     "definition": "A row of offset gabled sections with parallel ridges. The ridge shifts sideways with the plan. Crossing ridges or a mix of roof forms belong under complex."
+    },
+    {
+     "id": "hipped",
+     "name": "Hipped",
+     "definition": "Slopes at all ends meet at a ridge or a point."
+    },
+    {
+     "id": "skillion",
+     "name": "Single slope",
+     "definition": "One sloping plane runs from a high edge to a low edge."
+    },
+    {
+     "id": "complex",
+     "name": "Complex",
+     "definition": "Multiple roof forms or intersecting ridges cover the part."
+    },
+    {
+     "id": "other",
+     "name": "Other shape",
+     "definition": "A distinct form outside this list, such as a barrel vault or dome."
+    }
+   ],
+   "how_to_answer": "Use aerial.jpg and the street photos together. Inspect the slopes, ridge and ends against the plan. Ignore rooftop equipment. A wall edge or parapet alone cannot establish the shape. Answer cannot_tell if obscured or ambiguous."
+  },
+  {
+   "id": "ridge_axis",
+   "question": "Which way does the main ridge run relative to the long axis of this part?",
+   "scope": "building",
+   "zones": null,
+   "select": "one",
+   "values": [
+    {
+     "id": "long_axis",
+     "name": "Lengthwise",
+     "definition": "The ridge runs parallel to the longer side of the rectangle enclosing the footprint."
+    },
+    {
+     "id": "short_axis",
+     "name": "Crosswise",
+     "definition": "The ridge runs across the long axis at a right angle."
+    },
+    {
+     "id": "oblique",
+     "name": "Oblique",
+     "definition": "The ridge runs diagonally to both footprint axes."
+    }
+   ],
+   "how_to_answer": "Only answer for a gabled, stepped gable or hipped roof with a visible ridge. Use the plan, aerial.jpg and street photos. Answer cannot_tell when the ridge or longer axis is unclear, the slopes meet at a point, or any other roof shape was picked. For a stepped gable use the common direction of its parallel ridges."
+  },
+  {
+   "id": "projections",
+   "question": "What is attached to or sticks out from the facade?",
+   "scope": "building",
+   "zones": null,
+   "select": "several",
+   "values": [
+    {
+     "id": "bay_windows_solid",
+     "name": "Bay windows (walled)",
+     "definition": "Projecting bays with solid walls and ordinary windows in them, as on many older town houses; angled, square or rounded."
+    },
+    {
+     "id": "bay_windows_glazed",
+     "name": "Bay windows (glass)",
+     "definition": "Projecting boxes that are all glass in metal frames, often stacked over several floors."
+    },
+    {
+     "id": "balconies_projecting",
+     "name": "Balconies (projecting)",
+     "definition": "Platforms with railings or glass guards that stick out beyond the wall."
+    },
+    {
+     "id": "balconies_recessed",
+     "name": "Balconies (recessed)",
+     "definition": "Outdoor spaces set into the building behind the line of the wall, open at the front, with a railing or glass guard."
+    },
+    {
+     "id": "fire_escape",
+     "name": "Fire escape",
+     "definition": "External metal landings and ladders or stairs fixed to the wall."
+    },
+    {
+     "id": "awning",
+     "name": "Awning",
+     "definition": "Sloping fabric on a light frame over a shop window or door."
+    },
+    {
+     "id": "canopy",
+     "name": "Fixed canopy",
+     "definition": "A rigid flat or gently sloped roof of metal, glass or concrete projecting over the pavement, at a shopfront or along the building."
+    },
+    {
+     "id": "blade_sign",
+     "name": "Projecting sign",
+     "definition": "A sign or banner standing out at right angles from the wall."
+    },
+    {
+     "id": "fascia_sign",
+     "name": "Flat sign",
+     "definition": "Lettering or a sign board fixed flat on the wall, typically above the ground floor."
+    },
+    {
+     "id": "none",
+     "name": "None",
+     "definition": "Nothing of note projects from the facade."
+    }
+   ],
+   "how_to_answer": "Signs on street furniture, lamp-post banners and temporary tents do not count."
+  },
+  {
+   "id": "side_walls",
+   "question": "Does the building show a side or rear wall on the lot line that is not a street front?",
+   "scope": "building",
+   "zones": null,
+   "select": "one",
+   "values": [
+    {
+     "id": "not_exposed",
+     "name": "None visible",
+     "definition": "Every wall you can see is a designed street front, or neighbours hide the rest."
+    },
+    {
+     "id": "blank",
+     "name": "Blank lot-line wall",
+     "definition": "A side or rear wall with no windows is exposed, for example above a lower neighbour or next to an empty lot."
+    },
+    {
+     "id": "some_windows",
+     "name": "Plain lot-line wall with windows",
+     "definition": "An exposed side or rear wall that is plain and undecorated but has windows, fewer or simpler than on the front."
+    }
+   ]
+  },
+  {
+   "id": "second_part",
+   "question": "Is a large part of the building clad clearly differently from the main body?",
+   "scope": "building",
+   "zones": null,
+   "select": "one",
+   "values": [
+    {
+     "id": "none",
+     "name": "No",
+     "definition": "The building is one volume with one kind of wall above its base. The normal answer."
+    },
+    {
+     "id": "lower_part",
+     "name": "A lower wing or block",
+     "definition": "A separate lower volume beside or in front of the main one (a low wing next to a tower, a lower block along one street) has a different wall or window arrangement. A podium directly under a tower is the base, not this."
+    },
+    {
+     "id": "other_faces",
+     "name": "Some faces of the same volume",
+     "definition": "Whole faces or a full-height slice of the main volume are clad differently, for example one side all glass while the others have piers."
+    }
+   ],
+   "how_to_answer": "Choose a second part only if it would read as a different building on its own and accounts for roughly a quarter or more of what the photos show. Follow the second_part_details instructions above."
+  }
+ ]
+}

@@ -1,0 +1,14 @@
+{
+  "objectIdFieldName": "OBJECTID",
+  "fields": [
+    { "name": "OBJECTID", "type": "esriFieldTypeOID" },
+    { "name": "Name", "type": "esriFieldTypeString" },
+    { "name": "VerticalDatum", "type": "esriFieldTypeString" },
+    { "name": "AcquisitionDate", "type": "esriFieldTypeDate" }
+  ],
+  "features": [
+    { "attributes": { "OBJECTID": 90412, "Name": "USGS_1M_10_x12y345_XX_Example_B23", "VerticalDatum": "North American Vertical Datum of 1988 (NAVD 88)", "AcquisitionDate": 1677628800000 } },
+    { "attributes": { "OBJECTID": 90377, "Name": "USGS_1M_10_x11y345_XX_Example_B23", "VerticalDatum": "North American Vertical Datum of 1988 (NAVD 88)", "AcquisitionDate": 1680307200000 } },
+    { "attributes": { "OBJECTID": 51210, "Name": "USGS_1M_10_x12y345_XXxExample_B23", "VerticalDatum": "North American Vertical Datum of 1988 (NAVD 88)", "AcquisitionDate": 1300000000000 } }
+  ]
+}

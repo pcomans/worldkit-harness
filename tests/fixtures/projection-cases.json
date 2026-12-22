@@ -1,0 +1,50 @@
+{
+ "about": "Metres a degree east and north on WGS84 (a 6378137 m, f 1/298.257223563) at made-up latitudes: east N(lat)·cos(lat)·π/180, north M(lat)·π/180. Written by the projection-ellipsoid record's make-cases.mjs, each value checked there against GeographicLib 2.2.0 to 1e-9. The pipeline (pipeline/lib/projection.mjs, tests/projection.test.mjs) and the game (EarthFrame, game/tests/world_tree_test.gd) are each checked against this one table.",
+ "metres_per_degree": [
+  {
+   "lat": 0,
+   "east_m": 111319.49079327357,
+   "north_m": 110574.27582159435
+  },
+  {
+   "lat": 11.25,
+   "east_m": 109194.42968442055,
+   "north_m": 110616.54905919454
+  },
+  {
+   "lat": -11.25,
+   "east_m": 109194.42968442055,
+   "north_m": 110616.54905919454
+  },
+  {
+   "lat": 33.75,
+   "east_m": 92654.54827851892,
+   "north_m": 110917.87857301616
+  },
+  {
+   "lat": -33.75,
+   "east_m": 92654.54827851892,
+   "north_m": 110917.87857301616
+  },
+  {
+   "lat": 56.25,
+   "east_m": 61989.408515853516,
+   "north_m": 111346.36462659387
+  },
+  {
+   "lat": 67.5,
+   "east_m": 42722.357691337646,
+   "north_m": 111528.82434061896
+  },
+  {
+   "lat": 78.75,
+   "east_m": 21787.620282010215,
+   "north_m": 111651.01793287195
+  },
+  {
+   "lat": -83.671875,
+   "east_m": 12310.65299473684,
+   "north_m": 111680.26309245868
+  }
+ ]
+}

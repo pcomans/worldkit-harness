@@ -1,0 +1,22 @@
+{
+ "swatch": "roof_shingle.8",
+ "source_material": "roof_shingle.7",
+ "target_colour": "#8c7066",
+ "colour_mean_before": [
+  107,
+  74,
+  53
+ ],
+ "colour_mean_after": [
+  140,
+  112,
+  102
+ ],
+ "gain": [
+  1.309,
+  1.514,
+  1.925
+ ],
+ "clipped_note": "re-dialled from roof_shingle.7 (its fal PATINA maps, already dialled to #6b4a35): a per-channel gain on its basecolor, no texel clipped; its normal and roughness (0.92, the same target) kept",
+ "roughness_target": 0.92
+}

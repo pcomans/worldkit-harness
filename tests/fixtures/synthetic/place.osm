@@ -1,0 +1,383 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic test place: hand-authored, not real map data. Origin lon -30, lat 40 (open ocean).
+     osmium needs nodes, then ways, then relations, each in ascending id order. -->
+<osm version="0.6" generator="hand-written">
+  <node id="1" lat="40.0000901" lon="-29.9998829"/>
+  <node id="2" lat="40.0000901" lon="-29.9997892"/>
+  <node id="3" lat="40.0002702" lon="-29.9997892"/>
+  <node id="4" lat="40.0002702" lon="-29.9998829"/>
+  <node id="5" lat="40.0000901" lon="-29.9996955"/>
+  <node id="6" lat="40.0002702" lon="-29.9996955"/>
+  <node id="7" lat="39.9995497" lon="-30.0007026"/>
+  <node id="8" lat="39.9995497" lon="-30.0003513"/>
+  <node id="9" lat="39.9996578" lon="-30.0003513"/>
+  <node id="10" lat="39.9996578" lon="-30.0005621"/>
+  <node id="11" lat="39.9998199" lon="-30.0005621"/>
+  <node id="12" lat="39.9998199" lon="-30.0007026"/>
+  <node id="13" lat="39.9994596" lon="-29.9995316"/>
+  <node id="14" lat="39.9994596" lon="-29.9990632"/>
+  <node id="15" lat="39.9998199" lon="-29.9990632"/>
+  <node id="16" lat="39.9998199" lon="-29.9995316"/>
+  <node id="17" lat="39.9995677" lon="-29.9993911"/>
+  <node id="18" lat="39.9995677" lon="-29.9992037"/>
+  <node id="19" lat="39.9997118" lon="-29.9992037"/>
+  <node id="20" lat="39.9997118" lon="-29.9993911"/>
+  <node id="21" lat="40.0003602" lon="-30.0000703"/>
+  <node id="22" lat="40.0003602" lon="-29.9999532"/>
+  <node id="23" lat="40.0004683" lon="-29.9999532"/>
+  <node id="24" lat="40.0004683" lon="-30.0000703"/>
+  <node id="25" lat="40.0000000" lon="-29.9984776"/>
+  <node id="26" lat="40.0000000" lon="-29.9983605"/>
+  <node id="27" lat="40.0000901" lon="-29.9983605"/>
+  <node id="28" lat="40.0000901" lon="-29.9984776"/>
+  <node id="29" lat="40.0001841" lon="-30.0008497"/>
+  <node id="30" lat="40.0002471" lon="-30.0007077"/>
+  <node id="31" lat="40.0003563" lon="-30.0007897"/>
+  <node id="32" lat="40.0002933" lon="-30.0009317"/>
+  <node id="33" lat="40.0000000" lon="-30.0016395"/>
+  <node id="34" lat="40.0000450" lon="-30.0004684"/>
+  <node id="35" lat="40.0000000" lon="-29.9992974"/>
+  <node id="36" lat="39.9999550" lon="-29.9982434"/>
+  <node id="37" lat="39.9992795" lon="-30.0002342"/>
+  <node id="38" lat="39.9999550" lon="-30.0001757"/>
+  <node id="39" lat="40.0006304" lon="-30.0002342"/>
+  <node id="40" lat="39.9992795" lon="-29.9996487"/>
+  <node id="41" lat="39.9993696" lon="-29.9995901"/>
+  <node id="42" lat="39.9992345" lon="-30.0011710"/>
+  <node id="43" lat="39.9992345" lon="-29.9998829"/>
+  <node id="44" lat="39.9994596" lon="-29.9998829"/>
+  <node id="45" lat="39.9994596" lon="-30.0011710"/>
+  <node id="46" lat="39.9992795" lon="-30.0009368"/>
+  <node id="47" lat="39.9992795" lon="-30.0007026"/>
+  <node id="48" lat="39.9994146" lon="-30.0007026"/>
+  <node id="49" lat="39.9994146" lon="-30.0009368"/>
+  <node id="50" lat="39.9990994" lon="-29.9989461"/>
+  <node id="51" lat="39.9990994" lon="-29.9984776"/>
+  <node id="52" lat="39.9993696" lon="-29.9984776"/>
+  <node id="53" lat="39.9993696" lon="-29.9989461"/>
+  <node id="54" lat="40.0001801" lon="-30.0004684">
+    <tag k="natural" v="tree"/>
+  </node>
+  <node id="55" lat="39.9998649" lon="-30.0011710"/>
+  <node id="56" lat="39.9998649" lon="-30.0008197"/>
+  <node id="57" lat="39.9999280" lon="-30.0008197"/>
+  <node id="58" lat="39.9999280" lon="-30.0011710"/>
+  <node id="59" lat="40.0002702" lon="-29.9992974"/>
+  <node id="60" lat="40.0002702" lon="-29.9979507"/>
+  <node id="61" lat="40.0003062" lon="-29.9979507"/>
+  <node id="62" lat="40.0003062" lon="-29.9992974"/>
+  <node id="63" lat="40.0004953" lon="-30.0011125"/>
+  <node id="64" lat="40.0004953" lon="-30.0007026">
+    <tag k="barrier" v="gate"/>
+  </node>
+  <node id="65" lat="40.0004953" lon="-30.0000586"/>
+  <node id="66" lat="40.0006755" lon="-30.0000586"/>
+  <node id="67" lat="40.0007655" lon="-30.0001171"/>
+  <node id="68" lat="40.0007655" lon="-29.9998243"/>
+  <node id="69" lat="40.0005404" lon="-29.9992974"/>
+  <node id="70" lat="40.0005404" lon="-29.9993911"/>
+  <node id="71" lat="40.0005404" lon="-29.9995316"/>
+  <node id="72" lat="40.0006124" lon="-29.9995316"/>
+  <node id="73" lat="40.0006304" lon="-30.0005855">
+    <tag k="natural" v="tree"/>
+    <tag k="leaf_type" v="broadleaved"/>
+  </node>
+  <node id="74" lat="40.0000000" lon="-29.9982434">
+    <tag k="natural" v="tree"/>
+  </node>
+  <node id="75" lat="40.0000901" lon="-30.0002928">
+    <tag k="amenity" v="bench"/>
+    <tag k="direction" v="90"/>
+  </node>
+  <node id="76" lat="40.0000720" lon="-30.0001171">
+    <tag k="highway" v="street_lamp"/>
+  </node>
+  <node id="77" lat="39.9999550" lon="-30.0004099">
+    <tag k="amenity" v="telephone"/>
+  </node>
+  <node id="78" lat="39.9996398" lon="-29.9989461">
+    <tag k="barrier" v="gate"/>
+    <tag k="width" v="3"/>
+  </node>
+  <node id="79" lat="39.9996398" lon="-29.9990163"/>
+  <node id="80" lat="39.9996398" lon="-29.9987353"/>
+  <node id="81" lat="39.9998199" lon="-29.9990163"/>
+  <node id="82" lat="39.9998199" lon="-29.9987353"/>
+  <node id="83" lat="40.0000901" lon="-29.9988875">
+    <tag k="barrier" v="gate"/>
+  </node>
+  <node id="84" lat="40.0000540" lon="-29.9990163"/>
+  <node id="85" lat="40.0001261" lon="-29.9987587"/>
+  <node id="86" lat="39.9995947" lon="-29.9989304"/>
+  <node id="87" lat="39.9996758" lon="-29.9987478"/>
+  <node id="88" lat="39.9998023" lon="-29.9990381"/>
+  <node id="89" lat="39.9998337" lon="-29.9987482"/>
+  <node id="90" lat="39.9995947" lon="-29.9987704"/>
+  <node id="91" lat="39.9996848" lon="-29.9987704"/>
+  <node id="92" lat="39.9994596" lon="-29.9988290"/>
+  <node id="93" lat="39.9994596" lon="-29.9989226"/>
+  <node id="94" lat="40.0006304" lon="-30.0000234"/>
+  <node id="95" lat="40.0006304" lon="-29.9998829"/>
+  <!-- The car's start road w209 (the real build starts the car on a vehicle road inside a cell;
+       the street w201 runs along the cell borders), and two sheds under the coarse levels'
+       smallest building sizes: w111 36 m², w112 81 m². -->
+  <node id="9001" lat="40.0004053" lon="-29.9996487"/>
+  <node id="9002" lat="40.0004053" lon="-29.9993559"/>
+  <node id="9011" lat="40.0006484" lon="-29.9997658"/>
+  <node id="9012" lat="40.0006484" lon="-29.9996955"/>
+  <node id="9013" lat="40.0007025" lon="-29.9996955"/>
+  <node id="9014" lat="40.0007025" lon="-29.9997658"/>
+  <node id="9021" lat="40.0006665" lon="-30.0003513"/>
+  <node id="9022" lat="40.0006665" lon="-30.0002459"/>
+  <node id="9023" lat="40.0007475" lon="-30.0002459"/>
+  <node id="9024" lat="40.0007475" lon="-30.0003513"/>
+  <way id="101">
+    <nd ref="1"/>
+    <nd ref="2"/>
+    <nd ref="3"/>
+    <nd ref="4"/>
+    <nd ref="1"/>
+    <tag k="addr:housenumber" v="12"/>
+    <tag k="addr:street" v="Synthetic Street"/>
+    <tag k="building" v="house"/>
+    <tag k="height" v="9"/>
+  </way>
+  <way id="102">
+    <nd ref="2"/>
+    <nd ref="5"/>
+    <nd ref="6"/>
+    <nd ref="3"/>
+    <nd ref="2"/>
+    <tag k="building" v="house"/>
+    <tag k="building:levels" v="3"/>
+  </way>
+  <way id="103">
+    <nd ref="7"/>
+    <nd ref="8"/>
+    <nd ref="9"/>
+    <nd ref="10"/>
+    <nd ref="11"/>
+    <nd ref="12"/>
+    <nd ref="7"/>
+    <tag k="building" v="yes"/>
+    <tag k="name" v="Corner Hall"/>
+  </way>
+  <way id="104">
+    <nd ref="13"/>
+    <nd ref="14"/>
+    <nd ref="15"/>
+    <nd ref="16"/>
+    <nd ref="13"/>
+  </way>
+  <way id="105">
+    <nd ref="17"/>
+    <nd ref="18"/>
+    <nd ref="19"/>
+    <nd ref="20"/>
+    <nd ref="17"/>
+  </way>
+  <way id="106">
+    <nd ref="21"/>
+    <nd ref="22"/>
+    <nd ref="23"/>
+    <nd ref="24"/>
+    <nd ref="21"/>
+    <tag k="building" v="yes"/>
+    <tag k="height" v="7.5"/>
+  </way>
+  <way id="107">
+    <nd ref="25"/>
+    <nd ref="26"/>
+    <nd ref="27"/>
+    <nd ref="28"/>
+    <nd ref="25"/>
+    <tag k="building" v="yes"/>
+  </way>
+  <way id="108">
+    <nd ref="29"/>
+    <nd ref="30"/>
+    <nd ref="31"/>
+    <nd ref="32"/>
+    <nd ref="29"/>
+    <tag k="building" v="yes"/>
+    <tag k="building:levels" v="2"/>
+  </way>
+  <!-- 30 m long and 3 m tall across the slope: the ground rises past its roof. -->
+  <way id="109">
+    <nd ref="55"/>
+    <nd ref="56"/>
+    <nd ref="57"/>
+    <nd ref="58"/>
+    <nd ref="55"/>
+    <tag k="building" v="garage"/>
+    <tag k="height" v="3"/>
+  </way>
+  <!-- Centroid inside the clip polygon, east end past the terrain raster: listed in skipped. -->
+  <way id="110">
+    <nd ref="59"/>
+    <nd ref="60"/>
+    <nd ref="61"/>
+    <nd ref="62"/>
+    <nd ref="59"/>
+    <tag k="building" v="yes"/>
+  </way>
+  <way id="111">
+    <nd ref="9011"/>
+    <nd ref="9012"/>
+    <nd ref="9013"/>
+    <nd ref="9014"/>
+    <nd ref="9011"/>
+    <tag k="building" v="shed"/>
+  </way>
+  <way id="112">
+    <nd ref="9021"/>
+    <nd ref="9022"/>
+    <nd ref="9023"/>
+    <nd ref="9024"/>
+    <nd ref="9021"/>
+    <tag k="building" v="shed"/>
+  </way>
+  <way id="201">
+    <nd ref="33"/>
+    <nd ref="34"/>
+    <nd ref="35"/>
+    <nd ref="36"/>
+    <tag k="highway" v="residential"/>
+    <tag k="name" v="Synthetic Street"/>
+  </way>
+  <way id="202">
+    <nd ref="37"/>
+    <nd ref="38"/>
+    <nd ref="39"/>
+    <tag k="highway" v="footway"/>
+  </way>
+  <way id="203">
+    <nd ref="40"/>
+    <nd ref="41"/>
+    <tag k="highway" v="service"/>
+    <tag k="tunnel" v="yes"/>
+  </way>
+  <!-- Crosses fence w403 at 30°: a 2 m way opens a 4 m gap. -->
+  <way id="204">
+    <nd ref="86"/>
+    <nd ref="87"/>
+    <tag k="highway" v="footway"/>
+  </way>
+  <!-- Crosses fence w404 at 8°. -->
+  <way id="205">
+    <nd ref="88"/>
+    <nd ref="89"/>
+    <tag k="highway" v="path"/>
+  </way>
+  <!-- A footbridge over fence w403: it opens nothing. -->
+  <way id="206">
+    <nd ref="90"/>
+    <nd ref="91"/>
+    <tag k="highway" v="footway"/>
+    <tag k="bridge" v="yes"/>
+    <tag k="layer" v="1"/>
+  </way>
+  <way id="209">
+    <nd ref="9001"/>
+    <nd ref="9002"/>
+    <tag k="highway" v="service"/>
+  </way>
+  <way id="301">
+    <nd ref="42"/>
+    <nd ref="43"/>
+    <nd ref="44"/>
+    <nd ref="45"/>
+    <nd ref="42"/>
+    <tag k="leisure" v="park"/>
+    <tag k="name" v="Synthetic Park"/>
+  </way>
+  <way id="302">
+    <nd ref="46"/>
+    <nd ref="47"/>
+    <nd ref="48"/>
+    <nd ref="49"/>
+    <nd ref="46"/>
+    <tag k="leisure" v="playground"/>
+  </way>
+  <way id="303">
+    <nd ref="50"/>
+    <nd ref="51"/>
+    <nd ref="52"/>
+    <nd ref="53"/>
+    <nd ref="50"/>
+    <tag k="landuse" v="grass"/>
+  </way>
+  <!-- A fence with a gate at (-60, 55); the footway w202 crosses it near (-19, 55). -->
+  <way id="401">
+    <nd ref="63"/>
+    <nd ref="64"/>
+    <nd ref="65"/>
+    <nd ref="66"/>
+    <tag k="barrier" v="fence"/>
+  </way>
+  <!-- A wall across the x = 0 chunk boundary. -->
+  <way id="402">
+    <nd ref="67"/>
+    <nd ref="68"/>
+    <tag k="barrier" v="wall"/>
+    <tag k="height" v="2.5"/>
+  </way>
+  <!-- A fence with a 3 m wide gate at (90, -40), a footway crossing at 30° at (100, -40) and a footbridge over it at x = 105. -->
+  <way id="403">
+    <nd ref="79"/>
+    <nd ref="78"/>
+    <nd ref="80"/>
+    <tag k="barrier" v="fence"/>
+  </way>
+  <!-- A fence a path crosses at 8°, below the 14° floor: an 8 m gap at (96, -20). -->
+  <way id="404">
+    <nd ref="81"/>
+    <nd ref="82"/>
+    <tag k="barrier" v="fence"/>
+  </way>
+  <!-- One oblique fence split into two ways at a gate node at (95, 10), as OSM often does: the two ends share the gate. -->
+  <way id="405">
+    <nd ref="84"/>
+    <nd ref="83"/>
+    <tag k="barrier" v="fence"/>
+  </way>
+  <!-- The east half of the split fence. -->
+  <way id="406">
+    <nd ref="83"/>
+    <nd ref="85"/>
+    <tag k="barrier" v="fence"/>
+  </way>
+  <!-- Steps drawn downhill (east is higher): the terrain decides their direction. -->
+  <way id="501">
+    <nd ref="69"/>
+    <nd ref="70"/>
+    <tag k="highway" v="steps"/>
+  </way>
+  <!-- Steps drawn northward with incline=down: the tag decides, bottom at the north end. -->
+  <way id="502">
+    <nd ref="71"/>
+    <nd ref="72"/>
+    <tag k="highway" v="steps"/>
+    <tag k="incline" v="down"/>
+  </way>
+  <!-- Steps drawn downhill with a negative slope tag: the bottom is their west end. -->
+  <way id="503">
+    <nd ref="92"/>
+    <nd ref="93"/>
+    <tag k="highway" v="steps"/>
+    <tag k="incline" v="-20%"/>
+  </way>
+  <!-- Steps whose first point is in chunk x = -1 and whose midpoint is in chunk x = 0. -->
+  <way id="504">
+    <nd ref="94"/>
+    <nd ref="95"/>
+    <tag k="highway" v="steps"/>
+  </way>
+  <relation id="301">
+    <member type="way" ref="104" role="outer"/>
+    <member type="way" ref="105" role="inner"/>
+    <tag k="building" v="apartments"/>
+    <tag k="height" v="12"/>
+    <tag k="type" v="multipolygon"/>
+  </relation>
+</osm>

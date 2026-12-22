@@ -1,0 +1,362 @@
+// The fit along each way, for the whole place (docs/GRADING.md, The fit).
+// Runs are drawn and fitted one at a time in the place's one order
+// (way-order.mjs), each against its hosts as already fitted (way-clip.mjs,
+// way-solve.mjs). Ground that cannot be drawn cleanly is left on the
+// survey and listed in `unbuilt` with its reason, and the build goes on:
+// a stretch whose ground comes out faulty as it is drawn (way-clip.mjs,
+// drawPart) or fitted (way-solve.mjs) is drawn again without it. Three
+// invariants stop the build, faults of this code: no drawn triangle as
+// thin as THINNEST_M (checkThin; drawPart already refuses every part that
+// would draw one); every stretch of every centre line drawn or listed
+// (way-check.mjs, uncovered; drawPart lists every stretch it leaves
+// undrawn); and the place, read whole as it ships, failing nothing
+// unreported (below). The drawing's other properties (conformity:
+// docs/GRADING.md) hold by construction and are measured by the tests and
+// on the trial place.
+//
+// The check (way-check.mjs) is the net under the drawing: each run, once
+// fitted, is read by it as fitted and as it ships (every plan position and
+// height rounded to the millimetre) on everything its drawing changed:
+// every travel line, of any run, over each stretch that passes over a
+// triangle it drew or split (directly or through the split's cascade),
+// and the base length either side (readRun). A line it cannot read,
+// or a limit it fails that the fit does not report, takes the run back
+// and draws it again without the stretch at fault, which is listed, as
+// for a stretch the fit cannot fit. The whole place is read once more as it
+// ships at the end: what fails there would be a fault of this code (the
+// third invariant), thrown by way, measure and place.
+
+import { READ_M, atFault, measureRibbon, uncovered } from "./way-check.mjs";
+import { drawPart } from "./way-clip.mjs";
+import { BoxIndex, ON_EDGE_M, QUANTUM_M, THINNEST_M, cross, depthIn, distance, grow, heightOf, nearestOn, segmentsMeet, sub } from "./way-geometry.mjs";
+import { placeRuns, sharedGround } from "./way-order.mjs";
+import { SPAN_M, minimumSpacing, runPieces } from "./way-ribbon.mjs";
+import { makeSampler } from "./way-sample.mjs";
+import { solveRun } from "./way-solve.mjs";
+import { Surface, Undrawable } from "./way-surface.mjs";
+import { compareSourceKeys } from "./util.mjs";
+
+export { SPAN_M };
+
+// Fits the ways of `input` ({ source_key, line, width_m, road_class }) to
+// `elevation` ((east, north) in plan metres, and the way's source key → metres: a way's
+// own reading where its survey is not its ground, covered.mjs) with settings {
+// gridM, limits, surveyM (the survey's resolution: samples are this far
+// apart), noiseM (how far survey heights may lie from the true surface:
+// a move by the limits of more than twice it is reported) }. Returns the
+// fit (docs/GRADING.md, The fit's result).
+export function fitWays(input, elevation, settings, read = solve => solve()) {
+  const { mesh, boxes, ...report } = read(() => solveWays(input, elevation, settings));
+  // Both a fresh and a restored solution use the same unrounded mesh.
+  // Preserve the fitter's piece order and original spatial search boxes.
+  const index = new BoxIndex();
+  let next = 0;
+  for (const [box, count] of boxes) {
+    index.add(box, { start: next, end: next + count });
+    next += count;
+  }
+  if (3 * next !== mesh.triangles.length) throw Error("Road fit index disagrees with its triangles");
+  const covering = (p) => {
+    const out = [];
+    for (const { start, end } of index.near(grow([p[0], p[1], p[0], p[1]], NEAR_M))) {
+      for (let t = start; t < end; t++) {
+        const T = [mesh.triangles[3 * t], mesh.triangles[3 * t + 1], mesh.triangles[3 * t + 2]];
+        const A = T.map(id => [mesh.x[id], mesh.y[id]]);
+        const weights = barycentric(A, p);
+        const scale = Math.max(...A.map((q) => distance(q, p)));
+        if (weights.every((weight) => weight >= (-NEAR_M * (1 + Math.hypot(p[0], p[1]))) / scale))
+          out.push({ key: mesh.triangleWay[t], height: weights.reduce((sum, weight, k) => sum + weight * mesh.z[T[k]], 0) });
+      }
+    }
+    return out;
+  };
+  return {
+    ...report,
+    heightAt: (key, p) => covering(p).find(item => item.key === key)?.height ?? null,
+    surfaceAt: (p) => covering(p)[0]?.height ?? null,
+    mesh: () => mesh,
+  };
+}
+
+function solveWays(input, elevation, { gridM, limits, surveyM, noiseM }) {
+  const ways = [...input].sort((a, b) => compareSourceKeys(a.source_key, b.source_key));
+  const floor = minimumSpacing(gridM);
+  const { joined, ordered } = placeRuns(ways);
+  const parts = joined.runs.map((run) => runPieces(run, ways, joined.lines, gridM));
+  const relations = sharedGround(ways, joined.lines, parts.map((part) => part.pieces), ordered);
+  const hostRuns = joined.runs.map(() => new Set());
+  for (const { host, lower } of relations) hostRuns[ordered.runOf[lower]].add(ordered.runOf[host]);
+  const surface = new Surface();
+  const sample = makeSampler((x, y, way) => elevation(x, y, ways[way]?.source_key), surveyM);
+  const totals = { samples: 0, rows: 0, imposed: 0, unknowns: 0, largest_run: 0 };
+  const conflicts = [];
+  const spots = [];
+  const unbuilt = [];
+  const list = (spans, reason, at) => {
+    for (const span of spans) unbuilt.push({ source_key: ways[span.way].source_key, reason, from_m: span.from_m, to_m: span.to_m, at });
+  };
+  for (const way of joined.empty) list([{ way, from_m: 0, to_m: 0 }], "has no length", joined.lines[way][0]);
+  for (const r of ordered.order) {
+    const hostsNear = (box) => surface.index.near(box).filter((item) => hostRuns[r].has(item.run));
+    const first = { pieces: surface.pieces.length, travel: surface.travel.length, sections: surface.sections.length };
+    // The run is drawn, part by part, and fitted. A part whose ground
+    // cannot be drawn cleanly (way-clip.mjs, drawPart) is drawn again
+    // without the stretch at fault, which is listed. Where the fit finds
+    // a stretch whose ground cannot be fitted (way-solve.mjs: Undrawable),
+    // the run is taken back and drawn again with that stretch refused too.
+    const refused = new Map();
+    for (;;) {
+      const [mark, listed, counted] = [surface.mark(), unbuilt.length, { ...totals }];
+      const drawn = new Map();
+      const draw = (part) => {
+        if (part.stations.length < 2) return list(part.spans, "shorter than the minimum step", part.stations[0]?.c ?? null);
+        let fault = refused.get(part);
+        if (!fault) {
+          const result = drawPart(surface, part, { hostsNear, floor, run: r, hosts: hostRuns[r] });
+          if (!result.refused) return void drawn.set(result.part, { part, stretch: result.stretch });
+          fault = [result.refused, result.a, result.b];
+        }
+        const rest = part.without(...fault);
+        for (const gap of rest.gaps) list(gap.spans, gap.reason, gap.at);
+        rest.pieces.forEach(draw);
+      };
+      parts[r].pieces.forEach(draw);
+      try {
+        const solved = solveRun(surface, r, first, { ways, limits, sample, totals, hostRuns: hostRuns[r], report: 2 * noiseM });
+        const listed = [...unbuilt, ...parts[r].gaps.flatMap((gap) => gap.spans.map((span) => ({ source_key: ways[span.way].source_key, from_m: span.from_m, to_m: span.to_m })))];
+        const fault = readRun(surface, r, first, mark, { ways, own: joined.runs[r].parts.map((part) => ways[part.way]), listed, hostRuns, limits, noiseM, conflicts: [...conflicts, ...solved.conflicts] });
+        if (fault) throw fault;
+        conflicts.push(...solved.conflicts);
+        spots.push(...solved.spots);
+        surface.keep(mark);
+        break;
+      } catch (error) {
+        if (!(error instanceof Undrawable)) throw error;
+        surface.rollback(mark);
+        unbuilt.length = listed;
+        Object.assign(totals, counted);
+        const { part, stretch } = drawn.get(error.part);
+        const { a, b } = stretch(error.cell, error.last);
+        refused.set(part, [error.message, a, b]);
+      }
+    }
+    for (const gap of parts[r].gaps) list(gap.spans, gap.reason, gap.at);
+    surface.settle();
+  }
+  checkThin(surface);
+  const mesh = surface.mesh(ways, hostRuns);
+  const faults = atFault(measureRibbon(surface.mesh(ways, hostRuns, { quantum: QUANTUM_M }), limits, { noiseM, overlaps: false }).failures, conflicts).map(({ source_key, measure, value, at }) => ({ source_key, measure, value, at }));
+  // Each run's reading covers every line its fitting can change, so the
+  // place read whole as it ships fails nothing unreported: a fault here is
+  // a fault of this code, never shipped.
+  if (faults.length) throw new Error(`the place as shipped fails unreported: ${faults.map(({ source_key, measure, value, at }) => `${source_key} ${measure}${value === null ? "" : ` ${value}`} at ${at[0]}, ${at[1]}`).join("; ")}`);
+  // Every stretch of every centre line is drawn or listed: drawPart lists
+  // each stretch it leaves undrawn, so one that is neither is a fault of
+  // this code, never shipped silently.
+  const [gap] = uncovered(mesh, ways, unbuilt);
+  if (gap) throw new Error(`${gap.source_key}'s centre line is neither drawn nor listed from ${gap.from_m} to ${gap.to_m} m, at ${gap.at[0]}, ${gap.at[1]}`);
+  return {
+    gridM,
+    ways: ways.map(({ source_key, road_class, width_m }) => ({ source_key, road_class, width_m })),
+    unbuilt,
+    spots,
+    junctions: relations.map(({ host, lower, kind, at }) => ({ ways: [ways[host].source_key, ways[lower].source_key], kind, at })),
+    conflicts,
+    stats: { ways: ways.length, runs: joined.runs.length, pieces: surface.pieces.length, triangles: mesh.triangles.length / 3, points: surface.x.length, ...totals },
+    mesh,
+    boxes: surface.index.items.map(({ box, item }) => [box, surface.pieces[item.piece].draw.length]),
+  };
+}
+
+// The check on run r just fitted (pieces, travel lines and cross-sections
+// from `first`, splits from `mark`), read as fitted and as the place
+// ships (rounded to QUANTUM_M) on everything its drawing changed, found from what it did,
+// not from which runs it is related to: every travel line, of any run (its
+// own included), over each stretch that passes over a triangle created or
+// changed since its mark (drawn by it, or split by it directly or through
+// the cascade), and the base length either side (changedStretches), and
+// nothing else. A reading of the change of grade at s over a chord
+// b depends only on the heights at s and s ± b (b at most the base
+// length), each on the triangle the line lies on there: a reading none of
+// whose three places lies on a changed triangle reads as before. A line it
+// cannot read, or a limit it fails on a way `conflicts` does not name; or
+// a stretch of the centre line of one of its ways (`own`) neither drawn
+// nor `listed`, which the place's coverage invariant would otherwise stop
+// the build on. Each as an Undrawable at the cell of the run's own piece
+// under (or nearest) the place; or null.
+function readRun(surface, r, first, mark, { ways, own, listed, hostRuns, limits, noiseM, conflicts }) {
+  const stretches = changedStretches(surface, surface.changedSince(first.pieces, mark), surface.travel, limits.grade_change_base_m);
+  const travel = [...stretches].map(([line, segments]) => ({ ...line, segments }));
+  // The triangles each read stretch can lie on or be cut by.
+  const pieces = new Set();
+  const reach = READ_M + 2 * QUANTUM_M;
+  for (const line of travel) {
+    const { points, cyclic, segments } = line;
+    for (let k = 0; k < (cyclic ? points.length : points.length - 1); k += 1) {
+      if (segments && !segments.need[k]) continue;
+      for (const item of surface.index.near(grow(boxAround([points[k], points[(k + 1) % points.length]]), reach))) pieces.add(item.piece);
+    }
+  }
+  // Read as fitted and as shipped: the check judges both.
+  let failure = null;
+  for (const quantum of [QUANTUM_M, 0]) {
+    const mesh = surface.partMesh(ways, hostRuns, { pieces: [...pieces].sort((a, b) => a - b), travel, sections: first.sections, quantum });
+    [failure = null] = atFault(measureRibbon(mesh, limits, { noiseM, overlaps: false }).failures, conflicts);
+    if (failure) break;
+  }
+  if (!failure) {
+    const near = new Set();
+    for (const { line } of own) for (let k = 0; k + 1 < line.length; k += 1) for (const item of surface.index.near(grow(boxAround([line[k], line[k + 1]]), ON_EDGE_M))) near.add(item.piece);
+    const [gap] = uncovered(surface.partMesh(ways, hostRuns, { pieces: [...near].sort((a, b) => a - b), travel: [] }), own, listed);
+    if (gap) failure = { measure: "uncovered", at: gap.at };
+  }
+  if (!failure) return null;
+  let best = null;
+  for (let k = first.pieces; k < surface.pieces.length; k += 1) {
+    for (const T of surface.pieces[k].draw) {
+      const depth = depthIn(T.map((id) => surface.at(id)), failure.at);
+      if (!best || depth > best.depth) best = { depth, piece: surface.pieces[k] };
+    }
+  }
+  // No piece of its own drawn (none to take back): left to the last
+  // reading of the whole place, which stops the build on it.
+  if (!best) return null;
+  const reason = { unread: "a line of its ground as shipped lies on nothing drawn", uncovered: "a stretch of its centre line is left neither drawn nor listed" }[failure.measure] ?? `its ground as shipped fails the ${failure.measure} limit unreported`;
+  return new Undrawable(reason, best.piece.cell, { part: best.piece.part });
+}
+
+// Of the travel lines `lines`, those that pass over a triangle of
+// `changed` (point ids on `surface`), within READ_M of it and the
+// millimetre rounding either way: each with its segments to read (those
+// within `base` along the line of a segment that passes over one) and the
+// segments its profile needs (within `base` of a segment read, and the
+// one after each such: way-check.mjs, profileOf). A Map line → { read, need }.
+export function changedStretches(surface, changed, lines, base) {
+  const out = new Map();
+  if (!changed.length) return out;
+  const reach = READ_M + 2 * QUANTUM_M;
+  const grid = new Map();
+  const triangles = changed.map((T) => T.map((id) => surface.at(id)));
+  triangles.forEach((P, t) => {
+    const box = grow(boxAround(P), reach);
+    for (let i = Math.floor(box[0] / CELL_M); i <= Math.floor(box[2] / CELL_M); i += 1) {
+      for (let j = Math.floor(box[1] / CELL_M); j <= Math.floor(box[3] / CELL_M); j += 1) {
+        const key = `${i},${j}`;
+        if (!grid.has(key)) grid.set(key, []);
+        grid.get(key).push(t);
+      }
+    }
+  });
+  const area = grow(boxAround(triangles.flat()), reach);
+  for (const line of lines) {
+    const { points, cyclic } = line;
+    line.box ??= boxAround(points);
+    if (!meets(line.box, area)) continue;
+    const count = cyclic ? points.length : points.length - 1;
+    const touched = new Uint8Array(count);
+    let any = false;
+    for (let k = 0; k < count; k += 1) {
+      const [p, q] = [points[k], points[(k + 1) % points.length]];
+      const box = grow(boxAround([p, q]), reach);
+      const seen = new Set();
+      search: for (let i = Math.floor(box[0] / CELL_M); i <= Math.floor(box[2] / CELL_M); i += 1) {
+        for (let j = Math.floor(box[1] / CELL_M); j <= Math.floor(box[3] / CELL_M); j += 1) {
+          for (const t of grid.get(`${i},${j}`) ?? []) {
+            if (seen.has(t)) continue;
+            seen.add(t);
+            if (segmentNear(p, q, triangles[t], reach)) {
+              touched[k] = 1;
+              any = true;
+              break search;
+            }
+          }
+        }
+      }
+    }
+    if (!any) continue;
+    const read = Uint8Array.from(alongFrom(points, cyclic, touched), (d) => (d <= base + ARC_SLACK_M ? 1 : 0));
+    const near = alongFrom(points, cyclic, read);
+    // A segment's profile ends at the next one's first breakpoint, and an
+    // open line's start goes on at its first step's grade, which ends
+    // there too: the segment after each needed one is needed.
+    const within = (k) => near[k] <= base + ARC_SLACK_M;
+    const need = Uint8Array.from(near, (_, k) => (within(k) || ((cyclic || k > 0) && within((k - 1 + count) % count)) ? 1 : 0));
+    out.set(line, { read, need });
+  }
+  return out;
+}
+
+// How far along a line (its points, cyclic or not) each segment lies from
+// the nearest segment flagged in `touched`: 0 for those, and otherwise
+// the arc between their nearer ends.
+function alongFrom(points, cyclic, touched) {
+  const count = touched.length;
+  const length = Array.from({ length: count }, (_, k) => distance(points[k], points[(k + 1) % points.length]));
+  const apart = new Float64Array(count).fill(Infinity);
+  // Forward and back, twice round a cyclic line.
+  for (const forward of [true, false]) {
+    let since = Infinity;
+    for (let n = 0; n < (cyclic ? 2 * count : count); n += 1) {
+      const k = forward ? n % count : count - 1 - (n % count);
+      if (touched[k]) [apart[k], since] = [0, 0];
+      else [apart[k], since] = [Math.min(apart[k], since), since + length[k]];
+    }
+  }
+  return apart;
+}
+
+// Whether segment pq passes within `by` of triangle P (inside it, or
+// within `by` of an edge).
+function segmentNear(p, q, P, by) {
+  const side = Math.sign(cross(sub(P[1], P[0]), sub(P[2], P[0])));
+  const inside = (x) => [0, 1, 2].every((e) => side * cross(sub(P[(e + 1) % 3], P[e]), sub(x, P[e])) >= 0);
+  if (inside(p) || inside(q)) return true;
+  for (let e = 0; e < 3; e += 1) {
+    const [a, b] = [P[e], P[(e + 1) % 3]];
+    if (segmentsMeet(p, q, a, b)) return true;
+    if (nearestOn(a, p, q).d <= by || nearestOn(p, a, b).d <= by || nearestOn(q, a, b).d <= by) return true;
+  }
+  return false;
+}
+
+// Arcs along a line are measured here on its points as drawn and read on
+// them rounded to the millimetre, each moved by up to √2 / 2 of one: a
+// stretch of the base length differs by far less than this between the
+// two.
+const ARC_SLACK_M = 0.1;
+
+// Cells of the changed-triangle grid.
+const CELL_M = 4;
+
+// The box around points, and whether two boxes meet.
+function boxAround(points) {
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y] of points) [box[0], box[1], box[2], box[3]] = [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)];
+  return box;
+}
+const meets = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+
+// Two places this close, relative to their distance from the origin, are
+// one for finding the triangle under a point: rounding, not ground.
+const NEAR_M = 1e-9;
+
+// p's weights on a triangle's three corners.
+function barycentric([A, B, C], p) {
+  const det = (B[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (B[1] - A[1]);
+  const b = ((p[0] - A[0]) * (C[1] - A[1]) - (C[0] - A[0]) * (p[1] - A[1])) / det;
+  const c = ((B[0] - A[0]) * (p[1] - A[1]) - (p[0] - A[0]) * (B[1] - A[1])) / det;
+  return [1 - b - c, b, c];
+}
+
+// No drawn triangle is as thin as THINNEST_M (way-geometry.mjs: rounded to
+// the shipped millimetre, it could flip or flatten), and so none has an
+// edge that short: a broken invariant is a fault.
+function checkThin(surface) {
+  for (const { draw } of surface.pieces) {
+    for (const T of draw) {
+      const [a, b, c] = T.map((id) => surface.at(id));
+      const height = heightOf(a, b, c);
+      if (!(height > THINNEST_M)) throw new Error(`a drawn triangle of a way's ribbon at ${a[0]}, ${a[1]} is ${height} m thick, under ${THINNEST_M} m`);
+    }
+  }
+}

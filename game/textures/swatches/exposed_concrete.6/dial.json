@@ -1,0 +1,24 @@
+{
+ "swatch": "exposed_concrete.6",
+ "target_colour": "#9e8a80",
+ "colour_mean_before": [
+  210,
+  211,
+  210
+ ],
+ "colour_mean_after": [
+  158,
+  138,
+  128
+ ],
+ "gain": [
+  0.753,
+  0.655,
+  0.61
+ ],
+ "clipped_note": "gain > 1 can clip highlights",
+ "roughness_target": 0.9,
+ "roughness_mean_before": 0.277,
+ "roughness_mean_after": 0.9,
+ "spread": 0.5
+}

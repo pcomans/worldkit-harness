@@ -1,0 +1,6 @@
+interface:
+  display_name: "Board Subscription"
+  short_description: "Wake an isolated Codex worker on Vercel Board events"
+  default_prompt: "Use $board-subscription to verify my Board route and preview a notification."
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,25 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "mid-atlantic-test",
+        "parent": "test-ocean",
+        "name": "Hand-made test region around lon -30, lat 40",
+        "urls": { "pbf": "https://download.geofabrik.de/test-ocean/mid-atlantic-test-latest.osm.pbf" }
+      },
+      "geometry": { "type": "MultiPolygon", "coordinates": [[[[-31, 39], [-29, 39], [-29, 41], [-31, 41], [-31, 39]]]] }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "far-away-test",
+        "parent": "test-ocean",
+        "name": "Hand-made test region nowhere near it",
+        "urls": { "pbf": "https://download.geofabrik.de/test-ocean/far-away-test-latest.osm.pbf" }
+      },
+      "geometry": { "type": "Polygon", "coordinates": [[[10, 50], [11, 50], [11, 51], [10, 51], [10, 50]]] }
+    }
+  ]
+}

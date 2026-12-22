@@ -1,0 +1,16 @@
+{
+  "name": "worldkit-validate",
+  "private": true,
+  "type": "module",
+  "description": "Cesium's 3d-tiles-validator and the Khronos glTF validator over a world tree (docs/TILES3D_FORMAT.md).",
+  "engines": {
+    "node": ">=26.9.0"
+  },
+  "scripts": {
+    "validate": "node validate.mjs"
+  },
+  "devDependencies": {
+    "3d-tiles-validator": "0.6.1",
+    "gltf-validator": "2.0.0-dev.3.10"
+  }
+}

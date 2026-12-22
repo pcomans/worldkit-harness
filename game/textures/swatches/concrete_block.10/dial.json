@@ -1,0 +1,24 @@
+{
+ "swatch": "concrete_block.10",
+ "target_colour": "#6b4a35",
+ "colour_mean_before": [
+  207,
+  210,
+  210
+ ],
+ "colour_mean_after": [
+  107,
+  74,
+  53
+ ],
+ "gain": [
+  0.516,
+  0.352,
+  0.252
+ ],
+ "clipped_note": "gain > 1 can clip highlights",
+ "roughness_target": 0.9,
+ "roughness_mean_before": 0.278,
+ "roughness_mean_after": 0.899,
+ "spread": 0.5
+}

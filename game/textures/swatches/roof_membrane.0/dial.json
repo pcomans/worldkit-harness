@@ -1,0 +1,25 @@
+{
+ "swatch": "roof_membrane.0",
+ "source_material": "roof_membrane",
+ "target_colour": "#f2f0eb",
+ "colour_mean_before": [
+  208,
+  215,
+  222
+ ],
+ "colour_mean_after": [
+  242,
+  240,
+  235
+ ],
+ "gain": [
+  0.277,
+  0.38,
+  0.597
+ ],
+ "clipped_note": "Contrast scaled around target mean to preserve highlights and shadows",
+ "roughness_target": 0.82,
+ "roughness_mean_before": 0.356,
+ "roughness_mean_after": 0.82,
+ "spread": 0.5
+}

@@ -1,0 +1,25 @@
+{
+ "swatch": "roof_shingle.6",
+ "source_material": "roof_shingle",
+ "target_colour": "#5e7a5a",
+ "colour_mean_before": [
+  140,
+  147,
+  153
+ ],
+ "colour_mean_after": [
+  94,
+  122,
+  90
+ ],
+ "gain": [
+  0.672,
+  0.831,
+  0.589
+ ],
+ "clipped_note": "Contrast scaled around target mean to preserve highlights and shadows",
+ "roughness_target": 0.92,
+ "roughness_mean_before": 0.599,
+ "roughness_mean_after": 0.92,
+ "spread": 0.5
+}

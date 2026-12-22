@@ -1,0 +1,233 @@
+# Connected walls in the place build
+
+A mapped barrier can cross a street in plan and belong to a bridge above
+it. A retaining wall can have a plausible height while the slope beside
+it still covers the wall. The build needs both the connected trace and
+the surfaces it will meet.
+
+## Running a surveyed build
+
+The [ordinary build](build-pipeline.html#walls) runs the fit automatically
+with `--grade`, surface ways tagged `barrier=wall` or `barrier=retaining_wall`
+and a fetched point cloud recorded in the place's `sources.json`. It does not
+need a separate study or a list of repairs.
+
+The tested environment is Linux with Python 3.12, GNU coreutils, a C++20
+compiler with OpenMP, the zstd development library and the usual Node
+and osmium-tool setup. Use an executable scratch filesystem for the
+temporary numerical libraries. With the place inputs already fetched
+and the survey measurements filed, an example run is
+
+```sh
+python3 -m venv "$WK_SCRATCH/wall-env"
+. "$WK_SCRATCH/wall-env/bin/activate"
+python3 -m pip install -r pipeline/walls/requirements.txt
+node tools/machine-lock.mjs run --name=place -- npm run build -- "$PLACE/place.json" "$OUT" --grade
+```
+
+The adapter reads Web Mercator EPT with LAZ nodes, a local manifest,
+the survey datum, the elevation rasters and the map extract record.
+Separate terrain surveys retain their own bounds. The fit samples each
+raster in its own grid and leaves the gap between them unobserved.
+A way can leave survey coverage and re-enter it. Fit its covered runs
+separately, keeping their original direction, tags and surveyed neighbours.
+A gap is allowed only outside the place. Losing in-place wall length
+or cutting a solid footprint stops the fit.
+
+All rasters must use the same vertical datum as the points. The build verifies
+the source records, manifest totals, node sizes and available checksums.
+A fetched binary EPT or an incomplete fetch stops the wall fit by name.
+Inspect the coverage before relying on the result. A request covering
+all terrain areas can still meet a source that covers only some of them.
+
+An ungraded build, a place without surface wall ways or a place without
+a fetched cloud keeps the ordinary barriers and reports why. A local
+[height measurement](HEIGHTS.md) may have just `point_cloud.folder`
+and a datum pair (`horizontal`, `vertical`). That record alone can
+outlive its measurement files. Any additional fetch fields or a
+`nodes.json` manifest in the folder require the full survey checks.
+
+## Where the geometry changes
+
+1. [Fit](../pipeline/steps/fit-mapped-walls.mjs) the connected traces
+   before road grading. Invalid survey inputs and unsupported map cuts
+   fail before the whole-place road solve. The map and elevation raster supply the initial
+   wall profile. Classified first returns inform the neighbouring
+   terrain. The ordinary road grade and any authored geometry are still
+   assembled by the place builder.
+2. [Place](../pipeline/steps/place-mapped-walls.mjs) the fit against
+   the actual decks, roofs, cuts and openings. Keep the way IDs with
+   the barrier runs. A mapped deck edge may need support beyond the
+   measured road surface. Inferred support and direct contact are
+   recorded separately.
+3. [Rebuild the tiles](../pipeline/steps/mesh-wall-terrain.mjs).
+   Replace the selected runs, change nearby ground in the three closest
+   levels and include wall collision at the closest level. Verify the
+   encoded mesh, check the final ground and road surface, and drape the
+   starts on that ground. Distant levels retain their generalised forms.
+
+The fit changes ground samples within eight metres of a placed wall.
+Vehicle pavement keeps its graded triangles and heights. A bank vertex
+within half a metre of the pavement or a tunnel cut also keeps its
+height. The fit gains weight up to two metres from that edge. The
+triangles between vertices can still slope. Neighbouring tiles in the
+same build share these limits. A separate clearance check lets banks
+change beneath a high bridge.
+
+The original tile records, placement and ground edits share one
+private workspace for the lifetime of the build. The numerical
+solver lives in [pipeline/walls](../pipeline/walls). A private
+research replay uses that implementation to test other inputs and
+produce comparisons.
+Reference geometry, scores, inspection tools and highlight colours stay
+out of the regular player.
+
+## Reusing a wall solution
+
+The [build cache](REFINING.md#repeating-a-graded-build) stores verified
+survey data and predictions for the complete connected fit. A build
+checks the place, source records, extract, terrain rasters, point cloud
+metadata, solver sources and tool versions. It rereads the bytes of
+every point cloud node used by the fit. A missing node or a mismatch
+with a declared checksum still fails. A changed input that satisfies
+its source record requires a fresh solve.
+
+On reuse the build verifies the archive checksum, installs the solver
+from this checkout in a fresh workspace, recompiles its native kernels
+and verifies the material and prediction records. It loads no programs
+from the archive and takes no prior fit from the place. Every build
+captures its own scene and places the walls again, including the ground
+edits and collision checks. Removing the archive costs one new solve.
+
+## Reading the result
+
+`walls.json` beside the world tree records source fingerprints, ways,
+connected structures, placed ways, tile readbacks and terrain changes.
+A split wall has one coverage entry under its original map ID.
+`surveyRuns` counts its fitted traces when there is more than one.
+Lengths exclude unsurveyed continuations outside the place. The structure
+count refers to connected groups after clipping.
+`surface.gradePinned` counts neighbouring vertex entries held at the
+existing grade by pavement and tunnel cuts. The count includes repeated
+entries at tile edges and across levels. It excludes the pavement itself.
+A way intersecting the build may have a connected neighbour entirely
+outside it. Compare each way's `in_scope_m`, `outside_m`, `openings_m`
+and `inPlace` in metres. `changed_m` compares sections with the original
+barrier geometry at a 5 cm threshold. A change says nothing about
+accuracy. A missing original counts as changed.
+
+A solid `area=yes` footprint with a mapped rise is one body. A cell
+selection that intersects its interior gets the whole shell, owned once
+per level. Its `inPlace` perimeter includes any `owned_outside_m`
+beyond the selected cells. Touching just the boundary gives no ownership.
+A real gate, cut or ambiguous support still interrupts the fit.
+
+`roadContact` distinguishes seated, inferred, unsupported and withheld
+spans. `surface` counts edited tiles, added and changed vertices and
+missing support. Counts span detail levels and may include shared
+vertices. `peak` is the largest absolute change in metres. Check the
+build verdict as well. A world can be written even when a check fails.
+
+For a complete example without private data, run the single-wall
+[synthetic survey](../tests/bench/wall-survey.mjs) in the same environment.
+
+```sh
+node tools/machine-lock.mjs run --name=wall-test -- node tests/bench/wall-survey.mjs
+```
+
+The checked piece field can differ from the fitted surface. The wall
+method can change ground inside an authored footprint. The build warns
+on that overlap. `authored_ground` records moved and inserted vertex
+entries by piece and level, including the largest height change at a
+pre-existing vertex. Piece checks describe the earlier field. The ground
+partition, shipped road checks and car starts use the fitted surface.
+
+The original trim decisions for replaced ways are in `initial`.
+`todo.json` lists remaining omissions, including the actual map segments
+withheld for lack of deck support or left clear at a crossing. The
+retaining wall entries still describe the step in the input survey.
+
+## What a wall does
+
+The build reports one purpose per continuous **placed** span in
+`walls.json` under `coverage[way].purposes`. A gate can split one way into
+two spans. Each has a plan trace (`line`, segments in metres east and
+north of `source.origin`), length, height description, support and the
+reason for its classification. The top-level `purposes` counts the total,
+unknown and reviewed spans. The build works offline.
+
+A reviewed photo can explain an otherwise unknown span. Its `review`
+carries the suggestion, confidence, observation, limitation and request
+hash. The original rule remains under `rule`. A purpose changes the
+report alone. A seat on a bank still has to hold the bank and a guard
+on a bridge still needs the bridge underneath it. No photo sets the
+wall's height, material, ground, clearance or collision.
+
+### Optional photo review
+
+When asked to investigate unknown walls in a cell, find the spans with
+`purpose: "unknown"` in its `walls.json`. Check the fitted line against
+the plan so a neighboring ledge or wall on another level cannot stand
+in for the target. Use a full build to identify the complete span before
+filing a decision. Ordinary builds never fetch photos or contact a model.
+
+Use the [purpose guide](../tools/lib/wall-purpose/question.txt) and prepare
+a private batch outside both repositories. Each batch is one request.
+The tool checks supplied evidence. Photo collection is a separate task.
+
+* `subjects.json` maps a short code starting with a letter to
+  `{"way":"w123","span":"<span digest from walls.json>"}` for each
+  subject. The mapping stays local.
+* Each code has a folder. Put the marked plan in `plan.png` with the
+  subject in red, a north arrow and the camera markers. Include one to
+  four dated public views `A.png` through `D.png` and all four oblique
+  views `N.png`, `E.png`, `S.png`, `W.png` aimed at the span. The letters
+  are directions of sight. Export non-interlaced 8-bit PNGs with only
+  IHDR, IDAT and IEND chunks. Check the visible pixels for private data.
+  See the [packet instructions](../tools/lib/wall-purpose/common.txt).
+* `facts.json` in each folder holds the public map `subject` with
+  `tags` and `lengthMetres` (the placed span or its parent way),
+  `touchingFeatures`, `extentMetres`, `symbolKey` and `views`.
+  The subject can also have a boolean `gateOnWay`. Each touching feature
+  has `sharedM`, `sharedNodes` and `tags`. Supply string values for the
+  [allowed physical tags](../tools/lib/wall-purpose/request.mjs).
+  Each view has `id`, `date` and `source` in image order, first A and
+  any further lettered views, then N, E, S, W. Optional fields are
+  `marker`, `bearingClockwiseFromPlanTop` and `tiltFromVertical`. Use the
+  imagery's own dates. Keep local identifiers, game views, review notes
+  and private data out of the codes, facts and images.
+
+The first command checks the packet and prints the request hash. With
+an existing receipt it prints the answers and cost. Only `--send` can
+make a paid request. It requires spending approval and a funded
+`AI_GATEWAY_API_KEY`. Review the answers against the pictures before
+accepting any. For example, for a batch with codes `a1` and `a2` where
+only the first has a convincing explanation, run
+
+```sh
+node tools/wall-purpose.mjs "$OUT/walls.json" "$BATCH"
+node tools/wall-purpose.mjs "$OUT/walls.json" "$BATCH" --send
+node tools/wall-purpose.mjs "$OUT/walls.json" "$BATCH" --accept=a1 --to-world="$TREE"
+```
+
+Rebuilding with that world tree reads `wall-purposes.json` at its root.
+Filing a different decision over an existing one stops. An explicit
+unknown remains in the batch. A missing, incomplete or changed receipt
+stops reuse. Check charges before attempting a fresh batch. The request
+includes the [tested low effort setting](model-notes/2026-12-20-wall-purpose-helium.md).
+Confidence is self-reported. Keep acceptance explicit until independent
+validation establishes how accurately the model labels unseen walls.
+
+The global `wall-purposes.json` uses version 3 with no `place` field.
+The report’s version 2 span digest binds the way, map roles, mapped rise,
+geographic trace (both endpoints per section) and contact. When hashes
+differ, every corresponding endpoint must agree within 0.2 mm to allow
+for solver rounding. Ambiguous matches stop the build. The build origin can move. Retain the original
+report and version 1 reviews until every old span is matched against
+its original evidence. Changing a version number cannot convert a hash. When the span changes or a rule now identifies it,
+the build uses the current rule (including unknown), warns and lists the
+old decision in `purposes.stale` with the way, digest and reason. Review
+the changed trace before retiring the old record in the world tree.
+On partial builds, `purposes.unmatched` lists decisions that may simply
+lie outside the selected cells. Check those against a full build.
+Malformed decisions, duplicate spans and files with a `place` field stop the build.

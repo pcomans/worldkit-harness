@@ -1,0 +1,216 @@
+{
+  "earlier": {
+    "settings": {
+      "gridM": 1,
+      "limits": {
+        "crossfall": 0.4,
+        "grade_change": 0.1,
+        "grade_change_base_m": 4,
+        "grade_change_least_m": 0.5
+      },
+      "noiseM": 0.02,
+      "surveyM": 1,
+      "tolerance_m": 0.01
+    },
+    "drivable": {
+      "crossfall": 0.6,
+      "grade_change": 0.3
+    },
+    "shipped_failures": {
+      "crossfall": 352,
+      "grade_change_along": 363,
+      "unread": 0
+    },
+    "undrivable_count": 47,
+    "faults": 0,
+    "levels": [
+      {
+        "border_vertices": 98090,
+        "border_vertices_simplified": 83904,
+        "brotli_bytes": 36827614,
+        "buildings": 225,
+        "bytes": 85303536,
+        "ground_check_failures": [],
+        "level": 0,
+        "tag": "l0",
+        "tiles": 2464,
+        "triangles": 4250688,
+        "vertices": 2193630,
+        "worst_vertical_error_tolerances": 3.251
+      },
+      {
+        "border_vertices": 49300,
+        "border_vertices_simplified": 19113,
+        "brotli_bytes": 12651814,
+        "buildings": 1183,
+        "bytes": 24831456,
+        "ground_check_failures": [],
+        "level": 1,
+        "tag": "l1",
+        "tiles": 616,
+        "triangles": 800801,
+        "vertices": 427132,
+        "worst_vertical_error_tolerances": 1
+      },
+      {
+        "border_vertices": 24588,
+        "border_vertices_simplified": 6467,
+        "brotli_bytes": 6574888,
+        "buildings": 1122,
+        "bytes": 12756352,
+        "ground_check_failures": [],
+        "level": 2,
+        "tag": "l2",
+        "tiles": 154,
+        "triangles": 305327,
+        "vertices": 165893,
+        "worst_vertical_error_tolerances": 1
+      },
+      {
+        "border_vertices": 0,
+        "border_vertices_simplified": 0,
+        "brotli_bytes": 3127126,
+        "buildings": 1069,
+        "bytes": 6073776,
+        "ground_check_failures": [],
+        "level": 3,
+        "tag": "l3",
+        "tiles": 55,
+        "triangles": 83016,
+        "vertices": 42638,
+        "worst_vertical_error_tolerances": 1.39
+      },
+      {
+        "border_vertices": 0,
+        "border_vertices_simplified": 0,
+        "brotli_bytes": 2119822,
+        "buildings": 1034,
+        "bytes": 4158200,
+        "ground_check_failures": [],
+        "level": 4,
+        "tag": "l4",
+        "tiles": 21,
+        "triangles": 37636,
+        "vertices": 19284,
+        "worst_vertical_error_tolerances": 1.129
+      }
+    ],
+    "seconds": {
+      "gate": 513.041,
+      "index": 371.898,
+      "level_3": 285.493,
+      "level_4": 411.836,
+      "levels_0_1_2": 1380.445,
+      "slowest_tile": 747.141,
+      "sources": 138.148
+    },
+    "drive_legs": 152
+  },
+  "surface_first": {
+    "settings": {
+      "gridM": 1,
+      "limits": {
+        "crossfall": 0.4,
+        "grade_change": 0.1,
+        "grade_change_base_m": 4,
+        "grade_change_least_m": 0.5
+      },
+      "noiseM": 0.02,
+      "surveyM": 1,
+      "tolerance_m": 0.01
+    },
+    "drivable": {
+      "crossfall": 0.6,
+      "grade_change": 0.3
+    },
+    "shipped_failures": {
+      "crossfall": 231,
+      "grade_change_along": 202,
+      "unread": 0
+    },
+    "undrivable_count": 4,
+    "faults": 0,
+    "levels": [
+      {
+        "border_vertices": 71428,
+        "border_vertices_simplified": 61004,
+        "brotli_bytes": 29763086,
+        "buildings": 227,
+        "bytes": 73715440,
+        "ground_check_failures": [],
+        "level": 0,
+        "tag": "l0",
+        "tiles": 2464,
+        "triangles": 2365965,
+        "vertices": 1234319,
+        "worst_vertical_error_tolerances": 2.95
+      },
+      {
+        "border_vertices": 35988,
+        "border_vertices_simplified": 16257,
+        "brotli_bytes": 10952906,
+        "buildings": 1184,
+        "bytes": 22602140,
+        "ground_check_failures": [],
+        "level": 1,
+        "tag": "l1",
+        "tiles": 616,
+        "triangles": 394665,
+        "vertices": 216678,
+        "worst_vertical_error_tolerances": 1
+      },
+      {
+        "border_vertices": 17926,
+        "border_vertices_simplified": 5913,
+        "brotli_bytes": 6055143,
+        "buildings": 1123,
+        "bytes": 12050072,
+        "ground_check_failures": [],
+        "level": 2,
+        "tag": "l2",
+        "tiles": 154,
+        "triangles": 187411,
+        "vertices": 103029,
+        "worst_vertical_error_tolerances": 1
+      },
+      {
+        "border_vertices": 0,
+        "border_vertices_simplified": 0,
+        "brotli_bytes": 3011054,
+        "buildings": 1070,
+        "bytes": 5930320,
+        "ground_check_failures": [],
+        "level": 3,
+        "tag": "l3",
+        "tiles": 55,
+        "triangles": 49183,
+        "vertices": 25663,
+        "worst_vertical_error_tolerances": 1.031
+      },
+      {
+        "border_vertices": 0,
+        "border_vertices_simplified": 0,
+        "brotli_bytes": 2078749,
+        "buildings": 1035,
+        "bytes": 4105536,
+        "ground_check_failures": [],
+        "level": 4,
+        "tag": "l4",
+        "tiles": 21,
+        "triangles": 26141,
+        "vertices": 13524,
+        "worst_vertical_error_tolerances": 1.099
+      }
+    ],
+    "seconds": {
+      "gate": 540.94,
+      "index": 376.624,
+      "level_3": 330.701,
+      "level_4": 483.333,
+      "levels_0_1_2": 1158.379,
+      "slowest_tile": 820.272,
+      "sources": 147.648
+    },
+    "drive_legs": 152
+  }
+}

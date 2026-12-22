@@ -1,0 +1,8 @@
+{
+ "format": "worldkit/swatch-texture",
+ "version": 1,
+ "swatch": "concrete_block.3",
+ "tile_m": 2,
+ "roughness_mean": 0.899,
+ "source": "fal PATINA, dialled to the palette's colour and roughness (dial.json)"
+}

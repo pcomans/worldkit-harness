@@ -1,0 +1,86 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Material explorer</title>
+<style>
+*{box-sizing:border-box}body{max-width:1180px;margin:36px auto;padding:0 20px;background:#f5f6f2;color:#18362e;font:16px/1.45 system-ui}
+h1{font:44px Georgia;margin:8px 0}p{margin:4px 0 12px}nav{background:#f5f6f2;padding:14px 0;display:flex;gap:10px;flex-wrap:wrap;position:sticky;top:0;z-index:1}
+main{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:18px;align-items:start}
+article{padding:14px;border:1px solid #d5dcd6;background:white;border-radius:14px}
+a{display:block;aspect-ratio:1;border-radius:8px;overflow:hidden}img{display:block;width:100%;height:100%}img[hidden]{display:none}
+button,select,input{font:inherit;color:inherit;border-radius:7px;padding:9px;border:1px solid #b6c5bf;background:white;max-width:100%}input{flex:1;min-width:140px}
+button{cursor:pointer}nav button[aria-pressed=true]{background:#18564a;color:white}
+article button{padding:0;border:2px solid white;border-radius:50%;box-shadow:0 0 0 1px #ddd;width:min(28px,9%);aspect-ratio:1;margin:4px}
+article button[aria-pressed=true]{box-shadow:0 0 0 2px #17654a}
+h2{font-size:19px;margin:12px 0 4px}article p,small{color:#526963;font-size:14px}
+small{display:block;margin-top:8px}#error{color:#963022}#status{font-size:14px;color:#246150}
+@media(max-width:720px){nav{position:static;gap:6px}body{margin:18px auto}h1{font-size:35px}nav button{font-size:14px}}
+</style>
+<h1>Material explorer</h1><p id="status"></p>
+<nav><select id="group" aria-label="Material group"><option>All materials</option><option>Roofs</option><option>Walls</option><option>Defaults</option><option>Flat colours</option></select>
+<input type="search" placeholder="Find a material or colour" aria-label="Search">
+<button data-map="basecolor">Base colour</button><button data-map="normal">Normal</button><button data-map="roughness">Roughness</button></nav>
+<p id="error" role="alert"></p><main></main>
+<template><article><a><img loading="lazy"></a><h2></h2><p aria-live="polite"></p><div></div><small></small></article></template>
+<script>
+let data = /*DATA*/;
+const $ = selector => document.querySelector(selector), selected = new Map();
+let map = "basecolor";
+const searchText = s => s.toLowerCase().replace(/[-_]/g," ");
+function draw() {
+  $("#status").textContent = data.count + " texture sets · " + data.flat + " flat colours · " + (data.live ? "Live from this checkout" : "Local snapshot");
+  const group = $("#group"), query = searchText($("input").value.trim());
+  for (const btn of document.querySelectorAll("[data-map]")) {
+    btn.setAttribute("aria-pressed",btn.dataset.map === map);
+    btn.onclick = () => { map = btn.dataset.map; draw(); };
+  }
+  const grid = $("main");
+  grid.replaceChildren();
+  for (const category of [...group.options].slice(1)) {
+    if (group.selectedIndex && group.value !== category.value) continue;
+    for (const c of data.cards.filter(c => c.group === category.value)) {
+      const match = searchText(c.title+" "+c.material+" "+c.group).includes(query);
+      const choices = c.choices.filter(s => match || searchText(s.name+" "+s.hex+" "+s.id).includes(query));
+      if (!choices.length) continue;
+      const el = $("template").content.firstElementChild.cloneNode(true);
+      el.querySelector("h2").textContent = c.title;
+      const buttons = el.querySelector("div"), link = el.querySelector("a"), img = el.querySelector("img");
+      function show(s) {
+        const url = s.maps[map];
+        img.hidden = !url;
+        if (url) {
+          img.alt = c.title + " · " + s.name + " · " + map;
+          link.href = img.src = url;
+        } else link.style.background = s.hex;
+        el.querySelector("p").textContent = (s.repeat ? s.repeat + " m repeat" : "Flat colour") + " · " + s.name;
+        el.querySelector("small").textContent = s.id + " · " + s.hex + " · Roughness " + s.roughness;
+        for (const b of buttons.children) b.setAttribute("aria-pressed",b.dataset.id === s.id);
+      }
+      for (const s of choices) {
+        const b = document.createElement("button");
+        b.title = s.name; b.dataset.id = s.id; b.style.background = s.hex;
+        b.setAttribute("aria-label", c.title + " " + s.name);
+        b.onclick = () => { selected.set(c.material,s.id); show(s); };
+        buttons.append(b);
+      }
+      show(choices.find(s => s.id === (selected.get(c.material) ?? c.start)) ?? choices[0]);
+      grid.append(el);
+    }
+  }
+  if (!grid.children.length) grid.textContent = "No matching swatches.";
+}
+$("#group").onchange = $("input").oninput = draw;
+draw();
+async function refresh() {
+  if (document.hidden) return;
+  try {
+    const res = await fetch("/library.json");
+    if (!res.ok) throw Error(await res.text());
+    const next = await res.json();
+    if (JSON.stringify(next) !== JSON.stringify(data)) { data = next; draw(); }
+    $("#error").textContent = "";
+  } catch (e) {
+    $("#error").textContent = "Showing the last loaded library. Live update failed. " + e.message;
+  }
+}
+if (data.live) { setInterval(refresh, 5000); document.addEventListener("visibilitychange", refresh); }
+</script></html>

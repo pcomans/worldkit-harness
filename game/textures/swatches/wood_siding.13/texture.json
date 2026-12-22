@@ -1,0 +1,8 @@
+{
+ "format": "worldkit/swatch-texture",
+ "version": 1,
+ "swatch": "wood_siding.13",
+ "tile_m": 2,
+ "roughness_mean": 0.842,
+ "source": "fal PATINA, dialled to the palette's colour and roughness (dial.json)"
+}

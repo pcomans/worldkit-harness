@@ -1,0 +1,14 @@
+node_modules/
+build/
+tests/fixtures/synthetic/terrain.tif
+cache/
+places/*/data/
+game/.godot/
+game/export/
+.DS_Store
+paths.local.sh
+.env
+
+# Skills restored from skills-lock.json by `npx skills install` (third-party text)
+/.agents/
+/.claude/skills/browser

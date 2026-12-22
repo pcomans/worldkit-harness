@@ -1,0 +1,215 @@
+import { createHash } from "node:crypto";
+import { intersect } from "../lib/booleans.mjs";
+import { area, pointInMultiPolygon, rectangle } from "../lib/geometry.mjs";
+import { readOsmFeatures } from "../lib/osm.mjs";
+import { placeWater, validatePlace } from "../lib/place.mjs";
+import { placeLand } from "../lib/piers.mjs";
+import { placeGridCells, readSeaRecord } from "../lib/place-cells.mjs";
+import { indexOf as cellIndex } from "../lib/quad-grid.mjs";
+import { keepOffMm, tileLinesMm } from "../lib/tiles3d-write.mjs";
+import { createProjection } from "../lib/projection.mjs";
+import { createTerrainSurface } from "../lib/terrain-surface.mjs";
+import { loadPlaceTerrain } from "../lib/terrain-raster.mjs";
+import { compareSourceKeys } from "../lib/util.mjs";
+import { readPlaceInventory } from "../lib/deck-inventory.mjs";
+import { placeLockRefusal } from "../../tools/machine-lock.mjs";
+
+export class UsageError extends Error {}
+
+/** Read and validate the place, survey, map and requested grid. */
+export function readSite({ args, observer, command, inputs }) {
+  // The options the build knows: refused, named, before anything is read
+  // when one is not among them or one that takes a value has none (never
+  // ignored: an option ignored gives a build other than the one asked for).
+  const VALUED = ["cells", "start", "context-beyond", "context-centre", "world"];
+  for (const arg of args.filter((a) => a.startsWith("--"))) {
+    const name = arg.slice(2).split("=")[0];
+    if (name === "grade") continue;
+    if (!VALUED.includes(name)) {
+      throw new UsageError(`build-slice: unknown option --${name}: the options are ${[...VALUED.slice(0, 4).map((v) => `--${v}=`), "--grade[=]", ...VALUED.slice(4).map((v) => `--${v}=`)].join(", ")}`);
+    }
+    if (!arg.includes("=")) {
+      throw new UsageError(`build-slice: --${name} takes a value: --${name}=<value>`);
+    }
+  }
+  const grade = args.find((arg) => arg === "--grade" || arg.startsWith("--grade="));
+  const gradeTolerance = grade == null ? null : grade.includes("=") ? Number(grade.slice(8)) : 0.01;
+  if (grade && !(gradeTolerance > 0)) throw new Error(`--grade: the tolerance must be positive, not ${grade.slice(8)}`);
+  const option = (name) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
+  const [recipe, out] = args.filter((arg) => !arg.startsWith("--"));
+  // A real place is built only under the machine lock (docs/PRACTICES.md, Running the tests).
+  const refusal = recipe && placeLockRefusal(recipe, command);
+  if (refusal) throw new UsageError(refusal);
+  const started = performance.now();
+  observer.begin?.(recipe);
+  const { placePath, downloadId, place } = inputs.recipe(recipe);
+  validatePlace(place, { files:false, path:placePath });
+  validatePlace(place, { path: placePath });
+  // The water level in metres, or null where the place says "none" (no water drawn).
+  const water = placeWater(place);
+  const projection = createProjection(place.origin);
+  // Not yet on the halving grid (PHP-218), refused by name rather than built
+  // another way: context cells.
+  for (const name of ["context-beyond", "context-centre"]) if (option(name) != null) throw new Error(`--${name}: context cells are NOT YET BUILT on the halving grid (PHP-218)`);
+  // The place's public inventory of structures (docs/DECKS.md, The inventory
+  // of structures): read at its pin (refused when the file is not the one
+  // pinned), listed against the decks below; it draws nothing.
+  const inventory = place.structure_inventory ? readPlaceInventory(place, placePath) : null;
+  // The place's land, its outline (place.json) and the piers the survey
+  // holds (piers.mjs, docs/PLACE.md Piers), is `clip` below, read once the
+  // map is.
+  // Fingerprint exactly the bytes used for grading, even for a place
+  // without a fetch receipt. Separate surveys have separate rasters.
+  const terrainHashes = [];
+  const observe = gradeTolerance != null
+    ? data => terrainHashes.push(createHash("sha256").update(data).digest("hex")) : undefined;
+  const raster = loadPlaceTerrain(place, water, observe);
+  const surface = createTerrainSurface({ raster, projection, gridM: place.terrain_grid_m });
+  // The place's sea cells (docs/PLACE.md, sea_area): the halving grid's cells
+  // (T2, grid level 16, each 16/<x>/<y>) the sea area takes in whole, off the
+  // place's land (a grid cell meeting the land is a land cell), that the
+  // map's coastline says are water and in which nothing is mapped but water
+  // and what may stand in the sea (sea-area.mjs). Each is built as the water
+  // at the water level at every tile level (outside the outline, all of it is
+  // the sea outside, slice.mjs); a deck standing in one is drawn (deckInPlace,
+  // below), nothing else standing in it is. A water cell holding anything that
+  // refuses it (a pier not made land, water with a key not known) is refused:
+  // not built, so unknown ground, and listed by kind (todo.json sea_area);
+  // what such a cell becomes is the owner's decision. A cell the map cannot
+  // place on either side of the coastline is undecided: not built either, and
+  // listed with why; so is one whose nearest coastline lies past the map
+  // extract's edge (a coastline the extract left out could be nearer). The
+  // map extract must have been cut to take the whole sea area in (its record,
+  // below), so the cells' map is all in it.
+  // An outline touching a water cell (on its line, under a millimetre off)
+  // would stand the land's ground on the line, with a skirt down to the
+  // water, where a sea cell's tiles have only the water: the border the two
+  // cells' tiles share would not match (tests/slice-check.mjs; the build's
+  // own ground check passes it, the skirt closing the step); such a cell is
+  // not built, said and listed (todo.json sea_area.touched). The
+  // outline's vertices and the cell lines are whole millimetres in plan
+  // (placeClip rounds, lineX/lineY round), but a slanted edge between two
+  // vertices can pass a cell's corner at any distance: the cell grown by
+  // half a millimetre refuses an outline on its line or passing within half
+  // a millimetre of it.
+  // The map extract's record (place-cells.mjs readSeaRecord; docs/FETCH.md),
+  // refused before the map is read when it does not take the sea area in.
+  const seaRecord = readSeaRecord(place, placePath, projection);
+  // The map, read once (after the record says it is the one cut to take the
+  // sea area in): the place's piers and the sea area's cells are found on
+  // it, and every shape the build draws comes from it.
+  const mapFeatures = [...readOsmFeatures(place.osm, projection)];
+  // The place's land (piers.mjs placeLand; docs/PLACE.md, Piers): its outline
+  // and the piers the survey holds. Everything the outline governed reads it
+  // from here on: the cells built, the survey's check, what is clipped and
+  // drawn, the buildings that are the place's. A pier not made land is
+  // listed with why (todo.json piers.refused) and left as it was.
+  const { land: clip, piers } = placeLand(place, projection, mapFeatures, placePath);
+  if (water != null) console.log(`piers: ${piers.land.length} made land (the survey holds them: todo.json piers.land), ${piers.refused.length} NOT made land, left as they were (todo.json piers.refused)`);
+  for (const { key, tag, why } of piers.refused) console.log(`piers: ${key} (${tag}) is NOT made land: ${why}`);
+  // The place's grid cells, land and sea, and where a deck is in the place
+  // (place-cells.mjs placeGridCells, the one meaning the derive step reads
+  // too); the halving grid's plan lattice, its lines whole millimetres,
+  // computed once, shared by neighbours and by every level.
+  const { lattice, landGridCells, seaArea, seaCodes, seaRects, gridIdAt, deckInPlace } = placeGridCells({ place, projection, clip, features: mapFeatures, seaRecord });
+  if (seaArea) {
+    // Said loud, each refused cell with what is mapped in it, and counted by
+    // kind (todo.json sea_area).
+    const byKind = (list) => {
+      const n = {};
+      for (const { features } of list) for (const kind of new Set(features.filter((f) => f.role !== "land").map((f) => f.kind))) n[kind] = (n[kind] ?? 0) + 1;
+      return Object.fromEntries(Object.entries(n).sort(([a], [b]) => (a < b ? -1 : 1)));
+    };
+    seaArea.refused_by_kind = byKind(seaArea.refused.map(({ features }) => ({ features: features.filter((f) => f.role === "refuses") })));
+    seaArea.standing = seaArea.standing.filter(({ code }) => seaArea.sea.includes(code));
+    seaArea.standing_by_kind = byKind(seaArea.standing);
+    // Each standing object once, with the sea cells it stands in: the steps
+    // that will draw it work on the object, not the cell.
+    const objects = new Map();
+    for (const { code, features } of seaArea.standing) {
+      for (const f of features) {
+        if (!objects.has(f.key)) objects.set(f.key, { key: f.key, kind: f.kind, cells: [], ...(f.leaves_extract ? { leaves_extract: true } : {}) });
+        objects.get(f.key).cells.push(code);
+      }
+    }
+    seaArea.standing_objects = [...objects.values()].sort((a, b) => compareSourceKeys(a.key, b.key));
+    console.log(`sea area: ${seaArea.cells} cells off the outline: ${seaArea.sea.length} sea, ${seaArea.shore.length} shore, ${seaArea.land.length} land, ${seaArea.undecided.length} UNDECIDED, ${seaArea.touched.length} water cells TOUCHED by the outline, ${seaArea.refused.length} water cells REFUSED, not built (todo.json sea_area): ${Object.entries(seaArea.refused_by_kind).map(([kind, n]) => `${kind} in ${n}`).join("; ") || "none"}`);
+    // The objects standing in sea cells (owner, 2026-11-25: "sea, plus what
+    // stands on it"): the cell is sea; a structure is one object for the
+    // whole place, solved by the steps that draw it, never cell by cell. A
+    // deck is drawn there by the deck planner (deckInPlace, below; its listing
+    // in todo.json decks); nothing else standing in a sea cell is drawn yet.
+    console.log(`sea area: objects standing in ${seaArea.standing.length} sea cells (todo.json sea_area.standing; a deck among them is drawn, todo.json decks; nothing else standing there is): ${Object.entries(seaArea.standing_by_kind).map(([kind, n]) => `${kind} in ${n}`).join("; ") || "none"}`);
+    for (const { key, kind, cells: standsIn } of seaArea.standing_objects) console.log(`sea area: ${key} (${kind}) stands in the sea cells ${standsIn.join(", ")}`);
+    for (const { key, kind } of seaArea.standing_objects.filter((o) => o.leaves_extract)) console.log(`sea area: structure incomplete in the extract: ${key} (${kind}) runs past the map extract's edge; parts of it lying wholly outside are not in the map`);
+    for (const ring of seaArea.clockwise_rings) console.log(`sea area: COASTLINE DATA ERROR: the closed ring ${ring.join(", ")} is wound clockwise (water inside, land outside); the cells it decides are undecided`);
+    for (const code of seaArea.touched) console.log(`sea area: cell ${code} is water and TOUCHED by the outline (not built, unknown ground): the outline lies on its line, or under a millimetre off; the land's tiles would stand ground on the line, skirted down to the water, where a sea cell's tiles have only the water, so the border the two cells' tiles share would not match; keep the outline at least a millimetre off the line`);
+    for (const { code, why } of seaArea.undecided) console.log(`sea area: cell ${code} is UNDECIDED (not built, unknown ground): ${why}`);
+    for (const { code, features } of seaArea.refused) console.log(`sea area: cell ${code} is water and REFUSED (not built, unknown ground): ${features.filter((f) => f.role === "refuses").map((f) => `${f.key} (${f.keys?.join(", ") ?? f.why})`).join("; ")}`);
+  }
+  // The place's cells in code order, a sea area or not: the default start
+  // (below) is the middle of this list, so it must not hang on the order the
+  // cells were found in.
+  const placeCodes = landGridCells.map(cell => cell.id).sort();
+  const cellRect = (i,j) => lattice.rect(16,i,j);
+  // The sea cells by grid id (16/<x>/<y>).
+  const isSea = new Set(seaCodes);
+  // The halving grid's cells built (T2, grid level 16): those --cells names,
+  // each refused by name unless it is one (16/<x>/<y>, named once) meeting
+  // the place's land or a sea cell; without it, every one whose rectangle
+  // meets the place's land, and every sea cell. Their lines are the plan
+  // lattice's (above).
+  // Per tile side [west, south, east, north], how far ground stays off it so
+  // the writer stores it off the side (tiles3d-write.mjs keepOffMm, D25): the
+  // mesher's band (far-mesh.mjs) and offSides take it.
+  const keepOffOf = (L, x, y) => keepOffMm(lattice.rect(L, x, y), tileLinesMm(L, x, y, projection));
+  const rectM = (rectMm) => rectangle(...rectMm.map((v) => v / 1000));
+  const gridCells = [];
+  if (option("cells") != null) {
+    const refuse = (why) => {
+      throw new Error(`--cells=${option("cells")}: ${why}`);
+    };
+    const form = "--cells names the halving grid's cells (T2, grid level 16), each 16/<x>/<y>, as the build's \"grid cells\" line names them";
+    const named = new Set();
+    for (const id of option("cells").split(",")) {
+      if (/^[23456789CFGHJMPQRVWX]{8}\+?$/u.test(id)) refuse(`${id} is a plus-code cell, no longer a unit the build builds: ${form}`);
+      const m = /^16\/(\d+)\/(\d+)$/u.exec(id);
+      if (!m || id !== `16/${Number(m[1])}/${Number(m[2])}` || Number(m[1]) >= 2 ** 17 || Number(m[2]) >= 2 ** 16) refuse(`${id} is not a grid cell: ${form}`);
+      if (named.has(id)) refuse(`${id} is named twice`);
+      named.add(id);
+      const [x, y] = [Number(m[1]), Number(m[2])];
+      const rect = lattice.rect(16, x, y);
+      if (!isSea.has(id) && !(area(intersect(rectM(rect), clip)) > 0)) refuse(`the grid cell ${id} does not meet the place's land: nothing of it to build`);
+      gridCells.push({ id, x, y, rect });
+    }
+    gridCells.sort((a, b) => a.y - b.y || a.x - b.x);
+  } else {
+    gridCells.push(...landGridCells);
+    if (gridCells.length === 0) throw new Error("no cell of the halving grid meets the place's land");
+    for (const id of seaCodes) {
+      const [x, y] = id.split("/").slice(1).map(Number);
+      gridCells.push({ id, x, y, rect: seaRects.get(id) });
+    }
+    gridCells.sort((a, b) => a.y - b.y || a.x - b.x);
+  }
+  console.log(`grid cells (T2, grid level 16): ${gridCells.length}, from ${gridCells[0].id} to ${gridCells.at(-1).id}${option("cells") == null ? "" : " (given by --cells)"}`);
+  // A plan point (metres) in a grid cell built: by the lattice's lines.
+  const builtIds = new Set(gridCells.map((cell) => cell.id));
+  const inBuilt = (p) => builtIds.has(gridIdAt(p));
+  // Where a deck is planned and drawn (docs/DECKS.md, Where a deck is drawn):
+  // deckInPlace (above), anywhere in the place's grid cells, built here or
+  // not. A deck leaving them ends at the place's edge. Its square in the
+  // world tree is still read on the outline (inPlace, deckSquare below).
+  // A plan point on the place's land: inside its outline.
+  const inPlace = (p) => pointInMultiPolygon(p, clip);
+  // The land the build builds: the place's, within the grid cells built.
+  const builtLand = option("cells") == null ? clip : intersect(clip, gridCells.flatMap((cell) => rectM(cell.rect)));
+  const codes = placeCodes.filter(code => builtIds.has(code));
+  const startable = codes;
+
+  return {
+    downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, surface, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
+    piers, placeCodes, lattice, seaArea, seaCodes, seaRects, gridIdAt, deckInPlace, isSea, keepOffOf, rectM, gridCells, builtIds,
+    inBuilt, inPlace, codes, startable,
+  };
+}

@@ -1,0 +1,472 @@
+// [Build the world] Keeps a joined build of main in a store, so a "before" exists to compare with.
+//
+// The always-built main: the
+// joined build of origin/main of the harness and of the places, kept in a
+// store keyed by its inputs, so a "before" already exists when a branch is
+// compared or the owner reviews. The lead runs it by hand after every
+// landing; branches and reviews look it up.
+//
+//   node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}"
+//   node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}" --print-latest
+//   node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}" --for=<harness commit> --places-sha=<places commit>
+//
+// WK_MAIN_BUILD_ARGS (paths.local.sh): --places=<a checkout of the places
+// repository: its origin/main is built> --place=<the place's folder in it>
+// --data=<the place's downloaded data folder> --store=<the store, outside
+// every repository>, and --start=<code>[,<code>...] where the place's
+// default start cell has no road for the car (pipeline/build-slice.mjs
+// --start): passed to the build, and part of the key and of the lookup.
+//
+// The key is the SHA-256 of: the harness commit, the places commit, the
+// place's folder, the data's digest (dataDigest: every file's bytes, nested
+// ones too), the toolchain (toolchainNow: node's version, osmium's first
+// line) and the build's options (buildFlags: BUILD_ARGS, then --start). A run fetches both
+// repositories (`git fetch origin`) and keys origin/main of each.
+//
+// The store holds, by the whole key:
+//
+//   <key>/              a complete build, and nothing else: renamed into place
+//                       only when complete
+//   <key>.<pid>/        a run's own folder, while it builds and after it fails:
+//     run.json          its processes, each with its start time (in progress
+//                       while one runs)
+//     inputs.json       the inputs and when the run started
+//     src/              the harness commit's tree, its npm ci done (compare-builds takeTree)
+//     places/           the places commit's tree; <place>/data a link to --data
+//     out/              the build's output (pipeline/build-slice.mjs <place.json> out --grade)
+//     build.out.log, build.err.log
+//     complete.json     the inputs, its verdict, its size (also in <key>/)
+//     failed.json       why it is not complete
+//
+// A run: a complete <key>/: REUSED, nothing built. A run folder of the key
+// with a process running: IN PROGRESS, nothing built. Else it builds in its
+// own folder under the machine lock (lockedBuild). The
+// build is complete when it exits 0, or exits 1 with its verdict as its last
+// line (its own checks failed, its files written: compare-builds
+// buildResult), wrote files, and the data's digest taken again afterwards is
+// unchanged; then complete.json is written and the folder renamed to
+// <key>/. A run that loses that rename (another completed the key first)
+// discards its copy. Anything else is NOT COMPLETE, with why, in
+// failed.json; the next run builds it again in its own folder. If main
+// moves while a run builds, the next run builds the new main; no run builds
+// an older main.
+//
+// After a build completes, the store keeps the KEEP newest complete builds
+// (by when their run started) and removes the rest, and every run folder
+// whose processes run no more: REMOVED and KEPT lines, each with its size.
+// Only the store's own folders (a key, or a key and a pid) are read or
+// removed. The data folder is reached only through a link, which is
+// removed, never followed.
+//
+// The lookup prints one line: the build's out folder, its key,
+// harness=<sha>, places=<sha>, verdict=passed|"<the verdict>",
+// started=<time>, tab-separated. --print-latest: the build of the current
+// key (both mains fetched, the data and toolchain as they are now).
+// --for=<harness commit> --places-sha=<places commit>: the build of those
+// two commits, the data and toolchain as they are now: a branch's base
+// (both named; the places commit is never guessed). Never another build in its place: when that key has no
+// complete build, refused with why: IN PROGRESS, NOT COMPLETE (failed.json's
+// why, or a run that died), or never built.
+//
+// Exit: 0 built, reused, in progress, discarded or found; 1 not complete or
+// refused; 2 a wrong command.
+
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { ensureDownloads, snapshotData } from "../pipeline/lib/shared-cache.mjs";
+import { fileDigest as fileHash } from "../pipeline/lib/file-inventory.mjs";
+import { inventory, verify } from "../pipeline/lib/file-inventory.mjs";
+import { tmpdir } from "node:os";
+import { cpSync, mkdtempDisposableSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { archive, buildResult, takeTree } from "./compare-builds.mjs";
+import { lockPath, running, startTime } from "./machine-lock.mjs";
+
+const ROOT = fileURLToPath(new URL("../", import.meta.url));
+
+/** The joined build's options (the lead's recipe, HANDOFF 2026-12-09): in the key. */
+export const BUILD_ARGS = ["--grade"];
+
+/** The build's options: BUILD_ARGS, then `--start=<start>` when given. */
+export function buildFlags(start) {
+  return start ? [...BUILD_ARGS, `--start=${start}`] : BUILD_ARGS;
+}
+
+/** Node's heap for the joined build (the recipe): not in the key, it changes no output. */
+const HEAP = "--max-old-space-size=14336";
+
+/** How many complete builds the store keeps: main now and the two before
+ * it, for a branch whose base is not the newest main (--for). */
+export const KEEP = 3;
+
+const COMPLETE = /^[0-9a-f]{64}$/;
+const RUN = /^([0-9a-f]{64})\.(\d+)$/;
+
+/** The key of a build's inputs {harness, places (commits), place (its
+ * folder), data (dataDigest), toolchain (toolchainNow), flags}: SHA-256 hex. */
+export function inputKey({ harness, places, place, data, toolchain, flags }) {
+  return createHash("sha256").update(JSON.stringify({ harness, places, place, data, toolchain, flags })).digest("hex");
+}
+
+/** The tools whose versions can change a build's output: node's version and
+ * the first line of `osmium --version` (the map reader runs it). Refused
+ * when osmium does not run. */
+export function toolchainNow() {
+  let osmium;
+  try {
+    osmium = execFileSync("osmium", ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).split("\n")[0].trim();
+  } catch (e) {
+    throw new Error(`osmium --version failed (${e.message.split("\n")[0]}): the build needs osmium-tool (README.md)`);
+  }
+  return { node: process.version, osmium };
+}
+
+function wallEnvironment(env, harness, revision) {
+  const input = execFileSync("git", ["show", revision + ":pipeline/walls/requirements.txt"], { cwd:harness });
+  return JSON.parse(execFileSync("python3", ["-IB", join(ROOT, "pipeline/walls/regular.py"), "--toolchain"], {env, input, encoding:"utf8"}));
+}
+
+/** The digest of a place's data folder, links followed: {files, sha256},
+ * the SHA-256 of every file's path and the SHA-256 of its bytes, nested
+ * files too, in path order. Refused when not there, holding no file, or
+ * holding something neither file nor folder (a broken link). */
+export function dataDigest(dir) {
+  if (!existsSync(dir)) throw new Error(`the data folder ${dir} is not there`);
+  const lines = [];
+  const walk = (d, rel) => {
+    for (const n of readdirSync(d).sort()) {
+      const p = join(d, n);
+      const r = rel ? `${rel}/${n}` : n;
+      let s;
+      try {
+        s = statSync(p);
+      } catch {
+        s = null;
+      }
+      if (s?.isDirectory()) walk(p, r);
+      else if (s?.isFile()) lines.push(`${r}\t${fileHash(p)}`);
+      else throw new Error(`${p}: neither a file nor a folder (a broken link?): the data folder ${dir} is not whole`);
+    }
+  };
+  walk(dir, "");
+  if (lines.length === 0) throw new Error(`the data folder ${dir} holds no file`);
+  return { files: lines.length, sha256: createHash("sha256").update(lines.join("\n")).digest("hex") };
+}
+
+/** The command that builds `placeJson` into `out` with the harness tree
+ * `src` and the build's options `flags` (buildFlags): the joined build
+ * under the machine lock, as `main-build-<id>`. */
+export function lockedBuild(src, placeJson, out, id, flags = BUILD_ARGS) {
+  return [process.execPath, join(ROOT, "tools/machine-lock.mjs"), "run", `--name=main-build-${id}`, "--max-wait-min=300", "--max-load-wait-min=300", "--", process.execPath, HEAP, join(src, "pipeline/build-slice.mjs"), placeJson, out, ...flags];
+}
+
+/** Bytes under `path`, links counted as links (never followed). */
+function bytesOf(path) {
+  const s = lstatSync(path);
+  if (!s.isDirectory()) return s.size;
+  let n = 0;
+  for (const e of readdirSync(path)) n += bytesOf(join(path, e));
+  return n;
+}
+
+const mb = (b) => `${(b / 1e6).toFixed(1)} MB`;
+const readJson = (p) => (existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : null);
+
+/** Whether run folder `dir` has a process of its run.json still running with
+ * its start time. No run.json (a run that died before writing it): none. */
+function runAlive(dir) {
+  const r = readJson(join(dir, "run.json"));
+  if (r === null) return false;
+  if (!Array.isArray(r.procs)) throw new Error(`${dir}/run.json is no run record: see who wrote it`);
+  return running(r.procs).length > 0;
+}
+
+/** The store's builds, newest first by when their run started: {name, dir,
+ * key, started, state (complete | building | unfinished), complete (its
+ * record), failed (its why), bytes}. Only folders named by a key, or a key
+ * and a pid, are the store's. */
+export function readStore(store) {
+  if (!existsSync(store)) return [];
+  const list = [];
+  for (const name of readdirSync(store)) {
+    const dir = join(store, name);
+    const run = name.match(RUN);
+    if (!COMPLETE.test(name) && !run) continue;
+    const inputs = readJson(join(dir, "inputs.json"));
+    const complete = run ? null : readJson(join(dir, "complete.json"));
+    if (!run && !complete) throw new Error(`${dir} has no complete.json: a key's folder holds only a complete build; see who wrote it`);
+    const state = complete ? "complete" : runAlive(dir) ? "building" : "unfinished";
+    const failed = run ? readJson(join(dir, "failed.json"))?.why ?? "" : "";
+    list.push({ name, dir, key: complete?.key ?? run[1], started: complete?.started ?? inputs?.started ?? "", state, complete, failed, bytes: bytesOf(dir) });
+  }
+  return list.sort((a, b) => (a.started < b.started ? 1 : a.started > b.started ? -1 : 0));
+}
+
+/** Removes from the store all but the `keep` newest complete builds (each
+ * renamed to a run folder's name first, then deleted), and every run folder
+ * whose processes run no more. Never one being built. Returns those removed. */
+export function keepNewest(store, keep = KEEP) {
+  const removed = [];
+  let complete = 0;
+  for (const e of readStore(store)) {
+    if (e.state === "building") continue;
+    if (e.state === "complete" && ++complete <= keep) continue;
+    let doomed = e.dir;
+    if (e.state === "complete") {
+      // Out of its key's name first: a delete stopped partway leaves a run folder that did not finish, never a <key>/ without complete.json.
+      doomed = `${e.dir}.${process.pid}`;
+      rmSync(doomed, { recursive: true, force: true });
+      renameSync(e.dir, doomed);
+    }
+    rmSync(doomed, { recursive: true, force: true });
+    removed.push(e);
+  }
+  return removed;
+}
+
+/** The line naming complete build `e` (header). */
+function lineOf(e) {
+  const c = e.complete;
+  return [join(e.dir, "out"), c.key, `harness=${c.harness}`, `places=${c.places}`, `verdict=${c.verdict ? JSON.stringify(c.verdict) : "passed"}`, `started=${c.started}`].join("\t");
+}
+
+/** The build of `key` in `store` (its line), else refused saying why: in
+ * progress, not complete (the newest run's why), or never built. */
+function buildOf(store, key, what) {
+  const all = readStore(store).filter((e) => e.key === key);
+  const done = all.find((e) => e.state === "complete");
+  if (done) return lineOf(done);
+  const live = all.find((e) => e.state === "building");
+  if (live) throw new Error(`IN PROGRESS: ${what} (key ${key}) is being built in ${live.dir}; no other build stands in for it`);
+  const last = all[0];
+  if (last) throw new Error(`NOT COMPLETE: ${what} (key ${key}): ${last.failed || `its run died before finishing (${last.dir})`}; no other build stands in for it`);
+  throw new Error(`never built: ${what} (key ${key}) has no build in ${store}: node tools/main-build.mjs "\${WK_MAIN_BUILD_ARGS[@]}" builds main (game/README.md, Main builds)`);
+}
+
+/** origin/main's commit of the repository at `repo`, fetched first. */
+function originMain(repo) {
+  execFileSync("git", ["fetch", "-q", "origin"], { cwd: repo, stdio: ["ignore", "ignore", "pipe"] });
+  return execFileSync("git", ["rev-parse", "--verify", "origin/main^{commit}"], { cwd: repo, encoding: "utf8" }).trim();
+}
+
+/** Commit `ref`'s full SHA in the repository at `repo`, else refused. */
+function commitOf(repo, ref) {
+  try {
+    return execFileSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    throw new Error(`${ref} is not a commit in ${repo} (fetched?)`);
+  }
+}
+
+/** The inputs and key of harness commit `harnessSha` with places commit
+ * `placesSha`, the data and toolchain as they are now, and the start cell
+ * `start` (buildFlags). */
+function keyed({ harness, harnessSha, placesSha, places, place, data, toolchain, start, wallToolchain = wallEnvironment, env = process.env }) {
+  try {
+    execFileSync("git", ["cat-file", "-e", `${placesSha}:${place}/place.json`], { cwd: places, stdio: "ignore" });
+  } catch {
+    throw new Error(`the places commit ${placesSha} (in ${places}) has no ${place}/place.json`);
+  }
+  // Inspect the exact requested world commit, even in a dirty checkout.
+  const git = (...args) => execFileSync("git", args, { cwd: places, maxBuffer: 64 << 20 });
+  let downloads;
+  if (git("ls-tree","--name-only",placesSha,"assets.lock.json").length) {
+    const bin = join(harness,"game/addons/meshopt_decoder/bin");
+    toolchain = {...toolchain, target:process.platform + "/" + process.arch, decoder:inventory(bin)};
+  }
+  const names = git("ls-tree", "--name-only", placesSha + ":" + place).toString().split("\n");
+  if (names.includes("downloads.lock.json") && !names.includes("sources.json"))
+    throw Error("downloads.lock.json requires sources.json in the same world revision");
+  if (names.includes("sources.json")) {
+    const get = name => git("show", placesSha + ":" + place + "/" + name);
+    if (JSON.parse(get("sources.json")).point_cloud?.nodes)
+      toolchain = { ...toolchain, walls: wallToolchain(env, harness, harnessSha) };
+    if (names.includes("downloads.lock.json")) {
+      using work = mkdtempDisposableSync(join(tmpdir(), "worldkit-receipt-"));
+      for (const name of ["place.json","sources.json","downloads.lock.json"])
+        writeFileSync(join(work.path,name), get(name));
+      downloads = ensureDownloads(join(work.path,"place.json"));
+      data = snapshotData(downloads);
+    }
+  }
+  const inputs = { harness: harnessSha, places: placesSha, place, data: dataDigest(data), toolchain, flags: buildFlags(start) };
+  return { inputs, key: inputKey(inputs), downloads };
+}
+
+/** The lookup (header): the line of the build of the current mains, or with
+ * `forHarness` of that harness commit and places commit `placesSha` (both
+ * required). Refusals throw, saying why. */
+export function lookup({ harness = ROOT, places, place, data, store, start, forHarness, placesSha, toolchain = toolchainNow() }) {
+  if (!forHarness) {
+    const k = keyed({ harness, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, start });
+    return buildOf(store, k.key, `main (harness ${k.inputs.harness}, places ${k.inputs.places})`);
+  }
+  if (!placesSha) throw new Error(`--for needs --places-sha: the places commit the base was built with is named, never guessed`);
+  const harnessSha = commitOf(harness, forHarness);
+  const p = commitOf(places, placesSha);
+  const k = keyed({ harness, harnessSha, placesSha: p, places, place, data, toolchain, start });
+  return buildOf(store, k.key, `harness ${harnessSha} with places ${p}`);
+}
+
+/** One run (header): {state (built | reused | in-progress | discarded |
+ * failed), key, dir, why}. `command(src, placeJson, out, flags)` is the
+ * build's command line (default lockedBuild); `env` its environment.
+ * Refusals throw, naming what and where. */
+export async function mainBuild({ harness = ROOT, places, place, data, store, start, env = process.env, command, say = console.log, keep = KEEP, toolchain = toolchainNow(), wallToolchain = wallEnvironment }) {
+  const { inputs, key, downloads } = keyed({ harness, env, wallToolchain, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, start });
+  if (downloads) data = snapshotData(downloads);
+  const dir = join(store, key);
+  say(`main: harness ${inputs.harness}, places ${inputs.places}, place ${place}, ${toolchain.node}, ${toolchain.osmium}, key ${key}`);
+  mkdirSync(store, { recursive: true });
+  const mine = readStore(store).filter((e) => e.key === key);
+  const done = mine.find((e) => e.state === "complete");
+  if (done) {
+    say(`REUSED ${dir}: complete since ${done.complete.finished}, ${done.complete.verdict ? `failing its checks: ${done.complete.verdict}` : "passed"}`);
+    return { state: "reused", key, dir };
+  }
+  const live = mine.find((e) => e.state === "building");
+  if (live) {
+    say(`IN PROGRESS ${live.dir}: a run building the same inputs still runs; nothing built`);
+    return { state: "in-progress", key, dir: live.dir };
+  }
+  for (const e of mine) say(`not complete, built again: ${e.dir}: ${e.failed || "its run died before finishing"}`);
+  const runDir = `${dir}.${process.pid}`;
+  const me = { pid: process.pid, start: startTime(process.pid) };
+  // A folder of this pid is an earlier run's, its pid since reused by this one: no longer running.
+  rmSync(runDir, { recursive: true, force: true });
+  mkdirSync(runDir);
+  writeFileSync(join(runDir, "run.json"), JSON.stringify({ procs: [me] }));
+  const started = new Date().toISOString();
+  writeFileSync(join(runDir, "inputs.json"), JSON.stringify({ key, ...inputs, started }, null, 1));
+  async function buildIn(runDir) {
+    archive(inputs.places, join(runDir, "places"), places);
+    const placeDir = join(runDir, "places", place);
+    if (existsSync(join(placeDir, "data"))) return fail(`the places' origin/main holds ${place}/data itself; the data folder is given with --data`);
+    symlinkSync(resolve(data), join(placeDir, "data"));
+    const src = join(runDir, "src");
+    const notTaken = takeTree(inputs.harness, src, harness);
+    if (notTaken) return fail(notTaken);
+    const pin = join(runDir,"places","assets.lock.json");
+    const decoder = "game/addons/meshopt_decoder";
+    // Archive excludes native build products. Carry over a local decoder
+    // only when the entire tracked extension matches this harness revision.
+    if (existsSync(pin) && existsSync(join(src,decoder))) {
+      const local = join(harness,decoder);
+      verify(local,inventory(join(src,decoder)),"bin");
+      cpSync(join(local,"bin"),join(src,decoder,"bin"),{recursive:true});
+      verify(join(src,decoder,"bin"),inputs.toolchain.decoder);
+    }
+    const out = join(runDir, "out");
+    const cmd = (command ?? ((s, p, o, f) => lockedBuild(s, p, o, key.slice(0, 16), f)))(src, join(placeDir, "place.json"), out, inputs.flags);
+    say(`building ${runDir}: ${cmd.join(" ")}`);
+    const outLog = join(runDir, "build.out.log");
+    const errLog = join(runDir, "build.err.log");
+    const fo = openSync(outLog, "w");
+    const fe = openSync(errLog, "w");
+    const t0 = Date.now();
+    const [code, signal, err] = await new Promise((settle) => {
+      const world = join(runDir, "places");
+      const childEnv = { ...env, WK_WORLD_ROOT: existsSync(join(world,"assets.lock.json")) ? world : "" };
+      const child = spawn(cmd[0], cmd.slice(1), { cwd: src, env:childEnv, stdio: ["ignore", fo, fe] });
+      child.on("error", (e) => settle([null, null, e.message]));
+      child.on("exit", (c, s) => settle([c, s, ""]));
+      if (child.pid) {
+        const procs = [me, { pid: child.pid, start: startTime(child.pid) }].filter((p) => p.start);
+        writeFileSync(join(runDir, "run.json.tmp"), JSON.stringify({ procs }));
+        renameSync(join(runDir, "run.json.tmp"), join(runDir, "run.json"));
+      }
+    });
+    closeSync(fo);
+    closeSync(fe);
+    if (err) return fail(`the build did not start: ${err}`);
+    const r = buildResult(code, readFileSync(outLog, "utf8"), signal, readFileSync(errLog, "utf8"));
+    if (r.why) return fail(`${r.why} (${outLog}, ${errLog})`);
+    if (!existsSync(out) || readdirSync(out).length === 0) return fail(`the build exited ${code} but wrote no files in ${out}`);
+    let after;
+    try {
+      after = dataDigest(data);
+    } catch (e) {
+      return fail(`the data could not be read again after the build: ${e.message}`);
+    }
+    if (inputs.toolchain.walls && JSON.stringify(wallToolchain(env, harness, inputs.harness)) !== JSON.stringify(inputs.toolchain.walls)) return fail("Wall solver environment changed during the build");
+    if (after.sha256 !== inputs.data.sha256) return fail(`the data folder ${data} changed during the build (${inputs.data.files} files before, ${after.files} after, digest ${inputs.data.sha256.slice(0, 12)} then ${after.sha256.slice(0, 12)}): the build's inputs are not known`);
+    const complete = { key, ...inputs, started, finished: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), verdict: r.verdict, bytes: bytesOf(runDir) };
+    if (!r.verdict && existsSync(pin)) {
+      const {commit} = JSON.parse(readFileSync(pin));
+      if (!/^[a-f0-9]{40}$/u.test(commit)) return fail("Invalid archived assets.lock.json commit");
+      complete.release = { assets: commit, downloads, files: {
+        player: inventory(join(out,"player"),".godot"), tiles: inventory(join(out,"tiles")),
+      }};
+    }
+    writeFileSync(join(runDir, "complete.json"), JSON.stringify(complete, null, 1));
+    return { state: "renaming", verdict: r.verdict, complete };
+  }
+  const fail = (why) => {
+    writeFileSync(join(runDir, "failed.json"), JSON.stringify({ key, why, at: new Date().toISOString() }, null, 1));
+    say(`NOT COMPLETE ${runDir}: ${why}`);
+    return { state: "failed", key, dir: runDir, why };
+  };
+  let r;
+  let renamed = false;
+  try {
+    r = await buildIn(runDir);
+    if (r.state !== "renaming") return r;
+    // Renamed with its claim live: never seen as a run that died meanwhile.
+    say(`RENAMING ${runDir} to ${dir}`);
+    try {
+      renameSync(runDir, dir);
+      renamed = true;
+    } catch (e) {
+      if (!["ENOTEMPTY", "EEXIST"].includes(e.code)) throw e;
+      rmSync(runDir, { recursive: true, force: true });
+      say(`DISCARDED ${runDir}: another run completed the same inputs first (${dir}); this copy removed`);
+      return { state: "discarded", key, dir };
+    }
+  } finally {
+    // The run's claim ends with it, whatever happened, after the rename.
+    rmSync(join(renamed ? dir : runDir, "run.json"), { force: true });
+  }
+  say(`BUILT ${dir} in ${r.complete.seconds} s: ${r.verdict ? `failing its checks: ${r.verdict}` : "passed"}; ${mb(r.complete.bytes)}`);
+  for (const e of keepNewest(store, keep)) say(`REMOVED ${e.name} (${e.state}, started ${e.started || "?"}): ${mb(e.bytes)}`);
+  for (const e of readStore(store)) say(`KEPT ${e.name} (${e.state}, started ${e.started}${e.complete ? `, harness ${e.complete.harness.slice(0, 8)}, places ${e.complete.places.slice(0, 8)}` : ""}): ${mb(e.bytes)}`);
+  return { state: "built", key, dir };
+}
+
+function usage(why) {
+  process.stderr.write(`usage: node tools/main-build.mjs --places=<checkout> --place=<folder> --data=<folder> --store=<folder> [--start=<code>[,<code>...]] [--print-latest | --for=<harness commit> --places-sha=<places commit>] (${why})\n`);
+  process.exit(2);
+}
+
+async function main() {
+  const o = {};
+  for (const a of process.argv.slice(2)) {
+    if (a === "--print-latest") o.latest = true;
+    else {
+      const m = a.match(/^--(places|place|data|store|start|for|places-sha)=(.+)$/);
+      if (!m) usage(`unknown or empty argument ${a}`);
+      o[m[1]] = m[2];
+    }
+  }
+  if (o["places-sha"] && !o.for) usage("--places-sha only with --for");
+  if (!o.store) usage("no --store");
+  for (const k of ["places", "place", "data"]) if (!o[k]) usage(`no --${k}`);
+  if (o.for && !o["places-sha"]) usage("--for needs --places-sha: the places commit the base was built with is named, never guessed");
+  if (o.latest && o.for) usage("--print-latest or --for, not both");
+  const where = { places: resolve(o.places), place: o.place, data: resolve(o.data), store: resolve(o.store), start: o.start };
+  try {
+    if (o.latest || o.for) {
+      console.log(lookup({ ...where, forHarness: o.for, placesSha: o["places-sha"] }));
+      return;
+    }
+    lockPath();
+    const r = await mainBuild(where);
+    process.exitCode = r.state === "failed" ? 1 : 0;
+  } catch (e) {
+    console.error(`REFUSED: ${e.message}`);
+    process.exitCode = 1;
+  }
+}
+
+if (import.meta.main) main();

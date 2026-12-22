@@ -1,0 +1,24 @@
+{
+ "swatch": "smooth_panel.7",
+ "target_colour": "#c46a3a",
+ "colour_mean_before": [
+  229,
+  128,
+  60
+ ],
+ "colour_mean_after": [
+  196,
+  106,
+  58
+ ],
+ "gain": [
+  0.856,
+  0.831,
+  0.966
+ ],
+ "clipped_note": "gain > 1 can clip highlights",
+ "roughness_target": 0.6,
+ "roughness_mean_before": 0.445,
+ "roughness_mean_after": 0.6,
+ "spread": 0.5
+}

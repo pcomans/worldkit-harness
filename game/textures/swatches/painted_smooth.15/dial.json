@@ -1,0 +1,24 @@
+{
+ "swatch": "painted_smooth.15",
+ "target_colour": "#5a2e3a",
+ "colour_mean_before": [
+  159,
+  83,
+  97
+ ],
+ "colour_mean_after": [
+  90,
+  46,
+  58
+ ],
+ "gain": [
+  0.566,
+  0.555,
+  0.599
+ ],
+ "clipped_note": "gain > 1 can clip highlights",
+ "roughness_target": 0.85,
+ "roughness_mean_before": 0.477,
+ "roughness_mean_after": 0.849,
+ "spread": 0.5
+}

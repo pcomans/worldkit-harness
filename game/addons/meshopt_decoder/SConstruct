@@ -1,0 +1,58 @@
+#!/usr/bin/env python
+# Builds the meshopt_decoder GDExtension into ./bin/.
+#
+#   scons godot_cpp=/path/to/godot-cpp build_dir=/path/to/scratch platform=macos arch=arm64 target=template_debug
+#   scons godot_cpp=/path/to/godot-cpp build_dir=/path/to/scratch platform=web threads=no target=template_release
+#
+# godot_cpp: a godot-cpp checkout (10.0.0-stable); it builds its own objects inside that checkout.
+# build_dir: where this addon's object files and the SCons database go (kept out of the repo).
+import os
+
+godot_cpp = ARGUMENTS.get("godot_cpp", os.environ.get("GODOT_CPP", ""))
+build_dir = ARGUMENTS.get("build_dir", os.environ.get("MESHOPT_BUILD_DIR", ""))
+if not godot_cpp or not build_dir:
+    print("Pass godot_cpp=<godot-cpp checkout> and build_dir=<scratch dir>.")
+    Exit(1)
+
+here = Dir(".").abspath
+SConsignFile(os.path.join(build_dir, ".sconsign"))
+# Bind only the engine classes this addon uses: the web side module drops from ~1.07 MB to ~0.19 MB.
+# godot-cpp generates its bindings per profile, so give this addon its own godot-cpp checkout.
+ARGUMENTS.setdefault("build_profile", os.path.join(here, "build_profile.json"))
+env = SConscript(os.path.join(godot_cpp, "SConstruct"), {"api_version": "4.7"})
+
+env.Append(CPPPATH=[os.path.join(here, "src"), os.path.join(here, "thirdparty", "meshoptimizer")])
+if env["platform"] == "web":
+    # The official 4.7 web templates are built with -msimd128 (wasm_simd=yes),
+    # so the side module may use it too; it selects meshoptimizer's SIMD_WASM path.
+    env.Append(CCFLAGS=["-msimd128"])
+
+obj_dir = os.path.join(build_dir, "obj" + env["suffix"])
+sources = [
+    "src/meshopt_decoder.cpp",
+    "src/register_types.cpp",
+    "thirdparty/meshoptimizer/vertexcodec.cpp",
+    "thirdparty/meshoptimizer/indexcodec.cpp",
+    "thirdparty/meshoptimizer/vertexfilter.cpp",
+]
+
+# exact_filters=yes (default): build the filters (vertexfilter.cpp) without SIMD on native targets.
+# On arm64 the NEON 8-bit OCTAHEDRAL path uses an unrefined rsqrt estimate and differs from the
+# scalar / wasm-SIMD / npm JS decoder by +-1 in about 2.5% of normal bytes; scalar is byte-identical
+# to the web build. Vertex/index decoding keeps its SIMD path (NEON / wasm SIMD) either way.
+exact_filters = ARGUMENTS.get("exact_filters", "yes") in ("yes", "1", "true")
+filter_env = env.Clone()
+if exact_filters and env["platform"] != "web":
+    filter_env.Append(CPPDEFINES=["MESHOPTIMIZER_NO_SIMD"])
+    obj_dir += ".exactfilters"
+
+objects = [
+    (filter_env if s.endswith("vertexfilter.cpp") else env).SharedObject(
+        os.path.join(obj_dir, os.path.splitext(os.path.basename(s))[0]), s
+    )
+    for s in sources
+]
+
+library = env.SharedLibrary("bin/libmeshopt_decoder{}{}".format(env["suffix"], env["SHLIBSUFFIX"]), objects)
+env.NoCache(library)
+Default(library)

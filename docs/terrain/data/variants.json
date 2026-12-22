@@ -1,0 +1,116 @@
+{
+  "A": {
+    "low": 0,
+    "missing_m2": 216046.75,
+    "deep_m2": 0.75,
+    "seams": null,
+    "lidar95": 0.13,
+    "edge_missing": 97,
+    "vehicle": [
+      61,
+      2,
+      79963
+    ],
+    "pedestrian": [
+      487,
+      321,
+      95940
+    ],
+    "wall": 0.46
+  },
+  "B": {
+    "low": 7261,
+    "missing_m2": 94.25,
+    "deep_m2": 18899.0,
+    "seams": 325,
+    "lidar95": 0.12,
+    "edge_missing": 83,
+    "vehicle": [
+      738,
+      22,
+      79963
+    ],
+    "pedestrian": [
+      824,
+      16,
+      95940
+    ],
+    "wall": 2.06
+  },
+  "C": {
+    "low": 0,
+    "missing_m2": 94.25,
+    "deep_m2": 18.0,
+    "seams": 19,
+    "lidar95": 0.12,
+    "edge_missing": 83,
+    "vehicle": [
+      190,
+      22,
+      79963
+    ],
+    "pedestrian": [
+      285,
+      16,
+      95940
+    ],
+    "wall": 2.06
+  },
+  "D": {
+    "low": 6231,
+    "missing_m2": 94.25,
+    "deep_m2": 25290.75,
+    "seams": 322,
+    "lidar95": 0.08,
+    "edge_missing": 83,
+    "vehicle": [
+      1243,
+      22,
+      79963
+    ],
+    "pedestrian": [
+      1398,
+      16,
+      95940
+    ],
+    "wall": 2.07
+  },
+  "E": {
+    "low": 4709,
+    "missing_m2": 88.75,
+    "deep_m2": 6853.25,
+    "seams": 337,
+    "lidar95": 0.14,
+    "edge_missing": 83,
+    "vehicle": [
+      524,
+      22,
+      79963
+    ],
+    "pedestrian": [
+      614,
+      16,
+      95940
+    ],
+    "wall": 2.07
+  },
+  "F": {
+    "low": 0,
+    "missing_m2": 88.75,
+    "deep_m2": 2.25,
+    "seams": 226,
+    "lidar95": 0.14,
+    "edge_missing": 83,
+    "vehicle": [
+      105,
+      22,
+      79963
+    ],
+    "pedestrian": [
+      246,
+      16,
+      95940
+    ],
+    "wall": 2.07
+  }
+}

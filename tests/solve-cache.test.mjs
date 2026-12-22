@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import test from "node:test";
+import { stageCache, solveFile } from "../pipeline/lib/solve-cache.mjs";
+import { fitWays } from "../pipeline/lib/way-fit.mjs";
+import { gradedField } from "../pipeline/lib/ground-field.mjs";
+import { DEFAULT_LIMITS } from "../pipeline/lib/pavement-ways.mjs";
+import { temporaryDir } from "./helpers.mjs";
+
+const place = { id: "made-up", origin: { lon: 3, lat: 9 } };
+const unexpected = () => assert.fail("ran the solver again");
+
+test("cached data is complete, private to its place and exact inputs, and retained across revisions", t => {
+  const scratch = temporaryDir();
+  t.mock.property(process, "env", { ...process.env, WK_CACHE_REMOTE: "", WK_CACHE_ROOT: scratch });
+  const use = (inputs, p = place) => stageCache(p, "roads", inputs).read;
+  const first = { ways: [10, 20], grade: 0.1 };
+  const data = { count: 2, values: new Float32Array([1.2, 0.5, NaN]), by: new Map([["a", Infinity]]) };
+  assert.deepEqual(use(first)(() => data), data);
+  const copy = use({ ...first })(unexpected);
+  assert.deepEqual(copy, data);
+  copy.values[0] = 0;
+  assert.deepEqual(use(first)(unexpected), data);
+  assert.throws(() => use({ ...first, ways: [20, 10] })(() => { throw Error("interrupted"); }), /interrupted/);
+  assert.deepEqual(use(first)(unexpected), data);
+  assert.equal(use(first, { ...place, id: "elsewhere" })(() => 5), 5);
+  assert.equal(use({ ...first, grade: 0.2 })(() => 3), 3);
+  assert.deepEqual(use(first)(unexpected), data);
+  const path = solveFile(place, "roads", stageCache(place, "roads", first).key);
+  const damaged = readFileSync(path);
+  damaged[damaged.length - 2] ^= 1;
+  writeFileSync(path, damaged);
+  assert.throws(() => use(first)(unexpected), /corrupt.*roads|roads.*corrupt/i);
+  assert.equal(readdirSync(scratch).length, 1);
+});
+
+test("fresh and restored road and terrain queries agree including attribution, coarse levels and controls", t => {
+  t.mock.property(process, "env", { ...process.env, WK_CACHE_REMOTE: "", WK_CACHE_ROOT: temporaryDir() });
+  const ways = [{ source_key: "w1", width_m: 6, road_class: "service", line: [[-14, 0], [0, 0], [14, 0]] }];
+  const ground = (x, y) => 5 + 0.01 * x + (Math.abs(y) < 1 ? 0.4 : 0.03 * y);
+  const settings = { gridM: 1, surveyM: 1, noiseM: 0.02, limits: DEFAULT_LIMITS };
+  const roads = stageCache(place, "roads", { ways, settings });
+  const fit = fitWays(ways, ground, settings, roads.read);
+  const again = fitWays(ways, unexpected, settings, roads.read);
+  assert.deepEqual(again.mesh(), fit.mesh());
+  const square = (x, y) => [[[-x, -y], [x, -y], [x, y], [-x, y]]];
+  const spec = {
+    surface: { vertexElevation: ground }, fit, gridM: 1, lines: { w1: ways[0].line },
+    roads: [square(14, 3)], clip: [square(18, 12)],
+  };
+  const field = stageCache(place, "field", { roads: roads.key });
+  const fresh = gradedField(spec, field.read);
+  const cold = gradedField({ ...spec, fit: again }, field.read);
+  assert.ok(fresh.stats.anchors_on_fit > 0);
+  for (const k of ["stats", "waters", "pieces"]) assert.deepEqual(cold[k], fresh[k]);
+  for (let x = -20; x <= 20; x++) for (let y = -12; y <= 12; y++) {
+    assert.equal(again.heightAt("w1", [x, y]), fit.heightAt("w1", [x, y]));
+    assert.equal(again.surfaceAt([x, y]), fit.surfaceAt([x, y]));
+    for (const k of ["kindAt", "moveAt", "causeAt"]) assert.deepEqual(cold[k]([x, y]), fresh[k]([x, y]));
+    assert.equal(cold.vertexElevation(x, y), fresh.vertexElevation(x, y));
+    assert.equal(cold.coarse.vertexElevation(x, y), fresh.coarse.vertexElevation(x, y));
+  }
+  const compare = a => a.judged(() => 0.1).movedPatches(0.01);
+  assert.deepEqual(compare(cold), compare(fresh));
+});
+
+test("numeric cache keys survive a fresh heap with the same coordinates", () => {
+  const doubles = [1, 2.5];
+  doubles[1] = 2;
+  const key = point => stageCache(place, "roads", { line: [[1, 2], point] }).key;
+  assert.equal(key(doubles), key([1, 2]));
+  assert.notEqual(key(doubles), key([1, 2.000000000000001]));
+  const passage = height => stageCache(place, "roads", new Map([["w1", { height }]])).key;
+  assert.notEqual(passage(2), passage(3));
+});
+
+test("a running builder never labels loaded code with a later edit", async t => {
+  const root = temporaryDir(), lib = join(root, "pipeline/lib");
+  t.mock.property(process, "env", { ...process.env, WK_CACHE_REMOTE: "", WK_CACHE_ROOT: root });
+  mkdirSync(lib, { recursive: true });
+  mkdirSync(join(root, "tools/lib"), { recursive: true });
+  writeFileSync(join(root, "package-lock.json"), "{}");
+  writeFileSync(join(root, "tools/lib/point-cloud-fetch.mjs"), "");
+  const copy = join(lib, "solve-cache.mjs");
+  for (const name of ["solve-cache","shared-cache","file-inventory"]) copyFileSync(new URL(`../pipeline/lib/${name}.mjs`, import.meta.url), join(lib, name + ".mjs"));
+  // Keep the real recipe loader outside the isolated solver source tree.
+  const loader = new URL("../pipeline/lib/place.mjs", import.meta.url);
+  writeFileSync(join(lib, "place.mjs"), `export { loadPlace } from ${JSON.stringify(loader.href)};`);
+  const solver = join(lib, "way-fit.mjs");
+  writeFileSync(solver, "// original");
+  const cache = await import(pathToFileURL(copy));
+  const roads = cache.stageCache(place, "roads", {});
+  assert.throws(() => roads.read(() => {
+    writeFileSync(solver, "// edited");
+    return 1;
+  }), /solver.*changed/i);
+  assert.equal(existsSync(cache.solveFile(place, "roads", roads.key)), false);
+  assert.throws(() => cache.stageCache(place, "field", {}), /solver.*changed/i);
+  assert.throws(() => cache.solverVersion("walls"), /solver.*changed/i);
+});

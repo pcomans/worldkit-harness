@@ -1,0 +1,8 @@
+{
+ "format": "worldkit/swatch-texture",
+ "version": 1,
+ "swatch": "roof_membrane.2",
+ "tile_m": 4,
+ "roughness_mean": 0.82,
+ "source": "fal PATINA, dialled to the palette's colour and roughness (dial.json)"
+}

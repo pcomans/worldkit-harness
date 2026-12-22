@@ -1,0 +1,25 @@
+{
+ "swatch": "stone_terracotta.14",
+ "source_material": "stone_terracotta.14",
+ "target_colour": "#8196a5",
+ "colour_mean_before": [
+  141,
+  168,
+  184
+ ],
+ "colour_mean_after": [
+  129,
+  150,
+  165
+ ],
+ "gain": [
+  0.912,
+  0.895,
+  0.896
+ ],
+ "clipped_note": "Contrast scaled around target mean to preserve highlights and shadows",
+ "roughness_target": 0.8,
+ "roughness_mean_before": 0.477,
+ "roughness_mean_after": 0.8,
+ "spread": 0.3826312054407389
+}

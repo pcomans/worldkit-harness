@@ -1,0 +1,8 @@
+{
+ "format": "worldkit/swatch-texture",
+ "version": 1,
+ "swatch": "smooth_panel.7",
+ "tile_m": 3,
+ "roughness_mean": 0.6,
+ "source": "fal PATINA, dialled to the palette's colour and roughness (dial.json)"
+}
