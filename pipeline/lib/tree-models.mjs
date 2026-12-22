@@ -1,6 +1,6 @@
 // The game's tree models (docs/TREE_MODELS.md): game/trees/models.json and
-// the files it lists, written by tools/tree-models.mjs from the species
-// studies. The build reads the list to give each tree it draws a model
+// the files it lists, installed from the asset repository (written there from
+// tools/tree-models.mjs's run on the species studies). The build reads the list to give each tree it draws a model
 // (chooseTreeModel) and writes the models it can use into the place's
 // library (object-models.mjs objectLibrary); the game reads the same files
 // from res://trees.
@@ -30,7 +30,7 @@ const MODEL_KEYS = ["file", "bytes", "sha256", "seed", "dbh_cm", "height_m", "cr
  */
 export function readTreeModels(variants, { dir = TREE_MODELS_DIR, checkHashes = false } = {}) {
   const path = join(dir, TREE_MODELS_FILE);
-  if (!existsSync(path)) throw new Error(`${path}: no tree models (node tools/tree-models.mjs writes them; docs/TREE_MODELS.md)`);
+  if (!existsSync(path)) throw new Error(`${path}: no tree models (node tools/world-assets.mjs install puts the pinned ones there; docs/TREE_MODELS.md)`);
   const list = JSON.parse(readFileSync(path, "utf8"));
   if (list.format !== TREE_MODELS_FORMAT || list.version !== TREE_MODELS_VERSION) {
     throw new Error(`${path}: format ${list.format} version ${list.version}, not ${TREE_MODELS_FORMAT} version ${TREE_MODELS_VERSION}: export the models again (node tools/tree-models.mjs)`);

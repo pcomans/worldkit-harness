@@ -202,14 +202,15 @@ test("the command, in a clone of this repository with a docs commit and then a t
     const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, encoding: "utf8" });
     git("checkout", "-q", "--detach", execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim());
     // The tool as it is in this working tree (it may not be committed yet), untracked in the clone.
-    for (const f of ["tools/compare-builds.mjs", "tools/machine-lock.mjs"]) writeFileSync(join(repo, f), readFileSync(join(ROOT, f)));
+    for (const f of ["tools/compare-builds.mjs", "tools/machine-lock.mjs", "tools/world-assets.mjs"]) writeFileSync(join(repo, f), readFileSync(join(ROOT, f)));
     writeFileSync(join(repo, "docs/MADE-UP.md"), "a docs change\n");
     git("add", "docs/MADE-UP.md");
     git("commit", "-q", "-m", "docs");
     execFileSync(process.execPath, ["--input-type=module", "-e", `const w = await import(${JSON.stringify(join(ROOT, "tests/fixtures/world-place.mjs"))}); w.writeWorldPlace(${JSON.stringify(join(root, "src"))}, { buildingParts: true });`]);
     const places = join(root, "places.json");
     writeFileSync(places, JSON.stringify({ places: [{ name: "parts", place: join(root, "src/place.json"), args: ["--grade"] }] }));
-    const run = (base, head, out) => spawnSync(process.execPath, ["tools/compare-builds.mjs", `--base=${base}`, `--head=${head}`, `--places=${places}`, `--out=${join(root, out)}`], { cwd: repo, encoding: "utf8", timeout: 300000, env: ownEnv(own.env) });
+    // Each side is given the assets its commit pins, so this test needs the worldkit-assets checkout too.
+    const run = (base, head, out) => spawnSync(process.execPath, ["tools/compare-builds.mjs", `--base=${base}`, `--head=${head}`, `--places=${places}`, `--out=${join(root, out)}`], { cwd: repo, encoding: "utf8", timeout: 300000, env: ownEnv({ ...own.env, WK_ASSETS: process.env.WK_ASSETS ?? "" }) });
     const self = run("HEAD", "HEAD", "o0");
     assert.equal(self.status, 2, self.stdout + self.stderr);
     assert.match(self.stderr, /the same commit/);

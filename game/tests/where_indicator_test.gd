@@ -112,6 +112,7 @@ func _body() -> void:
 	main = (load("res://main.tscn") as PackedScene).instantiate()
 	root.add_child(main)
 	await process_frame
+	main.ui.indicator.show()
 	var up := await Until.done(self, func() -> bool: return main.player != null and main.loader.is_loaded() or main._place_failure != "", 600.0)
 	if main.player == null or main._place_failure != "":
 		_fail("the game did not start: %s (%s)" % [main._place_failure, up])

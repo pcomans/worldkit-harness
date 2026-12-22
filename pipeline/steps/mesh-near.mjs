@@ -50,6 +50,7 @@ export function meshNear({
   const rectsMeet = ([a0, b0, a1, b1], [c0, d0, c1, d1]) => a0 < c1 && c0 < a1 && b0 < d1 && d0 < b1;
   const t0 = performance.now();
   buildQuarters({
+    onProgress: (done, total, cuts) => process.stdout.write(`\rpartition T0–T2 ${done} / ${total} rows, ${cuts} cut cells   `),
     quarters, clip, gridM: place.terrain_grid_m, surface: nearSurface, water, sea, roads: drawnRoads, areas, tolerances, openings: tubeOpenings,
     levels: [LEVELS[0]],
     groups: groupTiles.map((t) => ({

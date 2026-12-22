@@ -408,7 +408,7 @@ click of its own.
 `view_links` also carries a **readout** of the viewpoint, published a few
 times a second (main.gd `VIEW_EVERY_S`, 0.25 s). The game does not draw it:
 the one readout on screen is the where indicator (game/README.md, The where
-indicator), always shown, in every mode, with what the shot tool needs. The host's text:
+indicator). Esc → Debug → Camera command enables it. The host receives updates even when it is hidden. The host's text:
 
 ```
 <lat>, <lon> · <h> m above ground · <heading>° · <16/x/y>        on foot, in a car (the camera)

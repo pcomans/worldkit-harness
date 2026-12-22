@@ -16,7 +16,9 @@ export WK_SCRATCH=/path/to/scratch
 # destination once per machine to enable automatic transfers.
 # export WK_CACHE_REMOTE=remote:bucket
 # export WK_WORLD_ROOT=/path/to/world
-# export WK_ASSETS=/path/to/worldkit-assets
+# A clone of worldkit-assets, the models and textures every build and test uses
+# (node tools/world-assets.mjs install; docs/WORLD_STORAGE.md, Assets).
+export WK_ASSETS=/path/to/worldkit-assets
 # Python 3.13 with the bpy 5.2.4 module, NumPy, SciPy and scikit-image: Blender
 # as a separate program, for the species studies and tools/tree-models.mjs
 # (docs/TREE_MODELS.md).

@@ -242,6 +242,9 @@ static func reads_unjoined() -> int:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_UNPAUSED:
+		# Pause time is not evidence of a stalled download.
+		_last_bytes_ms = Time.get_ticks_msec()
 	if what == NOTIFICATION_PREDELETE:
 		# Freed mid-read: nobody waits for those bytes; _join_returned joins
 		# the threads as they return, and they count as blocked until then.

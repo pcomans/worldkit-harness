@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { BUILD_ARGS, dataDigest, inputKey, keepNewest, lockedBuild, lookup, mainBuild, readStore, toolchainNow } from "../tools/main-build.mjs";
+import { pinOf } from "../tools/world-assets.mjs";
 import { ownEnv } from "./own-env.mjs";
 
 const ROOT = new URL("../", import.meta.url).pathname;
@@ -474,6 +475,29 @@ test("the archived world controls assets, even with a different ambient project"
     assert.match(proof.files.tiles["tileset.json"],KEY);
     writeFileSync(join(bin,"decoder"),"two");
     assert.notEqual((await w.run("pin")).key,result.key);
+  } finally { w.done(); }
+});
+
+test("a world with no pin is built with the assets the harness commit pins; without them the build fails, saying why", async () => {
+  const w = world();
+  try {
+    const repo = join(w.root, "assets");
+    mkdirSync(join(repo, "trees/pine"), { recursive: true });
+    writeFileSync(join(repo, "trees/pine/0.glb"), "a tree");
+    const git = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a]);
+    git("init", "-q");
+    git("add", ".");
+    git("commit", "-q", "-m", "assets");
+    mkdirSync(join(w.harnessUp, "game"));
+    writeFileSync(join(w.harnessUp, "game/project.godot"), "made up");
+    w.commit(w.harnessUp, "assets.lock.json", JSON.stringify(pinOf(repo)));
+    const env = ownEnv({ FAKE_BUILD: "ok", FAKE_BUILD_RUNS: w.go, WK_ASSETS: "" });
+    const none = await w.run("ok", { env });
+    assert.equal(none.state, "failed");
+    assert.match(none.why, /the assets of harness commit [0-9a-f]{40}: Set WK_ASSETS/);
+    const built = await w.run("ok", { env: { ...env, WK_ASSETS: repo } });
+    assert.equal(built.state, "built");
+    assert.equal(readFileSync(join(built.dir, "src/game/trees/pine/0.glb"), "utf8"), "a tree");
   } finally { w.done(); }
 });
 

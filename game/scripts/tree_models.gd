@@ -46,9 +46,18 @@ const FAR_VERSION := 1
 const PIXEL_PER_M := 1.0 / 960.0
 
 var plants := Vegetation.new()
+var _false_colors := RunOptions.flag("false-colors")
+var _standins: Array[Dictionary] = []
 var _meshes := {}
 var _far: Variant = null
 var error := ""
+
+
+func set_false_colors(on: bool) -> void:
+	_false_colors = on
+	for entry in _standins:
+		entry.texture.update(entry.diagnostic if on else entry.normal)
+
 
 
 ## The mesh of model `n` of `variant` (cached), or null with `error` set.
@@ -146,11 +155,13 @@ func read(path: String, far: Array, variant := "") -> ArrayMesh:
 		var tex := _mipmapped(src.albedo_texture)
 		# The unknown model has two flat magenta textures. Preserve the
 		# verified file, dimensions, movement and collision in both modes.
-		if variant == "unknown" and not RunOptions.flag("false-colors"):
+		if variant == "unknown":
+			var diagnostic := tex.get_image()
 			var image := tex.get_image()
 			image.fill(Color.html("705440" if part == "bark" else "598044"))
 			image.generate_mipmaps()
-			tex = ImageTexture.create_from_image(image)
+			tex = ImageTexture.create_from_image(diagnostic if _false_colors else image)
+			_standins.append({"texture": tex, "normal": image, "diagnostic": diagnostic})
 		var lods := _bark_lods(arrays) if part == "bark" else _card_lods(arrays, far)
 		if lods.is_empty():
 			root.free()

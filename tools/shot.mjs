@@ -51,6 +51,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { PIN } from "./world-assets.mjs";
 import { checkSetup, setupRefusal } from "./lib/worktree-setup.mjs";
 import { focusHandBack, frontApp, godotPaths, launchCommand, ownGodot, shotOf, shotResult, viewTimeout } from "./lib/shot-launch.mjs";
 
@@ -75,8 +76,10 @@ const timeoutS = option("timeout") != null ? Number(option("timeout")) : viewTim
 if (!(timeoutS > 0)) fail("--timeout=<seconds> above 0");
 const godot = godotPaths(given);
 const game = option("game") ?? join(dirname(fileURLToPath(import.meta.url)), "..", "game");
-// The game's worktree set up (tools/lib/worktree-setup.mjs; PHP-288): its decoder built and its project imported.
-const setup = checkSetup(resolve(game, ".."), { pieces: ["decoder", "import"] });
+// The game's worktree set up (tools/lib/worktree-setup.mjs; PHP-288): its decoder built and its project imported,
+// a checkout's pinned assets installed (a staged player's folder has no pin: its assets were checked when it was staged).
+const wt = resolve(game, "..");
+const setup = checkSetup(wt, { pieces: ["decoder", ...(existsSync(join(wt, PIN)) ? ["assets"] : []), "import"] });
 if (setup.problems.length > 0) {
   console.error(setupRefusal(setup.problems));
   process.exit(2);

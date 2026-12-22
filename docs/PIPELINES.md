@@ -148,12 +148,13 @@ A pinned build stages a matching Godot project.
 **Acceptance.** Check the exit status and review the reports for ground
 displacement, clearance, open edges and unsupported geometry. Inspect
 the affected routes. A failed build can produce useful diagnostic tiles.
-It cannot supply a successful joined-build receipt. Correct the source
+A completed full build with documented geometry defects is eligible only
+for an [approved early preview](PUBLISHING.md#early-previews). Correct the source
 record or general rule and rebuild.
 
 ### Release handoff
 
-Pack a successful joined build with [the release tool](WORLD_STORAGE.md#local-releases).
+Pack a successful joined build or an approved preview with [the release tool](WORLD_STORAGE.md#local-releases).
 Verify the manifest before activation. The release ID binds the player,
 assets, library and tiles. Keep the prior ID available for rollback.
 Opening a session resolves the active release once.
@@ -205,7 +206,7 @@ that a new survey agrees with it.
 | [Author](WORLD.md) | Global records hold accepted looks, profiles, structures, pieces and decisions. | Overlapping selections read the same records. Generated lists stay under `world/selections/<id>/`. |
 | [Grade](GRADING.md) | The wall fit, road elevations and terrain field feed the mesh builder. | Check fitted grades, wall contact and both approaches. A cache hit says nothing about the current build verdict. |
 | [Build](REFINING.md) | A pinned asset checkout supplies the models and textures. The harness writes the player project, model library, tile tree and reports. | Read `todo.json` and the exit status. A failed build can still write tiles for inspection. |
-| [Release](WORLD_STORAGE.md#local-releases) | A successful joined build supplies `complete.json` and verified inventories. | Pack, activate, open a fresh session and inspect the same view. Roll back by activating the previous verified release. |
+| [Release](WORLD_STORAGE.md#local-releases) | A completed pinned build supplies `complete.json` and verified inventories. | Pack, activate, open a fresh session and inspect the same view. Roll back by activating the previous verified release. |
 
 ## What repeats on another worktree
 
@@ -231,7 +232,7 @@ explains the manifests, access boundaries and verification before eviction.
 ## Which revision owns a change?
 
 Change a bridge's measured description in the world repository. Change
-the reusable mesher in the harness. Change a reusable model in the LFS
+the reusable mesher in the harness. Change a reusable model in the
 asset repository, then update the world's `assets.lock.json` commit and
 file digests. Rebuild against that pin. A release binds all three revisions
 to one player and tile set. An open session retains the version it opened.

@@ -9,7 +9,7 @@ import { keepOffMm } from "./tiles3d-write.mjs";
 import { ClipType, combine, intersect } from "./booleans.mjs";
 import { bounds, boundsOverlap, clipLine, rectangle } from "./geometry.mjs";
 import { borderEdges, createSurvey, meshTile } from "./far-mesh.mjs";
-import { CUT, GroundCellFailure, OUTSIDE, partitionRows } from "./ground-partition.mjs";
+import { CUT, GroundCellFailure, OUTSIDE, packedRows } from "./ground-partition.mjs";
 import { invariant, round3 } from "./util.mjs";
 import { topAt } from "./barrier-tops.mjs";
 import { HEIGHT_UNITS } from "./slice-stats.mjs";
@@ -84,7 +84,7 @@ function atTile(where, mesh) {
  * that level's triangles and simplification inside the quarter or group);
  * the shared borders are `tolerances`'.
  */
-export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [], roads, areas, openings = [], layers: givenLayers = null, levels = LEVELS, borderVerticalM = LEVEL0.vertical_tolerance_m, groups = [], onQuarter = () => {}, onGroup = () => {}, withPartition = false, tolerances = {} }) {
+export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [], roads, areas, openings = [], layers: givenLayers = null, levels = LEVELS, borderVerticalM = LEVEL0.vertical_tolerance_m, groups = [], onQuarter = () => {}, onGroup = () => {}, onProgress, withPartition = false, tolerances = {} }) {
   const k0 = surface.subdivision ?? 1;
   invariant(Number.isInteger(k0) && k0 >= 1 && (gridM * 1000) % k0 === 0, "the survey's subdivision is a whole number dividing its spacing in millimetres");
   // G: the survey's spacing as the meshes read it (mm); PG: the partition's.
@@ -104,14 +104,20 @@ export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [],
   };
   const groupWindows = groups.map((group) => windowOf(group.rect));
   // The partition's square: every window, its south-west corner the frame's origin.
-  const every = [...windows, ...groupWindows];
-  const [X0, Y0] = [Math.min(...every.map((w) => w.c0)), Math.min(...every.map((w) => w.r0))];
-  const N = Math.max(...every.map((w) => Math.max(w.c0 + w.m - X0, w.r0 + w.m - Y0)));
+  let X0 = Infinity, Y0 = Infinity, east = -Infinity, north = -Infinity;
+  for (const { c0, r0, m } of [...windows, ...groupWindows]) {
+    X0 = Math.min(X0, c0);
+    Y0 = Math.min(Y0, r0);
+    east = Math.max(east, c0 + m);
+    north = Math.max(north, r0 + m);
+  }
+  const N = Math.max(east - X0, north - Y0);
   const [sx, sy] = [(X0 * PG) / 1000, (Y0 * PG) / 1000];
   const shift = (polygons) => polygons.map((polygon) => polygon.map((ring) => ring.map(([x, y]) => [x - sx, y - sy])));
   const rectIn = ([x0, y0, x1, y1]) => rectangle(round3(x0 / 1000 - sx), round3(y0 / 1000 - sy), round3(x1 / 1000 - sx), round3(y1 / 1000 - sy));
   const all = quarters.map((q) => q.rect);
-  const box = [Math.min(...all.map((r) => r[0])), Math.min(...all.map((r) => r[1])), Math.max(...all.map((r) => r[2])), Math.max(...all.map((r) => r[3]))];
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const rect of all) for (let i = 0; i < 4; i++) box[i] = i < 2 ? Math.min(box[i], rect[i]) : Math.max(box[i], rect[i]);
 
   // A tube's openings (tube.mjs; docs/STRUCTURES.md, A tube): first in the
   // place, ground like any in the partition and its check, taken out of
@@ -143,7 +149,7 @@ export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [],
   quarters.forEach((quarter, k) => layers.push({ id: `${quarter.name}|terrain`, parts: [quarterRects[k]] }));
 
   let tile = null;
-  const rows = partitionRows({ clip: rectIn(box), layers, gridM: round3(gridM * step), chunkCells: N });
+  const rows = packedRows({ clip: rectIn(box), layers, gridM: round3(gridM * step), chunkCells: N, onProgress });
   try {
     for (let next = rows.next(); !next.done; next = rows.next()) tile ??= next.value[1].get("0,-1");
   } catch (error) {
@@ -158,7 +164,6 @@ export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [],
   const nameIndex = new Map(quarters.map((quarter, k) => [quarter.name, k]));
   const ownerQuarter = Int32Array.from(owners, (id) => nameIndex.get(quarterNameOf(id)) ?? -1);
   const ownerKey = owners.map(keyOf);
-  const cutAt = new Map(tile.cuts.map(({ cell, triangles }) => [cell, triangles]));
   // A window's cells as a partition chunk of its own (rows north to south).
   const windowTile = ({ c0, r0, m }) => {
     const owner = new Int32Array(m * m).fill(OUTSIDE);
@@ -167,8 +172,9 @@ export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [],
       const R = N - 1 - (r0 - Y0 + m - 1 - wr);
       for (let wc = 0; wc < m; wc += 1) {
         const at = c0 - X0 + wc + R * N;
-        owner[wc + wr * m] = tile.owner[at];
-        if (tile.owner[at] === CUT) cuts.push({ cell: wc + wr * m, triangles: cutAt.get(at) });
+        const code = tile.owner[at];
+        owner[wc + wr * m] = code <= CUT ? CUT : code;
+        if (code <= CUT) cuts.push({ cell: wc + wr * m, triangles: tile.triangles(at) });
       }
     }
     return { owner, cuts };
@@ -177,18 +183,20 @@ export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [],
   // A level's tolerances by kind of ground: its own (settings.tolerances),
   // or at level 0 `tolerances`.
   const kindTolerances = (settings) => settings.tolerances ?? (settings.level === 0 ? tolerances : {});
-  const shared = sharedBorders({
-    G, water, verticalM: borderVerticalM, surface, tolerances,
-    borders: quarters.map((quarter, k) => {
+  function* borders() {
+    for (const [k, quarter] of quarters.entries()) {
       const { c0, r0, m } = windows[k];
       const [ox, oy] = [c0 * PG, r0 * PG];
       const rect = [quarter.rect[0] - ox, quarter.rect[1] - oy, quarter.rect[2] - ox, quarter.rect[3] - oy];
       const { edges, ends } = borderEdges({ tile: windowTile(windows[k]), cells: m, G: PG, isGround: isGroundIn(k), survey: { G }, rect });
-      return {
+      yield {
         edges: edges.map(({ a, b, left }) => ({ a: [a[0] + ox, a[1] + oy], b: [b[0] + ox, b[1] + oy], key: ownerKey[left] })),
         ends: ends.map(([x, y]) => [x + ox, y + oy]),
       };
-    }),
+    }
+  }
+  const shared = sharedBorders({
+    G, water, verticalM: borderVerticalM, surface, tolerances, borders: borders(),
     corners: quarters.flatMap(({ rect: [x0, y0, x1, y1] }) => [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]),
   });
 
@@ -240,6 +248,12 @@ export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [],
   // parts: { [label]: { vertices, triangles, worst } } }: worst over the
   // whole group, NaN where a pad cell has no data (the parts' worst is
   // their own).
+  // Map just the members, keeping original owner order within each group.
+  const byQuarter = new Map();
+  for (const [o, q] of ownerQuarter.entries()) {
+    if (!byQuarter.has(q)) byQuarter.set(q, []);
+    byQuarter.get(q).push(o);
+  }
   groups.forEach((group, g) => {
     const [x0, y0, x1, y1] = group.rect;
     const { c0, r0, m } = groupWindows[g];
@@ -248,19 +262,22 @@ export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [],
     const mergedAt = new Map();
     const OTHER = 0;
     merged.push({ label: null, key: null });
-    const remap = Int32Array.from(owners, (_, o) => {
+    const members = [...labelOf.keys()].flatMap((q) => byQuarter.get(q) ?? []).sort((a, b) => a - b);
+    const remap = new Map();
+    for (const o of members) {
       const label = labelOf.get(ownerQuarter[o]);
-      if (label === undefined) return OTHER;
+      if (label === undefined) continue;
       const id = `${label}|${ownerKey[o]}`;
       if (!mergedAt.has(id)) {
         mergedAt.set(id, merged.length);
         merged.push({ label, key: ownerKey[o] });
       }
-      return mergedAt.get(id);
-    });
+      remap.set(o, mergedAt.get(id));
+    }
+    const mapped = (o) => o < 0 ? o : remap.get(o) ?? OTHER;
     const { owner, cuts } = windowTile({ c0, r0, m });
-    const owner2 = Int32Array.from(owner, (v) => (v >= 0 ? remap[v] : v));
-    const cuts2 = cuts.map(({ cell, triangles }) => ({ cell, triangles: triangles.map((t) => ({ ...t, owner: t.owner >= 0 ? remap[t.owner] : t.owner })) }));
+    const owner2 = Int32Array.from(owner, mapped);
+    const cuts2 = cuts.map(({ cell, triangles }) => ({ cell, triangles: triangles.map((t) => ({ ...t, owner: mapped(t.owner) })) }));
     const n = m * step * k0;
     const heights = new Float64Array((n + 1) ** 2);
     // Where the survey has no data (far out in the water, beside a pad
@@ -345,28 +362,55 @@ function sharedBorders({ borders, corners, G, water, verticalM, surface, toleran
   const keyOf2 = (p) => `${p[0]},${p[1]}`;
   const junction = new Set(corners.map(keyOf2));
   const wet = new Set();
-  const lines = new Map(); // "x<X>" or "y<Y>" -> Map key -> point
-  const keysAt = new Map(); // point -> owner keys beside it, in any quarter
-  const outside = new Map(); // line -> [[low, high]] stretches beside the sea outside
-  const ground = new Map(); // line -> [[low, high]] stretches beside other ground
+  // A line stores just its varying coordinate and whether each endpoint
+  // meets outside sea. Only non-outside owners need a set of material keys.
+  // A crossing can belong to both axes, so consult both before simplifying.
+  const lines = new Map();
+  const keysAt = new Map();
+  const outside = new Map();
+  const ground = new Map();
+  function mergeSpans(spans) {
+    spans.sort((a, b) => a[0] - b[0]);
+    let n = 0;
+    for (const span of spans) {
+      if (n && spans[n - 1][1] >= span[0]) spans[n - 1][1] = Math.max(spans[n - 1][1], span[1]);
+      else spans[n++] = span;
+    }
+    spans.length = n;
+  }
   for (const { edges, ends } of borders) {
+    const sides = [new Map(), new Map()];
     for (const p of ends) junction.add(keyOf2(p));
     for (const { a, b, key } of edges) {
+      const axis = a[0] === b[0] ? 1 : 0;
+      const line = axis ? `x${a[0]}` : `y${a[1]}`;
+      if (!lines.has(line)) lines.set(line, new Map());
+      const points = lines.get(line);
+      const sea = key === "sea:outside";
       for (const p of [a, b]) {
+        points.set(p[axis], sea || points.get(p[axis]) === true);
+        if (sea) continue;
         const id = keyOf2(p);
         if (!keysAt.has(id)) keysAt.set(id, new Set());
         keysAt.get(id).add(key);
         if (key === "sea") wet.add(id);
       }
-      const line = a[0] === b[0] ? `x${a[0]}` : `y${a[1]}`;
-      if (!lines.has(line)) lines.set(line, new Map());
-      lines.get(line).set(keyOf2(a), a).set(keyOf2(b), b);
-      const axis = a[0] === b[0] ? 1 : 0;
-      const beside = key === "sea:outside" ? outside : ground;
+      const beside = sides[Number(sea)];
       if (!beside.has(line)) beside.set(line, []);
       beside.get(line).push([Math.min(a[axis], b[axis]), Math.max(a[axis], b[axis])]);
     }
+    // Coalesce within this quarter before retaining its spans. Only
+    // membership in the union of closed intervals matters to along().
+    for (const [i, beside] of sides.entries()) {
+      const target = i ? outside : ground;
+      for (const [line, spans] of beside) {
+        mergeSpans(spans);
+        if (!target.has(line)) target.set(line, []);
+        for (const span of spans) target.get(line).push(span);
+      }
+    }
   }
+  for (const side of [ground, outside]) for (const spans of side.values()) mergeSpans(spans);
   // The survey at a plan point (mm), as createSurvey's heightAt.
   const heightAt = ([X, Y]) => {
     const [i, j] = [Math.floor(X / G), Math.floor(Y / G)];
@@ -382,12 +426,11 @@ function sharedBorders({ borders, corners, G, water, verticalM, surface, toleran
   // here from the survey all of them share, so a crossing of a tile's own
   // shore edge does not round onto a point the neighbour meshes from at
   // another height. The refusal (withSeaOutside) stays for one further off.
+  const meetsOutside = ([x, y]) => lines.get(`x${x}`)?.get(y) || lines.get(`y${y}`)?.get(x);
   if (water != null) {
-    for (const points of lines.values()) {
-      for (const [id, p] of points) {
-        const keys = keysAt.get(id);
-        if (keys.has("sea:outside") && keys.size > 1 && Math.abs(heightAt(p) - water) <= verticalM / 2) wet.add(id);
-      }
+    for (const id of keysAt.keys()) {
+      const p = id.split(",").map(Number);
+      if (meetsOutside(p) && Math.abs(heightAt(p) - water) <= verticalM / 2) wet.add(id);
     }
   }
   const keep = new Set(junction);
@@ -396,7 +439,8 @@ function sharedBorders({ borders, corners, G, water, verticalM, surface, toleran
   const along = (stretches, line, middle) => (stretches.get(line) ?? []).some(([low, high]) => low <= middle && middle <= high);
   for (const [line, points] of lines) {
     const axis = line[0] === "x" ? 1 : 0;
-    const sorted = [...points.values()].sort((p, q) => p[axis] - q[axis]);
+    const fixed = Number(line.slice(1));
+    const sorted = [...points.keys()].sort((a, b) => a - b).map((v) => axis ? [fixed, v] : [v, fixed]);
     const heights = sorted.map((p) => (wet.has(keyOf2(p)) ? water : heightAt(p)));
     let tolerance = verticalM;
     const score = (a, b, k) => {
@@ -410,7 +454,10 @@ function sharedBorders({ borders, corners, G, water, verticalM, surface, toleran
       if (!junction.has(keyOf2(sorted[k])) && k < sorted.length - 1) continue;
       // The tightest tolerance of the owners beside the run's inner points.
       tolerance = verticalM;
-      for (let i = from + 1; i < k; i += 1) for (const key of keysAt.get(keyOf2(sorted[i])) ?? []) tolerance = Math.min(tolerance, tolerances[key] ?? verticalM);
+      for (let i = from + 1; i < k; i += 1) {
+        for (const key of keysAt.get(keyOf2(sorted[i])) ?? []) tolerance = Math.min(tolerance, tolerances[key] ?? verticalM);
+        if (tolerances["sea:outside"] != null && meetsOutside(sorted[i])) tolerance = Math.min(tolerance, tolerances["sea:outside"]);
+      }
       const stack = [[from, k]];
       while (stack.length > 0) {
         const [a, b] = stack.pop();
@@ -630,13 +677,12 @@ function partitionBoundaries(tile, cells, G, owners, [ox, oy]) {
   const edges = new Map();
   const add = (a, b, owner) => edges.set(`${a}>${b}`, { a, b, owner });
   const W = cells * G;
-  const cut = new Map(tile.cuts.map(({ cell, triangles }) => [cell, triangles]));
   for (let cell = 0; cell < cells * cells; cell += 1) {
     const code = tile.owner[cell];
     if (code === OUTSIDE) continue;
     const [c, r] = [cell % cells, Math.floor(cell / cells)];
     const [X0, Y0] = [c * G, W - (r + 1) * G];
-    const triangles = code === CUT ? cut.get(cell) : [{ owner: code, corners: [[0, 0], [G, 0], [G, G]] }, { owner: code, corners: [[0, 0], [G, G], [0, G]] }];
+    const triangles = code <= CUT ? tile.triangles(cell) : [{ owner: code, corners: [[0, 0], [G, 0], [G, G]] }, { owner: code, corners: [[0, 0], [G, G], [0, G]] }];
     for (const { owner, corners } of triangles) {
       const p = corners.map(([u, v]) => `${X0 + u + ox},${Y0 + v + oy}`);
       for (let k = 0; k < 3; k += 1) add(p[k], p[(k + 1) % 3], owner);

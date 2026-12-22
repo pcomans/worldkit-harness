@@ -532,7 +532,85 @@ export function partitionGround({ onChunkRow, ...options }) {
 // partitionGround as a generator: yields [z, chunks] for each finished chunk
 // row, south to north, so a caller can interleave it with other work; it
 // returns { owners, cutCells }.
-export function* partitionRows({ clip, layers, gridM: g, chunkCells }) {
+export function* partitionRows(options) {
+  const rows = packedRows(options);
+  for (;;) {
+    const { value, done } = rows.next();
+    if (done) return value;
+    const [z, chunks] = value;
+    for (const [key, chunk] of chunks) {
+      const { x, owners, owner } = chunk;
+      const cuts = [];
+      for (let cell = 0; cell < owner.length; cell++) {
+        if (owner[cell] > CUT) continue;
+        cuts.push({ cell, triangles: chunk.triangles(cell) });
+        owner[cell] = CUT;
+      }
+      chunks.set(key, { x, z, owners, owner, cuts });
+    }
+    yield [z, chunks];
+  }
+}
+
+// The near mesh reads overlapping windows of a single large chunk. Store a
+// cut at its cell directly: CUT minus the word offset, distinct from OUTSIDE
+// and every whole owner. Each record is a count then seven words per triangle
+// (owner and three integer millimetre pairs). Append in the tiler's order.
+// No sort, second spatial index or world-sized graph of corner arrays.
+const PAGE_WORDS = 65536;
+class PackedChunk {
+  pages = [];
+  length = 0;
+
+  constructor(x, z, owners, cells) {
+    this.x = x;
+    this.z = z;
+    this.owners = owners;
+    this.owner = new Int32Array(cells * cells).fill(OUTSIDE);
+  }
+
+  append(value) {
+    invariant(Number.isInteger(value) && value >= 0 && value <= 0xffffffff, "invalid partition word: " + value);
+    const at = this.length++;
+    const page = Math.floor(at / PAGE_WORDS);
+    const index = at % PAGE_WORDS;
+    if (index === 0) this.pages.push(new Uint32Array(256));
+    else if (index === this.pages[page].length) {
+      const grown = new Uint32Array(index * 2);
+      grown.set(this.pages[page]);
+      this.pages[page] = grown;
+    }
+    this.pages[page][index] = value;
+  }
+
+  addCut(cell, visual, ownerIndex, x0, y0) {
+    invariant(CUT - this.length >= -2147483648, "partition cut offset exceeds signed 32-bit range");
+    this.owner[cell] = CUT - this.length;
+    this.append(visual.length);
+    for (const { id, corners } of visual) {
+      this.append(ownerIndex.get(id));
+      for (const [x, y] of corners) {
+        this.append(x - x0);
+        this.append(y - y0);
+      }
+    }
+  }
+
+  triangles(cell) {
+    let at = CUT - this.owner[cell];
+    const read = () => this.pages[Math.floor(at / PAGE_WORDS)][at++ % PAGE_WORDS];
+    const count = read();
+    const triangles = [];
+    for (let i = 0; i < count; i++) {
+      triangles.push({ owner: read(), corners: [[read(), read()], [read(), read()], [read(), read()]] });
+    }
+    return triangles;
+  }
+}
+
+// Internal representation for slice.mjs. Public partitionRows expands the
+// same checked data into ordinary chunks in row-major order.
+export function* packedRows({ clip, layers, gridM: g, chunkCells, onProgress }) {
   invariant(clip.flat(3).every((value) => round3(value) === value), "the clip polygon's vertices must lie on millimetres");
   const box = bounds(clip);
   const [firstRow, endRow] = [Math.floor(box.min_y / g), Math.ceil(box.max_y / g)];
@@ -674,7 +752,7 @@ export function* partitionRows({ clip, layers, gridM: g, chunkCells }) {
   const chunks = new Map();
   const chunkOf = (x, z) => {
     const key = `${x},${z}`;
-    if (!chunks.has(key)) chunks.set(key, { x, z, owners, owner: new Int32Array(chunkCells * chunkCells).fill(OUTSIDE), cuts: new Map() });
+    if (!chunks.has(key)) chunks.set(key, new PackedChunk(x, z, owners, chunkCells));
     return chunks.get(key);
   };
   // Cell (i, j)'s place in its chunk: rows north to south, columns west to east.
@@ -696,8 +774,7 @@ export function* partitionRows({ clip, layers, gridM: g, chunkCells }) {
       if (tiled == null) chunk.owner[at] = ownerIndex.get(ownerId);
       else if (visual.length > 0) {
         const [x0, y0] = cellCorners(i, j, g)[0];
-        chunk.owner[at] = CUT;
-        chunk.cuts.set(at, visual.map(({ id, corners }) => ({ owner: ownerIndex.get(id), corners: corners.map(([x, y]) => [x - x0, y - y0]) })));
+        chunk.addCut(at, visual, ownerIndex, x0, y0);
       }
       join.add([i, j], ids, j, visual);
     });
@@ -708,8 +785,7 @@ export function* partitionRows({ clip, layers, gridM: g, chunkCells }) {
     const done = new Map();
     for (const [key, chunk] of chunks) {
       if (chunk.z !== z) continue;
-      const cuts = [...chunk.cuts].sort(([a], [b]) => a - b).map(([cell, triangles]) => ({ cell, triangles }));
-      done.set(key, { ...chunk, cuts });
+      done.set(key, chunk);
       chunks.delete(key);
     }
     return [z, done];
@@ -723,6 +799,9 @@ export function* partitionRows({ clip, layers, gridM: g, chunkCells }) {
     const settled = j - 2;
     join.settle(settled);
     rows.delete(settled);
+    const finished = settled + 1 - firstRow;
+    if (onProgress && finished > 0 && (finished % 128 === 0 || settled === endRow - 1))
+      onProgress(finished, endRow - firstRow, cutCells);
     if (settled >= firstRow && (settled === endRow - 1 || chunkZ(settled + 1) !== chunkZ(settled))) yield finishChunkRow(chunkZ(settled));
   }
   return { owners, cutCells };

@@ -20,6 +20,7 @@ import { writeDeckPlace } from "./fixtures/deck-place.mjs";
 import { START_CELL, writeSliceSynthetic } from "./fixtures/slice-synthetic.mjs";
 import { ownEnv, ownLock } from "./own-env.mjs";
 import { setUpCopy } from "./fixtures/set-up-worktree.mjs";
+import { digest } from "../pipeline/lib/file-inventory.mjs";
 
 const { HELD_ENV, startTime, takeLock } = machineLock;
 /** What lockRefusal says for `cmd` under `env` ("" under a verified mark). */
@@ -108,7 +109,7 @@ test("`held -- <cmd>`: exit 0 under a verified mark, saying nothing; bare, the r
   own.release();
 }));
 
-test("whole `npm test` and `npm run sweep` bare: refused before any test file runs; under the lock they run (a made-up copy: package.json, machine-lock and one test file)", () => scratch(async (dir) => {
+test("whole `npm test` and `npm run sweep` bare: refused before any test file runs; under the lock they run (a made-up copy: package.json, machine-lock, one test file and one pinned asset), and not before the pinned assets are installed", () => scratch(async (dir) => {
   mkdirSync(join(dir, "tools"));
   mkdirSync(join(dir, "tests"));
   copyFileSync(join(ROOT, "package.json"), join(dir, "package.json"));
@@ -116,6 +117,10 @@ test("whole `npm test` and `npm run sweep` bare: refused before any test file ru
   copyFileSync(join(ROOT, "tools/test.mjs"), join(dir, "tools/test.mjs"));
   mkdirSync(join(dir, "tools/lib"));
   copyFileSync(join(ROOT, "tools/lib/timed-tests.mjs"), join(dir, "tools/lib/timed-tests.mjs"));
+  copyFileSync(join(ROOT, "tools/world-assets.mjs"), join(dir, "tools/world-assets.mjs"));
+  mkdirSync(join(dir, "pipeline/lib"), { recursive: true });
+  copyFileSync(join(ROOT, "pipeline/lib/file-inventory.mjs"), join(dir, "pipeline/lib/file-inventory.mjs"));
+  writeFileSync(join(dir, "assets.lock.json"), JSON.stringify({ commit: "a".repeat(40), files: { "trees/made-up.txt": digest("made up\n") } }));
   const ran = join(dir, "ran");
   writeFileSync(join(dir, "tests/sentinel.test.mjs"), `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(ran)}, "ran");\n`);
   for (const way of ["way-check", "way-grading", "way-junctions"]) copyFileSync(join(dir, "tests/sentinel.test.mjs"), join(dir, `tests/${way}.test.mjs`));
@@ -130,6 +135,12 @@ test("whole `npm test` and `npm run sweep` bare: refused before any test file ru
   refused(spawnSync("npm", ["run", "sweep"], { cwd: dir, encoding: "utf8", env: npmEnv() }), "npm run sweep");
   assert.equal(existsSync(ran), false, "a sweep file ran bare");
   const own = await ownLock(dir);
+  const without = spawnSync("npm", ["test"], { cwd: dir, encoding: "utf8", env: npmEnv(own.env) });
+  assert.equal(without.status, 2, without.stdout + without.stderr);
+  assert.match(without.stderr, /game\/trees\/made-up\.txt is not installed: run node tools\/world-assets\.mjs install/);
+  assert.equal(existsSync(ran), false, "a test file ran without the assets");
+  mkdirSync(join(dir, "game/trees"), { recursive: true });
+  writeFileSync(join(dir, "game/trees/made-up.txt"), "made up\n");
   const r = spawnSync("npm", ["test"], { cwd: dir, encoding: "utf8", env: npmEnv(own.env) });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(existsSync(ran), true, r.stdout + r.stderr);

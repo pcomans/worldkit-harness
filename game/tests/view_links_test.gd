@@ -400,6 +400,7 @@ func _buttons() -> void:
 	dev.set_on(true)
 	await process_frame
 	main.ui.open_with = Callable()
+	main.ui.indicator.show()
 	# The one readout, the where indicator (the overlay has none of its own):
 	# on screen with the overlay on, showing the view line the game published,
 	# taking no click, with no copying anywhere.

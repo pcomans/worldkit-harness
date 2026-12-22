@@ -1,6 +1,6 @@
 // The swatch texture library (docs/LOOKS.md, Textures): one texture set
 // per wall swatch of pipeline/kit/palette.json, in the game's folder
-// game/textures/swatches/<id>/ (basecolor.png, normal.png, roughness.png,
+// game/textures/swatches/<id>/, installed from the asset repository (basecolor.png, normal.png, roughness.png,
 // all 1024² tileable; texture.json { format, version, swatch, tile_m,
 // roughness_mean }; dial.json, the dial's record). The build reads it to
 // know which swatches are drawn textured, and the materials it adds to the
@@ -101,7 +101,8 @@ export function readSwatchLibrary(palette, dir = SWATCH_DIR, { pixels = false } 
   const root = dir instanceof URL ? fileURLToPath(dir) : dir;
   const byId = new Map(palette.swatches.map((s) => [s.id, s]));
   const library = new Map();
-  for (const name of existsSync(root) ? readdirSync(root, { withFileTypes: true }) : []) {
+  if (!existsSync(root)) throw new Error(`${root}: no texture sets (node tools/world-assets.mjs install puts the pinned ones there; docs/LOOKS.md, Textures)`);
+  for (const name of readdirSync(root, { withFileTypes: true })) {
     if (!name.isDirectory()) continue;
     const s = byId.get(name.name);
     if (!s) throw new Error(`${join(root, name.name)}: ${name.name}: a texture set for no swatch of the palette`);

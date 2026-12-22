@@ -79,7 +79,7 @@ test("refuse a different material contract and preserve a concurrent winner",asy
   assert.equal(store.data.get("channels/v1.json").toString(),"concurrent");
 });
 
-test("a staged player has a public start URL and character textures without world content",async()=>{
+test("a staged player has a public start URL and animated character without world content",async()=>{
   const {stagePlayer}=await import("../tools/world-release.mjs");
   const {existsSync,readFileSync,mkdtempDisposableSync}=await import("node:fs");
   const {tmpdir}=await import("node:os");
@@ -89,7 +89,7 @@ test("a staged player has a public start URL and character textures without worl
   const out=join(tmp.path,"player");
   assert.throws(()=>stagePlayer("game",out,url+"?key=secret"),/channel/);
   stagePlayer("game",out,url);
-  for (const file of ["chest_wood.png","gold_coins.png"]) {
+  for (const file of ["avatar.glb","avatar_wordmark.png"]) {
     for (const suffix of ["", ".import"]) {
       const path = join("textures/player", file + suffix);
       assert.deepEqual(readFileSync(join(out,path)), readFileSync(join("game",path)));

@@ -79,6 +79,7 @@ const SCALE_BOUND_M := 10.0
 const UNKNOWN_HEIGHT_M := 0.0
 
 var source: TreeSource
+var false_colors := RunOptions.flag("false-colors")
 var frame: EarthFrame
 ## Where to start (degrees); NAN: the source's first preset.
 var start_lat := NAN
@@ -204,6 +205,7 @@ func start(world_files: WorldFiles) -> void:
 		_refuse("the %s world's object library: %s" % [kind, library])
 		return
 	object_library = ObjectLibrary.new()
+	object_library.trees.set_false_colors(false_colors)
 	object_library.hosted = files.has_meta("release_id")
 	var library_problem := object_library.read(library)
 	if library_problem != "":

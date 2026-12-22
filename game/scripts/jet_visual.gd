@@ -1,12 +1,12 @@
 class_name JetVisual
 extends Node3D
-## A fighter jet drawn in place of the player's chest while it flies fast
+## A fighter jet drawn in place of the player's avatar while it flies fast
 ## (owner, 2026-11-23: for fun; how it looks does not matter). Only a picture:
 ## the player's collision is unchanged. Built here from a few boxes and cones,
 ## one grey and a dark nose; no asset file. It hangs under the player (so it
 ## moves with it at a re-base and goes with it at a teleport) and shows while
 ## the player is in a flight step of at least SHOW_MPS, in the air: it hides
-## the chest (the player's avatar_pivot), points along the flight, pitches
+## the avatar (the player's avatar_pivot), points along the flight, pitches
 ## with climb and dive and banks a little into turns, and pulls the camera
 ## back to CAMERA_M so it stays in view. Below that it hides and puts both
 ## back. To delete it: this file, the one line in main.gd's _spawn

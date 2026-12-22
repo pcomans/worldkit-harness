@@ -7,9 +7,8 @@ extends Label
 ## it. It takes no clicks (nothing is copied: the owner, 2026-12-11, "rip out
 ## the clipboard thing").
 ##
-## Always shown, whatever the player does: a screenshot taken with the keys
-## has it (Cmd and Shift are held before the 3 of Cmd+Shift+3, and any input
-## hid it once: measured 2026-12-12, Board msg_cc444603 _36). Its text is made
+## Hidden until selected in Debug. While enabled it stays visible across input.
+## Its text is made
 ## every frame (it changes when the camera, a setting or the window does).
 ##
 ## Its text is the view line (ViewLinks.shot_line, made by main.gd

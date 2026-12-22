@@ -12,3 +12,7 @@ paths.local.sh
 # Skills restored from skills-lock.json by `npx skills install` (third-party text)
 /.agents/
 /.claude/skills/browser
+
+# Installed from worldkit-assets at assets.lock.json (node tools/world-assets.mjs install)
+/game/trees/
+/game/textures/swatches/

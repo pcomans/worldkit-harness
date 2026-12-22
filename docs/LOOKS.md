@@ -1,10 +1,9 @@
 # Looks
 
-Paths in `game/` describe development and generation. For a pinned world,
-commit redistributable GLBs and PNGs with Git LFS in `worldkit-assets`,
-keep `trees/models.json` in that revision and update the world's
-`assets.lock.json` with the commit and digests. Rebuild the staged player
-as described in [world storage](WORLD_STORAGE.md).
+The files live in `worldkit-assets` under `textures/swatches/`. `game/textures/swatches/`
+is an installed copy that Git ignores. `tools/swatch-textures.mjs` writes to that copy:
+bring what it wrote to `worldkit-assets`, commit it there and write the
+pins again, as described in [world storage](WORLD_STORAGE.md#assets).
 
 For the choice between decoration and a hero, see
 [Refining a block](REFINING.md#refining-a-block). The ordinary build
@@ -191,7 +190,7 @@ The asset index supplies their digests, scale and roughness mean.
 
 Every swatch but glass and frame is drawn textured (PHP-318; the owner,
 2026-12-08: "All in on fal"; glass and frame "Yes, both flat"). The texture
-source library for local import is at `game/textures/swatches/<id>/`: `basecolor.png`,
+sets are installed at `game/textures/swatches/<id>/`: `basecolor.png`,
 `normal.png` (OpenGL, green up) and `roughness.png` (white rough), each
 1024² and tileable, from fal PATINA, dialled to the swatch (its colour's
 mean the swatch's hex, its roughness's mean the palette's: `dial.json`, the

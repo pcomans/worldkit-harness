@@ -45,6 +45,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { refuseUnlessLocked } from "./machine-lock.mjs";
+import { installTaken } from "./world-assets.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -258,6 +259,8 @@ async function main() {
       process.exitCode = 1;
       return;
     }
+    // The assets that side's commit pins, which its archive does not hold.
+    installTaken(src, process.env.WK_ASSETS);
     trees[side] = src;
   }
   const built = [];

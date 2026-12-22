@@ -113,7 +113,7 @@ export function hostedPlan(root,project,validate) {
   return planWorld(objects,pages,{
     tileset:file("tiles","tileset.json"),library:file("tiles","library.json"),
     assets:add(objects,encode(assets)), materials:packed.files.player["materials.json"],
-    harness:packed.harness,world:packed.world,assetRevision:packed.assets
+    harness:packed.harness,world:packed.world,assetRevision:packed.assets,preview:packed.preview
   });
 }
 

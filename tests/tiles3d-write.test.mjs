@@ -762,7 +762,7 @@ test("pair two tile releases with the matching player, verify before switching a
   const {pack} = await import("../tools/world-release.mjs");
   const {inputKey} = await import("../tools/main-build.mjs");
   const {cpSync} = await import("node:fs");
-  const receipt = {harness:meta.harness, places:meta.world, data:{sha256:"e".repeat(64)}, place:"demo",
+  const receipt = {harness:meta.harness, places:meta.world, data:{files:1,sha256:digest("input\t"+digest("source"))}, place:"demo",
     flags:meta.flags, toolchain:meta.toolchain, verdict:"", release:{assets:meta.assets,
       files:JSON.parse(readFileSync(join(store,a,"release.json"))).files}};
   receipt.key = inputKey(receipt);
@@ -775,6 +775,40 @@ test("pair two tile releases with the matching player, verify before switching a
   save();
   const packed = pack(joined,store);
   assert.equal(JSON.parse(readFileSync(join(store,packed,"release.json"))).downloads,meta.downloads);
+  const {previewId} = await import("../tools/world-release.mjs");
+  const place = join(joined,"places/demo");
+  mkdirSync(join(place,"data"),{recursive:true});
+  writeFileSync(join(place,"data/input"),"source");
+  writeFileSync(join(place,"sources.json"),"{}");
+  const pin = {sources:digest("{}"),files:{input:digest("source")}};
+  writeFileSync(join(place,"downloads.lock.json"),JSON.stringify(pin));
+  const assetFile = join(joined,"places/assets.lock.json");
+  const assetPin = {commit:meta.assets,files:{[model]:digest("A"),"textures/test.png":digest("test")}};
+  mkdirSync(join(joined,"out/player/textures"));
+  writeFileSync(join(joined,"out/player/textures/test.png"),"test");
+  writeFileSync(assetFile,JSON.stringify(assetPin));
+  const verdict = "the build fails: 1 reason (above)";
+  const originalReceipt = receipt.release;
+  delete receipt.release;
+  receipt.verdict = verdict;
+  save();
+  writeFileSync(join(joined,"build.out.log"),verdict+"\n");
+  assert.throws(()=>pack(joined,store),/successful/);
+  const proof = previewId(joined);
+  writeFileSync(assetFile,JSON.stringify({commit:meta.assets,files:{[model]:digest("A")}}));
+  assert.throws(()=>pack(joined,store,"--preview="+proof),/preview/i);
+  writeFileSync(assetFile,JSON.stringify(assetPin));
+  const candidate = pack(joined,store,"--preview="+proof);
+  assert.equal(JSON.parse(readFileSync(join(store,candidate,"release.json"))).preview.verdict,verdict);
+  writeFileSync(join(joined,"out/player/main.tscn"),"edited");
+  assert.throws(()=>pack(joined,store,"--preview="+proof),/preview/i);
+  writeFileSync(join(joined,"out/player/main.tscn"),"fixture");
+  writeFileSync(join(joined,"build.out.log"),"crash");
+  assert.throws(()=>previewId(joined),/verdict/);
+  receipt.verdict = "";
+  rmSync(join(joined,"out/player/textures"),{recursive:true});
+  receipt.release = originalReceipt;
+  save();
   writeFileSync(join(joined,"out/player",model),"unexpected");
   assert.throws(() => pack(joined,store),/Changed file/);
   const library = JSON.parse(readFileSync(join(tiles,"library.json")));

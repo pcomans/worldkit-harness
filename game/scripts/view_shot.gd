@@ -549,7 +549,7 @@ func make_camera(parent: Node, sun: DirectionalLight3D, xz: Vector2, y: float) -
 		# No haze from 2 km up: the same light, no fog.
 		camera.environment.fog_enabled = false
 	if hole_checker:
-		camera.add_child(_checker())
+		camera.add_child(checker(kind == "top"))
 	camera.position = world_position
 	viewport.add_child(camera)
 	parent.add_child(viewport)
@@ -559,7 +559,7 @@ func make_camera(parent: Node, sun: DirectionalLight3D, xz: Vector2, y: float) -
 
 ## Draw at the far plane (reverse Z). Only downward rays with no nearer
 ## opaque surface show the pattern. This includes open map boundaries.
-func _checker() -> MeshInstance3D:
+static func checker(top: bool) -> MeshInstance3D:
 	var quad := QuadMesh.new()
 	quad.size = Vector2(2, 2)
 	var shader := Shader.new()
@@ -579,7 +579,7 @@ void fragment() {
 """
 	var material := ShaderMaterial.new()
 	material.shader = shader
-	material.set_shader_parameter("top_view", kind == "top")
+	material.set_shader_parameter("top_view", top)
 	var plane := MeshInstance3D.new()
 	plane.mesh = quad
 	plane.material_override = material

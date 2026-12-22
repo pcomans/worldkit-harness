@@ -9,19 +9,7 @@ them for any purpose, including commercially, if you give credit:
 "Philipp Comans, CC BY 4.0", with a link to the licence and a note of any
 changes.
 
-- `game/textures/player/` contains the unchanged wood and coin textures
-  from Grand Treasure Island (revision `41def30e`). The avatar scripts and
-  shaders were adapted from the same project's MIT-licensed code.
-- `game/trees/`: the street-tree models, made by our generators in
-  `studies/`.
-- `studies/*/*.jpg`: renders of those models.
-- `game/textures/swatches/`: material textures generated with fal's PATINA
-  model (`fal-ai/patina/material`, offered for commercial use under fal's
-  Terms of Service), then dialled to our palette by
-  `tools/swatch-textures.mjs`. fal claims no rights in its outputs but
-  does not warrant that any exist, and AI-generated images may not be
-  protected by copyright. We license them to the extent we hold rights in
-  them.
+- `studies/*/*.jpg`: renders of our street-tree models.
 - `docs/terrain/images/`: our renders of terrain experiments. The San
   Francisco renders show map data © OpenStreetMap contributors (ODbL,
   <https://www.openstreetmap.org/copyright>) and elevation from the USGS
@@ -31,7 +19,15 @@ changes.
 
 ## Not covered
 
-- Grand Treasure Island reserves the name, design and likeness of Chester,
-  the player character. Their use here grants no licence to those rights.
+- The tree models and material textures the harness installs into
+  `game/trees/` and `game/textures/swatches/` come from
+  [worldkit-assets](https://github.com/pcomans/worldkit-assets), whose
+  README states their licence.
+- `game/textures/player/avatar.glb` adapts [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox/tree/0943055db6ec570bcef9f2c8b41c9e5467c808f9),
+  copyright (c) 2020 Microsoft, under the [MIT licence](LICENSE).
+  The model uses Male_Adult_16 with vertex colors, a black shirt and the
+  WorldKit wordmark. The retargeted clips are m_idle_neutral_01,
+  m_walk_neutral and m_run_neutral. The hover pose adapts the idle clip.
+  The model includes the MIT notice.
 - Place data built from OpenStreetMap is under the Open Database Licence
   (ODbL) and is kept outside this repository.

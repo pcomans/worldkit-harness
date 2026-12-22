@@ -130,6 +130,8 @@ func open(url: String, install: Callable) -> String:
 	pages = manifest.roots
 	tiles["tileset.json"] = {"hash":manifest.get("tileset")}
 	tiles["library.json"] = {"hash":manifest.get("library")}
+	if manifest.has("preview"):
+		set_meta("preview", true)
 	set_meta("release_id", session.release)
 	set_meta("tileset_digest", manifest.tileset)
 	print("HOSTED RELEASE ", session.release)

@@ -111,10 +111,36 @@ func _body() -> void:
 	esc.keycode = KEY_ESCAPE
 	esc.physical_keycode = KEY_ESCAPE
 	esc.pressed = true
+	if main.ui.indicator.visible:
+		_fail("camera command visible at startup")
 	_send(esc)
 	await process_frame
 	var freed := Input.mouse_mode
 	report.esc = {"freed": freed}
 	if freed != Input.MOUSE_MODE_VISIBLE:
 		_fail("esc: Esc left the mouse %d, not free" % freed)
+	var menu: Node = main.ui.get_node_or_null("PauseMenu")
+	if not paused or menu == null or not menu.visible:
+		_fail("Esc did not pause and open the menu")
+	else:
+		menu.find_child("Debug", true, false).pressed.emit()
+		menu.find_child("CameraCommand", true, false).button_pressed = true
+		var states: Button = menu.find_child("Tilestates", true, false)
+		states.button_pressed = true
+		if not states.button_pressed or not main.loader.state_view:
+			_fail("Tile states must show its active checkmark when it opens the overlay")
+		main.set_unknown_ground(Color("123456"))
+		var colors: Button = menu.find_child("Falsecolors", true, false)
+		colors.button_pressed = true
+		colors.button_pressed = false
+		if main.unknown_ground != Color("123456") or not "--unknown-ground=123456" in main.drawing_args():
+			_fail("False colors lost the explicit ground override")
+		_send(esc)
+		await process_frame
+		if not paused or not main.ui.indicator.visible:
+			_fail("Debug selection or Back failed")
+		_send(esc)
+		await process_frame
+		if paused or menu.visible or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+			_fail("Resume did not restore play and mouse capture")
 	run.done("esc")

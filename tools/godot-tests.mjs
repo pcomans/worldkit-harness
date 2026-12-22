@@ -456,7 +456,7 @@ const FILES = ["earthReal"];
 
 async function main() {
   // The worktree set up for what this runs (tools/lib/worktree-setup.mjs; PHP-288): refused in seconds, before any test.
-  const { problems } = checkSetup(ROOT, { pieces: ["node_modules", "decoder", "import"] });
+  const { problems } = checkSetup(ROOT, { pieces: ["node_modules", "decoder", "assets", "import"] });
   if (problems.length > 0) {
     process.stderr.write(`${setupRefusal(problems)}\n`);
     process.exit(2);

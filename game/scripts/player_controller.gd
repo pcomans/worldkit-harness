@@ -56,6 +56,7 @@ const FLIGHT_RESPONSE_S := 1.0
 
 var collision_shape: CollisionShape3D
 var avatar_pivot: Node3D
+var _avatar := PlayerAvatar.new()
 var camera_rig: PlayerCamera
 ## Input from outside (tests, touch): replaces the keys while not zero.
 var input_override := Vector2.ZERO
@@ -103,9 +104,7 @@ func _init(with_camera := true) -> void:
 	avatar_pivot = Node3D.new()
 	avatar_pivot.name = "AvatarPivot"
 	add_child(avatar_pivot)
-	var chest := ChestAvatar.new()
-	chest.name = "ChestAvatar"
-	avatar_pivot.add_child(chest)
+	avatar_pivot.add_child(_avatar)
 	if with_camera:
 		camera_rig = PlayerCamera.new()
 		camera_rig.name = "CameraPivot"
@@ -187,6 +186,7 @@ func _physics_process(delta: float) -> void:
 		_fly(input_vector, delta)
 	else:
 		_walk(input_vector, delta)
+	_avatar.update_motion(get_real_velocity(), is_on_floor(), delta)
 
 
 ## On the ground, and the jetpack's normal step (as before).

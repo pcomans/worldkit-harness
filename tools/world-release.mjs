@@ -1,6 +1,7 @@
 // [Build the world] Package, select or verify a local release without modifying a running session.
-//   node tools/world-release.mjs pack <joined-build-directory> <store>
-//   node tools/world-release.mjs publish <joined-build-directory> <store> <imported-game> <expected-channel-id|new>
+//   node tools/world-release.mjs preview-id <joined-build-directory>
+//   node tools/world-release.mjs pack <joined-build-directory> <store> [--preview=<id>]
+//   node tools/world-release.mjs publish <joined-build-directory> <store> <imported-game> <expected-channel-id|new> [--preview=<id>]
 //   node tools/world-release.mjs rollback <store> <target-id> <expected-channel-id>
 //   node tools/world-release.mjs stage-player <game> <fresh-project> <https-channel-url>
 //   node tools/world-release.mjs activate <store> <id>
@@ -8,12 +9,13 @@
 //   node tools/world-release.mjs open <store> <fresh-session-directory>
 import { cpSync, existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { digest, inventory, member, verify } from "../pipeline/lib/file-inventory.mjs";
+import { fileDigest, digest, inventory, member, verify } from "../pipeline/lib/file-inventory.mjs";
 import { readSubtree, readTile } from "../pipeline/lib/glb-read.mjs";
 import { gridX } from "../pipeline/lib/quad-grid.mjs";
 import { FORMAT_VERSION } from "../pipeline/lib/tiles3d-write.mjs";
 import { OBJECT_LIBRARY_VERSION } from "../pipeline/lib/object-models.mjs";
 
+import { buildResult } from "./compare-builds.mjs";
 import { inputKey } from "./main-build.mjs";
 
 const json = path => JSON.parse(readFileSync(path));
@@ -99,13 +101,58 @@ export function validate(root, files, observer) {
 
 }
 
-export function pack(directory, store) {
-  const receipt = json(join(directory,"complete.json"));
-  if (receipt.verdict !== "" || !receipt.release?.files || receipt.key !== basename(resolve(directory)) ||
-      inputKey(receipt) !== receipt.key) throw Error("Expected a successful pinned joined build");
-  const {harness,places:world,data,toolchain,flags,release:{assets,files,downloads}} = receipt;
+function completed(directory) {
+  const receipt = json(member(directory,"complete.json"));
+  if (receipt.key !== basename(resolve(directory)) || inputKey(receipt) !== receipt.key)
+    throw Error("Wrong joined build identity");
+  return receipt;
+}
+
+// A completed geometry verdict is reviewable. A crash, partial selection,
+// missing input pin or changed asset is never an early preview.
+function previewCandidate(directory,receipt) {
+  const {place,flags,verdict,data} = receipt;
+  const log = readFileSync(member(directory,"build.out.log"),"utf8");
+  if (!verdict || buildResult(1,log).verdict !== verdict || verdict.includes("in the cells built") ||
+      !flags.includes("--grade") || flags.some(arg => arg.startsWith("--cells")))
+    throw Error("Expected a completed full graded build with its failure verdict");
+  const source = member(directory,"places/"+place);
+  const pin = json(member(source,"downloads.lock.json"));
+  if (pin.sources !== fileDigest(member(source,"sources.json"))) throw Error("Changed sources.json");
+  const acquired = inventory(join(source,"data"));
+  const lines = Object.entries(acquired).map(([path,sha]) => path+"\t"+sha);
+  if (!lines.length || lines.length !== data.files || digest(lines.join("\n")) !== data.sha256 ||
+      Object.keys(pin.files).length !== lines.length || Object.keys(acquired).some(path=>pin.files[path]!==acquired[path]))
+    throw Error("Changed preview acquisition");
+  const asset = json(member(directory,"places/assets.lock.json"));
+  const files = {player:inventory(member(directory,"out/player"),".godot"),tiles:inventory(member(directory,"out/tiles"))};
+  const needsPin = name => /^(trees|textures)\/.+\.(glb|png)$/u.test(name) && !name.startsWith("textures/player/");
+  if (!Object.keys(asset.files).length || Object.entries(asset.files).some(([name,sha])=>files.player[name]!==sha) ||
+      Object.keys(files.player).some(name => needsPin(name) && !Object.hasOwn(asset.files,name)))
+    throw Error("Changed preview asset");
+  const release = {assets:asset.commit,downloads:digest(JSON.stringify(pin)),files};
+  if (receipt.previewInputs && JSON.stringify(receipt.previewInputs) !== JSON.stringify(release))
+    throw Error("Changed preview since build completion");
+  if (receipt.toolchain.decoder) verify(member(directory,"out/player/addons/meshopt_decoder/bin"),receipt.toolchain.decoder);
+  const id = digest(JSON.stringify({receipt,log:digest(log),asset,release}));
+  return {release,preview:{id,verdict}};
+}
+
+export function previewId(directory) {
+  return previewCandidate(directory,completed(directory)).preview.id;
+}
+
+export function pack(directory, store, option) {
+  const receipt = completed(directory);
+  let {release} = receipt, preview;
+  if (option !== undefined) {
+    ({release,preview} = previewCandidate(directory,receipt));
+    if (option !== "--preview="+preview.id) throw Error("Wrong or changed preview");
+  } else if (receipt.verdict !== "" || !release?.files) throw Error("Expected a successful pinned joined build");
+  const {harness,places:world,data,toolchain,flags} = receipt;
+  const {assets,files,downloads} = release;
   if (!downloads) throw Error("Missing acquisition receipt");
-  return publish(join(directory,"out"), store, {harness,world,assets,downloads,dataDigest:data.sha256,toolchain,flags,files});
+  return publish(join(directory,"out"), store, {harness,world,assets,downloads,dataDigest:data.sha256,toolchain,flags,files,preview});
 }
 
 export function publish(build, store, provenance) {
@@ -127,7 +174,7 @@ export function publish(build, store, provenance) {
     verify(dest,files[name]);
   }
   validate(root,files);
-  const manifest = JSON.stringify({version:1,harness,world,assets,downloads,dataDigest:provenance.dataDigest,toolchain,flags,files})+"\n";
+  const manifest = JSON.stringify({version:1,harness,world,assets,downloads,dataDigest:provenance.dataDigest,toolchain,flags,files,preview:provenance.preview})+"\n";
   const id = digest(manifest);
   writeFileSync(join(root,"release.json"),manifest);
   if (!existsSync(join(store,id))) renameSync(root,join(store,id));
@@ -182,7 +229,8 @@ export function stagePlayer(game,directory,channel) {
 
 if (import.meta.main) {
   const [action,a,b] = process.argv.slice(2);
-  if (action === "pack") console.log(pack(a,b));
+  if (action === "preview-id") console.log(previewId(a));
+  else if (action === "pack") console.log(pack(a,b,process.argv[5]));
   else if (action === "rollback") {
     const {blobStore,rollback} = await import("./lib/world-host.mjs");
     console.log(await rollback(await blobStore("",join(a,".host-verified")),b,process.argv[5]));
@@ -191,7 +239,7 @@ if (import.meta.main) {
     const [project,expected] = process.argv.slice(5);
     if (!project || !/^(new|[a-f0-9]{64})$/u.test(expected)) throw Error("Expected imported game and current hosted release ID or new");
     const {blobStore,hostedPlan,upload} = await import("./lib/world-host.mjs");
-    const plan = hostedPlan(checked(b,pack(a,b)),project,validate);
+    const plan = hostedPlan(checked(b,pack(a,b,process.argv[7])),project,validate);
     console.log("Hosted release",plan.id,plan.objects.size,"objects");
     await upload(await blobStore("",join(b,".host-verified")),plan,expected);
   }

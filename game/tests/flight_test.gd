@@ -43,7 +43,7 @@ extends SceneTree
 ##   error; at the top speed the speed reached (within 2 %); in an Earth
 ##   world, on every frame, the debug text's distance from the frame's origin
 ##   and its position line from one reading (HudChecks.frame_distance); the jet
-##   (JetVisual) shown, and the chest hidden, on every frame of a flight at
+##   (JetVisual) shown, and the avatar hidden, on every frame of a flight at
 ##   JetVisual.SHOW_MPS or more and on none below (after its first frame).
 ## - past_edge: fly beyond the old place margin without a reset.
 ##
@@ -309,7 +309,7 @@ func _flight(speed: float, line: Array, past_edge: bool) -> bool:
 	if not text_wrong.is_empty():
 		_fail("%s (and %d frames more)" % [text_wrong[0], text_wrong.size() - 1])
 	if jet_wrong > 0:
-		_fail("flights: at %.0f m/s the jet was %s on %d of %d frames (it shows from %.0f m/s, the chest hidden)" % [speed, "hidden" if speed >= JetVisual.SHOW_MPS else "shown", jet_wrong, n - 1, JetVisual.SHOW_MPS])
+		_fail("flights: at %.0f m/s the jet was %s on %d of %d frames (it shows from %.0f m/s, the avatar hidden)" % [speed, "hidden" if speed >= JetVisual.SHOW_MPS else "shown", jet_wrong, n - 1, JetVisual.SHOW_MPS])
 	if int(r.resets) != 0:
 		_fail("flights: at %.0f m/s the player was put back %d times over the data (%s)" % [speed, r.resets, main.get("last_reset")])
 	if past_edge:

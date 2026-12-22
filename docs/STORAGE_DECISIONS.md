@@ -8,7 +8,7 @@ and [migration checks](WORLD_STORAGE.md) describe different stages of work.
 | Decision | Reason and tradeoff | What a reversal would require |
 | --- | --- | --- |
 | Address authored work and tiles on one WorldCRS84Quad grid. Share authored records across selections and record their frames. | The same feature can occur in two builds with different origins. Selection boundaries must not duplicate approvals or erase a neighbour's work. Local coordinates need explicit projection. | Keep the original place trees until the migration has proven coverage and placement. Return readers, writers and data together. |
-| Pin one asset commit in the world repository. Keep binary art in Git LFS. | The world can adopt new art independently of a game code release. Coordinating two commits costs an extra step. | Restore the earlier world revision and its exact asset commit. Retain the matching game. |
+| Pin one asset commit in the world repository, and one in the harness for its tests and unpinned builds. Keep the art in plain Git. | The world can adopt new art independently of a game code release. Coordinating two commits costs an extra step. Git LFS downloads count against one shared monthly allowance, which a few public clones would use up. Plain Git keeps every version of a changed file in the history. | Restore the earlier world revision and its exact asset commit. Retain the matching game. |
 | Keep one local cache per machine and automatically synchronize with private B2. | Separate scratch directories prevented reuse and alternating revisions could evict each other. A remote-only cache would redownload gigabytes. Shared storage needs immutable identities and trusted writers. | Disable remote access at the machine boundary. Preserve original survey inputs and receipts. Recompute disposable stages if necessary. |
 | Archive completed jobs by explicit output list. Give private references a separate root and bucket. | Scratch can contain credentials, unfinished writes and private evidence. Deduplicate within each access boundary. Completion requires identifying safe files. | Retain originals until a verified restore. Restore by manifest into a new directory. |
 | Use JPEG only for historical viewing copies. | JPEG is lossy. Preserve transparency, exact-pixel evidence, build inputs and linked originals. Filename patterns cannot prove disuse. | Recover the PNG from retained originals. JPEG cannot reconstruct it. |
@@ -40,8 +40,8 @@ staging and release checks.
   toolchain. A mutable latest file would let alternating branches evict
   each other. Multiple revisions consume more disk. Discard only results
   that can be rebuilt. Keep these files private to trusted builders.
-- **Asset staging.** Validate Git LFS pointers and materialized bytes,
-  then stage a fresh Godot project for each output. This costs a copy but
+- **Asset staging.** Read the files from the pinned commit, verify their
+  digests, then stage a fresh Godot project for each output. This costs a copy but
   prevents a failed update from changing another build's models. A repeat
   may reuse an identical project. Never overwrite edited files.
 - **Scope of verification.** Synthetic fixtures and isolated rclone remotes
@@ -73,8 +73,12 @@ staging and release checks.
   before comparing joined-build keys. Verify the staged binaries against
   that inventory. A rebuilt native extension can change the player with
   identical Git revisions. Record the acquisition digest separately from
-  the digest of the full local data folder. Only successful joined builds
-  with an acquisition receipt can be packed by the release command.
+  the digest of the full local data folder. Every release requires an acquisition receipt.
+- **Early previews.** Require an explicit reviewed ID to publish a completed
+  full graded build with known geometry failures. Bind the failed verdict to
+  the hosted release and record the defects in issue trackers. This lets
+  users try the world while preserving the normal pass requirement, file
+  integrity checks and a record of what was reviewed.
 
 ## Roll forward and preserve history
 

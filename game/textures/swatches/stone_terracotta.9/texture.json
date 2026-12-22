@@ -1,8 +1,0 @@
-{
- "format": "worldkit/swatch-texture",
- "version": 1,
- "swatch": "stone_terracotta.9",
- "tile_m": 3,
- "roughness_mean": 0.8,
- "source": "fal PATINA, dialled to the palette's colour and roughness (dial.json)"
-}

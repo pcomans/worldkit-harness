@@ -31,7 +31,7 @@ export function writeStats({
     }))),
     drive_legs: driveLegs.length,
     world_tree: { tiles: worldWritten.tiles, subtrees: worldWritten.subtrees, points_kept_off_sides: keptOffSides },
-    seconds: { sources: round3((sourcesRead - started) / 1000), ...levelSeconds, slowest_tile: Math.max(...meshSeconds), index: round3((finished - meshed) / 1000) },
+    seconds: { sources: round3((sourcesRead - started) / 1000), ...levelSeconds, slowest_tile: meshSeconds.reduce((max, t) => Math.max(max, t), -Infinity), index: round3((finished - meshed) / 1000) },
     peak_resident_mb: Math.round(process.resourceUsage().maxRSS / 1024),
   }));
   console.log(`Wrote ${statsRows.length} tiles for ${gridCells.length} grid cells (${codes.length} land cells) to ${out} in ${round3((finished - started) / 1000)} s; ${driveLegs.length} drive legs`);

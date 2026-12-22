@@ -82,6 +82,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { archive, buildResult, takeTree } from "./compare-builds.mjs";
+import { installTaken } from "./world-assets.mjs";
 import { lockPath, running, startTime } from "./machine-lock.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -349,6 +350,14 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
     const notTaken = takeTree(inputs.harness, src, harness);
     if (notTaken) return fail(notTaken);
     const pin = join(runDir,"places","assets.lock.json");
+    // A world with no pin of its own is built with the assets the harness commit pins.
+    if (!existsSync(pin)) {
+      try {
+        installTaken(src, env.WK_ASSETS);
+      } catch (e) {
+        return fail(`the assets of harness commit ${inputs.harness}: ${e.message}`);
+      }
+    }
     const decoder = "game/addons/meshopt_decoder";
     // Archive excludes native build products. Carry over a local decoder
     // only when the entire tracked extension matches this harness revision.
@@ -393,10 +402,10 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
     if (inputs.toolchain.walls && JSON.stringify(wallToolchain(env, harness, inputs.harness)) !== JSON.stringify(inputs.toolchain.walls)) return fail("Wall solver environment changed during the build");
     if (after.sha256 !== inputs.data.sha256) return fail(`the data folder ${data} changed during the build (${inputs.data.files} files before, ${after.files} after, digest ${inputs.data.sha256.slice(0, 12)} then ${after.sha256.slice(0, 12)}): the build's inputs are not known`);
     const complete = { key, ...inputs, started, finished: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), verdict: r.verdict, bytes: bytesOf(runDir) };
-    if (!r.verdict && existsSync(pin)) {
+    if (existsSync(pin)) {
       const {commit} = JSON.parse(readFileSync(pin));
       if (!/^[a-f0-9]{40}$/u.test(commit)) return fail("Invalid archived assets.lock.json commit");
-      complete.release = { assets: commit, downloads, files: {
+      complete[r.verdict ? "previewInputs" : "release"] = { assets: commit, downloads, files: {
         player: inventory(join(out,"player"),".godot"), tiles: inventory(join(out,"tiles")),
       }};
     }

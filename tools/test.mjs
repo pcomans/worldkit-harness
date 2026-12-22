@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { globSync, mkdtempDisposableSync } from "node:fs";
 
 import { TIMED_NODE, leftOutLine } from "./lib/timed-tests.mjs";
+import { installProblem } from "./world-assets.mjs";
 
 /** `s` as a regex source matching only exactly it. */
 const exactly = (s) => `^${s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`;
@@ -29,6 +30,12 @@ function main() {
   const left = args.length > 0 ? TIMED_NODE : [];
   const say = () => left.length > 0 && console.log(`${leftOutLine(left.length)}\n${left.map((t) => `  ${t.file}: ${t.name}`).join("\n")}`);
   say();
+  // Tests read the pinned models and textures, which Git does not hold here.
+  const problem = installProblem(process.cwd());
+  if (problem) {
+    process.stderr.write(`${problem}: run node tools/world-assets.mjs install (docs/PRACTICES.md, Setup)\n`);
+    process.exit(2);
+  }
   using cache = mkdtempDisposableSync(join(tmpdir(), "worldkit-suite-"));
   const env = { ...process.env, WK_CACHE_ROOT: cache.path, WK_CACHE_REMOTE: "", WK_WORLD_ROOT: "" };
   const r = spawnSync(process.execPath, ["--test", ...left.map((t) => `--test-skip-pattern=${exactly(t.name)}`), ...files], { env, stdio: "inherit" });

@@ -5,7 +5,7 @@ extends Node3D
 ## car (rigid wheels) behind it and the player beside them. WASD, Shift runs, Space jetpack, C drops,
 ## E and Q step the jetpack's speed up to 1,000 m/s (PlayerController.SPEEDS); F gets into
 ## the nearest car within reach and out again; in a car W/S drive, A/D steer,
-## Space is the handbrake. Click to capture the mouse, Esc to release it. L
+## Space is the handbrake. Click to capture the mouse, Esc to pause. L
 ## tints the ground and buildings by level (`?tint` or `--tint` starts with it).
 ## K shows the tile-state map. [ and ] change the draw distance, - and =
 ## the ring scale (also buttons at the right edge; `?draw=<m>&rings=<scale>`,
@@ -314,6 +314,7 @@ func _make_loader() -> void:
 	# --at-lon, no car start looked for.
 	earth.exact_start = _wants_flag("exact-start")
 	loader = earth
+	earth.false_colors = false_colors
 	loader.name = "Loader"
 	# Its materials, made with it, in the colour a host or --unknown-ground
 	# chose (every loader: the first, a new start).
@@ -932,11 +933,12 @@ func view_line() -> String:
 ## profile; `--pink` is its flag mode), so the view line leaves them out.
 func drawing_args() -> PackedStringArray:
 	var out := PackedStringArray()
-	if RunOptions.flag("false-colors"):
+	if false_colors:
 		out.append("--false-colors")
-	for option in ["force-level1", "unknown-ground"]:
-		if RunOptions.value(option) != "":
-			out.append("--%s=%s" % [option, RunOptions.value(option)])
+	if RunOptions.value("force-level1") != "":
+		out.append("--force-level1=" + RunOptions.value("force-level1"))
+	if _ground_override != "":
+		out.append("--unknown-ground=" + _ground_override)
 	return out
 
 
@@ -1308,8 +1310,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.pressed and touch == null:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	elif event is InputEventKey and event.pressed and event.physical_keycode == KEY_ESCAPE:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif event.is_action_pressed("enter_exit") and player != null:
 		if driving != null:
 			exit_car()
@@ -1473,6 +1473,14 @@ func _guard_player() -> void:
 
 
 func _process(delta: float) -> void:
+	if hole_checker:
+		var active_camera := view.viewport.get_camera_3d()
+		if active_camera != null:
+			if not is_instance_valid(_checker):
+				_checker = ViewShot.checker(false)
+				active_camera.add_child(_checker)
+			elif _checker.get_parent() != active_camera:
+				_checker.reparent(active_camera, false)
 	# A shot whose window took the focus hands it back (ViewShot).
 	if _view != null and not _view.done:
 		_view.hand_back_focus(get_window())
@@ -1533,13 +1541,34 @@ var _jet_step_seen := -1.0
 ## The colour unknown ground is drawn in (WorldLoader.unknown_ground), kept
 ## across loaders: `--unknown-ground=rrggbb` (web `?unknown-ground=`) or a
 ## host's `unknown_ground`. Keep the diagnostic material in the data.
-var unknown_ground := Color.html("928d82")
+const NORMAL_GROUND := Color("928d82")
+var unknown_ground := NORMAL_GROUND
+var _ground_override := ""
+var false_colors := RunOptions.flag("false-colors")
+var hole_checker := false
+var _checker: MeshInstance3D
+
+
+func set_false_colors(on: bool) -> void:
+	false_colors = on
+	if _ground_override == "":
+		_apply_ground(WorldLoader.UNKNOWN_GROUND if on else NORMAL_GROUND)
+	loader.false_colors = on
+	loader.object_library.trees.set_false_colors(on)
+
+
+func set_hole_checker(on: bool) -> void:
+	hole_checker = on
+	if not on and is_instance_valid(_checker):
+		_checker.queue_free()
+		_checker = null
+
 
 
 ## `--unknown-ground=` read at the start (set_unknown_ground); "" or why not.
 func _read_unknown_ground() -> String:
 	if RunOptions.flag("false-colors"):
-		set_unknown_ground(WorldLoader.UNKNOWN_GROUND)
+		_apply_ground(WorldLoader.UNKNOWN_GROUND)
 	var given := _option("unknown-ground")
 	if given == "":
 		return ""
@@ -1547,6 +1576,7 @@ func _read_unknown_ground() -> String:
 	if c is String:
 		return "--unknown-ground=%s: %s" % [given, c]
 	set_unknown_ground(c)
+	_ground_override = given
 	return ""
 
 
@@ -1561,6 +1591,11 @@ static func parse_colour(text: String) -> Variant:
 ## Unknown ground in `c` in the loader now (its tiles loaded and to come)
 ## and every loader made after it.
 func set_unknown_ground(c: Color) -> void:
+	_ground_override = c.to_html(false)
+	_apply_ground(c)
+
+
+func _apply_ground(c: Color) -> void:
 	unknown_ground = c
 	if loader != null:
 		loader.set_unknown_ground(c)

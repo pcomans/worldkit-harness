@@ -3,7 +3,7 @@
 // a copy of this checkout that passes the check without a real Godot
 // import or a built decoder, so `npm test` needs neither.
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { constants, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,14 +38,14 @@ export function fakeImport(root, classes = declaredClasses(root).classes) {
   }
 }
 
-/** A copy of this checkout's code (tools, pipeline, tests, game, the package
- * files) at `dir`, a Git repository of its own (nothing committed), its
+/** A copy of this checkout's code (tools, pipeline, tests, game with its
+ * installed assets, the package files and the asset pin) at `dir`, a Git repository of its own (nothing committed), its
  * node_modules this checkout's; the decoder's libraries made up (unless
  * `decoder` is false) and its import made up (unless `imported` is false). */
 export function setUpCopy(dir, { decoder = true, imported = true } = {}) {
   const skip = (f) => !/(^|\/)(node_modules|\.godot|bin)(\/|$)/.test(f.slice(ROOT.length));
-  for (const d of ["tools", "pipeline", "tests", "game"]) cpSync(join(ROOT, d), join(dir, d), { recursive: true, filter: skip });
-  for (const f of ["package.json", "package-lock.json", ".gitignore"]) cpSync(join(ROOT, f), join(dir, f));
+  for (const d of ["tools", "pipeline", "tests", "game"]) cpSync(join(ROOT, d), join(dir, d), { recursive: true, filter: skip, mode: constants.COPYFILE_FICLONE });
+  for (const f of ["package.json", "package-lock.json", "assets.lock.json", ".gitignore"]) cpSync(join(ROOT, f), join(dir, f));
   for (const at of ["", "tools/validate/"]) if (existsSync(join(ROOT, at, "node_modules"))) symlinkSync(realpathSync(join(ROOT, at, "node_modules")), join(dir, at, "node_modules"));
   execFileSync("git", ["init", "-q"], { cwd: dir });
   if (decoder) fakeDecoder(dir);

@@ -15,12 +15,15 @@
 //   validate      the same for tools/validate (the validators)
 //   decoder       every library game/addons/meshopt_decoder's .gdextension
 //                 lists for this platform is built (bin/ is git-ignored)
+//   assets        the models and textures assets.lock.json pins are in game/,
+//                 each with its pinned content (Git ignores them)
 //   import        the Godot project was imported since its scripts last
 //                 declared or moved a class: every class_name of a .gd file
 //                 under game/ that Git sees (tracked, or untracked and not
 //                 ignored) is in game/.godot/global_script_class_cache.cfg
 //                 at its script's path (declaredClasses); and every asset
-//                 of a kind the project imports has its .import sidecar, the
+//                 of a kind the project imports, the installed ones too,
+//                 has its .import sidecar, the
 //                 imported files it lists, and Godot's md5 record of the
 //                 content imported equal to the source's (importedAssets)
 //
@@ -33,11 +36,13 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const SETUP_PIECES = ["node_modules", "validate", "decoder", "import"];
+import { ASSET_DIRS, PIN, installProblem } from "../world-assets.mjs";
+
+export const SETUP_PIECES = ["node_modules", "validate", "decoder", "assets", "import"];
 
 const LOCKED = (cmd) => `node tools/machine-lock.mjs run --name=<who> -- ${cmd}`;
 /** A fix that one shell line does: {run} the bare command, {fix} the one a person runs (`pre` is the part not under the lock). */
@@ -145,13 +150,21 @@ export function md5Record(imported) {
   return `${m[1]}.md5`;
 }
 
+/** The installed assets of the game at `root` (Git ignores them) that Godot
+ * reads: the files of ASSET_DIRS, but for a folder with a .gdignore. */
+function installedAssets(root) {
+  return ASSET_DIRS.filter((d) => existsSync(join(root, "game", d)) && !existsSync(join(root, "game", d, ".gdignore")))
+    .flatMap((d) => readdirSync(join(root, "game", d), { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name).slice(join(root, "/").length)));
+}
+
 /** The assets of the game at `root` checked against its import: every file
- * under game/ that Git sees, of a kind the project imports (an extension a
+ * under game/ that Git sees or an install put there, of a kind the project imports (an extension a
  * git-visible .import sidecar's source has), has its sidecar; every file
  * its sidecar's dest_files lists is under game/.godot/imported; and Godot's
  * md5 record there of the content it imported is the source's md5 now. */
 function importedAssets(root) {
-  const files = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "--", "game"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
+  const seen = execFileSync("git", ["ls-files", "-co", "--exclude-standard", "--", "game"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
+  const files = [...new Set([...seen, ...installedAssets(root)])].sort();
   const visible = new Set(files);
   const sources = files.filter((f) => f.endsWith(".import")).map((f) => f.slice(0, -".import".length));
   const kinds = [...new Set(sources.map((f) => f.slice(f.lastIndexOf(".") + 1)))].sort();
@@ -187,6 +200,16 @@ function importedAssets(root) {
   return { proof: `the ${plural(sources.length, "asset", "assets")} of a kind the project imports (${kinds.join(", ") || "none"}) ${sources.length === 1 ? "has its sidecar, its" : "have their sidecars, their"} ${count} imported files and the import of ${sources.length === 1 ? "its" : "their"} current content` };
 }
 
+/** The pinned assets in the game at `root`, checked. */
+function pinnedAssets(root) {
+  if (!existsSync(join(root, PIN))) return { problem: `assets: no ${PIN}`, fix: `git restore ${PIN}` };
+  const problem = installProblem(root);
+  if (!problem) return { proof: `assets: the ${Object.keys(JSON.parse(readFileSync(join(root, PIN), "utf8")).files).length} files ${PIN} pins are in game/, each with its pinned content` };
+  const there = ASSET_DIRS.filter((d) => existsSync(join(root, "game", d)));
+  // Installed ones may hold work not yet in the asset repository: what to do with them is the person's.
+  return { problem: `assets: ${problem}`, ...(there.length ? { fix: `keep any work of your own in ${there.map((d) => `game/${d}`).join(" and ")}, delete ${there.length === 1 ? "it" : "them"}, then run node tools/world-assets.mjs install` } : {}) };
+}
+
 /** The import of the project at `root`, checked against the classes its scripts declare, each at its path. */
 function imported(root) {
   if (!existsSync(join(root, IMPORTED))) return { problem: `Godot import: no ${IMPORTED}: the project was never imported` };
@@ -217,6 +240,7 @@ export function checkSetup(root, { pieces = SETUP_PIECES, platform = process.pla
   if (want.has("node_modules")) add("node_modules", packages(root, ""), fixing("npm ci"));
   if (want.has("validate")) add("validate", packages(root, "tools/validate"), fixing(`sh -c "cd tools/validate && npm ci --ignore-scripts && npm rebuild sharp"`));
   if (want.has("decoder")) add("decoder", decoder(root, platform));
+  if (want.has("assets")) add("assets", pinnedAssets(root), { run: "node tools/world-assets.mjs install", fix: "node tools/world-assets.mjs install (WK_ASSETS: a worldkit-assets checkout at the commit assets.lock.json names)" });
   if (want.has("import")) {
     const r = imported(root);
     // The decoder's extension listed before the first import, else Godot 4.7.2 exits with signal 11 after it

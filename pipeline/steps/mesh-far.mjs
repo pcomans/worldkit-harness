@@ -50,6 +50,7 @@ export function meshFar({
       return { name: block.id, rect: lattice.rect(L, block.x, block.y), keepOff: keepOffOf(L, block.x, block.y), members, levels: [levelSettings] };
     });
     buildQuarters({
+      onProgress: (done, total, cuts) => process.stdout.write(`\rpartition T${settings.level} ${done} / ${total} rows, ${cuts} cut cells   `),
       quarters: units, clip, gridM: place.terrain_grid_m, surface: farSurface, water, layers, levels: [], borderVerticalM: settings.vertical_tolerance_m, groups,
       onGroup: (k, [built]) => {
         const block = blocks[k];

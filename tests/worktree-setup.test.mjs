@@ -8,6 +8,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -97,7 +98,11 @@ web.debug.wasm32.nothreads = "res://addons/meshopt_decoder/bin/libmade_up.web.wa
   write(join(r, "game/textures/a/basecolor.png"), "made-up image\n");
   write(join(r, "game/textures/a/basecolor.png.import"), sidecar("res://textures/a/basecolor.png", "basecolor.png"));
   write(join(r, "game/textures/a/notes.json"), "{}\n");
-  write(join(r, ".gitignore"), "node_modules/\ngame/.godot/\nbin/\n");
+  // The pinned assets as an install leaves them: Git ignores them; Godot reads the swatches, not the trees (.gdignore).
+  const pinned = { "trees/.gdignore": "", "trees/pine/0.glb": "made-up tree\n", "textures/swatches/s.0/normal.png": "made-up map\n", "textures/swatches/s.0/normal.png.import": sidecar("res://textures/swatches/s.0/normal.png", "normal.png") };
+  for (const [name, text] of Object.entries(pinned)) write(join(r, "game", name), text);
+  write(join(r, "assets.lock.json"), JSON.stringify({ commit: "a".repeat(40), files: Object.fromEntries(Object.entries(pinned).map(([name, text]) => [name, createHash("sha256").update(text).digest("hex")])) }));
+  write(join(r, ".gitignore"), "node_modules/\ngame/.godot/\nbin/\n/game/trees/\n/game/textures/swatches/\n");
   execFileSync("git", ["init", "-q"], { cwd: r });
   fakeImport(r, CLASSES);
   return r;
@@ -114,9 +119,34 @@ test("a worktree set up completely passes, its proof naming what was checked", (
     "node_modules: 2 packages package-lock.json lists resolve at its versions (@made/up-b 0.0.7, made-up-a 1.2.3)",
     "tools/validate/node_modules: 1 package tools/validate/package-lock.json lists resolves at its version (made-up-validator 2.0.0)",
     `meshopt decoder: the 2 libraries meshopt_decoder.gdextension lists for ${PLATFORM} are built`,
-    "Godot import: game/.godot/global_script_class_cache.cfg lists the 2 classes the scripts declare, each at its script's path; the 1 asset of a kind the project imports (png) has its sidecar, its 2 imported files and the import of its current content",
+    "assets: the 4 files assets.lock.json pins are in game/, each with its pinned content",
+    "Godot import: game/.godot/global_script_class_cache.cfg lists the 2 classes the scripts declare, each at its script's path; the 2 assets of a kind the project imports (png) have their sidecars, their 4 imported files and the import of their current content",
   ]);
-  assert.deepEqual(SETUP_PIECES, ["node_modules", "validate", "decoder", "import"]);
+  assert.deepEqual(SETUP_PIECES, ["node_modules", "validate", "decoder", "assets", "import"]);
+}));
+
+test("the pinned assets not installed, changed, or one too many: refused by name, installed only where nothing would be lost", () => scratch((dir) => {
+  const r = worktree(dir);
+  const assets = () => check(r, { pieces: ["assets"] }).problems;
+  write(join(r, "game/trees/pine/0.glb"), "an edit\n");
+  assert.equal(assets()[0].what, "assets: game/trees/pine/0.glb is not the one assets.lock.json names");
+  assert.equal(assets()[0].run, undefined);
+  assert.match(assets()[0].fix, /keep any work of your own in game\/trees and game\/textures\/swatches, delete them/);
+  write(join(r, "game/trees/pine/0.glb"), "made-up tree\n");
+  assert.deepEqual(assets(), []);
+  write(join(r, "game/trees/pine/1.glb"), "another\n");
+  assert.equal(assets()[0].what, "assets: game/trees/pine/1.glb is not in assets.lock.json");
+  for (const d of ["game/trees", "game/textures/swatches"]) rmSync(join(r, d), { recursive: true });
+  assert.equal(assets()[0].what, "assets: game/trees/.gdignore is not installed");
+  assert.equal(assets()[0].run, "node tools/world-assets.mjs install");
+  unlinkSync(join(r, "assets.lock.json"));
+  assert.equal(assets()[0].fix, "git restore assets.lock.json");
+}));
+
+test("an installed swatch Git ignores is held to its import as a tracked asset is", () => scratch((dir) => {
+  const r = worktree(dir);
+  unlinkSync(join(r, "game/textures/swatches/s.0/normal.png.import"));
+  assert.equal(check(r, { pieces: ["import"] }).problems[0].what, "Godot import: 1 asset of a kind the project imports has no .import sidecar (it was never imported): game/textures/swatches/s.0/normal.png");
 }));
 
 test("node_modules missing: every package named, the fix npm ci at the root under the lock", () => scratch((dir) => {
@@ -222,7 +252,7 @@ test("an imported asset with no sidecar, an imported file missing, or a source c
   // The imported files gone (an import from before the asset landed).
   rmSync(join(r, "game/.godot/imported"), { recursive: true });
   res = check(r);
-  assert.equal(res.problems[0].what, `Godot import: 1 asset's imported files are not under game/.godot/imported (imported before it landed): game/textures/a/basecolor.png (basecolor.png-${HASH}.s3tc.ctex, basecolor.png-${HASH}.etc2.ctex)`);
+  assert.equal(res.problems[0].what, `Godot import: 2 assets' imported files are not under game/.godot/imported (imported before they landed): game/textures/a/basecolor.png (basecolor.png-${HASH}.s3tc.ctex, basecolor.png-${HASH}.etc2.ctex), game/textures/swatches/s.0/normal.png (normal.png-${HASH}.s3tc.ctex, normal.png-${HASH}.etc2.ctex)`);
   fakeImport(r, CLASSES);
   assert.deepEqual(check(r).problems, []);
   // The source changed since its import: Godot's own record of the content it imported differs.
@@ -276,15 +306,15 @@ test("no script declaring a class: nothing to check the import against, refused"
   assert.match(check(r).problems[0].what, /^Godot import: no script under game\/ declares a class_name: nothing to check the import against$/);
 }));
 
-test("everything missing: all four named in the order to fix them; only the pieces asked for are checked", () => scratch((dir) => {
+test("everything missing: all five named in the order to fix them; only the pieces asked for are checked", () => scratch((dir) => {
   const r = join(dir, "bare");
   mkdirSync(r);
-  assert.deepEqual(pieces(check(r)), ["node_modules", "validate", "decoder", "import"]);
+  assert.deepEqual(pieces(check(r)), ["node_modules", "validate", "decoder", "assets", "import"]);
   assert.deepEqual(pieces(check(r, { pieces: ["decoder", "import"] })), ["decoder", "import"]);
   assert.throws(() => check(r, { pieces: ["nodes"] }), /unknown setup piece nodes/);
   const text = setupRefusal(check(r).problems);
-  assert.match(text, /^REFUSED: this worktree is not set up \(docs\/PRACTICES\.md, Setup\); 4 pieces missing, each with its fix, run in this order at the worktree's root with paths\.local\.sh sourced:\n/);
-  assert.equal(text.split("\n").filter((l) => l.startsWith("  fix: ")).length, 4);
+  assert.match(text, /^REFUSED: this worktree is not set up \(docs\/PRACTICES\.md, Setup\); 5 pieces missing, each with its fix, run in this order at the worktree's root with paths\.local\.sh sourced:\n/);
+  assert.equal(text.split("\n").filter((l) => l.startsWith("  fix: ")).length, 5);
 }));
 
 test("the command checks its own checkout: a copy not imported is refused (exit 2) naming the import and its fix; imported, its import passes", () => scratch((dir) => {

@@ -87,7 +87,7 @@ finish the build.
 | --- | --- |
 | **worldkit-harness** (this one) | The tools, solvers and Godot game |
 | [worldkit-places](https://github.com/pcomans/worldkit-places) | The data behind the shared world, starting with the San Francisco Bay Area |
-| [worldkit-assets](https://github.com/pcomans/worldkit-assets) | Tree models and building materials you can reuse |
+| [worldkit-assets](https://github.com/pcomans/worldkit-assets) | Tree models and building materials. The harness [installs them from a clone](docs/HOMETOWN.md#open-a-local-preview), and you can reuse them |
 
 ## Working on WorldKit itself
 

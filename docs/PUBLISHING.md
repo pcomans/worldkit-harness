@@ -18,16 +18,16 @@ session keeps the same release.
 
 GitHub Releases carries the player archive and checksum. Keep generated
 tiles, world models and world texture maps out of the download.
-The playable character ships with the executable. Its scripts, shaders and
-textures under `game/textures/player/` load before the world is available.
+The playable character ships with the executable. Its rig, animations and
+shirt artwork under `game/textures/player/` load before the world is available.
 Change the character through a player release. World asset pins cannot
-override its textures. Source art stays
-in Git LFS at the revision selected by the world. Private B2 storage
+override the avatar. Source art stays
+in the asset repository at the revision selected by the world. Private B2 storage
 serves the build and evidence archives. Players need no storage credentials.
 
 ```mermaid
 flowchart TD
-  A["Successful pinned joined build"] --> B["Verify receipt and reachable files"]
+  A["Pinned joined build with release approval"] --> B["Verify receipt and reachable files"]
   I["Matching Godot imports"] --> B
   B --> C["Collect tile dependencies and compressed assets"]
   C --> D["Upload missing objects to Vercel Blob"]
@@ -44,9 +44,31 @@ flowchart TD
 ## Prepare a world
 
 Use the [joined build and local release requirements](WORLD_STORAGE.md#local-releases).
-The joined directory must have a valid successful `complete.json`, pinned
-asset inventory and acquisition receipt. Diagnostic tiles from a failed
-build cannot be published. Keep the local release store outside the build.
+A normal publication requires a successful `complete.json`, pinned
+assets and an acquisition receipt. Keep the release store outside the build.
+
+### Early previews
+
+A full graded build can finish with known geometry failures. Inspect
+`build.out.log` and `out/todo.json`, file the defects in the responsible
+repositories and obtain approval to release an early preview. A crash,
+partial build or missing data is ineligible. The failed verdict stands.
+
+Run `node tools/world-release.mjs preview-id "$JOINED"` under the machine
+lock. Record the ID with the review. It binds the receipt, build log, asset
+pin, acquisition and player and tile hashes. For builds with
+`previewInputs`, the inventories must match those saved at completion.
+For an older completed build without that field, the first inspection
+establishes the output baseline. Check the original files before approval.
+
+Append `--preview=<reviewed-id>` to the same `pack` or `publish` command
+below. Changes require a fresh review. The local and hosted manifests
+include `preview.id` and `preview.verdict`. Identify the preview and link
+the defects in the release notes. Never publish the build log, private
+evidence or input files as part of the runtime graph. The player, decoder,
+asset, tile, integrity and channel checks apply to every release.
+
+### Import the player project
 
 Use a fresh copy for Godot imports. Set `JOINED` to the completed build
 directory, `STORE` to the local release store and `IMPORT` to a fresh

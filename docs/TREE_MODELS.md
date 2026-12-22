@@ -1,10 +1,9 @@
 # Tree models
 
-Paths in `game/` describe development and generation. For a pinned world,
-commit redistributable GLBs and PNGs with Git LFS in `worldkit-assets`,
-keep `trees/models.json` in that revision and update the world's
-`assets.lock.json` with the commit and digests. Rebuild the staged player
-as described in [world storage](WORLD_STORAGE.md).
+The files live in `worldkit-assets` under `trees/`. `game/trees/`
+is an installed copy that Git ignores. `tools/tree-models.mjs` writes to that copy:
+bring what it wrote to `worldkit-assets`, commit it there and write the
+pins again, as described in [world storage](WORLD_STORAGE.md#assets).
 
 The game draws each tree the build places (docs/CHUNK_FORMAT.md, Street
 objects, Trees) with one of a few models of its species, exported from the

@@ -8,6 +8,9 @@ for you is in [AGENTS.md](../AGENTS.md); the rest is your judgement.
 - Install what [README.md](../README.md) names (Node, osmium-tool). Copy
   [paths.example.sh](../paths.example.sh) to `paths.local.sh` (git-ignored),
   fill in this machine's paths and `. ./paths.local.sh`.
+- Clone `worldkit-assets`, set `WK_ASSETS` to it and run
+  `node tools/world-assets.mjs install`: the tree models and textures,
+  which Git ignores here ([Assets](WORLD_STORAGE.md#assets)).
 - `npx skills install` restores the third-party skills in
   `skills-lock.json`. Once they are in the main checkout,
   `node tools/lib/worktree-skills.mjs` installs this clone's optional

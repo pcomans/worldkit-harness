@@ -108,6 +108,7 @@ func _init() -> void:
 	# The where indicator, the one readout: in no group, so no `ui` command and
 	# no overlay switch hides it.
 	indicator = WhereIndicator.new(self)
+	indicator.hide()
 	add_child(indicator)
 	# The stop panel: last, so drawn over every group.
 	var stop := Control.new()
@@ -235,7 +236,11 @@ func add_extension(ext_name: String, ext: Node) -> void:
 ## The game's extensions: the developer overlay. The game (main.gd) names
 ## none of them.
 func add_extensions(game: Node) -> void:
-	add_extension(DeveloperOverlay.EXTENSION, DeveloperOverlay.new(game))
+	var developer := DeveloperOverlay.new(game)
+	add_extension(DeveloperOverlay.EXTENSION, developer)
+	var menu := preload("res://scripts/ui/pause_menu.gd").new(game, developer)
+	add_child(menu)
+	move_child(menu, get_node("Stop").get_index())
 
 
 ## The touch controls (the base `touch` group's) shown or not by the game's

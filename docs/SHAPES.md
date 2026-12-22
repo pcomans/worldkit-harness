@@ -995,6 +995,24 @@ What it does not do: columns, kerbs or decoration in an opening.
 
 ## Shared borders
 
+The near levels share one terrain partition. Each completed row passes the
+cell and neighbour checks before the mesher uses it. The progress counter
+reports settled rows. Reaching the last row still leaves border selection,
+meshing and tile checks.
+
+The builder stores a whole cell as its owner index. A cut cell points into
+pages of integer words holding its triangle count, owners and millimetre
+coordinates. The mesher expands the cells in the current window. Neighbouring
+windows read the same triangle order. The chunk interface and tile files
+keep their usual representation.
+
+Border selection reads one quarter at a time. Each grid line records the
+coordinates where edges meet it. Adjacent spans of the same side merge for
+coverage queries. Owner changes, intersections and survey crossings stay
+available for simplification. Memory still grows with the partition and the
+number of crossings. The limited-heap test in `tests/partition-memory.test.mjs`
+checks the full mesh digest on a water grid with overlapping read windows.
+
 The owner's rule (2026-11-12): along a cell border, the detailed ground and
 the level-1 ground share exactly the same points, positions and heights,
 including every point where a road edge, area edge, waterline or barrier

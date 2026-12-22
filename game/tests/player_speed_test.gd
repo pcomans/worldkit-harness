@@ -131,6 +131,45 @@ func _speed_check(name: String, measured: float, want: float) -> void:
 		_fail("speeds: %s at %.3f m/s, not within %.0f %% of %.1f m/s" % [name, measured, SPEED_TOLERANCE * 100.0, want])
 
 
+func _check_avatar(player: PlayerController, clip: StringName) -> void:
+	var animator := player.avatar_pivot.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	if animator == null or not animator.is_playing() or animator.current_animation != clip:
+		_fail("speeds: expected the avatar to play %s" % clip)
+	var exhaust := player.avatar_pivot.find_child("Exhaust", true, false) as Node3D
+	if exhaust == null or exhaust.is_visible_in_tree() != (clip == &"Hover"):
+		_fail("speeds: exhaust must show during hover or ground boost only")
+
+
+func _check_ground_clip(player: PlayerController, speed: float) -> void:
+	var expected := &"Walk" if speed < 2.2 else (&"Run" if speed <= 5.25 else &"Hover")
+	_check_avatar(player, expected)
+	var avatar := player.avatar_pivot.get_child(0) as PlayerAvatar
+	if expected == &"Hover":
+		if avatar.position.y < 0.1 or avatar.rotation.x <= 0.0:
+			_fail("boost: expected a low forward glide")
+	else:
+		var stride := 1.496 if expected == &"Walk" else 2.357
+		var rate := avatar._animator.speed_scale
+		var pace := stride * rate / avatar._animator.current_animation_length
+		if absf(pace - speed) > 0.05:
+			_fail("stride speed %s does not match %s" % [pace, speed])
+
+
+func _check_stride(player: PlayerController) -> void:
+	var animator := player.avatar_pivot.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	for name in [&"Walk", &"Run"]:
+		var clip := animator.get_animation(name)
+		var track := clip.find_track(^"Bip01/Skeleton3D:Bip01 Pelvis", Animation.TYPE_POSITION_3D)
+		if track < 0:
+			_fail("missing pelvis track in %s" % name)
+			continue
+		for i in clip.track_get_key_count(track):
+			var hip: Vector3 = clip.track_get_key_value(track, i)
+			if absf(hip.x) > 10.0:
+				_fail("%s leaves the capsule at frame %d (%s cm)" % [name, i, hip.x])
+				break
+
+
 func _speeds() -> void:
 	await process_frame
 	var ground := StaticBody3D.new()
@@ -154,6 +193,7 @@ func _speeds() -> void:
 				report.walk_run_override = [player.walk_speed_mps, player.run_speed_mps]
 				print("speeds: walking and running at %s and %s m/s (--walk-run; SPEEDS has %s and %s)" % [v[0], v[1], PlayerController.SPEEDS.walk, PlayerController.SPEEDS.run])
 	root.add_child(player)
+	_check_stride(player)
 	var jet := JetVisual.attach(player)
 	player.global_position = Vector3(0.0, 0.05, 0.0)
 	await physics_frame
@@ -163,15 +203,14 @@ func _speeds() -> void:
 	player.input_override = Vector2(0.0, -1.0)
 	var v := await _hold(player, 120, 30)
 	_speed_check("walk", Vector2(v.x, v.z).length(), player.walk_speed_mps)
-	var chest := player.avatar_pivot.get_node_or_null("ChestAvatar")
-	if chest == null or chest.describe().feet.size() != 2 or chest.describe().airborne:
-		_fail("speeds: expected a grounded chest with two feet while walking")
+	_check_ground_clip(player, player.walk_speed_mps)
 	jet_seen.append(_jet_state("walk", player, jet, false))
 	if not player.is_on_floor() or player.mode() != "walk":
 		_fail("speeds: walking off the floor or in mode %s" % player.mode())
 	player.run_override = true
 	v = await _hold(player, 120, 30)
 	_speed_check("run", Vector2(v.x, v.z).length(), player.run_speed_mps)
+	_check_ground_clip(player, player.run_speed_mps)
 	if player.mode() != "run":
 		_fail("speeds: running in mode %s" % player.mode())
 	# The jetpack's normal step: rising at its ascent speed, across at the walk.
@@ -180,8 +219,7 @@ func _speeds() -> void:
 	v = await _hold(player, 120, 30)
 	_speed_check("jetpack_normal_rise", v.y, player.jetpack_ascent_speed_mps)
 	_speed_check("jetpack_normal_across", Vector2(v.x, v.z).length(), player.walk_speed_mps)
-	if chest != null and (not chest.describe().airborne or chest.describe().flame < 0.9):
-		_fail("speeds: expected the airborne chest firing its jetpack")
+	_check_avatar(player, &"Hover")
 	jet_seen.append(_jet_state("jetpack normal", player, jet, false))
 	if player.mode() != "jetpack":
 		_fail("speeds: the jetpack's normal step in mode %s" % player.mode())
@@ -333,7 +371,7 @@ func _step_down(player: PlayerController, from: int, to: int) -> void:
 func _jet_state(name: String, player: PlayerController, jet: JetVisual, fast: bool) -> Array:
 	var state := [name, jet.visible, player.avatar_pivot.visible]
 	if jet.visible != fast or player.avatar_pivot.visible == fast or jet.get_child_count() < 5:
-		_fail("speeds: %s: jet shown %s, chest shown %s (want the %s)" % [name, jet.visible, player.avatar_pivot.visible, "jet" if fast else "chest"])
+		_fail("speeds: %s: jet shown %s, avatar shown %s (want the %s)" % [name, jet.visible, player.avatar_pivot.visible, "jet" if fast else "avatar"])
 	return state
 
 

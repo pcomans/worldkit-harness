@@ -41,14 +41,16 @@ simpler shapes. The build reports the mix in `todo.json` under
 
 ## Open a local preview
 
-A readable harness checkout is enough to start a new place with the art
-included here. No fork, cloud cache, publishing credentials or Apple
+A harness checkout and a clone of `worldkit-assets` are enough to start a
+new place. No fork, cloud cache, publishing credentials or Apple
 signing account is needed. Keep the place and output outside the harness.
-For a new standalone place leave `WK_WORLD_ROOT`, `WK_ASSETS` and
-`WK_CACHE_REMOTE` unset.
+For a new standalone place leave `WK_WORLD_ROOT` and `WK_CACHE_REMOTE`
+unset.
 
 Install Node 26.9+ and osmium-tool, run `npm ci` in the harness and
-[set the local paths](PRACTICES.md#setup), including `WK_MACHINE_LOCK`.
+[set the local paths](PRACTICES.md#setup), including `WK_MACHINE_LOCK` and
+`WK_ASSETS`. Run `node tools/world-assets.mjs install` for the tree models
+and textures.
 For desktop playback build the [native mesh decoder](../game/addons/meshopt_decoder/README.md#build)
 for your platform. Set `WH_GODOT` to the Godot 4.7.2 executable.
 The [fetch plan](FETCH.md) supports `--new` and a dry run before you
@@ -67,9 +69,10 @@ node tools/machine-lock.mjs run --name=import -- "$WH_GODOT" --headless --editor
 
 The last line reopens the preview. For a [pinned world](WORLD_STORAGE.md#assets),
 use `"$OUT/player"` in place of `game` for both import and launch. The
-project supplies local tree models and texture swatches. The downloadable
+project supplies the installed tree models and texture swatches. The downloadable
 streaming app expects those assets on the world server.
 
 A preview can expose a problem even when the build fails. [Open an
 issue](https://github.com/pcomans/worldkit-harness/issues) with the verdict
-and the step where you got stuck.
+and the step where you got stuck, or include the verdict with any
+[contribution](../CONTRIBUTING.md).

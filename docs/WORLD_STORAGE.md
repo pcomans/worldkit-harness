@@ -7,13 +7,15 @@ WorldKit implements asset staging, a shared cache and local release
 verification. Verify B2 against the pinned snapshot and solver keys for each build.
 The global tree uses one frame per selection.
 
-## Three public repositories
+## Three repositories
+
+See [Contribute a place](../CONTRIBUTING.md) for access and pull requests.
 
 | Repository | What belongs there |
 | --- | --- |
 | `worldkit` | Pipeline, reusable generators, Godot project, game logic, shaders and tests |
 | World data (currently `worldkit-places`) | Accepted annotations, building definitions, corrections, placements, source manifests, attribution and region selections |
-| `worldkit-assets` | Redistributable models, textures, editable art sources and their provenance. Track large binaries with Git LFS and metadata with Git. |
+| `worldkit-assets` | Redistributable models, textures, editable art sources and their provenance, all in plain Git |
 
 A hero building can involve all three. The generator lives in the harness.
 The building dimensions, accepted model description and placement live
@@ -25,17 +27,38 @@ model can serve thousands of placements.
 
 The world root owns `assets.lock.json`. Its `commit` is the full Git
 revision of the asset repository. Its `files` object maps relative paths
-under `trees/` and `textures/` to lowercase SHA-256 digests. The current
-stager handles GLB and PNG. The same revision supplies `trees/models.json`.
-Custom hero art needs a consuming model definition before it can ship.
+under `trees/` and `textures/` to lowercase SHA-256 digests: every file
+that revision holds there, the models and textures with their metadata and
+Godot import settings. Custom hero art needs a consuming model definition
+before it can ship. The player character stays in the harness.
+
+The harness has an `assets.lock.json` of its own in the same form. Its
+tests, its tools and builds of a place without a world pin use those
+assets. Git ignores them in `game/trees/` and `game/textures/swatches/`:
+
+```sh
+git clone https://github.com/pcomans/worldkit-assets.git "$WK_ASSETS"
+node tools/world-assets.mjs install
+```
+
+A pin's files are read from the asset repository's history at the pinned
+commit, so one clone serves every pin and its checkout is never read.
+Run `git fetch` there when a pin names a commit it does not hold.
+`install` never replaces files that differ from the pin.
 
 Set `WK_WORLD_ROOT` and `WK_ASSETS` to the respective checkouts.
 The builder stages `<out>/player` before reading models. For a standalone
-import run `node tools/world-assets.mjs <world-root> <asset-checkout> <fresh-project>`.
-The checkout must match the pin with LFS objects materialized. Missing
-pointers, missing binaries and edited staged projects stop the build.
-Until cutover the harness retains its existing art. Unpinned checkouts
-still read that art and cannot produce a release receipt.
+import run `node tools/world-assets.mjs stage <world-root> <asset-checkout> <fresh-project>`.
+A file missing from the pin or from its commit, other content and an edited
+staged project stop the build. A build without a world pin cannot produce
+a release receipt.
+
+To change an asset, commit it in `worldkit-assets`, then write the pin in
+each repository that adopts it:
+
+```sh
+node tools/world-assets.mjs pin "$WK_ASSETS" <world-root>/assets.lock.json
+```
 
 ## Global ownership
 
@@ -160,7 +183,10 @@ objects. Checksums detect damage and cannot authenticate an untrusted writer.
 ## Local releases
 
 Build the native decoder first. A successful pinned joined build records
-the player and tile inventories in `complete.json`. Packing also requires
+the player and tile inventories in `complete.json`. A completed pinned
+build with a failed verdict records them under `previewInputs`. Only an
+[approved early preview](PUBLISHING.md#early-previews) can use those files.
+Packing also requires
 a verified acquisition receipt from `downloads.lock.json`. Keep the release store
 outside the joined build store so retention cannot remove active releases.
 

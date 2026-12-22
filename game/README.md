@@ -50,7 +50,7 @@ from the root is refused, naming it.
 The world's starts are the world tree's named starts (its metadata's
 `starts_name`, `starts_lat`, ...). With the developer overlay on (F3),
 F2 lists them in the debug text, in place of its other lines (F2 again closes the list and
-they come back), 1 to 9 goes to one. The where indicator (bottom left) says where the view looks from;
+they come back), 1 to 9 goes to one. The optional where indicator (bottom left) says where the view looks from;
 the debug text's frame lines give the Earth frame's origin, your
 distance from it and the east-west scale error where you are (from the same
 reading of where you are as the position line, in the same frame), and, on
@@ -77,8 +77,8 @@ warm grey at the world's zero, with nothing to stand on.
 The game draws its 2D through one owner, `scripts/ui/game_ui.gd` (GameUI):
 the base UI a player needs (the touch controls, the loading panel, a line
 for player notices: put back, why a key does nothing, a move waiting for its
-ground, the jetpack's step), a stop ("The game stopped." and why) and the
-where indicator (below), which nothing hides. Everything else is an
+ground, the jetpack's step), a stop ("The game stopped." and why) and a
+pause menu with an optional camera command. Everything else is an
 extension. The first is the **developer overlay**
 (`scripts/ui/developer_overlay.gd`): the debug text with its backing, the
 tuning buttons, the F2 list of starts and the tile-state map. **It is off by default**, on the desktop and on
@@ -108,17 +108,32 @@ godot --path game -- --world=real --world-file=/path/to/<dir>/tiles/tileset.json
 (The world, above.)
 Keys: WASD, Shift runs, Space jetpack, C drops fast; F gets into the
 nearest car and out again; in a car W/S drive, A/D steer, Space is the
-handbrake. Click captures the mouse, Esc releases it. The red car is the
+handbrake. Click captures the mouse. Esc pauses and releases it. The red car is the
 owner's raycast car, the blue one has rigid wheels. Near a car (and in one)
 a line at the top left says the F key (base UI; on touch the DRIVE / GET OUT
 button). F3 switches the developer overlay on and off; its keys (L, P, O, K,
 F2 and 1 to 9 in its list, `[ ] - =`) work only while it is on, and
 pressed with it off they say so.
 
-**On foot.** The treasure chest from Grand Treasure Island follows the
-player's motion. Its shoes follow the collision surface, its lid swings and
-its jetpack fires on ascent. The chest has no collision shapes of its own.
-The controller still moves a 1.8 m capsule.
+**Pause menu.** Press Esc or controller Start during play. Choose Resume
+to return with the previous mouse mode. In Controls, Debug or Credits,
+Esc goes back one page. Use the arrow keys and Enter or click a row.
+Quit closes the native player.
+
+**Debug.** Turn on Camera command to show the current shot command.
+This setting is independent of the F3 overlay. Use False colors to identify
+unknown surfaces and trees, Detail level tint to inspect streaming levels,
+and Highlight holes or Hole checkerboard to inspect gaps. Tile states opens
+the tile map with the overlay. Preset starts resumes play with the F2 list.
+With the overlay on, choose Resume with cursor to click its buttons.
+Changing starts resets the tile map and detail tint.
+
+**On foot.** The player wears a black WorldKit shirt and a small jetpack.
+W moves the character at a 4 m/s jog. Holding Shift at speed shows a
+low jetpack glide at 20 m/s. This stays in ground mode, so the same 1.8 m
+capsule handles obstacles and slopes. Space controls ascent. The player
+removes forward travel from the walk and run clips and matches their
+cadence to measured ground speed. Slower movement uses the walk clip.
 
 **Speeds** (`scripts/player_controller.gd`, one table, `SPEEDS`): walking
 4 m/s, running (Shift) 20 m/s (the owner's game's values, kept), and the
@@ -139,7 +154,7 @@ shed at the top step's rate, 1,000 m/s² (from 1,000 m/s in about a second). The
 `move_and_slide`, a swept move: it stops at the ground and at a building at
 1,000 m/s (16.7 m a physics tick; `tests/player_speed_test.gd`). From
 150 m/s up a fighter jet built from boxes in code (`scripts/jet_visual.gd`,
-only a picture) stands in for the chest and the camera pulls back. A player
+only a picture) stands in for the avatar and the camera pulls back. A player
 who flies more than 1 km beyond the supported latitude band
 (`OUT_OF_DATA_M`) is put back where
 it last stood on the ground: on top of what stands there now (a world loaded
@@ -150,9 +165,7 @@ says why for a few seconds.
 
 **The where indicator** (`scripts/where_indicator.gd`): the one readout on screen, at the bottom left
 (on touch, on the bottom edge between the stick and the buttons on the right, just above the look hint:
-`TouchControls.indicator_area`), in every mode, always shown, whatever the player does: a screenshot taken
-with the keys has it (Cmd and Shift are held before the 3 of Cmd+Shift+3; hidden at any input, as it was
-until 2026-12-12, it was missing from such a shot: measured). Its text is made every frame. In no UI group, so neither the developer
+`TouchControls.indicator_area`), hidden until enabled in Debug. Its text is made every frame. In no UI group, so neither the developer
 overlay nor a host's `ui` command hides it. It takes no clicks. Its text is the view line (below), the
 camera's, not the player's: exactly what the shot tool needs to draw the frame again, nothing else. Monospace, its type 17 px on the screen whatever the window (digits about 12 px: `digit_height`),
 wrapped to the view's width at spaces only; a word wider than a row (a long path in a small window) is cut
