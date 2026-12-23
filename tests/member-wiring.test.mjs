@@ -14,7 +14,9 @@ import test from "node:test";
 import { PALETTE } from "../pipeline/lib/look-file.mjs";
 import { scanTree } from "../pipeline/lib/world-tree.mjs";
 import { housingConfig } from "./fixtures/housing-member.mjs";
-import { EAST_CELL, squareDir, writeWorldPlace } from "./fixtures/world-place.mjs";
+import { readTile } from "../pipeline/lib/glb-read.mjs";
+import { contentUri, tileAt } from "../pipeline/lib/quad-grid.mjs";
+import { PROJECTION, EAST_CELL, squareDir, writeWorldPlace } from "./fixtures/world-place.mjs";
 import { temporaryDir } from "./helpers.mjs";
 
 const run = (args) => new Promise((done) => {
@@ -88,5 +90,26 @@ test("a member of an unknown family stops the build, naming the file and the fam
   const { place } = placeWith(join(dir, "unknown"), W300({ name: "terrace", version: 1 }));
   const built = await run([place, join(dir, "unknown", "out"), "--grade", `--start=${EAST_CELL}`]);
   assert.notEqual(built.code, 0);
-  assert.match(built.output, /16\/54614\/47331\/buildings\/w300\/member\.json: family\.name: "terrace" is not a family of this harness \(housing\)/u);
+  assert.match(built.output, /16\/54614\/47331\/buildings\/w300\/member\.json: family\.name: "terrace" is not a family of this harness \(housing, garage-court, screened-row, stair-slab\)/u);
+});
+
+test("detached parking ships roof solids and a partitioned parking surface in the member build", { timeout: 600000 }, async () => {
+  const dir = temporaryDir(), m = W300();
+  m.attachments = [{ kind: "detached_parking", axis: [1,0], offset_m: [3,18], length_m: 12.4, depth_m: 6.3, roof_m: 25.4,
+    slope: [0,-0.01], stalls: 4, pavement_m: [0.5,7,1.5], ev: "inferred: p1, surveyed roof, guessed supports" }];
+  const { place } = placeWith(join(dir, "parking"), m);
+  const out = join(dir, "parking", "out");
+  const built = await run([place, out, "--grade", "--start=" + EAST_CELL]);
+  assert.equal(built.code, 0, built.output.slice(-2500));
+  const entry = readJson(join(out, "todo.json")).building_files.find(f => f.key === "w300");
+  assert.equal(entry.parking[0].posts, 6);
+  assert.ok(entry.parking[0].triangles > 100);
+  const { x, y } = tileAt(18, ...PROJECTION.toLonLat([75, 87]));
+  const tile = readTile(readFileSync(join(out, "tiles", contentUri(18, x, y))), { L: 18, x, y });
+  for (const suffix of ["lines", "walk", "pad"]) {
+    assert.ok(tile.features.some(f => f.key === "area:w300-parking-0-" + suffix), JSON.stringify(tile.features));
+  }
+  const [L, ox, oy] = entry.owner.split("/").map(Number);
+  const owner = readTile(readFileSync(join(out, "tiles", contentUri(L, ox, oy))), { L, x: ox, y: oy });
+  assert.ok(owner.meshes().some(m => m.kind === "pieces" && m.points.some(p => Math.abs(p.tile[1] - 25.4) < 0.01)));
 });

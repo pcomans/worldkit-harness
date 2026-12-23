@@ -1,4 +1,7 @@
-# Stream the world index in Godot
+# Stream the world index in the earlier player
+
+A record of work on the player in `game/`, which the
+[Bevy player](../player/README.md) replaces.
 
 Implemented against `c23977b8`. The baseline observations and line references below describe the original loader. See [the loader documentation](TILES3D_LOADER.md) for current behaviour.
 

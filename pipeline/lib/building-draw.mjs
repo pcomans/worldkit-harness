@@ -6,8 +6,8 @@
 // the build (build-slice.mjs) reads the files, runs the fit check and ships
 // what this returns.
 
-import { buildingFrame, buildingPlans, readBuildingFile } from "./building-file.mjs";
-import { buildingMassing } from "./building-massing.mjs";
+import { readBuildingFile } from "./building-file.mjs";
+import { buildingMassing, prepareMassing } from "./building-massing.mjs";
 import { pointInMultiPolygon } from "./geometry.mjs";
 import { DEGENERATE_M2, triangleArea } from "./solid-checks.mjs";
 import { tilePoint } from "./tile-meshes.mjs";
@@ -48,8 +48,7 @@ const hexOf = (colour) => `#${colour.map((n) => n.toString(16).padStart(2, "0"))
 // where a stand-in meets a prism); a solid marked "none" (a detail) left
 // out. A file with nothing left at the far levels is refused: every
 // building has a far form.
-function farFile(raw, building, fit, frame) {
-  const parts = buildingPlans(building, fit, frame);
+function farFile(raw, building, parts) {
   const kept = raw.volumes.filter((volume, k) => !(volume.kind === "solid" && parts.find((p) => p.path === `volumes[${k}]`).far === "none"));
   if (kept.length === 0) throw new Error(`${building.key.map_id}: every volume is a solid marked far "none": the building would have no far form (levels 2 to 4); give one volume a far form`);
   const volumes = kept.map((volume) => {
@@ -112,12 +111,11 @@ function refuseSlivers(key, what, massing, frame) {
  * null, triangles and colours near only.
  */
 export function buildingFileSolids(raw, building, fit, { far: withFar = true } = {}) {
-  const frame = buildingFrame(building, fit);
-  const massing = buildingMassing(building, fit);
+  const { frame, plans, massing } = prepareMassing(building, fit);
   let far = null;
   if (withFar) {
     try {
-      far = buildingMassing(farFile(raw, building, fit, frame), fit);
+      far = buildingMassing(farFile(raw, building, plans), fit);
     } catch (error) {
       throw new Error(`${building.key.map_id}: its far form (tile levels T1 to T4): ${error.message}`, { cause: error });
     }
@@ -126,7 +124,6 @@ export function buildingFileSolids(raw, building, fit, { far: withFar = true } =
   if (far) refuseSlivers(building.key.map_id, "its far form (tile levels T1 to T4)", far, frame);
   const base = building.fit.base.elevation_m;
   const world = ([pu, pv]) => [round3(frame.origin[0] + pu * frame.u[0] + pv * frame.v[0]), round3(-(frame.origin[1] + pu * frame.u[1] + pv * frame.v[1]))];
-  const plans = buildingPlans(building, fit, frame);
   // The middle of a part's largest horizontal triangle at `height`, facing
   // `up`; an underside only where no other part stands below it there (open
   // to the ground).

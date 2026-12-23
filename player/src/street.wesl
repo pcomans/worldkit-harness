@@ -1,0 +1,187 @@
+// Worn ground: a tiling material over whatever the build made of asphalt, concrete,
+// grass or soil, and on asphalt the tile's street map of paint and wear.
+// It never moves an edge: what is road and what is sidewalk is the mesh's to say.
+
+import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
+@if(PREPASS_PIPELINE)
+import bevy_pbr::{
+    prepass::io::{VertexOutput, FragmentOutput},
+    deferred::functions::deferred_output,
+};
+@else
+import bevy_pbr::render::{
+    forward_io::{VertexOutput, FragmentOutput},
+    pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
+};
+
+struct Street {
+    // Linear colour and roughness the surface has on average.
+    tint: vec4<f32>,
+    // The texture's own average colour, and its size in metres.
+    mean: vec4<f32>,
+    // Metres east and south of a regional anchor to the tile's corner, and the tile's size.
+    offset: vec2<f32>,
+    size: vec2<f32>,
+    // Metres the paint distances span.
+    reach: f32,
+    layer: u32,
+    // 1: this surface takes paint and wear. 2: it is cut into slabs. 3: it is grass. 4: other open ground.
+    kind: u32,
+    mapped: u32,
+}
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> street: Street;
+@group(constants::MATERIAL_BIND_GROUP) @binding(101) var colour_layers: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(102) var ground_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(103) var relief_layers: texture_2d_array<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var paint_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(105) var paint_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(106) var direction_map: texture_2d<f32>;
+
+const WHITE = vec3<f32>(0.40, 0.40, 0.38);
+const YELLOW = vec3<f32>(0.36, 0.19, 0.018);
+// A sidewalk slab is three feet across.
+const SLAB = 0.914;
+// One repeat of the rock face.
+const ROCK_M = 4.5;
+
+// After Dave Hoskins' "Hash without Sine", MIT: see LICENSE-ASSETS.md.
+fn hash(p: vec2<f32>) -> f32 {
+    let q = fract(p * vec2<f32>(0.1031, 0.1137));
+    let r = q + dot(q, q.yx + 33.33);
+    return fract((r.x + r.y) * r.x);
+}
+
+// Smooth noise, from 0 to 1, one bump to the unit.
+fn noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+
+// Patchy at several sizes at once.
+fn stains(p: vec2<f32>) -> f32 {
+    return noise(p) * 0.5 + noise(p * 2.7 + 17.0) * 0.3 + noise(p * 7.1 + 5.0) * 0.2;
+}
+
+// Bare and trodden places in grass. The same sum as `worn` in verge.rs.
+fn worn_ground(p: vec2<f32>) -> f32 {
+    return smoothstep(0.64, 0.78, stains(p / 7.0));
+}
+
+// How much of a line of this half-width covers the pixel, by distance from it.
+fn line(d: f32, half_width: f32, pixel: f32) -> f32 {
+    return clamp((half_width - abs(d)) / pixel + 0.5, 0.0, 1.0) * min(1.0, 2.0 * half_width / pixel);
+}
+
+/// Bare rock at a place on a face, in metres, mixed with a larger copy so that no repeat shows.
+fn stone(at: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+    let near = textureSampleGrad(colour_layers, ground_sampler, at / ROCK_M, 5u, dx / ROCK_M, dy / ROCK_M);
+    let far = ROCK_M * 3.1;
+    return mix(near, textureSampleGrad(colour_layers, ground_sampler, at / far, 5u, dx / far, dy / far), 0.45);
+}
+
+@fragment
+fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+    var pbr_input = pbr_input_from_standard_material(in, is_front);
+
+    // Metres from a regional anchor: too large for exact differences, which the scene's own metres give.
+    let plan = in.uv;
+    let dx = dpdx(in.world_position.xz);
+    let dy = dpdy(in.world_position.xz);
+    let pixel = max(length(dx), length(dy));
+    let rise = vec2<f32>(dpdx(in.world_position.y), dpdy(in.world_position.y));
+    let level_ground = f32(in.world_normal.y > 0.7);
+
+    // The same texture twice, turned and at another size, so that no repeat lines up.
+    let turned = mat2x2<f32>(0.809, 0.588, -0.588, 0.809);
+    let tile = street.mean.w;
+    let near = textureSampleGrad(colour_layers, ground_sampler, plan / tile, street.layer, dx / tile, dy / tile);
+    let relief = textureSampleGrad(relief_layers, ground_sampler, plan / tile, street.layer, dx / tile, dy / tile);
+    let wide_tile = tile * 2.7;
+    let wide = textureSampleGrad(colour_layers, ground_sampler, turned * plan / wide_tile, street.layer, turned * dx / wide_tile, turned * dy / wide_tile);
+    // Stains and fading over tens of metres.
+    let broad = stains(plan / 9.0);
+    let grime = smoothstep(0.35, 0.65, stains(plan / 2.3 + 40.0));
+
+    let tone = mix(near.rgb, wide.rgb, 0.4) / street.mean.rgb;
+    var colour = street.tint.rgb * tone * mix(0.84, 1.16, smoothstep(0.3, 0.7, broad));
+    var roughness = clamp(street.tint.a + (relief.b - 0.5) * 0.25, 0.3, 1.0);
+
+    // The street map.
+    let at = (in.uv - street.offset) / street.size;
+    let map = textureSampleGrad(paint_map, paint_sampler, at, dx / street.size, dy / street.size);
+    let known = f32(street.mapped != 0u) * level_ground;
+    let edge = (map.b * 2.0 - 1.0) * 8.0;
+    if street.kind == 1u {
+        colour *= mix(1.0, map.a * 255.0 / 128.0, known);
+        // Dust and leaf litter wash to the edge of the road.
+        let gutter = known * step(0.0, edge) * (1.0 - smoothstep(0.1, 1.1, edge)) * grime
+            // Far off, one texel holds the road and what lies beside it.
+            * (1.0 - smoothstep(0.15, 0.6, pixel));
+        colour = mix(colour, vec3<f32>(0.05, 0.044, 0.035), gutter * 0.55);
+        // Paint wears first where the stones stand proud, and more in some places than in others.
+        let worn = smoothstep(0.35, 0.75, (near.a - 0.5) * 3.0 + grime);
+        let on_road = known * step(0.0, edge) * (1.0 - 0.75 * worn);
+        // No wider than the distances reach: past that, bare road would count as part painted.
+        let soft = clamp(pixel, 0.004, street.reach);
+        let white = clamp((map.r * 2.0 - 1.0) * street.reach / soft + 0.5, 0.0, 1.0) * on_road;
+        let yellow = clamp((map.g * 2.0 - 1.0) * street.reach / soft + 0.5, 0.0, 1.0) * on_road;
+        let shade = mix(1.0, map.a * 255.0 / 128.0, 0.5) * mix(0.8, 1.1, near.a);
+        colour = mix(colour, WHITE * shade, white);
+        colour = mix(colour, YELLOW * shade, yellow);
+        roughness = mix(roughness, 0.62, max(white, yellow));
+    } else if street.kind == 2u {
+        // Slabs follow the street.
+        // Not blended: half way between two directions across the wrap is a quarter turn off.
+        let texels = vec2<f32>(textureDimensions(direction_map));
+        let texel = vec2<i32>(clamp(at * texels, vec2(0.0), texels - 1.0));
+        let turn = textureLoad(direction_map, texel, 0).r * 255.0 / 256.0 * 3.14159265;
+        let along = vec2<f32>(cos(turn), -sin(turn));
+        let q = vec2<f32>(dot(plan, along), dot(plan, vec2<f32>(-along.y, along.x))) / SLAB;
+        let gap = (fract(q) - 0.5) * SLAB;
+        let joint = known * max(line(abs(gap.x) - SLAB / 2.0, 0.006, max(pixel, 0.002)), line(abs(gap.y) - SLAB / 2.0, 0.006, max(pixel, 0.002)));
+        let slab = fract(sin(dot(floor(q), vec2<f32>(12.9898, 78.233)) % 6283.0) * 43758.5);
+        colour *= mix(1.0, mix(0.9, 1.07, slab), known) * (1.0 - 0.6 * joint);
+        colour *= mix(0.82, 1.0, grime);
+    } else if street.kind == 3u {
+        // Soil shows where the grass is worn. It is dug, so its own height decides the ragged edge.
+        let soil = textureSampleGrad(colour_layers, ground_sampler, plan / 2.6, 4u, dx / 2.6, dy / 2.6);
+        let bare = smoothstep(0.35, 0.65, worn_ground(plan) + (soil.a - 0.55) * 1.6);
+        colour = mix(colour, soil.rgb * vec3<f32>(0.30, 0.25, 0.19), bare);
+    }
+
+    // The bumps are laid from above, and would smear down a rock face.
+    var bumpy = 0.8;
+    if street.kind == 5u {
+        // Seen from each side by how far it faces that way, so that the rock does not smear.
+        let flat = normalize(cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz)));
+        let facing = pow(abs(flat), vec3<f32>(4.0));
+        let share = facing / (facing.x + facing.y + facing.z);
+        let deep = -in.world_position.y;
+        let rock = share.x * stone(vec2<f32>(plan.y, deep), vec2<f32>(dx.y, -rise.x), vec2<f32>(dy.y, -rise.y))
+            + share.z * stone(vec2<f32>(plan.x, deep), vec2<f32>(dx.x, -rise.x), vec2<f32>(dy.x, -rise.y))
+            + share.y * stone(plan, dx, dy);
+        colour = rock.rgb * vec3<f32>(0.46, 0.39, 0.30) * mix(0.8, 1.15, grime) * mix(0.55, 1.2, rock.a);
+        roughness = 0.93;
+        bumpy = 0.0;
+    }
+
+    pbr_input.material.base_color = vec4<f32>(colour, 1.0);
+    pbr_input.material.perceptual_roughness = roughness;
+    let tangent = normalize(in.world_tangent.xyz);
+    let bitangent = cross(in.world_normal, tangent) * in.world_tangent.w;
+    let bump = (relief.xy * 2.0 - 1.0) * bumpy;
+    pbr_input.N = normalize(in.world_normal + tangent * bump.x + bitangent * bump.y);
+
+@if(PREPASS_PIPELINE)
+    let out = deferred_output(in, pbr_input);
+@if(!PREPASS_PIPELINE)
+    var out: FragmentOutput;
+@if(!PREPASS_PIPELINE)
+    out.color = apply_pbr_lighting(pbr_input);
+@if(!PREPASS_PIPELINE)
+    out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    return out;
+}

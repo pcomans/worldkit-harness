@@ -1,6 +1,9 @@
+import { quarterOwner } from "../lib/quarter-owner.mjs";
+import { pierSolids } from "../lib/pier-decks.mjs";
 import { ribbonParts } from "../lib/geometry.mjs";
 import { limitsFor } from "../lib/road-limits.mjs";
 import { bridgeMembers } from "../lib/bridge-members.mjs";
+import { freewayEdges, groundEdges } from "./road-edges.mjs";
 import { freeway, generateSupports } from "../lib/freeway-supports.mjs";
 import { ABOVE_M as BARRIER_ABOVE_M } from "../lib/barrier-tops.mjs";
 import { squareOfPoints } from "../lib/world-tree.mjs";
@@ -12,13 +15,13 @@ import { clearanceOf, clipSolidToRect, decksAcrossWays, deckMesh, deckText, join
 
 /** Assemble the road slabs, supports and boundaries of carried roads. */
 export function buildDecks({
-  site: { place, water, projection, inventory, mapFeatures, deckInPlace, inPlace },
+  site: { place, water, piers, projection, inventory, mapFeatures, deckInPlace, inPlace },
   world: { decksRead, decksMeasured, pieces, quarters },
   layers: {
     all, passagePlan, features, structureFiles, carried, decksOverPassages, stretches, betweenDecks, structures, deckPlanned,
     aboveGroundAt, clipBox, roads, allBuildings,
   },
-  plans: { groundHeight, deckLandmarks, deckPlan, structuresPlanned, structuresOutside, tubesPlanned },
+  plans: { groundHeight, deckLandmarks, deckPlan, structuresPlanned, structuresOutside, entrances, vehicleEntrances, tubeOpenings, tubesPlanned },
 }) {
   // A borne way's listing: its status and structure as any deck's; the
   // file bearing it (the ids where several do), and who draws which stations.
@@ -55,39 +58,46 @@ export function buildDecks({
   // that quarter at levels 0 and 1, its cell at level 2 and its blocks at 3
   // and 4, so a long deck collides where the player is, as the ground does.
   const quarterDecks = new Map(); // quarter name -> deck meshes
+  const deckSurfaces = [];
   let deckChunksNotBuilt = 0;
   // A structure's roadway draws the stations it bears (docs/STRUCTURES.md):
   // the same mesher over the same plan, at the roadway's width, thickness and
   // colour, shifted by its u_m; the build draws the rest, the two meeting on
   // the row at the range's end.
-  const quarterOf = (x, y) => quarters.find(({ rect: [x0, y0, x1, y1] }) => x * 1000 >= x0 && x * 1000 < x1 && y * 1000 >= y0 && y * 1000 < y1)?.name ?? null;
+  const ownerAt = quarterOwner(quarters);
+  const quarterOf = (x, y) => ownerAt(x, y)?.name ?? null;
   for (const plan of drawnDecks) {
     for (const c of slabPieces(plan, structuresPlanned.owners.get(plan.key) ?? [], quarterOf)) {
+      // Each piece meshed from the whole part (its rows' turns read across
+      // the cut), so neighbouring pieces meet row on row.
+      const r = c.owner?.stretch.roadway;
+      const slab = { key: plan.key, ...deckMesh({ lists: plan.lists, width_m: r ? r.width_m : plan.width_m, stations: plan.stations, parts: [c.part] }, r
+        ? { caps: c.caps, span: [c.from, c.to], rowsAt: c.rowsAt, thickness_m: r.thickness_m, u_m: r.u_m, colours: { top: colourOf(r.colour), side: colourOf(r.colour) }, plan_width_m: plan.width_m }
+        : { caps: c.caps, span: [c.from, c.to], rowsAt: c.rowsAt }) };
+      // Exposure at a cell border depends on neighbours outside a partial build.
+      deckSurfaces.push(slab);
       if (c.name == null) {
         deckChunksNotBuilt += 1;
         continue;
       }
       if (!quarterDecks.has(c.name)) quarterDecks.set(c.name, []);
-      // Each piece meshed from the whole part (its rows' turns read across
-      // the cut), so neighbouring pieces meet row on row.
-      const r = c.owner?.stretch.roadway;
-      quarterDecks.get(c.name).push({ key: plan.key, ...deckMesh({ width_m: r ? r.width_m : plan.width_m, stations: plan.stations, parts: [c.part] }, r
-        ? { caps: c.caps, span: [c.from, c.to], rowsAt: c.rowsAt, thickness_m: r.thickness_m, u_m: r.u_m, colours: { top: colourOf(r.colour), side: colourOf(r.colour) }, plan_width_m: plan.width_m }
-        : { caps: c.caps, span: [c.from, c.to], rowsAt: c.rowsAt }) });
+      quarterDecks.get(c.name).push(slab);
     }
   }
   // Each tube's solids (its shell and stand-in faces), cut with the decks.
   // Each a closed solid, outward, before it is cut (solid-checks.mjs): one
   // that is not stops the build.
-  for (const t of tubesPlanned.tubes) {
+  function addShell(key, solids) {
     if (!quarterDecks.has("")) quarterDecks.set("", []);
-    const solids = tubeSolids(t);
     solids.forEach((solid, k) => {
       const faults = closedSolidFaults({ positions: solid.positions, triangles: solid.groups.flatMap((g) => g.triangles) });
-      if (faults.length) throw new Error(`structure ${t.file.id}: parts (${t.part.id}) tube: its solid ${k + 1} of ${solids.length} is not a closed solid (solid-checks.mjs): ${faults.join("; ")}`);
+      if (faults.length) throw new Error(`${key}: solid ${k + 1} of ${solids.length} is not a closed solid (solid-checks.mjs): ${faults.join("; ")}`);
     });
-    quarterDecks.get("").push(...solids.map((solid) => ({ key: `tube:${t.file.id}:${t.part.id}`, tube: true, ...solid })));
+    quarterDecks.get("").push(...solids.map((solid) => ({ key, tube: true, ...solid })));
   }
+  for (const t of tubesPlanned.tubes) addShell(`tube:${t.file.id}:${t.part.id}`, tubeSolids(t));
+  for (const well of entrances) addShell(`subway:${well.report.way}`, well.solids);
+  for (const gate of vehicleEntrances) addShell(`garage:${gate.report.way}`, gate.solids);
   // Where a deck is carried on along its road (docs/DECKS.md, Where a deck
   // meets its road), that stretch of the road is drawn as deck, never as
   // ribbon too: the road drawn in its other pieces, each its own entry
@@ -114,29 +124,43 @@ export function buildDecks({
   const supportKeys = new Set(drawnDecks.filter(p => freewayKeys.has(p.key) && p.reason !== "tube" &&
     !structuresPlanned.owners.has(p.key) && !deckLandmarks.has(p.key)).map(p => p.key));
   const { solids: supportSolids, reports: memberReports } = bridgeMembers(structureFiles.filter(f => !structuresOutside.includes(f)), carried.stretches, structuresPlanned.owners, water, colourOf);
+  const ground = p => inPlace(p) ? groundHeight(...p) : null;
+  const fixed = [
+    ...allBuildings.filter(b => b.drawn.length).map(b => ({ shape: b.drawn })),
+    ...pieces.map(({ ground }) => ({ shape: ground.footprint, piece: ground })),
+    ...all.areas.filter(a => a.material === "area_water").map(a => ({ shape: a.shape })),
+    ...features.filter(f => f.line?.length >= 2 && (f.tags.highway === "steps" || ["rail","tram","light_rail"].includes(f.tags.railway)))
+      .flatMap(f => ribbonParts(f.line, f.tags.railway ? 5 : 3, f.source_key).map(shape => ({ shape, clearance: f.tags.railway ? 7 : 3 }))),
+    // A fence blocks a shaft but only interrupts a girder if its top
+    // reaches that high. Include the allowance for a top over a dip.
+    ...all.barriers.filter(b => b.feature.line?.length >= 2).flatMap(({ feature, classified }) =>
+      ribbonParts(feature.line, Math.max(1, classified.thickness_m), feature.source_key)
+        .map(shape => ({ shape, clearance: classified.height_m + BARRIER_ABOVE_M }))),
+  ];
+  // The entrance planners reserve space against the original roads.
+  // Keep later sidewalk and corner extensions out of that space too.
+  const edgeObstacles = [
+    ...fixed,
+    ...[...entrances, ...vehicleEntrances].map(e => ({ shape: [e.footprint] })),
+    ...tubeOpenings.map(o => ({ shape: [o.polygon] })),
+  ];
+  const { solids: borders, reports: roadEdges, cornerParts } = groundEdges({ roads: drawnRoads, ground, obstacles: edgeObstacles, decks: deckSurfaces });
+  for (const solid of borders) supportSolids.push({ ...solid, support: true });
+  console.log(`ground road edges: ${borders.length} inferred runs`);
   if (supportKeys.size) {
-    const ground = p => inPlace(p) ? groundHeight(...p) : null;
     const obstacles = [
       ...groundRoads(all.roads).flatMap(r => r.parts.map(shape => ({ shape,
         clearance: Math.max(clearanceOf(r.feature.tags), limitsFor(r.feature.tags.highway, place.road_limits ?? {}).clearance_m) }))),
-      ...allBuildings.filter(b => b.drawn.length).map(b => ({ shape: b.drawn })),
-      ...pieces.map(({ ground }) => ({ shape: ground.footprint })),
-      ...all.areas.filter(a => a.material === "area_water").map(a => ({ shape: a.shape })),
-      ...features.filter(f => f.line?.length >= 2 && (f.tags.highway === "steps" || ["rail","tram","light_rail"].includes(f.tags.railway)))
-        .flatMap(f => ribbonParts(f.line, f.tags.railway ? 5 : 3, f.source_key).map(shape => ({ shape, clearance: f.tags.railway ? 7 : 3 }))),
-      // A fence blocks a shaft but only interrupts a girder if its top
-      // reaches that high. Include the allowance for a top over a dip.
-      ...all.barriers.filter(b => b.feature.line?.length >= 2).flatMap(({ feature, classified }) =>
-        ribbonParts(feature.line, Math.max(1, classified.thickness_m), feature.source_key)
-          .map(shape => ({ shape, clearance: classified.height_m + BARRIER_ABOVE_M }))),
+      ...fixed,
     ];
     const { solids, reports } = generateSupports({ plans: drawnDecks, owners: structuresPlanned.owners, eligible: supportKeys, ground, features: mapFeatures, obstacles });
     for (const report of reports) {
       const lists = drawnDecks.find(p => p.key === report.key).lists;
       (lists.supports ??= []).push(report);
     }
-    for (const solid of solids) supportSolids.push({ ...solid, support: true });
-    console.log(`freeway supports: ${reports.length} stretches, ${solids.length} members`);
+    const edges = freewayEdges({ plans: drawnDecks, eligible: supportKeys, decks: deckSurfaces, ground, obstacles, reports });
+    for (const solid of [...solids, ...edges]) supportSolids.push({ ...solid, support: true });
+    console.log(`freeway supports: ${reports.length} stretches, ${solids.length} members, ${edges.length} inferred parapet runs`);
   }
   // Each piece cut on the T0 tiles' sides as the ground is (the owner,
   // 2026-12-03; docs/TILES3D_DECISIONS.md D24): every part of it goes to the
@@ -144,7 +168,7 @@ export function buildDecks({
   // at the same points and every level's tile holds its decks inside its
   // rectangle (n = 0).
   {
-    const pieces = [...quarterDecks.values(), supportSolids].flat();
+    const pieces = [...quarterDecks.values(), supportSolids, piers.decks.flatMap(pierSolids)].flat();
     quarterDecks.clear();
     const rectOfQuarter = new Map(quarters.map((q) => [q.name, q.rect]));
     for (const piece of pieces) {
@@ -210,7 +234,7 @@ export function buildDecks({
   for (const why of deckFailures) console.log(`decks: FAILS, ${why}`);
 
   return {
-    carriedListing, deckConflicts, drawnDecks, inventoryListed, quarterDecks, drawnRoads, quarterSupports, memberReports,
+    ownerAt, carriedListing, deckConflicts, drawnDecks, inventoryListed, quarterDecks, drawnRoads, cornerParts, quarterSupports, memberReports, roadEdges,
     carriedZones, underCarried, betweenListed, deckSquare, deckFailures,
   };
 }

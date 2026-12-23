@@ -10,9 +10,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, basename } from "node:path";
 import { readLook } from "../pipeline/lib/look-file.mjs";
-import { lookFacade, toBuildingFile } from "../pipeline/lib/look-facade.mjs";
-import { readBuildingFile, fitCheck } from "../pipeline/lib/building-file.mjs";
-import { buildingFileSolids } from "../pipeline/lib/building-draw.mjs";
+import { prepareLook } from "../pipeline/lib/look-facade.mjs";
 import { chooseLookRoof, chooseRoof } from "../pipeline/lib/roof-shapes.mjs";
 import { render, renderStreet } from "./lib/looks-render.mjs";
 
@@ -20,7 +18,7 @@ const [scene, dest, ...files] = process.argv.slice(2);
 if (!files.length) throw Error("Expected a scene, output folder and at least one look");
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
 const { massing, camera, choice, measurement, tags = {}, changed, openings } = read(scene);
-const { map_id: key, outline, members, levels, height, base, stands_on } = massing;
+const { map_id: key, outline, members, levels, height, base } = massing;
 if (choice?.source_key && choice.source_key !== key) throw Error("Roof belongs to a different building");
 if (measurement && (!choice || measurement.source_key !== key)) throw Error("Measurement needs its matching building and choice");
 const dir = camera ? camera.pos.map((v, i) => v - outline.reduce((s, p) => s + p[i], 0) / outline.length) : [0, -1];
@@ -41,13 +39,9 @@ const models = files.map((path) => {
     changed,
     openings,
   });
-  const model = lookFacade(look, massing, { gable: roof });
-  const raw = toBuildingFile(model);
-  const file = readBuildingFile(raw, key);
-  const fit = fitCheck(file, { map_id: key, snapshot: massing.snapshot, outline, courtyards: massing.courtyards, members: members.map((m) => m.id), stands_on });
-  if (!fit.fits) throw Error(path + ": " + fit.failures.join(", "));
+  const { generated: model, solids } = prepareLook(look, massing, { gable: roof, mapMembers: members.map((m) => m.id) });
   return {
-    mesh: buildingFileSolids(raw, file, fit, { far: false }).near,
+    mesh: solids.near,
     report: {
       file: basename(path),
       model: look.written.model,

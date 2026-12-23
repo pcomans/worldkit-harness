@@ -1,3 +1,5 @@
+import { fullFootprint } from "../lib/open-water.mjs";
+import { tileId } from "../lib/quad-grid.mjs";
 import { rmSync, writeFileSync } from "node:fs";
 import { OBJECT_LIBRARY_FILE, objectLibrary } from "../lib/object-models.mjs";
 import { join } from "node:path";
@@ -15,7 +17,7 @@ export function writeWorldTree({
   world: { startCodes, fullCodes },
   layers: { seaBuilt },
   decks: { drawnRoads },
-  writer: { ALL_LEVELS, worldTiles, keptOffSides },
+  writer: { ALL_LEVELS, worldTiles, waterCandidates, statsRows, keptOffSides },
   nearTiles: { startQuarters },
   objects: { treeModels },
 }) {
@@ -141,6 +143,18 @@ export function writeWorldTree({
   // written (owner, 2026-12-03; docs/TILES3D_DECISIONS.md D25).
   refuseDifferingSides(worldTiles);
   rmSync(join(out, "tiles"), { recursive: true, force: true });
+  // Wall fitting can replace a tile after staging. Only omit an unchanged
+  // candidate, after the normal checks have seen the complete baked world.
+  const cells = new Set(gridCells.map(c => c.id));
+  const built = (x, y) => cells.has(tileId(16, x, y));
+  const tiles = worldTiles.map((t, i) => {
+    const { L, x, y } = t;
+    const candidate = waterCandidates.get(tileId(L, x, y));
+    if (!candidate || !fullFootprint(L, x, y, built) ||
+        (candidate !== t.glb && !Buffer.from(candidate).equals(t.glb))) return t;
+    Object.assign(statsRows[i], { open_water: true, bytes: 0, brotli_bytes: 0 });
+    return { L, x, y, openWater: true };
+  });
   const output = {
     out: join(out, "tiles"), tiles: worldTiles,
     metadata: {
@@ -148,7 +162,7 @@ export function writeWorldTree({
       draw_hysteresis_m: ALL_LEVELS[4].hysteresis_m, starts,
     },
   };
-  const worldWritten = writeWorld(output);
+  const worldWritten = writeWorld({ ...output, tiles });
   // The street objects' models, once, beside tileset.json: the game reads
   // the tiles' objects against it (docs/CHUNK_FORMAT.md, Street objects).
   writeFileSync(join(out, "tiles", OBJECT_LIBRARY_FILE), `${JSON.stringify(objectLibrary(treeModels))}\n`);

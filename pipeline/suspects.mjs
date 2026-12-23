@@ -34,7 +34,7 @@ import { canonicalMultiPolygon, centroid, circle, clipLine, distanceToLine, poin
 import { barrierCrossings, barrierOpenings } from "./lib/lines-and-points.mjs";
 import { classify, structureWidth } from "./lib/classify.mjs";
 import { indexOf } from "./lib/quad-grid.mjs";
-import { loadPlace, placeWater, validatePlace } from "./lib/place.mjs";
+import { loadPlace, surveyWater, validatePlace } from "./lib/place.mjs";
 import { placeLand } from "./lib/piers.mjs";
 import { createProjection } from "./lib/projection.mjs";
 import { readOsmFeatures } from "./lib/osm.mjs";
@@ -76,12 +76,12 @@ refuseStagedBuild(buildDir, "the suspect finder");
 const place = loadPlace(placePath);
 validatePlace(place, { path: placePath });
 const projection = createProjection(place.origin);
-// The place's land: its outline and the piers the survey holds
+// The place's land: its outline and accepted pier coverage
 // (piers.mjs placeLand), as the build reads it.
 const mapFeatures = [...readOsmFeatures(place.osm, projection)];
 const { land: clip } = placeLand(place, projection, mapFeatures, placePath);
 const G = place.terrain_grid_m;
-const surface = createTerrainSurface({ raster: loadPlaceTerrain(place, placeWater(place)), projection, gridM: G });
+const surface = createTerrainSurface({ raster: loadPlaceTerrain(place, surveyWater(place)), projection, gridM: G });
 
 // The build as the game reads it: world.json and the world tree's T0 tiles
 // (tests/reader.mjs treeTiles: the build's own reader of the tile format).

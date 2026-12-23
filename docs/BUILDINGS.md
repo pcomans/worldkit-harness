@@ -154,7 +154,7 @@ An example fixture in the building's `lights` array
 ```
 
 `at` is [u, v, height above the building base] in metres, in the same frame
-as a solid vertex. Supply three sRGB bytes and positive Godot energy and
+as a solid vertex. Supply three sRGB bytes, a positive unitless energy and a
 range. A cone half-angle strictly between 0 and 90 degrees makes a downward
 spot. Omit `cone_deg` for an omnidirectional light. Mark all numbers with
 `ev` or `ev_by` as for a volume. Place the source outside the fixture's

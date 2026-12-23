@@ -10,7 +10,7 @@
 // A real place is read only under the machine lock.
 
 import { buildCliffs, cliffLines } from "./lib/build-cliffs.mjs";
-import { loadPlace, placeOutlines, placeWater, validatePlace } from "./lib/place.mjs";
+import { loadPlace, placeOutlines, surveyWater, validatePlace } from "./lib/place.mjs";
 import { createProjection } from "./lib/projection.mjs";
 import { loadPlaceTerrain } from "./lib/terrain-raster.mjs";
 import { createTerrainSurface } from "./lib/terrain-surface.mjs";
@@ -26,5 +26,5 @@ refuseUnlessMadeUp(placePath);
 const place = loadPlace(placePath);
 validatePlace(place, { path: placePath });
 const projection = createProjection(place.origin);
-const surface = createTerrainSurface({ raster: loadPlaceTerrain(place, placeWater(place)), projection, gridM: place.terrain_grid_m });
+const surface = createTerrainSurface({ raster: loadPlaceTerrain(place, surveyWater(place)), projection, gridM: place.terrain_grid_m });
 for (const line of cliffLines(buildCliffs({ out, surface, projection, gridM: place.terrain_grid_m, outline: placeOutlines(place).map((ring) => ring.map((q) => projection.toPlan(q))), ...(write ? { write } : {}) }))) console.log(line);

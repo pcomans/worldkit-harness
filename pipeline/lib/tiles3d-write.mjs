@@ -1,3 +1,4 @@
+import { fullFootprint } from "./open-water.mjs";
 // The build's tile writer: the one tile format
 // (docs/TILES3D_FORMAT.md). tileGlb writes one tile's GLB from its stage
 // tile (the drawn triangles by node kind, in the place frame, and its water
@@ -48,7 +49,7 @@ function checkObjects(objects, where) {
   });
 }
 
-export const FORMAT_VERSION = 7;
+export const FORMAT_VERSION = 8;
 const Q_MAX = 65535;
 const FLAT_STEP = 2 ** -16;
 const DEG = Math.PI / 180;
@@ -668,7 +669,7 @@ function subtreeBytes(avail, content, root, L0, sx, sy) {
 /**
  * The world tree round the tiles: writes, into an empty or new folder <out>, tileset.json, every tile's
  * GLB at its root's template and the subtree files (L0 for both roots, L7,
- * L14). tiles: [{ L, x, y, glb (bytes) }] at tile levels T0..T4; metadata:
+ * L14). tiles: [{ L, x, y, glb (bytes) or openWater: true }] at tile levels T0..T4; metadata:
  * { water_level_m (left out: no water), level_vertical_tolerance_m [5], level_skirt_m [5],
  * draw_hysteresis_m, starts: [{ name, lat, lon, height_m, heading_deg }]
  * (at least one; the first is the default) }. Refused: a tile at no tile
@@ -688,24 +689,32 @@ export function writeWorld({ out, tiles, metadata }) {
   if (!Array.isArray(m.starts) || m.starts.length === 0) throw new Error("world: at least one start is required (the first is the default)");
   for (const s of m.starts) if (typeof s.name !== "string" || !s.name || ![s.lat, s.lon, s.height_m, s.heading_deg].every(num)) throw new Error(`world: start ${JSON.stringify(s)} needs a name, lat, lon, height_m and heading_deg`);
   const content = new Set();
+  const built = new Set();
   for (const t of tiles) {
     if (!T_LEVELS.includes(t.L)) throw new Error(`world: tile ${tileId(t.L, t.x, t.y)} is at no tile level (grid levels ${T_LEVELS.join(", ")})`);
     const id = tileId(t.L, t.x, t.y);
-    if (content.has(id)) throw new Error(`world: tile ${id} given twice`);
-    content.add(id);
+    if (built.has(id)) throw new Error(`world: tile ${id} given twice`);
+    built.add(id);
+    if (!t.openWater) content.add(id);
   }
   for (const t of tiles) {
     const id = tileId(t.L, t.x, t.y);
+    if (t.openWater) {
+      if (!water) throw Error("world: open water " + id + " requires water_level_m");
+      if (t.glb || !(m.level_skirt_m[18 - t.L] > 0)) throw Error("world: invalid open water " + id);
+      if (!fullFootprint(t.L, t.x, t.y, (x, y) => built.has(tileId(16, x, y))))
+        throw Error("world: incomplete open water footprint " + id);
+    }
     if (t.L > 14) {
       const p = parentTile(t.L, t.x, t.y);
-      if (!content.has(tileId(p.L, p.x, p.y))) throw new Error(`world: tile ${id} has no parent tile ${tileId(p.L, p.x, p.y)}`);
+      if (!built.has(tileId(p.L, p.x, p.y))) throw new Error(`world: tile ${id} has no parent tile ${tileId(p.L, p.x, p.y)}`);
     }
     if (t.L === 16) {
-      const missing = childTiles(16, t.x, t.y).flatMap((c) => [c, ...childTiles(c.L, c.x, c.y)]).filter((c) => !content.has(tileId(c.L, c.x, c.y)));
+      const missing = childTiles(16, t.x, t.y).flatMap((c) => [c, ...childTiles(c.L, c.x, c.y)]).filter((c) => !built.has(tileId(c.L, c.x, c.y)));
       if (missing.length) throw new Error(`world: cell ${id} is not whole: ${missing.length} of its T1 and T0 tiles are missing (${missing.slice(0, 3).map((c) => tileId(c.L, c.x, c.y)).join(", ")}…)`);
     }
   }
-  if (!tiles.some((t) => t.L === 16)) throw new Error("world: no built cell (no level-2 tile with content)");
+  if (!tiles.some((t) => t.L === 16)) throw new Error("world: no built cell (no level-2 tile)");
   const avail = new Set(["0/0/0", "0/1/0"]);
   for (const t of tiles) for (let L = t.L, x = t.x, y = t.y; L >= 0; L -= 1, x = Math.floor(x / 2), y = Math.floor(y / 2)) avail.add(tileId(L, x, y));
   // A water mask only where the world has water.
@@ -717,7 +726,7 @@ export function writeWorld({ out, tiles, metadata }) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, bytes);
   };
-  for (const t of tiles) put(contentUri(t.L, t.x, t.y), t.glb);
+  for (const t of tiles) if (!t.openWater) put(contentUri(t.L, t.x, t.y), t.glb);
   let subtrees = 0;
   for (const root of ["w", "e"]) {
     const queue = [[0, 0, 0]];

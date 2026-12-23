@@ -150,7 +150,6 @@ export const ENTRIES = [
       ...Array(6).fill(["PHP-248", `script error: Out of bounds get index <n> (on base: 'PackedByteArray') at res://scripts/tiles3d/tiles3d_subtree.gd in _bit`]),
       ["PHP-248", "implicit.decode-within-bits: 0 refusals for 2 Morton indices out of range, -1 and 2^32 (answers [(65535, 65535), (0, 0)]; errors [])"],
       ["PHP-257", "implicit-loader.sphere-refused: a root with only a bounding sphere read, not refused"],
-      ["PHP-269", "implicit-loader.children-without-content: refused: the real world <world>/tileset.json refused: <world>/e/s/14/0/10000.subtree: tile 16/65537/40000 is available without content (a sea tile): not drawn by this game yet"],
     ]),
   }),
   godot("cesium_tileset_test", "", 1500, (c) => [...script("cesium_tileset_test"), "--", `--scratch=${c.out}/cesium-tileset-scratch`, `--worlds=${c.out}/cesium-tileset-worlds`], {
@@ -167,7 +166,6 @@ export const ENTRIES = [
       ["PHP-262", "tileset.bounding-volume-refused: root 0 boundingVolume a box, no region: accepted, not a refusal naming boundingVolume"],
       ["PHP-262", "tileset.bounding-volume-refused: root 0 boundingVolume an S2 cell, no region: accepted, not a refusal naming boundingVolume"],
       ["PHP-262", "tileset.bounding-volume-refused: root 0 boundingVolume a cylinder, no region: accepted, not a refusal naming boundingVolume"],
-      ["PHP-269", "selection.empty-leaf-refines: the place stopped: the real world <world>/tileset.json refused: <world>/e/s/14/3616/10000.subtree: tile 18/320003/160003 is available without content (a sea tile): not drawn by this game yet"],
       ["PHP-275", "tileset.transform: the east root, the diagonal 2: accepted; the explicit root, 1 to 16: accepted; the explicit root, 15 numbers: accepted; the explicit root, 17 numbers: accepted; not refused naming transform"],
       ["PHP-275", "tileset.multiple-contents-refused: root 0 with a contents array: refused \"root west: no content or subtrees uri template\", not a refusal naming contents"],
       ["PHP-275", "tileset.multiple-contents-refused: root 0 with 3DTILES_multiple_contents: refused \"root west: no content or subtrees uri template\", not a refusal naming 3DTILES_multiple_contents"],
@@ -190,6 +188,10 @@ export const ENTRIES = [
   ...[["", []], ["west", ["--start=made-up west"]]].map(([v, extra]) => godot("earth_tree_test", v, 600, (c) => [...script("earth_tree_test"), "--", `--world-file=${c.out}/made-up-world/tileset.json`, ...extra], {
     before: { deadline: 300, cmd: (c) => ["node", "tests/made-up-world-tree.mjs", `${c.out}/made-up-world`] },
   })),
+  godot("hosted_stream_test", "", 60, () => script("hosted_stream_test")),
+  // Tiles3DFiles over HTTP from a server in the test: connections kept open between files; a dropped connection, a cut
+  // body, gzip, a stall, a missing file, a downloader freed mid-request.
+  godot("http_files_test", "", 60, () => ["--max-fps", "60", ...script("http_files_test")]),
   // The world tree read from a folder on disk (Tiles3DFiles, the desktop's one way to read it): every read on its own
   // thread, a JSON part over the cap, a blocked read of a tile, of tileset.json and of a subtree cut at its time
   // limit, threads joined after a loader is freed mid-read, the blocked-read cap, a read blocked at quit (ported from

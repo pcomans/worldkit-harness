@@ -1,3 +1,5 @@
+import { meshSession } from "../lib/contributor-mesh.mjs";
+import { openWater } from "../lib/open-water.mjs";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { brotliCompressSync } from "node:zlib";
@@ -15,7 +17,7 @@ import { groundCheck } from "../lib/ground-check.mjs";
 
 /** Prepare the levels, shared-side policy, materials and GLB writer. */
 export function createTileWriter({
-  site: { game, out, place, projection, lattice, keepOffOf },
+  site: { game, out, place, water, projection, lattice, keepOffOf },
   plans: { materialOf },
   fit, observer,
 }) {
@@ -56,6 +58,7 @@ export function createTileWriter({
   const levelSeconds = {};
   // The tiles written, for the world tree (tiles3d-write.mjs writeWorld).
   const worldTiles = [];
+  const waterCandidates = new Map();
   // Per tile level, the ground and water points kept off a tile's side (tile-sides.mjs offSides).
   const keptOffSides = [0, 0, 0, 0, 0];
   // The tiles' materials: the game's table and one per textured swatch (swatch-library.mjs).
@@ -86,6 +89,7 @@ export function createTileWriter({
     } else {
       observeTile(observer, opts, stage, kept.mesh.barriers ?? [], glb);
     }
+    if (openWater(kept.mesh, stage, water, rect)) waterCandidates.set(id, glb);
     worldTiles.push({ L: tile.L, x: tile.x, y: tile.y, glb });
     const stats = sliceStats([mesh]);
     statsRows.push({
@@ -113,7 +117,8 @@ export function createTileWriter({
   }
 
   return {
-    fitting: !!fit, materials, L2, L3, L4, ALL_LEVELS, statsRows, checks, worst, meshSeconds, levelSeconds, worldTiles, keptOffSides, writeTile, openGround,
+    windows: { lookup: meshSession(), observe: observer?.window },
+    fitting: !!fit, materials, L2, L3, L4, ALL_LEVELS, statsRows, checks, worst, meshSeconds, levelSeconds, worldTiles, waterCandidates, keptOffSides, writeTile, openGround,
   };
 }
 

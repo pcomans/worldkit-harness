@@ -21,9 +21,9 @@ In order, each reached by making the harness better (AGENTS.md, The goal):
 
 ## Won't do for now
 
-- **Web work.** The web build, its site tools and the demo site's deploy
-  are unshipped (game/README.md, Tests, Web is postponed). The target is
-  the native desktop build.
+- **The earlier player's web build.** It is unshipped (game/README.md, Tests,
+  Web is postponed). The browser version is now the [Bevy player](../player/README.md)
+  itself, in Chrome first.
 
 ## The world
 
@@ -57,8 +57,8 @@ In order, each reached by making the harness better (AGENTS.md, The goal):
   - **Extruded lettering for every hero modeler.** Make it possible to
     turn font outlines into raised letters with physical depth for building
     names, monuments and other architectural details.
-  - **Godot Label3D with MSDF throughout the world.** [World tiles](TILES3D_FORMAT.md) have no text field. If tiles gain text
-    support, render their labels with Godot's `Label3D` and MSDF fonts.
+  - **Sharp text throughout the world.** [World tiles](TILES3D_FORMAT.md) have no text field. If tiles gain text
+    support, render their labels from distance fields (MSDF).
     This should work for any tile, including freestanding street signs
     and transit wayfinding, without requiring a hero model. Changing text
     on digital displays is a longer-term goal.

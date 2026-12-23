@@ -1,7 +1,8 @@
 // [Build the world] Package, select or verify a local release without modifying a running session.
 //   node tools/world-release.mjs preview-id <joined-build-directory>
 //   node tools/world-release.mjs pack <joined-build-directory> <store> [--preview=<id>]
-//   node tools/world-release.mjs publish <joined-build-directory> <store> <imported-game> <expected-channel-id|new> [--preview=<id>]
+//   node tools/world-release.mjs sign-meshes <joined-build-directory> <approval.json> <fresh-signed-directory> < private-key.pem
+//   node tools/world-release.mjs publish <joined-build-directory> <store> <imported-game> <expected-channel-id|new> [--preview=<id> | --meshes=<signed-directory>]
 //   node tools/world-release.mjs rollback <store> <target-id> <expected-channel-id>
 //   node tools/world-release.mjs stage-player <game> <fresh-project> <https-channel-url>
 //   node tools/world-release.mjs activate <store> <id>
@@ -12,6 +13,7 @@ import { basename, join, resolve } from "node:path";
 import { fileDigest, digest, inventory, member, verify } from "../pipeline/lib/file-inventory.mjs";
 import { readSubtree, readTile } from "../pipeline/lib/glb-read.mjs";
 import { gridX } from "../pipeline/lib/quad-grid.mjs";
+import { waterRecipe } from "../pipeline/lib/open-water.mjs";
 import { FORMAT_VERSION } from "../pipeline/lib/tiles3d-write.mjs";
 import { OBJECT_LIBRARY_VERSION } from "../pipeline/lib/object-models.mjs";
 
@@ -68,7 +70,10 @@ export function validate(root, files, observer) {
       for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
         const L = base + d, ix = x*n+i, iy = y*n+j;
         if (!page.content(d,i,j)) {
-          if (L >= 14 && page.available(d,i,j)) throw Error("Available tile without content");
+          if (L >= 14 && page.available(d,i,j)) {
+            waterRecipe(page,d,i,j,ts.metadata.properties);
+            count++;
+          }
           continue;
         }
         if (!page.available(d,i,j)) throw Error("Content in unavailable tile");
@@ -235,13 +240,26 @@ if (import.meta.main) {
     const {blobStore,rollback} = await import("./lib/world-host.mjs");
     console.log(await rollback(await blobStore("",join(a,".host-verified")),b,process.argv[5]));
   }
+  else if (action === "sign-meshes") {
+    if (process.argv.length!==6 || process.stdin.isTTY) throw Error("Expected joined build, approval, fresh directory and signing key on stdin");
+    if (Object.keys(process.env).some(k=>/BLOB_READ_WRITE_TOKEN|VERCEL_OIDC_TOKEN|VERCEL_TOKEN/.test(k)))
+      throw Error("The mesh signer must not receive upload credentials");
+    const {createPrivateKey}=await import("node:crypto");
+    const {signCapture}=await import("./lib/release-windows.mjs");
+    signCapture(a,json(b),process.argv[5],createPrivateKey(readFileSync(0)));
+  }
   else if (action === "publish") {
-    const [project,expected] = process.argv.slice(5);
+    const [project,expected,option,...extra] = process.argv.slice(5);
+    if (extra.length || (option!==undefined && !/^--(preview|meshes)=.+$/.test(option)))
+      throw Error("Expected either --preview=<id> or --meshes=<signed-directory>");
+    const meshes=option?.startsWith("--meshes=") ? option.slice(9) : undefined;
     if (!project || !/^(new|[a-f0-9]{64})$/u.test(expected)) throw Error("Expected imported game and current hosted release ID or new");
     const {blobStore,hostedPlan,upload} = await import("./lib/world-host.mjs");
-    const plan = hostedPlan(checked(b,pack(a,b,process.argv[7])),project,validate);
+    const plan = hostedPlan(checked(b,pack(a,b,meshes ? undefined : option)),project,validate);
     console.log("Hosted release",plan.id,plan.objects.size,"objects");
-    await upload(await blobStore("",join(b,".host-verified")),plan,expected);
+    const beforeActivation=meshes ?
+      await (await import("./lib/release-windows.mjs")).prepareMeshUpload(a,meshes) : undefined;
+    await upload(await blobStore("",join(b,".host-verified")),plan,expected,beforeActivation);
   }
   else if (action === "stage-player") stagePlayer(a,b,process.argv[5]);
   else if (action === "activate") console.log(activate(a,b));

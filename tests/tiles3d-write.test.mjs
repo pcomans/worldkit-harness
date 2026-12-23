@@ -1,4 +1,4 @@
-// The build's tile writer, version 7 (docs/TILES3D_FORMAT.md): a tile's GLB
+// The build's tile writer, version 8 (docs/TILES3D_FORMAT.md): a tile's GLB
 // from its stage tile, the world tree's tileset.json and subtrees, and the
 // shared-side check. Read back with the build's own reader
 // (pipeline/lib/glb-read.mjs). Made-up tiles only: no real place.
@@ -12,7 +12,7 @@ import { crc32, deflateSync } from "node:zlib";
 
 import { readTile, readSubtree } from "../pipeline/lib/glb-read.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
-import { T_LEVELS, childTiles, tileBounds, tileLonLat, tileSizeM } from "../pipeline/lib/quad-grid.mjs";
+import { T_LEVELS, childTiles, contentUri, subtreeUri, tileBounds, tileLonLat, tileSizeM } from "../pipeline/lib/quad-grid.mjs";
 import { sideMismatches, tileGlb, writeWorld } from "../pipeline/lib/tiles3d-write.mjs";
 import { editGlb, extendGlb, splitGlb } from "./cesium/tileset-glb.mjs";
 
@@ -365,7 +365,7 @@ test("the world tree: tileset.json with two roots, subtrees at L0, L7, L14, cont
   writeWorld({ out, tiles, metadata: META });
   const ts = JSON.parse(readFileSync(join(out, "tileset.json"), "utf8"));
   assert.equal(ts.asset.version, "1.1");
-  assert.equal(ts.metadata.properties.format_version, 7);
+  assert.equal(ts.metadata.properties.format_version, 8);
   assert.deepEqual(ts.metadata.properties.starts_name, ["a"]);
   assert.equal(ts.root.children.length, 2);
   assert.equal(ts.root.children[1].content.uri, "e/t/{level}/{x}/{y}.glb");
@@ -733,9 +733,9 @@ test("pair two tile releases with the matching player, verify before switching a
   mkdirSync(join(player,"scripts/tiles3d"),{recursive:true});
   writeFileSync(join(player,"project.godot"),'run/main_scene="res://main.tscn"');
   writeFileSync(join(player,"main.tscn"),"fixture");
-  writeFileSync(join(player,"scripts/tiles3d/tree_source.gd"),"const FORMAT_VERSION := 7\n");
+  writeFileSync(join(player,"scripts/tiles3d/tree_source.gd"),"const FORMAT_VERSION := 8\n");
   const x = X >> 4, y = Y >> 4;
-  writeWorld({out:tiles, tiles:[{L:14,x,y,glb:glbOf(14,x,y)}, {L:15,x:X>>3,y:Y>>3,glb:glbOf(15,X>>3,Y>>3)}, ...cellTiles(X>>2,Y>>2)], metadata:META});
+  writeWorld({out:tiles, tiles:[{L:14,x,y,glb:glbOf(14,x,y)}, {L:15,x:X>>3,y:Y>>3,glb:glbOf(15,X>>3,Y>>3)}, ...cellTiles(X>>2,Y>>2).map(t => t.L === 16 ? {L:t.L,x:t.x,y:t.y,openWater:true} : t)], metadata:META});
   const meta = {world:"a".repeat(40),harness:"b".repeat(40),assets:"c".repeat(40),downloads:"d".repeat(64),
     toolchain:{node:process.version},flags:["--grade"]};
   const model = "trees/test/0.glb";
@@ -832,4 +832,53 @@ test("pair two tile releases with the matching player, verify before switching a
   assert.throws(() => publish(build,store,meta),/0.glb/);
   rmSync(join(tiles,"w/s/0/0/0.subtree"));
   assert.throws(() => make("C"), /subtree/);
+});
+
+test("open water stays available without a file, independently of its parent and siblings", () => {
+  const out = join(SCRATCH, "sea");
+  const tiles = [14, 15].map((L) => {
+    const x = X >> (18 - L), y = Y >> (18 - L);
+    return { L, x, y, glb: glbOf(L, x, y) };
+  });
+  tiles.push(...cellTiles(X >> 2, Y >> 2));
+  for (const t of tiles) if (t.L === 16 || (t.L === 18 && t.x === X && t.y === Y)) {
+    t.openWater = true;
+    delete t.glb;
+  }
+  writeWorld({ out, tiles, metadata: META });
+  const page = readSubtree(readFileSync(join(out, subtreeUri(14, X >> 4, Y >> 4))));
+  for (const t of tiles) {
+    const d = t.L - 14, mask = (1 << d) - 1;
+    assert(page.available(d, t.x & mask, t.y & mask));
+    assert.equal(page.content(d, t.x & mask, t.y & mask), !t.openWater);
+    assert.equal(existsSync(join(out, contentUri(t.L, t.x, t.y))), !t.openWater);
+  }
+  const { water_level_m, ...dry } = META;
+  assert.throws(() => writeWorld({ out, tiles, metadata: dry }), /water_level_m/);
+  tiles[0] = { ...tiles[0], openWater: true, glb: undefined };
+  assert.throws(() => writeWorld({ out, tiles, metadata: META }), /incomplete/);
+});
+
+test("the water certificate rejects holes, other keys, side geometry and extra records", async () => {
+  const { openWater } = await import("../pipeline/lib/open-water.mjs");
+  const { tileStage } = await import("../pipeline/lib/tile-meshes.mjs");
+  const rect = [0, 0, 1000, 1000], key = "sea:outside";
+  const mesh = {
+    vertices: [[0,0], [1000,0], [1000,1000], [0,1000]].map(point => ({ point, height: -1 })),
+    triangles: [[0,1,2], [0,2,3]].map(corners => ({ key, corners })),
+    palette: [{ key, material: "water" }], buildings: [], barriers: [],
+  };
+  const stage = tileStage(mesh, { rect, level: 0, skirt_m: 0.55 });
+  const accepts = (m, s) => openWater({ ...mesh, ...m }, { ...stage, ...s }, -1, rect);
+  assert(accepts());
+  assert(accepts({ triangles: [[1,2,3], [1,3,0]].map(corners => ({ key, corners })) }));
+  assert(!accepts({ openings: [{}] }));
+  assert(!accepts({ triangles: mesh.triangles.map(t => ({ ...t, key: "sea" })) }));
+  assert(!accepts({ triangles: [mesh.triangles[0], mesh.triangles[0]] }));
+  assert(!accepts({ vertices: mesh.vertices.map(v => ({ ...v, height: -2 })) }));
+  for (const node of ["decks", "pieces", "ground", "barriers_wall"])
+    assert(!accepts({}, { parts: [...stage.parts, { node }] }));
+  for (const field of ["objects", "lights", "water_mask"]) assert(!accepts({}, { [field]: [{}] }));
+  mesh.vertices[0].point[0] = 1;
+  assert(!accepts());
 });

@@ -44,7 +44,7 @@ const refused = (file, pattern) => assert.throws(() => readMemberFile(file, "mad
 const NOW = { map_id: "w900200", snapshot: "unknown", outline: RING, members: [], stands_on: "ground" };
 
 test("the family index holds the housing family, by its name and version", () => {
-  assert.deepEqual([...FAMILIES.keys()], ["housing"]);
+  assert.deepEqual([...FAMILIES.keys()], ["housing", "garage-court", "screened-row", "stair-slab"]);
   assert.equal(FAMILIES.get("housing").version, 2);
 });
 
@@ -142,10 +142,10 @@ test("what the member leaves out takes the family's default and is listed: swatc
 
 test("refused, naming the file and the path: another format version, an unknown family or version, an unknown field, attachments, a base, a bad config", () => {
   refused(with_((m) => { m.version = 2; }), /version: 2 is not read: this harness reads member files of version 1 only/u);
-  refused(with_((m) => { m.family.name = "terrace"; }), /family\.name: "terrace" is not a family of this harness \(housing\)/u);
+  refused(with_((m) => { m.family.name = "terrace"; }), /family\.name: "terrace" is not a family of this harness \(housing, garage-court, screened-row, stair-slab\)/u);
   refused(with_((m) => { m.family.version = 1; }), /family\.version: 1 is not read: the housing family reads version 2 only/u);
   refused(with_((m) => { m.extra = []; }), /extra: unknown field/u);
-  refused(with_((m) => { m.attachments = []; }), /attachments: no attachment kind exists yet \(NOT YET BUILT/u);
+  refused(with_((m) => { m.attachments = []; }), /attachments: expected a nonempty list/u);
   refused(with_((m) => { m.fit.base = { elevation_m: 12 }; }), /fit\.base: unknown field/u);
   refused(with_((m) => { m.membership.photos = []; }), /membership\.photos: not a list of at least one dated photo/u);
   refused(with_((m) => { m.membership.reviewed = { model: "made-up-reviewer" }; }), /membership\.reviewed\.date: missing/u);
@@ -205,4 +205,85 @@ test("the family refuses what it cannot draw, naming the building: a courtyard, 
   assert.throws(generated((m) => { m.fit.courtyards = [[[4, 3], [8, 3], [8, 6], [4, 6]]]; }), /w900200: a courtyard \(the housing family draws a row of blocks: NOT YET BUILT\)/u);
   assert.throws(generated((m) => { m.config.row.ends[1] = "e9"; m.config.ends.walls[0].edge = "e9"; }), /w900200: e9 of the config is not an edge of its outline \(e0 to e7\)/u);
   assert.throws(generated((m) => { m.config.row.front[0] = ["e1", "e1"]; }), /w900200: block 0 \(rear e1\): its front does not stand in front of its rear/u);
+});
+
+test("a garage court uses two wings, an inset landing and paired flights", () => {
+  const m = member();
+  m.family = { name: "garage-court", version: 1 };
+  m.config = { front: "e0", wall_m: 5.6, rise_m: 1, roof: "roof_shingle.2", siding: "painted_smooth.0", garage: "painted_smooth.2", trim: "painted_smooth.1", shutters: true, ev: "inferred: p1" };
+  const outline = [[0,0],[11,0],[11,6],[21,6],[21,0],[32,0],[32,14],[28,14],[28,17],[4,17],[4,14],[0,14]];
+  const { raw } = generateMember(readMemberFile(m, "court"), { ...SITE, outline });
+  readBuildingFile(raw, "court");
+  assert.equal(raw.volumes.filter(v => v.id.startsWith("flight-")).length, 2);
+  assert.throws(() => generateMember(readMemberFile(m, "court"), SITE), /w900200.*12/);
+  m.config.extra = true;
+  assert.throws(() => readMemberFile(m, "court"), /config.extra/);
+});
+
+test("a mapped parking projection stays open under either roof, only when recorded", () => {
+  const outline = [[0,0],[15,0],[15,11],[11,11],[11,18],[4,18],[4,11],[0,11]];
+  for (const roof of ["flat","gable"]) {
+    const m = member();
+    m.fit.outline = {lengths_m:[15,11,4,7,7,7,4,11],turns_deg:[90,90,90,-90,90,90,-90,90],e0_bearing_deg:90,ev:"measured: made up"};
+    m.config = housingConfig({rear:["e0"],front:[["e2","e6"]],ends:["e7","e1"]});
+    const draw = () => generateMember(readMemberFile(m, "row"), {...SITE,outline});
+    assert.throws(draw, /turns at its corner/);
+    m.attachments = [{kind:"carport", edge:"e4", roof, ev:"inferred: p1"}];
+    const { raw } = draw();
+    const building = readBuildingFile(raw, "row");
+    const fit = fitCheck(building, {...NOW,outline});
+    assert.ok(fit.fits);
+    buildingFileSolids(raw,building,fit);
+    const canopy = raw.volumes.find(v => v.id === "carport-0");
+    assert.equal(Math.max(...canopy.vertices.map(p => p[2])) > 3, roof === "gable");
+    assert.equal(Math.max(...raw.volumes.find(v=>v.id==="upper-storey").plan.polygon.map(p=>p[1])),11);
+    m.attachments[0].edge="e2";
+    assert.throws(draw,/projection/);
+    m.attachments[0].extra=1;
+    assert.throws(draw,/attachments.0.extra/);
+  }
+});
+
+test("screened rows and open stair slabs retain their own frontage construction", () => {
+  for(const [name, config, id] of [
+    ["screened-row",{front:"e0", wall_m:5.5, door:"painted_smooth.8", screen:"painted_smooth.4", siding:"wood_siding.0", roof:"roof_shingle.2", ev:"inferred: p1"},"screen-0"],
+    ["stair-slab",{front:"e0", stairs:[16,48], ev:"inferred: p1"},"stair-0"],
+  ]) {
+    const m=member();
+    m.family={name,version:1};
+    m.config=config;
+    const outline=[[0,0],[name==="stair-slab"?64:28,0],[name==="stair-slab"?64:28,11],[0,11]];
+    const {raw}=generateMember(readMemberFile(m,"test"),{...SITE,outline});
+    readBuildingFile(raw,"test");
+    assert.ok(raw.volumes.some(v=>v.id===id));
+    m.config.front="e7";
+    assert.throws(()=>generateMember(readMemberFile(m,"test"),{...SITE,outline}),/w900200/);
+  }
+});
+
+test("detached parking fits the ground separately from the house and refuses unsafe placements", () => {
+  const m = member();
+  const port = {
+    kind: "detached_parking", axis: [1, 0], offset_m: [3, 4],
+    length_m: 12.4, depth_m: 6.3, roof_m: 15, slope: [0.01, -0.01],
+    stalls: 4, pavement_m: [0.5, 7, 1.5], ev: "inferred: p1, measured roof and estimated posts",
+  };
+  const make = (changes, groundHeight = () => 12) => generateMember(
+    readMemberFile({ ...m, attachments: [{ ...port, ...changes }] }, "row"),
+    { ...SITE, groundHeight },
+  );
+  const { raw, parking } = make({});
+  assert.deepEqual(raw, generateMember(readMemberFile(m, "row"), SITE).raw);
+  assert.equal(parking.length, 1);
+  assert.equal(parking[0].posts.length, 6);
+  assert.equal(parking[0].areas.length, 3);
+  assert.ok(parking[0].mesh.positions.some(([x,y,z]) => x > 3 && y > 15 && z < -14));
+  assert.throws(() => make({ axis: [1, 1] }), /axis/);
+  assert.throws(() => make({ stalls: 8 }), /stall/);
+  assert.throws(() => make({ pavement_m: [0, -1, 1] }), /pavement/);
+  assert.throws(() => make({ offset_m: [3, -2] }), /overlap/);
+  assert.throws(() => make({ offset_m: [3, 35] }), /front/);
+  assert.throws(() => make({}, () => null), /ground/);
+  assert.throws(() => make({}, () => 14), /clearance/);
+  assert.throws(() => generateMember(readMemberFile({ ...m, attachments: [port,port] }, "row"), { ...SITE, groundHeight: () => 12 }), /overlap/);
 });

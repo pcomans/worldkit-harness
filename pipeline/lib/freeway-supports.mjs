@@ -1,8 +1,11 @@
 // All dimensions in metres. Work on the same retained rows as the slab,
-// across tile boundaries. Only the location can be evidenced: every
-// member's section and concrete detailing are invented.
+// across tile boundaries. Never infer a site. Use mapped footprints
+// where available and infer only the missing section and detailing.
+import earcut from "earcut";
+import { parseMetres } from "./classify.mjs";
+import { ClipType, combine } from "./booleans.mjs";
 import { DECK_THICKNESS_M, pointAlong, slabRows } from "./decks.mjs";
-import { bounds, centroid, lineLength, pointInMultiPolygon, segmentsIntersect } from "./geometry.mjs";
+import { bounds, canonicalMultiPolygon, centroid, lineLength, pointInMultiPolygon, ribbonParts, segmentsIntersect } from "./geometry.mjs";
 import { project } from "./ground-moves.mjs";
 import { slabPieces } from "./structure-file.mjs";
 import { BoxIndex } from "./way-geometry.mjs";
@@ -55,26 +58,62 @@ function touches(ring, shape) {
       loop.some(
         (p, i) =>
           pointInMultiPolygon(p, [[ring]]) ||
-          ring.some((q, j) => segmentsIntersect(p, loop[(i + 1) % loop.length], q, ring[(j + 1) % 4])),
+          ring.some((q, j) => segmentsIntersect(p, loop[(i + 1) % loop.length], q, ring[(j + 1) % ring.length])),
       ),
     ),
   );
 }
 
-// CCW footprint in east/north. The Godot frame is east, up, south.
-function member(key, kind, ring, low, high) {
-  const positions = [low, high].flatMap((z) => ring.map(([x, y], i) => [x, Array.isArray(z) ? z[i] : z, -y]));
-  const triangles = [
-    [0, 2, 1],
-    [0, 3, 2],
-    [4, 5, 6],
-    [4, 6, 7],
-  ];
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4;
-    triangles.push([i, j, j + 4], [i, j + 4, i + 4]);
+// Extrude a counterclockwise section along its positive normal.
+function member(key, kind, ring, at) {
+  const positions = [0, 1].flatMap(end => ring.map(p => at(p, end)));
+  const triangles = [], n = ring.length;
+  const face = earcut(ring.flat());
+  for (let i = 0; i < face.length; i += 3) {
+    const [a, b, c] = face.slice(i, i + 3);
+    triangles.push([a, c, b], [a + n, b + n, c + n]);
+  }
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    triangles.push([i, j, j + n], [i, j + n, i + n]);
   }
   return { key: "support:" + key, kind, positions, groups: [{ colour: [255, 128, 0], triangles }] };
+}
+
+const inactive = ["disused", "abandoned", "demolished", "removed", "proposed", "construction"];
+function activeSupport({ tags }) {
+  return ["pier", "column", "pillar"].includes(tags["bridge:support"]) &&
+    !inactive.some(k => tags[k] && tags[k] !== "no");
+}
+
+function shaftRing(feature, r) {
+  const { point, area, line, tags, source_key } = feature;
+  if (area) {
+    // Separate shafts and hollow foundations need their own design.
+    if (area.length !== 1 || area[0].length !== 1) return null;
+    return canonicalMultiPolygon(area, { label: source_key, validate: true })[0][0];
+  }
+  const width = parseMetres(tags.width);
+  if (tags.width != null && !(width > 0)) return null;
+  if (line) {
+    if (dist(line[0], line.at(-1)) < 0.001) return null;
+    const parts = ribbonParts(line, width ?? 1.4, source_key, { caps: [false, false] });
+    const shape = combine(ClipType.Union, parts.flat(), []);
+    return shape.length === 1 && shape[0].length === 1 ? shape[0][0] : null;
+  }
+  if (tags.diameter != null) {
+    const diameter = parseMetres(tags.diameter);
+    if (!(diameter > 0)) return null;
+    return Array.from({ length: 20 }, (_, i) => {
+      const angle = i * Math.PI / 10;
+      return move(point, [Math.cos(angle), Math.sin(angle)], diameter / 2);
+    });
+  }
+  // The default rectangular shaft has clipped corners.
+  const a = (width ?? 1.4) / 2, b = (width ?? 1.6) / 2;
+  const cut = Math.min(0.16, a / 3, b / 3);
+  return [[-a+cut,-b],[a-cut,-b],[a,-b+cut],[a,b-cut],[a-cut,b],[-a+cut,b],[-a,b-cut],[-a,-b+cut]]
+    .map(([x,y]) => move(move(point, r.d, x), r.n, y));
 }
 
 function girder(key, sections) {
@@ -133,13 +172,12 @@ export function generateSupports({ plans, eligible, ground, owners = new Map(), 
   const mapped = features
     .filter(
       (f) =>
-        ["pier", "column"].includes(f.tags["bridge:support"]) &&
-        f.tags.disused !== "yes" &&
+        activeSupport(f) &&
         (f.point || f.area || f.line?.length >= 2),
     )
     .map((f) => ({
       at: f.point ?? (f.area ? centroid(f.area) : pointAlong(f.line, lineLength(f.line) / 2)),
-      source: f.source_key,
+      feature: f,
     }));
   const evidence = new BoxIndex();
   for (const candidate of mapped) {
@@ -153,12 +191,13 @@ export function generateSupports({ plans, eligible, ground, owners = new Map(), 
       part: index,
       invented: true,
       sites: [],
+      authored: [],
       rejected: [],
       girders: 0,
     };
     reports.push(report);
     const line = rows.map((r) => r.c);
-    function free(ring, base, top, sharedCap = null) {
+    function free(ring, base, top, sharedCap = null, overhead = true) {
       return !zones
         .near(boxOf([[ring]]))
         .some(
@@ -167,7 +206,7 @@ export function generateSupports({ plans, eligible, ground, owners = new Map(), 
             o.owner !== key &&
             !(top < o.floor || base > o.ceiling) &&
             touches(ring, o.shape) &&
-            !(o.clearance != null && clears(ring, ground, base - o.clearance - 0.15)),
+            !(overhead && o.clearance != null && clears(ring, ground, base - o.clearance - 0.15)),
         );
     }
     // One closed girder per unbroken run, sharing a section at each
@@ -212,6 +251,8 @@ export function generateSupports({ plans, eligible, ground, owners = new Map(), 
             c: move(a.c, d, s - start),
             d,
             n: [-d[1], d[0]],
+            left: a.tl + (b.tl - a.tl) * (s - start) / ds,
+            right: a.tr + (b.tr - a.tr) * (s - start) / ds,
             zTop: a.zTop + ((b.zTop - a.zTop) * (s - start)) / ds,
           };
         }
@@ -219,45 +260,87 @@ export function generateSupports({ plans, eligible, ground, owners = new Map(), 
       }
     };
     const caps = new Map();
-    function place(s, source, p) {
-      if (width < 2 || s < 1 || s > length - 1) return false;
-      const r = at(s),
-        top = elevation(r) + 0.15;
-      const head = foot(r.c, r.d, r.n, 0.85, width * 0.42);
-      const shaft = foot(p, r.d, r.n, 0.7, 0.8);
+    // Only identify a seat on this deck. A shared footprint can contain
+    // several levels, and an unrelated piece can also block placement.
+    function authoredSeat(feature, p, s, off) {
+      if (feature.area?.length !== 1 || feature.area[0].length !== 1) return;
+      const ring = canonicalMultiPolygon(feature.area)[0][0];
+      for (const { piece } of zones.near([...p, ...p])) {
+        if (!piece) continue;
+        const outline = canonicalMultiPolygon(piece.footprint)[0][0];
+        if (outline.length !== ring.length || !ring.every((q, i) => dist(q, outline[i]) <= 0.001)) continue;
+        // Projection clamps to the nearest end even beyond a mitred slab.
+        if (!rows.some((b, i) => i && pointInMultiPolygon(p, [[[rows[i-1].r, b.r, b.l, rows[i-1].l]]]))) continue;
+        const r = at(s);
+        const soffit = elevation(r) + (off < 0 ? r.right : r.left) * Math.abs(off) * 2 / width;
+        for (const solid of piece.solids) {
+          if (!pointInMultiPolygon(p, [[solid.plan]])) continue;
+          for (const [low, high] of solid.extent(p)) {
+            if (low < soffit && high >= soffit && high - soffit <= 0.05) return piece.id;
+          }
+        }
+      }
+    }
+    function place(s, feature, p) {
+      if (width < 2) return "deck too narrow";
+      if (s < 1 || s > length - 1) return "too close to deck end";
+      const r = at(s), half = width * 0.42;
+      const shaft = shaftRing(feature, r);
+      if (!shaft) return "unsupported shaft shape or dimensions";
+      if (!pointInMultiPolygon(p, [[shaft]])) return "site outside shaft";
+      for (const q of shaft) {
+        const offset = axis => (q[0]-r.c[0])*axis[0] + (q[1]-r.c[1])*axis[1];
+        const station = s + offset(r.d);
+        if (Math.abs(offset(r.n)) > half) return "shaft exceeds crossbeam width";
+        if (station < 0 || station > length) return "shaft extends past deck end";
+      }
+      const head = foot(r.c, r.d, r.n, 0.85, half);
       const levels = [...shaft, ...head, p].map(ground);
-      if (levels.some((z) => z == null)) return false;
-      const base = Math.min(...levels) - 0.35,
-        bottom = top - 1.35;
-      if (bottom - Math.max(...levels) < 1) return false;
-      // Allow two mapped shafts on the same crossbeam. Still reject
-      // overlapping shafts, including duplicate map features.
+      if (levels.some(z => z == null)) return "ground unavailable";
+      const base = Math.min(...levels) - 0.35;
+      const top = elevation(r) + 0.15;
+      const left = top + 0.84 * r.left, right = top + 0.84 * r.right;
+      const ceiling = Math.max(left, right, top);
+      const bottom = Math.min(left, right, top) - 1.35;
+      if (bottom - Math.max(...levels) < 1) return "insufficient height below crossbeam";
       const cap = caps.get(round3(s));
-      if (!free(shaft, base, top, cap) || (!cap && !free(head, bottom, top))) return false;
-      solids.push(member(key, "column", shaft, base, bottom + 0.1));
+      if (!free(shaft, base, ceiling, cap, false)) return "shaft obstructed";
+      if (!cap && !free(head, bottom, ceiling)) return "crossbeam obstructed";
+      solids.push(member(key, "column", shaft, ([x,y], end) => [x, end ? bottom + 0.1 : base, -y]));
       zones.add(boxOf([[shaft]]), { shape: [[shaft]], floor: base, ceiling: bottom + 0.1 });
       if (!cap) {
-        solids.push(member(key, "beam", head, bottom, top));
-        const zone = { shape: [[head]], floor: bottom, ceiling: top };
+        // Chamfer the ends below the girder seats. Follow the slab crossfall.
+        const inset = Math.min(0.65, half * 0.2);
+        const section = [[-half+inset,bottom],[half-inset,bottom],[half,bottom+0.4],
+          [half,left],[0,top],[-half,right],[-half,bottom+0.4]];
+        solids.push(member(key, "beam", section, ([u,z], end) => {
+          const [x,y] = move(across(r, u), r.d, end ? 0.85 : -0.85);
+          return [x,z,-y];
+        }));
+        const zone = { shape: [[head]], floor: bottom, ceiling };
         zones.add(boxOf(zone.shape), zone);
         caps.set(round3(s), zone);
       }
       report.sites.push({
         kind: "column",
-        source,
+        source: feature.source_key,
         s_m: round3(s),
         at: p.map(round3),
         base_m: round3(base),
         top_m: round3(top),
       });
-      return true;
+      return null;
     }
     const mappedHere = evidence.near(boxOf([[rows.flatMap((r) => [r.l, r.r])]]));
-    for (const { at: p, source } of mappedHere) {
-      const { s, d } = project(line, p);
-      if (d <= width * 0.42 - 0.8 && !place(s, source, p)) {
-        report.rejected.push({ source, at: p.map(round3), s_m: round3(s) });
-      }
+    for (const { at: p, feature } of mappedHere) {
+      const { s, d, off } = project(line, p);
+      if (d > width / 2) continue;
+      const reason = place(s, feature, p);
+      if (!reason) continue;
+      const site = { source: feature.source_key, at: p.map(round3), s_m: round3(s) };
+      const piece = authoredSeat(feature, p, s, off);
+      if (piece) report.authored.push({ ...site, piece });
+      else report.rejected.push({ ...site, reason });
     }
     report.sites.sort((a, b) => a.s_m - b.s_m);
   }

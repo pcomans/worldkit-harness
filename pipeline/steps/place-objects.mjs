@@ -8,10 +8,10 @@ import { round3 } from "../lib/util.mjs";
 
 /** Judge each street object against the surfaces that will be drawn. */
 export function placeObjects({
-  site: { game, place, water, projection, clip },
-  world: { pieces, quarters, treesRead },
+  site: { game, place, water, projection, clip, piers },
+  world: { pieces, treesRead },
   layers: { features, areas, buildings },
-  decks: { drawnDecks, drawnRoads },
+  decks: { ownerAt, drawnDecks, drawnRoads },
 }) {
   // The street objects (docs/CHUNK_FORMAT.md, Street objects; street-objects.mjs): every mapped
   // point of a known kind in a full quarter, judged against what the build
@@ -22,7 +22,7 @@ export function placeObjects({
   // own mesh below). The library of their models
   // is written once (library.json).
   const objectWorld = {
-    quarterAt: ([x, y]) => quarters.find(({ rect: [x0, y0, x1, y1] }) => x * 1000 >= x0 && x * 1000 < x1 && y * 1000 >= y0 && y * 1000 < y1) ?? null,
+    quarterAt: ([x, y]) => ownerAt(x, y) ?? null,
     // Every drawn building once, from the map's list: a building drawn from
     // a look or a building file is in it too (its outline as drawn).
     buildings: buildings.filter((b) => b.drawn.length).map((b) => ({ key: b.feature.source_key, shape: b.drawn })),
@@ -34,7 +34,7 @@ export function placeObjects({
       const shore = clip.flatMap((polygon) => polygon).find((ring) => distanceToLine(p, [...ring, ring[0]]) < r);
       return shore ? `within ${r} m of the sea at the land's edge` : null;
     },
-    decks: [...drawnDecks.flatMap((plan) => ribbonParts(plan.line, plan.width_m, plan.key).map((shape) => ({ key: plan.key, shape }))),
+    decks: [...piers.decks.map(({ key, area: shape }) => ({ key, shape })), ...drawnDecks.flatMap((plan) => ribbonParts(plan.line, plan.width_m, plan.key).map((shape) => ({ key: plan.key, shape }))),
       ...features.filter((f) => f.tags.man_made === "bridge" && f.area).map((f) => ({ key: f.source_key, shape: f.area }))],
     carriageways: drawnRoads.filter((r) => r.road_class === "vehicle").flatMap((r) => r.parts.map((shape) => ({ key: r.feature.source_key, shape }))),
     ways: drawnRoads.map((r) => ({ key: r.feature.source_key, line: r.feature.line, vehicle: r.road_class === "vehicle" })),

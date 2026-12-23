@@ -168,7 +168,7 @@ static func glb_with(json: Dictionary, bin: PackedByteArray) -> PackedByteArray:
 ## `left_out` left out (water_level_m: a world with no water).
 static func tileset(world: Dictionary, left_out := []) -> Dictionary:
 	var props := {"format_version": TreeSource.FORMAT_VERSION, "water_level_m": 0.0, "level_vertical_tolerance_m": [0.03, 0.15, 0.4, 0.8, 1.6],
-		"level_skirt_m": [0.0, 1.0, 0.0, 4.0, 8.0], "draw_hysteresis_m": 440.0,
+		"level_skirt_m": [0.5, 1.0, 2.0, 4.0, 8.0], "draw_hysteresis_m": 440.0,
 		"starts_name": ["made-up start"], "starts_lat": [0.0], "starts_lon": [0.0], "starts_height_m": [10.0], "starts_heading_deg": [0.0]}
 	props.merge(world, true)
 	for key: String in left_out:
@@ -247,6 +247,8 @@ static func write_world(dir: String, cells: Array, world := {}, drop := [], sea 
 		out.store_buffer(subtree_bytes(7, s.tiles, s.content, s.children))
 		out.close()
 	for id: String in tiles:
+		if id in sea:
+			continue
 		var p := id.split("/")
 		var gl := int(p[0])
 		var x := int(p[1])

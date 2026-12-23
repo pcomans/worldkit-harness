@@ -37,22 +37,21 @@ import { spawnSync } from "node:child_process";
 const args = process.argv.slice(2), task = args.at(-1), mode = process.env.FAKE_FX_MODE;
 const m = /looks-check\\.mjs (\\S+) (\\S+) (\\S+) --model/.exec(task);
 const [, batch, id, run] = m;
-appendFileSync(process.env.FAKE_FX_LOG, JSON.stringify({ id, run, args: args.slice(0, -1), gatewayKey: "AI_GATEWAY_API_KEY" in process.env }) + "\\n");
+appendFileSync(process.env.FAKE_FX_LOG, JSON.stringify({ id, run, task, args: args.slice(0, -1), gatewayKey: "AI_GATEWAY_API_KEY" in process.env }) + "\\n");
 const dir = batch + "/bundles/" + id + "/" + run;
 mkdirSync(dir, { recursive: true });
-if (["skeleton", "skeleton-bad", "refuse", "refuse-but-describe", "refuse-basis", "refuse-partly"].includes(mode)) {
-  // A made-up writer: every pick cannot_tell, every basis none, shows_building partly; then the real check, as the task says.
+if (["skeleton", "skeleton-bad", "partial", "refuse", "refuse-but-describe", "refuse-basis", "refuse-partly"].includes(mode)) {
+  // A made-up writer: every pick cannot_tell, every basis none, then the real check, as the task says.
   const fill = (o, v) => JSON.parse(JSON.stringify(o).replace(/"FILL"/g, JSON.stringify(v)));
   const ans = JSON.parse(readFileSync(batch + "/bundles/" + id + "/answer-skeleton.json", "utf8"));
   const basis = JSON.parse(readFileSync(batch + "/bundles/" + id + "/basis-skeleton.json", "utf8"));
   const a = fill({ ...ans, answers: ans.answers }, "cannot_tell");
-  a.shows_building = { answer: "partly", why: "made up" }; a.summary = "Seen in: none. A made-up building."; a.confidence = "low";
+  a.shows_building = { answer: mode === "partial" || mode === "refuse-partly" ? "partly" : "yes", why: "made up" }; a.summary = "Seen in: none. A made-up building."; a.confidence = "low";
   if (mode === "skeleton-bad") a.shows_building = { answer: "maybe", why: "not one of yes, partly, no" };
   a.photos = Object.fromEntries(Object.keys(ans.photos ?? {}).map((f) => [f, mode.startsWith("refuse") ? "too_little" : "usable"]));
   if (mode === "refuse") a.shows_building = { answer: "no", why: "the only photo shows too little of it" };
   if (mode === "refuse-but-describe") a.summary = "Seen in: " + Object.keys(a.photos)[0] + ". A made-up building.";
   if (mode === "refuse-basis") { a.shows_building = { answer: "no", why: "refused" }; a.answers.window_panes = { pick: ["double"] }; } // a pick that rests on the refused photo (the summary stays clean)
-  // "refuse-partly": every photo refused, shows_building left at "partly" (the skeleton's)
   const b = fill(basis, "none");
   if (mode === "refuse-basis") b.window_panes = Object.keys(a.photos)[0];
   writeFileSync(dir + "/answer.json", JSON.stringify(a)); writeFileSync(dir + "/basis.json", JSON.stringify(b));
@@ -62,6 +61,7 @@ if (["skeleton", "skeleton-bad", "refuse", "refuse-but-describe", "refuse-basis"
   console.log(JSON.stringify({ usage: { input_tokens: 100, output_tokens: 10 }, steps: 3, resolved_provider: "token-pass" }));
   process.exit(0);
 }
+writeFileSync(dir + "/record.json", readFileSync(dir + "/request.json"));
 const second = run.endsWith("-2");
 const valid = mode === "invalid-twice" ? false : mode === "invalid-first" ? second : true;
 writeFileSync(dir + "/check.json", JSON.stringify({ valid, problems: valid ? [] : ["answer.json: shows_building is not { answer }"], shows_building: { answer: "yes" } }));

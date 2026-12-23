@@ -4,13 +4,14 @@ import { readLook } from "../lib/look-file.mjs";
 import { readMemberFile } from "../lib/member-file.mjs";
 import { classify } from "../lib/classify.mjs";
 import { centroid } from "../lib/geometry.mjs";
+import { pierUnder } from "../lib/pier-decks.mjs";
 import { mappedSupport } from "../lib/piers.mjs";
 import { compareSourceKeys } from "../lib/util.mjs";
 import { squareOfPoints } from "../lib/world-tree.mjs";
 
 /** Refuse incompatible building definitions before solving terrain. */
 export function resolveBuildingFiles({
-  site: { projection, mapFeatures },
+  site: { projection, mapFeatures, piers },
   world: { tree },
   layers: { partsNotDrawn, overlaps, ruledBuildings, replaced, allBuildings, openingsPlanned },
 }) {
@@ -133,6 +134,12 @@ export function resolveBuildingFiles({
       if (!fit.fits) {
         failures.push(...fit.failures.map((f) => `${f} (${folder}/${kind ?? "building"}.json)`));
         continue;
+      }
+      if (!isLook && !isMember) {
+        const deck = pierUnder(b.footprint, piers.decks);
+        if (deck && Math.abs(building.fit.base.elevation_m - deck.top) > 0.001) {
+          console.warn(`${key}: authored base ${building.fit.base.elevation_m} m differs from ${deck.key} deck ${deck.top} m`);
+        }
       }
       // Only an unpartitioned look can sit on the map's cut lower storeys.
       if (isLook && openingsPlanned.has(key) && (members.length || b.footprint[0].length !== 1)) {

@@ -21,7 +21,7 @@ const CELL_M = 50;
 
 /**
  * boxes: every drawn box at level 0 ([{ key (its building), footprint,
- * base_elevation_m, height_m }]); lowestGround(footprint): the lowest
+ * base_elevation_m, height_m }]); lowestGround(footprint, box): the lowest
  * ground under a footprint (metres); tolerance: level 0's vertical
  * tolerance (the drawn ground lies within it of the ground read). Heights
  * as the tiles store them (tile-meshes.mjs storedSpan). Support reaches
@@ -35,7 +35,7 @@ const CELL_M = 50;
  * (the lowest ground under it) }, in the order given.
  */
 export function boxesOnNothing(boxes, { lowestGround, tolerance }) {
-  const read = boxes.map((box) => ({ box, ...storedSpan(box), plan: bounds(box.footprint), ground: lowestGround(box.footprint) }));
+  const read = boxes.map((box) => ({ box, ...storedSpan(box), plan: bounds(box.footprint), ground: lowestGround(box.footprint, box) }));
   const held = new Set(read.filter((r) => r.base_mm <= Math.round((r.ground + tolerance) * 1000)));
   // The boxes by CELL_M squares of their plans, to find those near one another.
   const cells = new Map();

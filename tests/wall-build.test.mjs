@@ -188,3 +188,39 @@ test("report the measured change inside authored ground without changing the fit
   })));
   assert.deepEqual(groundEdits, before);
 });
+
+test("wall fitting reuses an untouched tile but never an edited one", async () => {
+  const { createHash } = await import("node:crypto");
+  const { serialize } = await import("node:v8");
+  const { zstdCompressSync } = await import("node:zlib");
+  const { createProjection } = await import("../pipeline/lib/projection.mjs");
+  const { tileGlb, tileLinesMm } = await import("../pipeline/lib/tiles3d-write.mjs");
+  const { fitTiles } = await import("../pipeline/walls/transfer/tiles.mjs");
+  const { flatTile } = await import("./cesium/make-worlds.mjs");
+  const dir = temporaryDir(), input = temporaryDir();
+  function save(root, name, value) {
+    const bytes = Buffer.isBuffer(value) ? value : JSON.stringify(value);
+    writeFileSync(join(root, name), bytes);
+    return createHash("sha256").update(bytes).digest("hex");
+  }
+  const origin = { lon: 0, lat: 0 }, projection = createProjection(origin);
+  const materials = JSON.parse(readFileSync(new URL("../game/materials.json", import.meta.url))).materials;
+  const L = 18, x = 2 ** L, y = x / 2, id = [L, x, y].join("-");
+  const rectMm = tileLinesMm(L, x, y, projection).map(Math.round);
+  const opts = { L, x, y, rectMm }, stage = { ...flatTile(0, rectMm), barrier_boxes: 0 };
+  const glb = tileGlb(stage, { ...opts, projection, materials });
+  const stock = [{ L, x, y, glb }];
+  const stageSha256 = save(dir, id + ".zst", zstdCompressSync(serialize({ stage, opts, barriers: [] })));
+  const sha256 = createHash("sha256").update(glb).digest("hex");
+  const sourceHash = save(dir, "index.json", {
+    node: process.version, origin, identity: { origin }, index: [{ ...opts, id, stageSha256, sha256 }],
+    mapHash: save(dir, "map.json", { origin }), materialsHash: save(dir, "materials.zst", zstdCompressSync(serialize(materials))),
+  });
+  const plan = { sourceHash, ways: [], tiles: {}, coverage: save(input, "coverage.json", { w1: { sections: 0 } }),
+    sections: save(input, "sections.npy", []), surface: save(input, "surface.json", {}) };
+  save(input, "plan.json", plan);
+  assert.ok(fitTiles(dir, input, { stock }).tiles[0].glb === glb, "untouched tile was serialized again");
+  plan.tiles[id] = save(input, id + ".json", { ground: [], pieces: [] });
+  save(input, "plan.json", plan);
+  assert.ok(fitTiles(dir, input, { stock }).tiles[0].glb !== glb);
+});

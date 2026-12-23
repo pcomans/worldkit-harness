@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WorldKit</title>
+<script>
+  // The page's files lie beside it, also when its address is a folder's without the last slash.
+  const base = document.createElement("base");
+  base.href = location.origin + location.pathname.replace(/\/[^/.]+$/, "$&/");
+  document.head.append(base);
+</script>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1016; color: #e8edf2; font: 16px/1.5 system-ui, sans-serif; }
+  main { height: 100%; }
+  canvas { display: block; outline: none; }
+  #word { position: fixed; inset: 0; display: grid; place-content: center; max-width: 32rem; margin: auto; padding: 1rem; text-align: center; }
+  #word:empty { display: none; }
+</style>
+<main><canvas id="world"></canvas></main>
+<p id="word" role="status">Loading the player…</p>
+<script type="module">
+  const word = document.getElementById("word");
+  const stop = (why) => { word.textContent = why; };
+  // Rust reports a panic to the console and then traps; keep what it said.
+  const { error } = console;
+  console.error = (...what) => {
+    error(...what);
+    const said = String(what[0]).match(/panicked at [^\n]*\n([^\n]*)/);
+    if (said) stop(`The player stopped: ${said[1]}`);
+  };
+  // Safari cannot name a texture with `let`, which Bevy's materials do: write the texture itself where
+  // the name is used. Goes once the Bevy we use has https://github.com/bevyengine/bevy/pull/26780.
+  if (navigator.gpu && !navigator.gpu.wgslLanguageFeatures?.has("texture_and_sampler_let")) {
+    const make = GPUDevice.prototype.createShaderModule;
+    GPUDevice.prototype.createShaderModule = function (shader) {
+      return make.call(this, { ...shader, code: withoutTextureNames(shader.code) });
+    };
+  }
+  function withoutTextureNames(code) {
+    const bound = new Set(Array.from(code.matchAll(/\bvar\s+(\w+)\s*:\s*(?:texture_|sampler)/g), (m) => m[1]));
+    const naming = /\blet\s+(\w+)\s*=\s*(\w+)\s*;/g;
+    for (let m; (m = naming.exec(code)); ) {
+      if (!bound.has(m[2])) continue;
+      let end = naming.lastIndex;
+      for (let depth = 0; end < code.length && depth >= 0; end++) depth += { "{": 1, "}": -1 }[code[end]] ?? 0;
+      const block = code.slice(naming.lastIndex, end).replace(new RegExp(`(?<![\\w.])${m[1]}\\b`, "g"), m[2]);
+      code = code.slice(0, m.index) + block + code.slice(end);
+      naming.lastIndex = m.index;
+    }
+    return code;
+  }
+  if (!navigator.gpu || !(await navigator.gpu.requestAdapter())) {
+    stop("This browser has no WebGPU, which the player needs. A current desktop Chrome has it.");
+  } else {
+    try {
+      const { default: start } = await import("./player.js");
+      await start();
+      word.textContent = "";
+    } catch (e) {
+      // winit leaves its entry point by throwing this; it is not a failure.
+      if (String(e).includes("Using exceptions for control flow")) word.textContent = "";
+      else { error(e); if (word.textContent.startsWith("Loading")) stop(`The player could not start: ${e}`); }
+    }
+  }
+</script>
+</html>

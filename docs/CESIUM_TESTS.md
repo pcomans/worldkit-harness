@@ -478,7 +478,7 @@ test (read from Cesium's source, not each re-checked):
 | 1379 | C / E E / C C C C: root drawn until the 4 grandchildren load, then 4 drawn | translated: selection.parent-until-children-ready (Godot) |
 | 1404 | C / E / C E / C: after zoom, 2 content tiles drawn | translated: selection.parent-until-children-ready (Godot) |
 | 1428 |  | inventory, no test (no plan: PHP-272) |
-| 1464 | REPLACE root, 4 children, child 3 content removed → 3 drawn (empty leaf does not block refinement) | translated: selection.empty-leaf-refines (Godot) [KNOWN RED PHP-269] |
+| 1464 | REPLACE root, 4 children, child 3 content removed → 3 drawn (empty leaf does not block refinement) | translated: selection.empty-leaf-refines (Godot, WorldKit generates water at the content-free addresses) |
 | 1488 |  | inventory, no test (no plan: PHP-272) |
 | 1537 | a tileset of REPLACE and ADD tiles drawn | translated: tileset.refine-refused (Godot) |
 | 1552 |  | internal, not translated: frustum/request-volume culling |
@@ -917,7 +917,7 @@ test (read from Cesium's source, not each re-checked):
 | 269 | OBB root half 20: (1,0,0) centre (-10,-10,0), (1,1,0) (10,-10,0), (1,0,1) (-10,10,0), (1,1,1) (10,10,0); half-axes 10,10,20. Child of (1,1,0): (2,2,0) (5,-15,0), (2,3,0) (15,-15,0), (2,2,1) (5,-5,0), (2,3,1) (15,-5,0), h | translated: tileset.bounding-volume-refused (Godot) [KNOWN RED PHP-262] |
 | 381 | root region **whole globe** `(-π,-π/2,π,π/2)` h 0..100 (one implicit root): (1,0,0) = `[-π,-π/2]..[0,0]`, (1,1,0) = `[0,-π/2]..[π,0]`, (1,0,1) = `[-π,0]..[0,π/2]`, (1,1,1) = `[0,0]..[π,π/2]`; children of (1,1,0): (2,2,0) | translated: implicit-loader.derived-regions |
 | 521 | an S2 volume subdivided | translated: tileset.bounding-volume-refused (Godot) [KNOWN RED PHP-262] |
-| 583 | subtree: all tiles available, content only for (1,1,1) → of 4 children, **3 get empty content immediately**, (1,1,1) has none until loaded | translated: implicit-loader.children-without-content (Godot) [KNOWN RED PHP-269] |
+| 583 | subtree: all tiles available, content only for (1,1,1) → of 4 children, **3 get empty content immediately**, (1,1,1) has none until loaded | translated: implicit-loader.children-without-content (Godot, WorldKit generates water at the content-free addresses) |
 
 ### cesium-native v0.67.0: Cesium3DTilesSelection/test/TestLayerJsonTerrainLoader.cpp
 

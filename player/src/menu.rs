@@ -1,0 +1,415 @@
+//! Esc stops the world and opens the menu.
+
+use bevy::{
+    input::keyboard::KeyboardInput,
+    input_focus::{
+        AutoFocus, InputFocus, InputFocusVisible,
+        tab_navigation::{NavAction, TabGroup, TabIndex, TabNavigation, TabNavigationPlugin},
+    },
+    picking::hover::Hovered,
+    prelude::*,
+    ui_widgets::{Activate, Button},
+    window::{CursorGrabMode, CursorOptions},
+};
+use bevy_rapier3d::prelude::RapierConfiguration;
+
+use crate::{
+    graphics::{Graphics, Shadows},
+    options::{Options, Place},
+    release::Release,
+    stream::World_,
+    walker::GoTo,
+};
+
+#[derive(States, Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Screen {
+    #[default]
+    Playing,
+    Paused,
+    Places,
+    Controls,
+    Graphics,
+    Credits,
+}
+
+const ACCENT: Color = Color::srgb(0.61, 0.86, 1.0);
+const PANEL: Color = Color::srgb(0.07, 0.10, 0.12);
+const PLAIN: Color = Color::srgb(0.13, 0.19, 0.23);
+const HOVER: Color = Color::srgb(0.20, 0.31, 0.38);
+const CHOSEN: Color = Color::srgb(0.16, 0.42, 0.56);
+
+pub fn plugin(app: &mut App) {
+    app.init_state::<Screen>()
+        .add_plugins(TabNavigationPlugin)
+        .add_observer(act)
+        .add_systems(Update, (keys, dress))
+        .add_systems(OnExit(Screen::Playing), (stop_world, stop))
+        .add_systems(OnEnter(Screen::Playing), go_on)
+        .add_systems(OnEnter(Screen::Paused), paused)
+        .add_systems(OnEnter(Screen::Places), places)
+        .add_systems(OnEnter(Screen::Controls), controls)
+        .add_systems(OnEnter(Screen::Graphics), graphics)
+        .add_systems(OnEnter(Screen::Credits), credits);
+    #[cfg(target_arch = "wasm32")]
+    app.add_systems(Update, let_go);
+}
+
+/// While a page holds the mouse, the browser keeps Esc for itself and only lets the mouse go.
+#[cfg(target_arch = "wasm32")]
+fn let_go(screen: Res<State<Screen>>, mut next: ResMut<NextState<Screen>>, mut held: Local<bool>) {
+    let holds = web_sys::window()
+        .and_then(|page| page.document())
+        .is_some_and(|page| page.pointer_lock_element().is_some());
+    if *held && !holds && *screen.get() == Screen::Playing {
+        next.set(Screen::Paused);
+    }
+    *held = holds;
+}
+
+fn keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut typed: MessageReader<KeyboardInput>,
+    screen: Res<State<Screen>>,
+    mut next: ResMut<NextState<Screen>>,
+    around: TabNavigation,
+    mut focus: ResMut<InputFocus>,
+    mut visible: ResMut<InputFocusVisible>,
+) {
+    // Held down, a key repeats, and a browser keeps the first press to itself.
+    if typed
+        .read()
+        .any(|key| key.key_code == KeyCode::Escape && key.state.is_pressed() && !key.repeat)
+    {
+        next.set(match screen.get() {
+            Screen::Paused => Screen::Playing,
+            _ => Screen::Paused,
+        });
+    }
+    if *screen.get() == Screen::Playing {
+        return;
+    }
+    let turn = if keys.any_just_pressed([KeyCode::ArrowDown, KeyCode::ArrowRight]) {
+        NavAction::Next
+    } else if keys.any_just_pressed([KeyCode::ArrowUp, KeyCode::ArrowLeft]) {
+        NavAction::Previous
+    } else {
+        return;
+    };
+    if let Ok(button) = around.navigate(&focus, turn) {
+        focus.set(button, bevy::input_focus::FocusCause::Navigated);
+        visible.0 = true;
+    }
+}
+
+pub fn stop_world(mut time: ResMut<Time<Virtual>>, mut physics: Query<&mut RapierConfiguration>) {
+    time.pause();
+    // A vehicle is pushed every frame, whether or not time passes.
+    for mut physics in &mut physics {
+        physics.physics_pipeline_active = false;
+    }
+}
+
+fn stop(mut cursor: Single<&mut CursorOptions>) {
+    cursor.grab_mode = CursorGrabMode::None;
+    cursor.visible = true;
+}
+
+fn go_on(
+    mut time: ResMut<Time<Virtual>>,
+    mut physics: Query<&mut RapierConfiguration>,
+    mut cursor: Single<&mut CursorOptions>,
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    options: Res<Options>,
+) {
+    // Not when the player has only just started.
+    if !time.is_paused() {
+        return;
+    }
+    time.unpause();
+    // The key that chose Resume is not meant for the person.
+    keys.reset_all();
+    for mut physics in &mut physics {
+        physics.physics_pipeline_active = true;
+    }
+    // A scripted run leaves the mouse to whoever is at the computer.
+    if !options.scripted() {
+        cursor.grab_mode = CursorGrabMode::Locked;
+        cursor.visible = false;
+    }
+}
+
+fn paused(mut commands: Commands) {
+    let panel = page(&mut commands, Screen::Paused, "Paused");
+    button(&mut commands, panel, "Resume", Does::Go(Screen::Playing)).insert(AutoFocus);
+    button(&mut commands, panel, "Teleport", Does::Go(Screen::Places));
+    button(&mut commands, panel, "Controls", Does::Go(Screen::Controls));
+    button(&mut commands, panel, "Graphics", Does::Go(Screen::Graphics));
+    button(&mut commands, panel, "Credits", Does::Go(Screen::Credits));
+    // A browser tab is closed, not quit.
+    #[cfg(not(target_arch = "wasm32"))]
+    button(&mut commands, panel, "Quit", Does::Quit);
+}
+
+fn places(mut commands: Commands, options: Res<Options>, world: Option<Res<World_>>, releases: Res<Assets<Release>>) {
+    let panel = page(&mut commands, Screen::Places, "Teleport");
+    if let Some(release) = world.and_then(|w| releases.get(&w.0)) {
+        button(&mut commands, panel, "Start", Does::Teleport(release.start()));
+        for (name, place) in &options.places {
+            button(&mut commands, panel, name, Does::Teleport(*place));
+        }
+    } else {
+        words(&mut commands, panel, "The world is still opening.", 17.0, Color::WHITE);
+    }
+    button(&mut commands, panel, "Back", Does::Go(Screen::Paused)).insert(AutoFocus);
+}
+
+fn controls(mut commands: Commands) {
+    let panel = page(&mut commands, Screen::Controls, "Controls");
+    for (keys, does) in [
+        ("Click", "look around with the mouse"),
+        ("W A S D", "walk"),
+        ("Shift", "run"),
+        ("Space", "jetpack up"),
+        ("C", "jetpack down"),
+        ("F", "get in or out of a car"),
+        ("W S", "drive, brake and reverse"),
+        ("A D", "steer"),
+        ("Space", "handbrake"),
+        ("Esc", "menu, or back"),
+    ] {
+        let row = row(&mut commands, panel);
+        words(&mut commands, row, keys, 17.0, ACCENT);
+        words(&mut commands, row, does, 17.0, Color::WHITE);
+    }
+    button(&mut commands, panel, "Back", Does::Go(Screen::Paused)).insert(AutoFocus);
+}
+
+fn credits(mut commands: Commands) {
+    let panel = page(&mut commands, Screen::Credits, "Credits");
+    for line in [
+        "Map data from OpenStreetMap contributors",
+        "Open Database License 1.0",
+        "openstreetmap.org/copyright",
+        "",
+        "USGS 3D Elevation Program",
+        "DataSF, Bureau of Urban Forestry",
+        "",
+        "WorldKit artwork, CC BY 4.0",
+        "Microsoft Rocketbox, MIT",
+        "Bevy, MIT or Apache 2.0",
+        "Rapier, Apache 2.0",
+    ] {
+        words(&mut commands, panel, line, 17.0, Color::WHITE);
+    }
+    button(&mut commands, panel, "Back", Does::Go(Screen::Paused)).insert(AutoFocus);
+}
+
+/// What a button is for. A choice is lit when that is how things already are.
+#[derive(Component, Clone, Copy)]
+enum Does {
+    Go(Screen),
+    Teleport(Place),
+    Choose(fn(&mut Graphics)),
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
+    Quit,
+}
+
+fn act(
+    pressed: On<Activate>,
+    buttons: Query<&Does>,
+    mut next: ResMut<NextState<Screen>>,
+    mut graphics: ResMut<Graphics>,
+    mut go: ResMut<GoTo>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    match buttons.get(pressed.entity) {
+        Ok(Does::Go(to)) => next.set(*to),
+        Ok(Does::Teleport(place)) => {
+            go.0 = Some(*place);
+            next.set(Screen::Playing);
+        }
+        Ok(Does::Choose(choose)) => choose(&mut graphics),
+        Ok(Does::Quit) => {
+            exit.write(AppExit::Success);
+        }
+        Err(_) => {}
+    }
+}
+
+fn graphics(mut commands: Commands) {
+    let panel = page(&mut commands, Screen::Graphics, "Graphics");
+    let mut choices = |name: &str, note: &str, choices: &[(&str, fn(&mut Graphics))]| {
+        let row = row(&mut commands, panel);
+        words(&mut commands, row, name, 17.0, Color::WHITE);
+        let side = commands
+            .spawn((
+                Node {
+                    column_gap: px(6),
+                    ..default()
+                },
+                ChildOf(row),
+            ))
+            .id();
+        for &(title, choose) in choices {
+            button(&mut commands, side, title, Does::Choose(choose));
+        }
+        words(&mut commands, panel, note, 13.0, Color::srgb(0.6, 0.68, 0.73));
+    };
+    choices(
+        "Resolution",
+        "Fewer pixels draw faster. Words and menus stay sharp.",
+        &[
+            ("50%", |g| g.resolution = 50),
+            ("67%", |g| g.resolution = 67),
+            ("75%", |g| g.resolution = 75),
+            ("100%", |g| g.resolution = 100),
+        ],
+    );
+    choices(
+        "Shadows",
+        "Low draws them near you only. High is sharper and reaches farther.",
+        &[
+            ("Off", |g| g.shadows = Shadows::Off),
+            ("Low", |g| g.shadows = Shadows::Low),
+            ("Medium", |g| g.shadows = Shadows::Medium),
+            ("High", |g| g.shadows = Shadows::High),
+        ],
+    );
+    // In a browser the page sets the pace.
+    #[cfg(not(target_arch = "wasm32"))]
+    choices(
+        "Frame limit",
+        "A limit keeps the computer cooler and quieter.",
+        &[
+            ("30", |g| g.frame_limit = 30),
+            ("60", |g| g.frame_limit = 60),
+            ("None", |g| g.frame_limit = 0),
+        ],
+    );
+    choices(
+        "Show frame rate",
+        "",
+        &[
+            ("Off", |g| g.show_frame_rate = false),
+            ("On", |g| g.show_frame_rate = true),
+        ],
+    );
+    button(&mut commands, panel, "Back", Does::Go(Screen::Paused)).insert(AutoFocus);
+}
+
+/// A panel in the middle of the darkened world, gone when its screen is left.
+fn page(commands: &mut Commands, screen: Screen, title: &str) -> Entity {
+    let shade = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(100),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.01, 0.025, 0.04, 0.55)),
+            GlobalZIndex(10),
+            TabGroup::modal(),
+            DespawnOnExit(screen),
+        ))
+        .id();
+    let panel = commands
+        .spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Stretch,
+                row_gap: px(7),
+                min_width: px(410),
+                max_width: percent(96),
+                padding: UiRect::all(px(22)),
+                border_radius: BorderRadius::all(px(7)),
+                ..default()
+            },
+            BackgroundColor(PANEL),
+            ChildOf(shade),
+        ))
+        .id();
+    words(commands, panel, "W O R L D K I T", 13.0, ACCENT);
+    words(commands, panel, title, 30.0, Color::WHITE);
+    panel
+}
+
+fn row(commands: &mut Commands, within: Entity) -> Entity {
+    commands
+        .spawn((
+            Node {
+                justify_content: JustifyContent::SpaceBetween,
+                align_items: AlignItems::Center,
+                column_gap: px(28),
+                ..default()
+            },
+            ChildOf(within),
+        ))
+        .id()
+}
+
+fn words(commands: &mut Commands, within: Entity, text: &str, size: f32, color: Color) {
+    commands.spawn((
+        Text::new(text),
+        TextFont {
+            font_size: FontSize::Px(size),
+            ..default()
+        },
+        TextLayout::justify(Justify::Center),
+        TextColor(color),
+        ChildOf(within),
+    ));
+}
+
+fn button<'a>(commands: &'a mut Commands, within: Entity, title: &str, does: Does) -> EntityCommands<'a> {
+    commands.spawn((
+        does,
+        Button,
+        Hovered::default(),
+        TabIndex(0),
+        Node {
+            min_height: px(42),
+            padding: UiRect::axes(px(14), px(8)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            border: UiRect::all(px(2)),
+            border_radius: BorderRadius::all(px(7)),
+            ..default()
+        },
+        BackgroundColor(PLAIN),
+        BorderColor::all(Color::NONE),
+        ChildOf(within),
+        children![(
+            Text::new(title),
+            TextFont {
+                font_size: FontSize::Px(17.0),
+                ..default()
+            },
+        )],
+    ))
+}
+
+fn dress(
+    graphics: Res<Graphics>,
+    focus: Res<InputFocus>,
+    visible: Res<InputFocusVisible>,
+    mut buttons: Query<(Entity, &Hovered, &Does, &mut BackgroundColor, &mut BorderColor), With<Button>>,
+) {
+    for (button, hovered, does, mut back, mut edge) in &mut buttons {
+        let chosen = matches!(does, Does::Choose(choose) if {
+            let mut then = graphics.clone();
+            choose(&mut then);
+            then == *graphics
+        });
+        let color = match (chosen, hovered.get()) {
+            (true, _) => CHOSEN,
+            (false, true) => HOVER,
+            (false, false) => PLAIN,
+        };
+        back.set_if_neq(BackgroundColor(color));
+        let focused = visible.0 && focus.get() == Some(button);
+        edge.set_if_neq(BorderColor::all(if focused { ACCENT } else { Color::NONE }));
+    }
+}

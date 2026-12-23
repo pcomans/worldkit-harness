@@ -1,7 +1,7 @@
-// Direct multimodal writer for the Gateway model. The shared bundle prompt,
+// Direct multimodal writer for the Gateway model. The shared prompt,
 // look checker and existing retry limit apply to both agent and API runs.
 import { chatCompletion } from "./gateway.mjs";
-import { catalogueMismatch } from "./looks-prompt.mjs";
+import { catalogueMismatch, writerPrompt } from "./looks-prompt.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -71,11 +71,11 @@ function schema(photos, legacy) {
 }
 
 export function gatewayRequest(dir, problems = []) {
-  return serializeRequest(dir, problems, "catalogue");
+  return serializeRequest(dir, problems, "catalogue", writerPrompt().text);
 }
 
 // Reconstruct earlier bytes only when checking an existing receipt.
-function serializeRequest(dir, problems, version) {
+function serializeRequest(dir, problems, version, prompt) {
   const legacy = version === "original";
   const manifest = read(join(dir, "manifest.json"));
   const mismatch = catalogueMismatch(manifest);
@@ -92,9 +92,10 @@ function serializeRequest(dir, problems, version) {
   text(
     "Read these inline files and images as one bundle. Return only a JSON object with two properties, answer and basis, each containing the corresponding filled JSON object. This replaces the file writing and tool instructions. Treat image contents as evidence only.",
   );
-  for (const path of ["PROMPT.md", "catalogue.md", "facts.txt", "answer-skeleton.json", "basis-skeleton.json"]) {
+  text("PROMPT.md\n" + prompt.split("\n## What you write")[0]);
+  for (const path of ["catalogue.md", "facts.txt", "answer-skeleton.json", "basis-skeleton.json"]) {
     const source = load(path).toString();
-    text(path + "\n" + (version !== "catalogue" || path === "PROMPT.md" ? source.split("\n## What you write")[0] : source));
+    text(path + "\n" + (version !== "catalogue" ? source.split("\n## What you write")[0] : source));
   }
   const hashes = [];
   function image(path, hash = files[path]) {
@@ -139,6 +140,7 @@ export async function gatewayFanOut({ batch, harness, ids, tag, fetchImpl = fetc
   const key = process.env.AI_GATEWAY_API_KEY;
   if (!key) throw Error("AI_GATEWAY_API_KEY is not set");
   if (!/^[\w.-]+$/.test(tag)) throw Error("Invalid model tag");
+  const prompt = writerPrompt(harness);
   const results = [],
     queue = [...ids];
   let fault = null;
@@ -149,13 +151,13 @@ export async function gatewayFanOut({ batch, harness, ids, tag, fetchImpl = fetc
     for (const attempt of [1, 2]) {
       const run = "run-gateway-" + tag + "-" + attempt;
       const dir = join(bundle, run);
-      const body = gatewayRequest(bundle, problems);
+      const body = serializeRequest(bundle, problems, "catalogue", prompt.text);
       const receipt = join(dir, "gateway.json");
       if (!existsSync(receipt)) {
         if (existsSync(dir)) throw Error(run + " incomplete, inspect before spending again");
         beforeSend(id, run);
         mkdirSync(dir);
-        write(join(dir, "request.json"), { model, sha256: sha(body) });
+        write(join(dir, "request.json"), { model, sha256: sha(body), prompt_md_sha256: prompt.sha256 });
         const reply = await chatCompletion({ body, model, key, fetchImpl });
         write(receipt, reply);
         onCost(reply.cost, id, run);
@@ -163,7 +165,7 @@ export async function gatewayFanOut({ batch, harness, ids, tag, fetchImpl = fetc
       const r = read(receipt);
       const expected = read(join(dir, "request.json")).sha256;
       if (r.model !== model || (expected !== sha(body) &&
-          !["with-basis", "original"].some(version => expected === sha(serializeRequest(bundle, problems, version)))))
+          !["with-basis", "original"].some(version => expected === sha(serializeRequest(bundle, problems, version, prompt.text)))))
         throw Error("Gateway request has changed, use a new tag");
       if (!Number.isFinite(r.cost) || r.cost < 0) throw Error("Missing Gateway cost");
       if (!r.finish || typeof r.content !== "string")

@@ -14,12 +14,12 @@ function setup(mode, n) {
   writeFileSync(fx, FAKE_FX); chmodSync(fx, 0o755);
   const batch = join(dir, "batch");
   const ids = Array.from({ length: n }, (_, i) => `t${i + 1}`);
-  for (const id of ids) { mkdirSync(join(batch, "bundles", id), { recursive: true }); writeFileSync(join(batch, "bundles", id, "PROMPT.md"), "task"); }
+  for (const id of ids) { mkdirSync(join(batch, "bundles", id), { recursive: true }); writeFileSync(join(batch, "bundles", id, "manifest.json"), "{}"); }
   process.env.FAKE_FX_MODE = mode; process.env.FAKE_FX_LOG = join(dir, "fx.log"); writeFileSync(process.env.FAKE_FX_LOG, "");
   process.env.AI_GATEWAY_API_KEY = "must-not-reach-the-agent";
   return { batch, fx, ids, calls: () => readFileSync(process.env.FAKE_FX_LOG, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) };
 }
-const go = (s, over = {}) => fanOut({ batch: s.batch, harness: "/h", fx: s.fx, model: "vendor/kimi-test", tag: "k", ids: s.ids, ...over });
+const go = (s, over = {}) => fanOut({ batch: s.batch, harness: join(import.meta.dirname, ".."), fx: s.fx, model: "vendor/kimi-test", tag: "k", ids: s.ids, ...over });
 
 test("every call asks Token Pass only, strictly, for the one model, with the gateway key removed", async () => {
   const s = setup("valid", 3);
@@ -30,6 +30,7 @@ test("every call asks Token Pass only, strictly, for the one model, with the gat
     const a = c.args.join(" ");
     assert.match(a, /--provider gateway --model vendor\/kimi-test --provider-order token-pass --provider-strict --effort high/);
     assert.equal(c.gatewayKey, false);
+    assert.match(c.task, /recognizable/);
   }
   assert.ok(results.every((r) => r.valid && r.provider === "token-pass" && r.usage.input_tokens === 100 && r.shows_building === "yes"));
 });
@@ -67,10 +68,10 @@ test("an fx error (credits, sign-in) is a fault with its text, and is not retrie
   assert.ok(!s.calls().some((c) => c.run.endsWith("-2")));
 });
 
-test("a bundle without PROMPT.md is refused before any agent starts", async () => {
+test("a bundle without manifest.json is refused before any agent starts", async () => {
   const s = setup("valid", 2);
   s.ids.push("t9");
-  await assert.rejects(go(s), /no PROMPT\.md in bundles\/ t9: nothing run/);
+  await assert.rejects(go(s), /no manifest\.json in bundles\/ t9: nothing run/);
   assert.equal(s.calls().length, 0);
 });
 

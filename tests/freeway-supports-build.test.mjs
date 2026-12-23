@@ -9,7 +9,7 @@ import { treeTiles } from "./reader.mjs";
 
 for (const mapped of [false, true])
   test(
-    mapped ? "a mapped pier appears in the pieces below the freeway" : "an unmapped span exports only girders",
+    mapped ? "a mapped pier appears in the pieces below the freeway" : "an unmapped span exports girders and outer parapets",
     () => {
       const dir = temporaryDir();
       const { place } = writeWorldPlace(dir, { decks: true, buildingRules: true });
@@ -27,6 +27,17 @@ for (const mapped of [false, true])
           .replace(/<way id="9[2-8]">[^]*?<\/way>/g, "")
           .replace(/(<way id="71">[^]*?k="highway" v=")residential/, "$1motorway_link"),
       );
+      // Put the marked crossing beyond the low deck at x=23 on the south side.
+      // The two checks below cover both the obstruction and the open crossing.
+      const crossingEnds = [52, 68].map((y, i) => {
+        const [lon, lat] = PROJECTION.toLonLat([34, y]);
+        return `<node id="${9800 + i}" lat="${lat}" lon="${lon}"/>`;
+      });
+      const crossing = '<way id="9800"><nd ref="9800"/><nd ref="9801"/><tag k="highway" v="footway"/><tag k="footway" v="crossing"/></way>';
+      writeFileSync(map, readFileSync(map, "utf8")
+        .replace("<way ", crossingEnds.join("\n") + "\n<way ")
+        .replace('<tag k="name" v="Test Street"/>', '$&<tag k="sidewalk" v="both"/>')
+        .replace("</osm>", crossing + "\n</osm>"));
       if (!mapped) {
         // A low fence crosses below the deck at the future pier site.
         const ends = [114, 126].map((y, i) => {
@@ -55,6 +66,7 @@ for (const mapped of [false, true])
       const todo = JSON.parse(readFileSync(join(out, "todo.json"), "utf8"));
       const deck = todo.decks.decks.find((d) => d.key === "w71");
       assert.ok(deck.lists.supports?.some((r) => r.girders));
+      assert.ok(deck.lists.supports.some(r => r.invented && r.parapets >= 2));
       assert.deepEqual(
         deck.lists.supports.flatMap((r) => r.sites.map((s) => s.source)),
         mapped ? ["n9999"] : [],
@@ -66,6 +78,35 @@ for (const mapped of [false, true])
       assert.ok(tiles.every((t) => t.decks.every((d) => !d.triangles.some(orange))));
       const faces = tiles.flatMap((t) => t.pieces.flatMap((d) => d.triangles)).filter(orange);
       assert.ok(faces.length);
+      assert.ok(todo.inferred_road_edges?.some(r => r.source_key === "w1" && r.kind === "curb" && r.invented));
+      // The fixture's residential street runs east at northing 60.
+      for (const side of [-1, 1]) {
+        assert.ok(faces.some(f => f.points.every(([x,,z]) =>
+          x > 10 && x < 40 && side * (z + 60) > 2 && side * (z + 60) < 5)), "street curb on side " + side);
+      }
+      assert.ok(todo.inferred_road_edges.some(r => r.source_key === "w1" && r.sidewalk && r.lowered));
+      // Compare the visible outer walk at the crossing to the same walk
+      // beyond the flare. The fixture has a 2% longitudinal grade.
+      for (const side of [-1, 1]) {
+        const walk = faces.flatMap(f => f.points).filter(([x,,z]) =>
+          x > 12 && x < 38 && side * (z + 60) > 6 && side * (z + 60) < 6.6);
+        const abovePlane = x => Math.max(...walk.filter(([u]) => Math.abs(u - x) < 1)
+          .map(([u,y,z]) => y - (20 + 0.02*u - 0.01*z)));
+        if (side === 1) assert.ok(!walk.some(([x]) => Math.abs(x-23)<1), "south sidewalk clears the low deck");
+        assert.ok(Math.abs(abovePlane(34) - 0.008) < 0.015, "lowered crossing at side " + side);
+        assert.ok(Math.abs(abovePlane(18) - 0.15) < 0.015, "raised sidewalk at side " + side);
+      }
+      // Orange crowns stand above the deck on both sides. The pieces
+      // below it are the existing girders and any mapped support.
+      const road = tiles.flatMap(t => t.decks.flatMap(d => d.triangles.flatMap(t => t.points)))
+        .filter(([x, , z]) => x > 40 && x < 110 && Math.abs(z + 120) < 10);
+      for (const side of [-1, 1]) {
+        const outer = Math.max(...road.map(([, , z]) => side * (z + 120)));
+        const crown = faces.flatMap(f => f.points).filter(([, , z]) =>
+          Math.abs(side * (z + 120) - outer - 0.45) < 0.01);
+        assert.ok(crown.some(([x, y]) => road.some(([u, v]) =>
+          Math.abs(x - u) < 0.01 && Math.abs(y - v - 0.9) < 0.01)), "decoded parapet crown on side " + side);
+      }
       if (!mapped) {
         const acrossFence = faces.some(
           ({ points }) => points.some(([x]) => x < 64.95) && points.some(([x]) => x > 65.05),

@@ -5,25 +5,28 @@
 // A provider fault is not a bad answer: the first run that fails at the provider (an fx error, a non-zero exit, or a
 // provider other than token-pass) stops the queue (no new building starts) and is returned in `fault`; no other provider or model is tried.
 // A run that finished at Token Pass but is not valid is a bad answer: it is retried once, then counted by the caller.
+import { writerPrompt } from "./looks-prompt.mjs";
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 export const PROVIDER = "token-pass";
-const taskText = (batch, harness, model, id, run) => `Read ${batch}/bundles/${id}/PROMPT.md and do what it says. Write answer.json and basis.json into ${batch}/bundles/${id}/${run}/.
+const taskText = (batch, harness, model, id, run, prompt) => `${prompt.text}
+Evidence folder: ${batch}/bundles/${id}/. Write answer.json and basis.json into ${batch}/bundles/${id}/${run}/.
 Use only this bundle: do not read any other bundle, earlier runs of this bundle, or earlier looks.
 When done, run from ${harness}:
   node tools/looks-check.mjs ${batch} ${id} ${run} --model ${model}
-Do not edit the answer after the check. Return: id "${id}", valid (the check's valid), shows_building (your answer, or "unknown" if not written), preview_error (from ${run}/check.json preview.error, empty if none), problems (the check's problems, empty if none), better_options (any better_option text you wrote, short).`;
+Leave the checked files unchanged.`;
 
 /** One fx agent run; resolves a result record, never throws on the agent's failure. */
-function runFx({ fx, batch, harness, model, id, run, env }) {
+function runFx({ fx, batch, harness, model, id, run, env, prompt }) {
   return new Promise((resolve) => {
     const t0 = Date.now();
     // Each run starts from an empty folder: the check keeps a record.json it compares every later answer with, so a run
     // folder left by an earlier attempt would make a good rerun invalid ("answer.json changed since record.json").
     const runDir = `${batch}/bundles/${id}/${run}`;
     rmSync(runDir, { recursive: true, force: true }); mkdirSync(runDir, { recursive: true });
-    const args = ["ask", "--provider", "gateway", "--model", model, "--provider-order", PROVIDER, "--provider-strict", "--effort", "high", "--full-access", "--no-save", "--json", "--", taskText(batch, harness, model, id, run)];
+    writeFileSync(`${runDir}/request.json`, JSON.stringify({ prompt_md_sha256: prompt.sha256 }));
+    const args = ["ask", "--provider", "gateway", "--model", model, "--provider-order", PROVIDER, "--provider-strict", "--effort", "high", "--full-access", "--no-save", "--json", "--", taskText(batch, harness, model, id, run, prompt)];
     const p = spawn(fx, args, { cwd: batch, env });
     let out = "", err = "";
     p.stdout.on("data", (d) => (out += d)); p.stderr.on("data", (d) => (err += d));
@@ -41,12 +44,14 @@ function runFx({ fx, batch, harness, model, id, run, env }) {
 }
 
 /** The recorded result of a building's valid run (first run, else the retry), or null. */
-function recorded(batch, id, tag) {
+function recorded(batch, id, tag, prompt) {
   for (const run of [`run-fx-${tag}`, `run-fx-${tag}-2`]) {
     const dir = `${batch}/bundles/${id}/${run}`;
     if (!existsSync(`${dir}/check.json`) || !existsSync(`${dir}/fx.json`)) continue;
     const check = JSON.parse(readFileSync(`${dir}/check.json`, "utf8"));
     if (!check.valid) continue;
+    const record = JSON.parse(readFileSync(`${dir}/record.json`, "utf8"));
+    if (record.prompt_md_sha256 !== prompt.sha256) throw Error(`${id}: fx prompt has changed, use a new tag`);
     let j = null; try { const raw = readFileSync(`${dir}/fx.json`, "utf8"); j = JSON.parse(raw.slice(raw.indexOf("{"))); } catch { continue; }
     if (j.resolved_provider !== PROVIDER) continue;
     return { id, run, exit: 0, usage: j.usage ?? null, steps: j.steps ?? null, provider: j.resolved_provider ?? null, valid: true, shows_building: check.shows_building?.answer ?? null, problems: [], error: null, resumed: true };
@@ -63,21 +68,22 @@ export const providerFault = (r) => (r.exit !== 0 && r.exit !== null ? `fx exit 
  */
 export async function fanOut({ batch, harness, fx, model, tag, ids, concurrency = 5 }) {
   if (!batch || !harness || !fx || !model || !tag) throw new Error("fanOut: batch, harness, fx, model and tag are required");
-  const missing = ids.filter((id) => !existsSync(`${batch}/bundles/${id}/PROMPT.md`));
-  if (missing.length) throw new Error(`no PROMPT.md in bundles/ ${missing.join(", ")}: nothing run`);
+  const missing = ids.filter((id) => !existsSync(`${batch}/bundles/${id}/manifest.json`));
+  if (missing.length) throw new Error(`no manifest.json in bundles/ ${missing.join(", ")}: nothing run`);
+  const prompt = writerPrompt(harness);
   const env = { ...process.env }; delete env.AI_GATEWAY_API_KEY;
   // A building whose run is already valid on disk is not asked again (a rerun after a refusal resumes): its record is read back.
-  const done = ids.map((id) => recorded(batch, id, tag)).filter(Boolean);
+  const done = ids.map((id) => recorded(batch, id, tag, prompt)).filter(Boolean);
   const queue = ids.filter((id) => !done.some((r) => r.id === id)), results = [...done], LOG = `${batch}/fx-bench.jsonl`;
   let fault = null;
   const log = (r, extra = {}) => appendFileSync(LOG, `${JSON.stringify({ ...r, ...extra, at: new Date().toISOString() })}\n`);
   await Promise.all(Array.from({ length: concurrency }, async () => {
     while (queue.length && !fault) {
       const id = queue.shift();
-      let r = await runFx({ fx, batch, harness, model, id, run: `run-fx-${tag}`, env });
+      let r = await runFx({ fx, batch, harness, model, prompt, id, run: `run-fx-${tag}`, env });
       log(r);
       let f = providerFault(r);
-      if (!f && !r.valid) { const r2 = await runFx({ fx, batch, harness, model, id, run: `run-fx-${tag}-2`, env }); log(r2, { retry_of: r.run }); r = r2; f = providerFault(r2); }
+      if (!f && !r.valid) { const r2 = await runFx({ fx, batch, harness, model, prompt, id, run: `run-fx-${tag}-2`, env }); log(r2, { retry_of: r.run }); r = r2; f = providerFault(r2); }
       results.push(r);
       if (f && !fault) { fault = `${id}: ${f}`; }
     }

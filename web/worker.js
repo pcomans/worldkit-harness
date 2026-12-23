@@ -1,6 +1,8 @@
 import { shadowGeometry } from "./shadow-geometry.js";
 import { surfaceUV } from "./surfaces.js";
 import { readTile, readSubtree } from "../pipeline/lib/glb-read.mjs";
+import { waterRecipe } from "../pipeline/lib/open-water.mjs";
+import { waterPart } from "./water.js";
 import { subtreeUri, contentUri } from "../pipeline/lib/quad-grid.mjs";
 
 async function bytes(url) {
@@ -16,7 +18,7 @@ async function bytes(url) {
 }
 
 // Index both roots once, like TreeSource. Only the selected GLBs stream.
-async function indexWorld() {
+async function indexWorld(properties) {
   const queue = [
     { L: 0, x: 0, y: 0 },
     { L: 0, x: 1, y: 0 },
@@ -44,7 +46,10 @@ async function indexWorld() {
           if (tree.content(d, i, j)) {
             if (!available || L < 14 || L > 18) throw Error(url + " invalid tile " + [L, x, y]);
             addresses.push({ L, x, y });
-          } else if (available && L >= 14) throw Error(url + " missing content " + [L, x, y]);
+          } else if (available && L >= 14) {
+            if (L > 18) throw Error(url + " below level 18");
+            addresses.push({ L, x, y, openWater: waterRecipe(tree, d, i, j, properties) });
+          }
         }
     }
   }
@@ -81,8 +86,13 @@ self.onmessage = async ({ data: tile }) => {
       const buffer = new Float32Array(points).buffer;
       return postMessage({ id: tile.id, buffer, shapes: JSON.stringify(shapes) }, [buffer]);
     }
-    if (tile.index) return postMessage({ addresses: await indexWorld() });
+    if (tile.index) return postMessage({ addresses: await indexWorld(tile.properties) });
     const { L, x, y } = tile;
+    if (tile.openWater) {
+      const part = waterPart(tile);
+      return postMessage({ tile, parts: [part], lights: [], shadow: null, collisionSource: null },
+        [part.position.buffer, part.normal.buffer, part.index.buffer]);
+    }
     const url = contentUri(L, x, y);
     let data = await bytes(url);
     let decoded;

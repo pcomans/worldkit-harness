@@ -1,6 +1,6 @@
 class_name TreeSource
 extends WorldSource
-## The one world tree (docs/TILES3D_FORMAT.md, version 7): a tileset.json with
+## The one world tree (docs/TILES3D_FORMAT.md, version 8): a tileset.json with
 ## two implicit roots (the halving grid's two level-0 tiles, west and east)
 ## and their subtree files, every built tile at its own grid address. A cell
 ## no tile covers is not built: nothing is drawn there but the unknown
@@ -12,8 +12,8 @@ extends WorldSource
 ##
 ## Refused, naming what (no other reading is tried): another format_version,
 ## a root other than the contract's two, a subtree file the reader refuses
-## (Tiles3DSubtree), content above grid level 14, a tile available without
-## content at levels 14 to 18 (a sea tile: NOT YET DRAWN by this game), a
+## (Tiles3DSubtree), content above grid level 14, open water without a level or a
+## complete footprint, a
 ## tile below level 18, a content tile whose tile is not available, a built
 ## cell without all its 4 quarters and 16 sixteenths, a world with no start.
 ##
@@ -25,7 +25,7 @@ extends WorldSource
 ## steps from the frame's origin, times the frame's metres a base step
 ## (unit 1 at every level: the positions are base steps).
 
-const FORMAT_VERSION := 7
+const FORMAT_VERSION := 8
 const SUBTREE_LEVELS := 7
 const AVAILABLE_LEVELS := 19
 ## Root geometricError at grid level 0 (halving per level).
@@ -169,7 +169,15 @@ func install(key: Vector3i, data: PackedByteArray) -> String:
 				return "%s: tile %s has content above grid level 14 (the contract has none)" % [path, name]
 			continue
 		if not entry[3]:
-			return "%s: tile %s is available without content (a sea tile): not drawn by this game yet" % [path, name]
+			if not has_water or world.level_skirt_m[18 - gl] <= 0:
+				return "%s: open water %s requires water_level_m and a positive skirt" % [path, name]
+			# A coarse sheet must never bridge an unbuilt cell.
+			if gl < 16:
+				var width := 1 << (16 - gl)
+				for j in width:
+					for i in width:
+						if not s.tile(2, x * width + i, y * width + j):
+							return "%s: incomplete open water footprint at %s" % [path, name]
 		if d > 0 and not s.tile(d - 1, x >> 1, y >> 1):
 			return "%s: tile %s has no parent built" % [path, name]
 		if gl == 16:
@@ -197,9 +205,16 @@ func tile(level: int, i: int, j: int) -> Dictionary:
 	if not _has(level, i, j):
 		return {}
 	var gl := EarthFrame.FINEST_GRID_LEVEL - level
-	var root := 0 if i < (1 << gl) else 1
-	var file := dir.path_join(_fill(roots[root].content, gl, i - int(roots[root].x_offset) * (1 << gl), j))
-	return {"file": file, "error": level_error[level], "addr": Vector3i(level, i, j), "tile": "%d/%d/%d" % [gl, i, j], "box": []}
+	var t := {"error": level_error[level], "addr": Vector3i(level, i, j), "tile": "%d/%d/%d" % [gl, i, j], "box": []}
+	var depth := 4 - level
+	var page := pages[Vector3i(14, i >> depth, j >> depth)]
+	var mask := (1 << depth) - 1
+	if page.content(depth, i & mask, j & mask):
+		var root := 0 if i < (1 << gl) else 1
+		t.file = dir.path_join(_fill(roots[root].content, gl, i - int(roots[root].x_offset) * (1 << gl), j))
+	else:
+		t.open_water = {"height": water_level, "skirt": world.level_skirt_m[level]}
+	return t
 
 
 func children(level: int, i: int, j: int) -> Array:

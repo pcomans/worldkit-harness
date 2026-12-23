@@ -1,0 +1,574 @@
+//! Keeps the right tiles of the world around the viewer.
+//!
+//! A tile gives way to its four children only once all of them are ready, so the
+//! ground is always covered exactly once. Requests are ordered by how badly the
+//! view needs them; a failed tile leaves its parent drawn and is asked for again.
+
+use bevy::{math::DVec2, platform::collections::HashMap, prelude::*};
+use bevy_rapier3d::prelude::ColliderMassProperties;
+
+use crate::{
+    geo::{COARSEST, FINEST, Frame, TileId},
+    haze::Haze,
+    look::Surfaces,
+    props::Props,
+    release::{Content, Page, PageLoader, Release, object},
+    street::{Streets, Undressed},
+    tile::Tile,
+};
+
+/// How far the world is drawn.
+pub const REACH: f32 = 10_000.0;
+/// A tile refines when its simplification could show by more than this many pixels.
+const MAX_ERROR_PX: f32 = 1.0;
+/// The finest tiles, which carry the collision, are kept this near whatever the view.
+const SOLID_REACH: f32 = 200.0;
+/// Refinement is undone a little farther out than it is done.
+const HYSTERESIS: f32 = 1.125;
+/// Tiles are chosen for where the viewer will be as well as where they are.
+const LOOK_AHEAD_S: f32 = 2.0;
+const IN_FLIGHT: usize = 96;
+const SPAWNS_PER_FRAME: usize = 6;
+/// A tile outlives its last use by this long, so turning back is free.
+const KEEP_S: f32 = 8.0;
+pub const RETRY_S: f32 = 5.0;
+/// The scene's origin follows the viewer beyond this distance.
+const REBASE: f32 = 2_000.0;
+
+/// Where the world is seen from, and how fast that moves.
+#[derive(Resource, Default)]
+pub struct Viewer {
+    pub position: Vec3,
+    pub velocity: Vec3,
+    /// Pixels a radian of the view covers.
+    pub sharpness: f32,
+    /// The lowest ground of the tile below, and of all that are loaded.
+    pub floor: f32,
+    pub lowest: f32,
+}
+
+/// Anything in the scene that is not a tile and must move with its origin.
+#[derive(Component)]
+pub struct Carried;
+
+#[derive(Component)]
+struct TileRoot(TileId);
+
+#[derive(Component)]
+struct TileVisual;
+
+#[derive(Default)]
+enum State {
+    #[default]
+    Wanted,
+    Loading(Handle<Tile>),
+    Ready {
+        root: Entity,
+        visual: Entity,
+        floor: f32,
+        /// Whether it is known, and dealt with, that the tile lies on the edge of the world.
+        edged: bool,
+    },
+    Failed {
+        at: f32,
+    },
+}
+
+#[derive(Default)]
+struct Node {
+    state: State,
+    used: f32,
+    refined: bool,
+    /// Whether paint or stones are still on their way to it.
+    undressed: bool,
+}
+
+impl Node {
+    /// Whether it can take the place of the coarser tile around it.
+    fn complete(&self) -> bool {
+        matches!(self.state, State::Ready { .. }) && !self.undressed
+    }
+}
+
+#[derive(Resource, Default)]
+pub struct Streaming {
+    pages: HashMap<TileId, Handle<Page>>,
+    /// When index pages failed to load.
+    broken: HashMap<TileId, f32>,
+    nodes: HashMap<TileId, Node>,
+    missing: usize,
+    pages_pending: bool,
+    begun: bool,
+}
+
+impl Streaming {
+    pub fn settled(&self) -> bool {
+        self.begun && self.missing == 0 && !self.pages_pending
+    }
+
+    pub fn missing(&self) -> usize {
+        self.missing
+    }
+
+    pub fn loaded(&self) -> usize {
+        self.nodes
+            .values()
+            .filter(|n| matches!(n.state, State::Ready { .. }))
+            .count()
+    }
+
+    /// Is there something to stand on at this spot, or certainly nothing there?
+    pub fn ground(&self, lonlat: DVec2, pages: &Assets<Page>) -> Ground {
+        let id = TileId::containing(FINEST, lonlat);
+        match self.page(id.ancestor(COARSEST), pages) {
+            Found::Pending => Ground::Coming,
+            Found::Nothing => Ground::Unknown,
+            Found::Page(page) if !page.tiles.contains_key(&id) => Ground::Unknown,
+            Found::Page(_) => match self.nodes.get(&id).map(|n| &n.state) {
+                Some(State::Ready { .. }) => Ground::Solid,
+                Some(State::Failed { .. }) => Ground::Failed,
+                _ => Ground::Coming,
+            },
+        }
+    }
+
+    /// The index page of a coarsest tile, through its two parents.
+    fn page<'a>(&self, block: TileId, pages: &'a Assets<Page>) -> Found<'a> {
+        let mut found = Found::Nothing;
+        for level in [0, 7, COARSEST] {
+            let id = block.ancestor(level);
+            if let Found::Page(parent) = found
+                && !parent.children.contains_key(&id)
+            {
+                return Found::Nothing;
+            }
+            found = match self.pages.get(&id).and_then(|h| pages.get(h)) {
+                Some(page) => Found::Page(page),
+                None => return Found::Pending,
+            };
+        }
+        found
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ground {
+    Solid,
+    Coming,
+    /// The tile is in the world but could not be fetched.
+    Failed,
+    /// The world says nothing about this place.
+    Unknown,
+}
+
+enum Found<'a> {
+    Page(&'a Page),
+    Pending,
+    Nothing,
+}
+
+pub fn plugin(app: &mut App) {
+    app.init_resource::<Viewer>().init_resource::<Streaming>().add_systems(
+        Update,
+        (rebase, stream)
+            .chain()
+            .in_set(StreamSet)
+            .run_if(resource_exists::<World_>),
+    );
+}
+
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct StreamSet;
+
+/// The release this session is pinned to.
+#[derive(Resource)]
+pub struct World_(pub Handle<Release>);
+
+/// Moves the origin under the viewer, and everything with it, in one step.
+fn rebase(
+    mut frame: ResMut<Frame>,
+    mut viewer: ResMut<Viewer>,
+    mut tiles: Query<(&TileRoot, &mut Transform), Without<Carried>>,
+    mut carried: Query<&mut Transform, With<Carried>>,
+) {
+    if viewer.position.xz().length() < REBASE {
+        return;
+    }
+    let old = *frame;
+    *frame = Frame::at(old.to_earth(viewer.position).0);
+    let moved = |p: Vec3| {
+        let (lonlat, height) = old.to_earth(p);
+        frame.to_scene(lonlat, height)
+    };
+    viewer.position = moved(viewer.position);
+    for mut t in &mut carried {
+        t.translation = moved(t.translation);
+    }
+    for (root, mut t) in &mut tiles {
+        *t = frame.tile(root.0);
+    }
+}
+
+/// Distance from the path the viewer is on to a tile, treating it as flat ground.
+fn distance(id: TileId, frame: &Frame, viewer: &Viewer) -> f32 {
+    let corner = frame.to_scene(id.corner(), 0.0);
+    let size = id.size_m().as_vec2();
+    let (min, max) = (corner.xz(), corner.xz() + size);
+    let to = |p: Vec3| {
+        let near = p.xz().clamp(min, max);
+        // Heights are not known before a tile loads; below 100 m the plan distance decides.
+        Vec3::new(p.x - near.x, (p.y - viewer.floor - 100.0).max(0.0), p.z - near.y).length()
+    };
+    let ahead = viewer.velocity * LOOK_AHEAD_S;
+    let steps = (ahead.length() / 100.0).ceil().clamp(1.0, 24.0) as u32;
+    (0..=steps)
+        .map(|i| to(viewer.position + ahead * (i as f32 / steps as f32)))
+        .fold(f32::MAX, f32::min)
+}
+
+/// The distance at which a level stops being good enough. Its geometric error halves with each level.
+fn refines_at(level: u8, viewer: &Viewer) -> f32 {
+    let error_m = 26_214.4 / (1u32 << level) as f32;
+    (error_m * viewer.sharpness / MAX_ERROR_PX).max(SOLID_REACH)
+}
+
+struct Cut<'a> {
+    frame: &'a Frame,
+    viewer: &'a Viewer,
+    tiles: &'a HashMap<TileId, Content>,
+    now: f32,
+    wanted: &'a mut Vec<(f32, TileId, Content)>,
+    drawn: &'a mut Vec<TileId>,
+}
+
+impl Cut<'_> {
+    fn visit(&mut self, nodes: &mut HashMap<TileId, Node>, id: TileId, draw: bool) {
+        let Some(content) = self.tiles.get(&id) else { return };
+        let d = distance(id, self.frame, self.viewer);
+        let node = nodes.entry(id).or_default();
+        node.used = self.now;
+        if !matches!(node.state, State::Ready { .. }) {
+            self.wanted
+                .push((d / refines_at(id.level, self.viewer), id, content.clone()));
+        }
+        let near = refines_at(id.level, self.viewer) * if node.refined { HYSTERESIS } else { 1.0 };
+        node.refined = id.level < FINEST && d < near;
+        if node.refined {
+            // The children cover the tile only when every one that exists is ready, with its paint and stones.
+            let ready = id
+                .children()
+                .iter()
+                .all(|k| !self.tiles.contains_key(k) || nodes.get(k).is_some_and(Node::complete));
+            for k in id.children() {
+                self.visit(nodes, k, draw && ready);
+            }
+            if ready {
+                return;
+            }
+        }
+        if draw {
+            self.drawn.push(id);
+        }
+    }
+}
+
+fn stream(
+    mut commands: Commands,
+    world: Res<World_>,
+    releases: Res<Assets<Release>>,
+    frame: Res<Frame>,
+    mut viewer: ResMut<Viewer>,
+    time: Res<Time<Real>>,
+    server: Res<AssetServer>,
+    pages: Res<Assets<Page>>,
+    tiles: Res<Assets<Tile>>,
+    mut streaming: ResMut<Streaming>,
+    mut surfaces: Surfaces,
+    mut props: ResMut<Props>,
+    mut streets: Streets,
+    haze: Res<Haze>,
+    mut visibility: Query<&mut Visibility, With<TileVisual>>,
+    undressed: Query<(), With<Undressed>>,
+) {
+    let Some(release) = releases.get(&world.0) else { return };
+    let now = time.elapsed_secs();
+    let streaming = &mut *streaming;
+    streaming.begun = true;
+    for node in streaming.nodes.values_mut() {
+        node.undressed = matches!(node.state, State::Ready { visual, .. } if undressed.contains(visual));
+    }
+
+    // The blocks within reach, and the index pages that lead to them.
+    let here = TileId::containing(COARSEST, frame.to_earth(viewer.position).0);
+    let size = here.size_m().as_vec2();
+    // One block farther than is drawn: whether the last tiles lie on the edge depends on it.
+    let (across, up) = ((REACH / size.x).ceil() as i64 + 1, (REACH / size.y).ceil() as i64 + 1);
+    let columns = 1i64 << (COARSEST + 1);
+    let mut blocks: HashMap<TileId, Option<&Page>> = default();
+    let mut wanted = Vec::new();
+    let mut drawn = Vec::new();
+    streaming.pages_pending = false;
+    for y in (here.y as i64 - up).max(0)..=(here.y as i64 + up).min((1 << COARSEST) - 1) {
+        for x in here.x as i64 - across..=here.x as i64 + across {
+            let block = TileId {
+                level: COARSEST,
+                x: x.rem_euclid(columns) as u32,
+                y: y as u32,
+            };
+            let far = distance(block, &frame, &viewer);
+            if far > REACH + size.length() {
+                continue;
+            }
+            match streaming.page(block, &pages) {
+                Found::Nothing => {
+                    blocks.insert(block, None);
+                }
+                Found::Pending => {
+                    streaming.pages_pending |= request_page(
+                        &mut streaming.pages,
+                        &mut streaming.broken,
+                        now,
+                        block,
+                        release,
+                        &pages,
+                        &server,
+                    );
+                }
+                Found::Page(page) => {
+                    blocks.insert(block, Some(page));
+                    if far > REACH {
+                        continue;
+                    }
+                    Cut {
+                        frame: &frame,
+                        viewer: &viewer,
+                        tiles: &page.tiles,
+                        now,
+                        wanted: &mut wanted,
+                        drawn: &mut drawn,
+                    }
+                    .visit(&mut streaming.nodes, block, true);
+                }
+            }
+        }
+    }
+
+    let exists = |id: TileId| match blocks.get(&id.ancestor(COARSEST)) {
+        Some(Some(page)) => page.tiles.contains_key(&id),
+        // Asked only once all of a tile's neighbours are known.
+        Some(None) | None => false,
+    };
+
+    // Move each wanted tile one step along, the most needed first.
+    wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    streaming.missing = wanted.len();
+    // What a teleport left behind does not hold up the new place.
+    let mut in_flight = streaming
+        .nodes
+        .values()
+        .filter(|n| n.used == now && matches!(n.state, State::Loading(_)))
+        .count();
+    let mut spawned = 0;
+    for (_, id, content) in wanted {
+        let node = streaming.nodes.get_mut(&id).unwrap();
+        let next = match (&node.state, &content) {
+            (State::Wanted, Content::OpenWater) => {
+                let (root, visual) = spawn_root(&mut commands, id, &frame);
+                let size = id.size_m().as_vec2();
+                let level = release.water_level.unwrap_or(0.0);
+                surfaces.spawn_water(
+                    &mut commands,
+                    root,
+                    visual,
+                    size,
+                    level,
+                    id.level == FINEST,
+                    streets.water(),
+                );
+                State::Ready {
+                    root,
+                    visual,
+                    floor: level,
+                    edged: false,
+                }
+            }
+            (State::Wanted, Content::Glb(hash)) if in_flight < IN_FLIGHT => {
+                in_flight += 1;
+                State::Loading(server.load(object(hash, "tile")))
+            }
+            (State::Failed { at }, _) if now - at > RETRY_S => State::Wanted,
+            (State::Loading(handle), _) => {
+                if server.load_state(handle).is_failed() {
+                    error!("tile {id:?} could not be loaded; asking again in {RETRY_S} s");
+                    State::Failed { at: now }
+                } else if let Some(tile) = tiles.get(handle)
+                    && spawned < SPAWNS_PER_FRAME
+                {
+                    if tile.id != id {
+                        error!("tile {id:?} holds {:?} instead", tile.id);
+                        State::Failed { at: now }
+                    } else {
+                        spawned += 1;
+                        let (root, visual) = spawn_root(&mut commands, id, &frame);
+                        for (mesh, bounds, surface) in &tile.parts {
+                            if !streets.spawn(&mut commands, visual, mesh, *bounds, surface, id, &server) {
+                                surfaces.spawn(&mut commands, visual, mesh, *bounds, surface, release, &server);
+                            }
+                        }
+                        for collider in &tile.colliders {
+                            // The ground never moves: weighing it would be for nothing.
+                            let weight = ColliderMassProperties::MassProperties(default());
+                            commands.spawn((collider.clone(), weight, Transform::default(), ChildOf(root)));
+                        }
+                        props.spawn(&mut commands, root, visual, tile, &server);
+                        streets.furnish(&mut commands, visual, tile, &props);
+                        State::Ready {
+                            root,
+                            visual,
+                            floor: tile.floor,
+                            edged: false,
+                        }
+                    }
+                } else {
+                    continue;
+                }
+            }
+            _ => continue,
+        };
+        node.state = next;
+    }
+
+    // Draw the cut, hide the rest, and let go of what has not been used for a while.
+    let drawn: bevy::platform::collections::HashSet<_> = drawn.into_iter().collect();
+    let below = TileId::containing(FINEST, frame.to_earth(viewer.position).0);
+    let mut lowest = f32::MAX;
+    streaming.nodes.retain(|id, node| {
+        let keep = now - node.used < KEEP_S;
+        if let State::Ready {
+            root,
+            visual,
+            floor,
+            edged,
+        } = &mut node.state
+        {
+            if drawn.contains(id) && below.ancestor(id.level) == *id {
+                viewer.floor = *floor;
+            }
+            lowest = lowest.min(*floor);
+            if keep && !*edged && around(id.ancestor(COARSEST)).all(|b| blocks.contains_key(&b)) {
+                *edged = true;
+                haze.spawn(&mut commands, &mut surfaces.meshes, *visual, *id, *floor, exists);
+            }
+            let (root, visual) = (*root, *visual);
+            if !keep {
+                commands.entity(root).despawn();
+            } else if let Ok(mut v) = visibility.get_mut(visual) {
+                v.set_if_neq(if drawn.contains(id) {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                });
+            }
+        }
+        keep
+    });
+    if lowest < f32::MAX {
+        viewer.lowest = lowest;
+    }
+}
+
+/// A block and the eight about it.
+fn around(block: TileId) -> impl Iterator<Item = TileId> {
+    let (columns, rows) = (1i64 << (block.level + 1), 1i64 << block.level);
+    (-1..=1)
+        .flat_map(move |j| (-1..=1).map(move |i| (i, j)))
+        .filter_map(move |(i, j)| {
+            let y = block.y as i64 + j;
+            (0..rows).contains(&y).then(|| TileId {
+                x: (block.x as i64 + i).rem_euclid(columns) as u32,
+                y: y as u32,
+                ..block
+            })
+        })
+}
+
+fn spawn_root(commands: &mut Commands, id: TileId, frame: &Frame) -> (Entity, Entity) {
+    let root = commands
+        .spawn((TileRoot(id), frame.tile(id), Visibility::default()))
+        .id();
+    let visual = commands
+        .spawn((TileVisual, Transform::default(), Visibility::Hidden, ChildOf(root)))
+        .id();
+    (root, visual)
+}
+
+/// Asks for the first missing page on the way to a block. False when a page is broken: nothing more will come.
+fn request_page(
+    have: &mut HashMap<TileId, Handle<Page>>,
+    broken: &mut HashMap<TileId, f32>,
+    now: f32,
+    block: TileId,
+    release: &Release,
+    pages: &Assets<Page>,
+    server: &AssetServer,
+) -> bool {
+    let mut hash = release.roots.get(&block.ancestor(0));
+    for level in [0, 7, COARSEST] {
+        let id = block.ancestor(level);
+        let Some(h) = hash else { return false };
+        let handle = have.entry(id).or_insert_with(|| {
+            server
+                .load_builder()
+                .with_settings(move |s: &mut <PageLoader as bevy::asset::AssetLoader>::Settings| {
+                    *s = Some((id.level, id.x, id.y))
+                })
+                .load(object(h, "page"))
+        });
+        match pages.get(&*handle) {
+            Some(page) if level < COARSEST => {
+                hash = page
+                    .children
+                    .get(&block.ancestor(if level == 0 { 7 } else { COARSEST }))
+            }
+            Some(_) => return false,
+            None if server.load_state(&*handle).is_failed() => {
+                match broken.get(&id) {
+                    None => {
+                        error!("index page {id:?} could not be loaded; asking again in {RETRY_S} s");
+                        broken.insert(id, now);
+                    }
+                    Some(at) if now - at > RETRY_S => {
+                        broken.remove(&id);
+                        have.remove(&id);
+                    }
+                    Some(_) => {}
+                }
+                return true;
+            }
+            None => return true,
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tile_is_replaced_only_by_tiles_that_have_their_paint() {
+        let ready = |undressed| Node {
+            state: State::Ready {
+                root: Entity::PLACEHOLDER,
+                visual: Entity::PLACEHOLDER,
+                floor: 0.0,
+                edged: true,
+            },
+            undressed,
+            ..default()
+        };
+        assert!(ready(false).complete());
+        assert!(!ready(true).complete());
+        assert!(!Node::default().complete());
+    }
+}

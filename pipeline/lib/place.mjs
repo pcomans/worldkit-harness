@@ -13,7 +13,7 @@ import { OBJECT_KINDS } from "./street-objects.mjs";
 import { canonicalMultiPolygon } from "./geometry.mjs";
 import { invariant } from "./util.mjs";
 
-const FIELDS = ["id", "display_name", "origin", "clip_polygon", "areas", "osm", "terrain", "terrain_grid_m", "chunk_size_m", "terrain_survey", "survey_heights", "water_level_m", "sea_area", "far_levels", "graded_road_classes", "grading", "world", "road_limits", "structure_inventory", "object_palette"];
+const FIELDS = ["id", "display_name", "origin", "clip_polygon", "areas", "osm", "terrain", "terrain_grid_m", "chunk_size_m", "terrain_survey", "survey_heights", "water_level_m", "survey_water_level_m", "sea_area", "far_levels", "graded_road_classes", "grading", "world", "road_limits", "structure_inventory", "object_palette"];
 // The grading settings a place may set (docs/PLACE.md, grading), each a
 // positive number: the check's change-of-grade and cross-fall limits
 // (pavement-ways.mjs, DEFAULT_LIMITS), the farthest grading may move a
@@ -29,6 +29,11 @@ const isLonLatObject = (value) => Number.isFinite(value?.lon) && Number.isFinite
 // water drawn): the one reading of the field the pipeline uses.
 export function placeWater(place) {
   return place.water_level_m === "none" ? null : place.water_level_m;
+}
+
+// The survey's flattened water can differ from the playable water plane.
+export function surveyWater(place) {
+  return place.survey_water_level_m ?? placeWater(place);
 }
 
 export function loadPlace(path) {
@@ -88,6 +93,10 @@ function checkPlace(place, files) {
   invariant(place.survey_heights === undefined || place.survey_heights === "defaults_only", 'place.survey_heights must be "defaults_only" when set');
   // The water level: every place states it, in metres (the heights'
   // datum), or "none" (no water drawn); there is no default.
+  if (Object.hasOwn(place, "survey_water_level_m")) {
+    invariant(Number.isFinite(place.water_level_m) && Number.isFinite(place.survey_water_level_m),
+      "place.survey_water_level_m requires numeric survey and water levels");
+  }
   invariant(place.water_level_m !== undefined, 'place.water_level_m is required: the water level in metres, or "none" (no water drawn)');
   invariant(place.water_level_m === "none" || Number.isFinite(place.water_level_m), `place.water_level_m must be the water level in metres, or "none", not ${JSON.stringify(place.water_level_m)}`);
   // road_limits (docs/DRIVE-CHECK.md, Limits): a road class's grade or

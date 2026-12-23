@@ -2,15 +2,15 @@ class_name WorldFiles
 extends Node
 ## Where the world tree's files come from (the base of Tiles3DFiles, natively
 ## or over HTTP): fetch() is awaited; queue() hands many files to a
-## callback as they arrive, IN_FLIGHT at a time on the web (one HTTPRequest
-## node per request in flight; a node does one request at a time), in the
+## callback as they arrive, IN_FLIGHT at a time over HTTP (one node per request
+## in flight, _new_request; a node does one request at a time), in the
 ## order queued. A file that does not come is tried RETRIES more times
 ## (on the web after RETRY_S), then reported to the caller's `failed`
 ## (docs/CHUNK_FORMAT.md, Coverage: a promised file that fails is an error,
 ## never empty ground).
 
-## Requests in flight at once on the web (browsers allow six per host over
-## HTTP/1.1; a couple more keep the pipe full while Godot polls once a frame).
+## Requests in flight at once, so natively also the connections kept open
+## (browsers allow six per host over HTTP/1.1).
 const IN_FLIGHT := 8
 ## Files read per frame natively (disk reads are fast; this only keeps one
 ## frame from reading everything).
@@ -35,6 +35,8 @@ const REQUEST_STALLS := 6.0
 ## otherwise hold its place, and every build behind it, for ever.
 const BUILD_LIMIT_S := 5.0
 
+const HttpConnection := preload("res://scripts/tiles3d/http_connection.gd")
+
 var cell_dir := ""
 var stall_s := STALL_S
 ## On the web `?v=<hash of the cell's files>` (`--data-version=`; the web
@@ -51,7 +53,7 @@ var failures: Array[String] = []
 var reasons := {}
 
 var _waiting: Array = []
-var _idle: Array[HTTPRequest] = []
+var _idle: Array[Node] = []
 var _busy := 0
 
 
@@ -71,15 +73,14 @@ func _over_http() -> bool:
 
 
 ## One file, awaited; empty (and counted as failed, logged) when it does not
-## come after the retries: a request that cannot start (a bad address, a
-## node outside the tree) or does not finish within limit_s counts as a try.
+## come after the retries: a request that cannot start (a bad address) or does not finish within limit_s counts as a try.
 func fetch(path: String) -> PackedByteArray:
 	for attempt in RETRIES + 1:
 		var bytes := PackedByteArray()
 		if _over_http():
 			var request := _new_request()
 			request.timeout = limit_s(attempt)
-			var error := request.request(path)
+			var error: Error = request.request(path)
 			if error != OK:
 				push_warning("%s: the request did not start (error %d)" % [path, error])
 			else:
@@ -133,12 +134,12 @@ func _process(_delta: float) -> void:
 	else:
 		while not _waiting.is_empty() and _busy < IN_FLIGHT:
 			var job: Array = _waiting.pop_front()
-			var request: HTTPRequest = _idle.pop_back() if not _idle.is_empty() else _new_request()
+			var request: Node = _idle.pop_back() if not _idle.is_empty() else _new_request()
 			_busy += 1
 			request.timeout = limit_s(int(job[3]))
 			var completed := _on_completed.bind(request, job)
 			request.request_completed.connect(completed, CONNECT_ONE_SHOT)
-			var error := request.request(job[0])
+			var error: Error = request.request(job[0])
 			if error != OK:
 				push_warning("%s: the request did not start (error %d)" % [job[0], error])
 				request.request_completed.disconnect(completed)
@@ -149,7 +150,7 @@ func _process(_delta: float) -> void:
 		set_process(false)
 
 
-func _on_completed(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray, request: HTTPRequest, job: Array) -> void:
+func _on_completed(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray, request: Node, job: Array) -> void:
 	_busy -= 1
 	_idle.append(request)
 	set_process(true)
@@ -196,10 +197,16 @@ func reason(path: String) -> String:
 	return (": " + str(reasons[path])) if reasons.has(path) else ""
 
 
-func _new_request() -> HTTPRequest:
-	var request := HTTPRequest.new()
-	# Larger reads, fewer frames per file (the default is 64 KiB).
-	request.download_chunk_size = 1 << 20
+## What does one request at a time: natively a connection kept open between
+## them; on the web, where the browser keeps them, an HTTPRequest.
+func _new_request() -> Node:
+	var request: Node
+	if OS.has_feature("web"):
+		request = HTTPRequest.new()
+		# Larger reads, fewer frames per file (the default is 64 KiB).
+		request.download_chunk_size = 1 << 20
+	else:
+		request = HttpConnection.new()
 	add_child(request)
 	return request
 

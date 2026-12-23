@@ -44,8 +44,8 @@ world at global scale. Challenge a local rule when it gets in the way.
 A durable harness that can model the entire world and, as proof of it, as
 much of the world as we can build with that harness. worldkit is a set of
 tools, processes and best practices for building playable virtual worlds
-from real places: map data, survey terrain and dated photos in; a Godot
-world out. The current goals are in [docs/ROADMAP.md](docs/ROADMAP.md).
+from real places: map data, survey terrain and dated photos in; a playable
+world out, opened in [the Bevy player](player/README.md). The current goals are in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 Weigh every change, every piece of new information and every breakage
 against that goal. What makes the harness stronger is good; a change that
@@ -67,6 +67,10 @@ Above every other rule here:
    [publishing design](docs/PUBLISHING.md).
 
 ## Done is in the built world
+
+For a [building survey or grouping proposal](.claude/skills/family-discovery/SKILL.md),
+the result is the photographic evidence and recommendations. Built-world
+review applies when implementing changes to the world.
 
 A fix or a feature is done when you have looked at it in the built world:
 the place built, the game run, the view shot, and compared with dated real
@@ -117,9 +121,16 @@ change.
     the GPL. A GPL program may be run as a separate tool, its output used
     as data.
   - No force pushes.
+- **Build scope.** Reuse compatible results from main and rebuild only what changed. If a building edit would recompute unchanged terrain, resolve the reuse failure first.
+- **User time.** Never keep the user waiting unless a technical constraint makes the delay unavoidable. Interactive launches bypass the machine lock.
 - **The machine.** Heavy steps run under the machine lock, three at once at
   most. Never `pkill` or `killall`: stop only processes you started, by
-  PID. Scratch goes in your scratch folder.
+  PID.
+- **Disk space.** Keep temporary work, including builds and intermediate renders, in your
+  scratch folder. Reserve visualization folders for final deliverables and
+  the files they need. After the task, remove your own disposable outputs
+  once no active job, review or handoff depends on them. Preserve source
+  files, evidence and shared caches.
 - **Downloaded data lives once, in `~/.worldkit-cache`.** Share this root
   across worktrees. Regional extracts live in `geofabrik/`. Each pinned
   checkout links `data/` to `snapshots/<manifest digest>/data`. Identical
@@ -141,8 +152,9 @@ Only what you cannot decide or cannot undo:
   right.
 - **A second way to do something** (Core tenets, 1).
 - **Money and accounts:** a paid service, or anything in the user's name.
-- **What leaves the repository:** publishing, deploying, or deleting data
-  that cannot be rebuilt.
+  Routine use of configured services for [family discovery](.claude/skills/family-discovery/SKILL.md)
+  is already authorized.
+- Deploying or deleting data that cannot be rebuilt.
 
 Everything else: act, land small, and report. A wrong call is reverted.
 When work turns out larger than expected, re-prioritise: raise the budget,

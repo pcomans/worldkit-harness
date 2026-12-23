@@ -1,4 +1,6 @@
-# WorldKit web preview
+# WorldKit web preview, an earlier experiment
+
+The browser version of WorldKit is now the [Bevy player](../player/README.md).
 
 [Unsupported experiment](AGENTS.md). Web-specific code, dependencies and
 build output live here. The preview reads native scripts and textures from
@@ -6,7 +8,7 @@ build output live here. The preview reads native scripts and textures from
 directory supplied at launch.
 
 Use Node 26.9+, Godot 4.7.2 with matching web export templates and a trusted
-WorldKit format 5 tiles directory. From the repository root with the project
+WorldKit format 8 tiles directory. From the repository root with the project
 environment loaded, run the following commands. The build uses WH_GODOT
 or godot on PATH. Rebuild after changing the Godot scripts.
 

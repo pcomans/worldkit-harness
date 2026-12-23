@@ -1238,6 +1238,14 @@ func material_name(prim: Dictionary) -> String:
 	return _materials[int(m)].name
 
 
+## The GLB supplies the linear colour while the verified maps are on the way.
+func material_colour(prim: Dictionary) -> Color:
+	var v: Variant = _materials[int(prim.material)].pbrMetallicRoughness.get("baseColorFactor")
+	if v is Array and v.size() == 4 and _unit(v[0]) and _unit(v[1]) and _unit(v[2]):
+		return Color(v[0], v[1], v[2]).linear_to_srgb()
+	return Color.WHITE
+
+
 ## A primitive's material's [roughness, metallic] factors (checked by
 ## _check_top), [NAN, NAN] when it has none.
 func material_factors(prim: Dictionary) -> Array:

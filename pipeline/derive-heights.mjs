@@ -31,7 +31,7 @@ import { readFileSync } from "node:fs";
 
 import { deriveHeights } from "./lib/derive-heights.mjs";
 import { buildInputs } from "./lib/shared-cache.mjs";
-import { placeOutlines, placeWater, validatePlace } from "./lib/place.mjs";
+import { placeOutlines, surveyWater, validatePlace } from "./lib/place.mjs";
 import { readOsmFeatures } from "./lib/osm.mjs";
 import { placeLand } from "./lib/piers.mjs";
 import { eptDatumOf, findSources } from "./lib/point-cloud.mjs";
@@ -58,7 +58,7 @@ const { placePath, place, input } = inputs.recipe(recipe);
 const folder = input(sourceFolder);
 validatePlace(place, { path: placePath });
 const projection = createProjection(place.origin);
-// The place's land: its outline and the piers the survey holds
+// The place's land: its outline and accepted pier coverage
 // (piers.mjs placeLand), as the build reads it.
 const { land: clip, piers } = placeLand(place, projection, readOsmFeatures(place.osm, projection), placePath);
 const survey = validateSurvey(JSON.parse(readFileSync(input(option("survey")), "utf8")), option("survey"));
@@ -73,11 +73,11 @@ console.log(`point cloud ${folder}: ${sources.tiles.length} LAS/LAZ tile${source
 // The terrain's vertical datum: its fetch's record (refused without one),
 // NAVD88 as every source's here (pipeline/lib/datum.mjs).
 terrainVerticalOf(placePath);
-const surface = createTerrainSurface({ raster: loadPlaceTerrain(place, placeWater(place)), projection, gridM: place.terrain_grid_m });
+const surface = createTerrainSurface({ raster: loadPlaceTerrain(place, surveyWater(place)), projection, gridM: place.terrain_grid_m });
 let derived;
 try {
   derived = await deriveHeights({
-    place, projection, surface, clip, sources, survey,
+    place, projection, surface, clip, decks: piers.decks, sources, survey,
     crs: option("crs") ? readFileSync(input(option("crs")), "utf8").trim() : null,
     // An EPT's datum: its fetch's record beside the place file.
     eptDatum: sources.ept ? eptDatumOf(placePath, folder) : null,

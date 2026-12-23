@@ -10,7 +10,7 @@ const root = await realpath(process.argv[2]);
 const here = fileURLToPath(new URL(".", import.meta.url));
 const manifest = await readFile(resolve(root, "tileset.json"));
 const version = JSON.parse(manifest).metadata?.properties?.format_version;
-if (version !== 5) throw Error("Expected WorldKit format 5, got " + version);
+if (version !== 8) throw Error("Expected WorldKit format 8, got " + version);
 
 const files = new Map([
   ["/", await readFile(resolve(here, "index.html"))],

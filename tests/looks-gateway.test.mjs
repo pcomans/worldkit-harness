@@ -13,7 +13,7 @@ function bundle(dir) {
     return createHash("sha256").update(bytes).digest("hex");
   };
   const files = Object.fromEntries(
-    ["plan.png", "aerial.jpg", "PROMPT.md", "catalogue.md", "facts.txt", "answer-skeleton.json", "basis-skeleton.json"].map(
+    ["plan.png", "aerial.jpg", "catalogue.md", "facts.txt", "answer-skeleton.json", "basis-skeleton.json"].map(
       (f) => [f, put(f, "contents of " + f)],
     ),
   );
@@ -36,6 +36,9 @@ test("the serialized request carries the plan, every marked street, aerial and c
   const { put, catalogue } = bundle(dir);
   const body = JSON.parse(gatewayRequest(dir));
   const parts = body.messages[0].content;
+  assert.ok(parts.some(part => part.text?.includes("recognizable")));
+  put("PROMPT.md", "Obsolete instructions");
+  assert.deepEqual(JSON.parse(gatewayRequest(dir)), body);
   assert.deepEqual(
     parts.filter((x) => x.type === "image_url").map((x) => Buffer.from(x.image_url.url.split(",")[1], "base64").toString()),
     ["contents of plan.png", "marked a.jpg", "marked b.jpg", "contents of aerial.jpg"],

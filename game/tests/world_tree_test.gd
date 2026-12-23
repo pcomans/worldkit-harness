@@ -1,5 +1,5 @@
 extends SceneTree
-## The one world tree (docs/TILES3D_FORMAT.md, version 5) read by the game,
+## The one world tree (docs/TILES3D_FORMAT.md, version 8) read by the game,
 ## without a loader: the frame on the halving grid (EarthFrame), subtree
 ## files (Tiles3DSubtree), the world tree (TreeSource) from made-up files,
 ## and tiles the build's writer wrote (tests/world-tree-tiles.mjs, into
@@ -205,7 +205,7 @@ func _source() -> void:
 	var cases := [
 		["format", {"format_version": 2}, [], [], "format_version"],
 		["whole", {}, ["18/4001/160002"], [], "built whole"],
-		["sea", {}, [], ["14/300/10000"], "sea tile"],
+		["sea", {}, [], ["14/300/10000"], "incomplete open water"],
 		["water", {"water_level_m": null}, [], [], "water_level_m"],
 		["water-text", {"water_level_m": "0"}, [], [], "water_level_m"],
 	]
@@ -338,6 +338,24 @@ func _build() -> void:
 	_l.tiles_s = EarthLoader.scale_of(frame)
 	var p := _own(src, src.tile(0, i, j), frame)
 	_check(not p.has("error"), "build: no placement: %s" % p.get("error", ""))
+	for level in 5:
+		var x := i >> level
+		var y := j >> level
+		var at := EarthFrame.tile_id(level, x, y)
+		var place := _own(src, src.tile(level, x, y), frame)
+		var baked := _built(_tile("water-%d" % level), at, place, level == 0)
+		var sheet := {"height": 1.23454, "skirt": [0.55, 0.55, 1.2, 1.2, 2.4][level]}
+		var made := Tiles3DBuild.new(PackedByteArray(), _decoder, level == 0, _material,
+			{"tile": at, "placement": place, "open_water": sheet}).run()
+		_check(made.error == "" and baked.error == "", "build: %s water %s %s" % [at, made.error, baked.error])
+		if made.error != "" or baked.error != "":
+			continue
+		_check(absf(made.low - baked.low) < 1e-12 and made.triangles == 18, "build: %s water extent" % at)
+		_check(_sorted(made.meshes[0].mesh.get_faces()) == _sorted(baked.meshes[0].mesh.get_faces()), "build: %s water faces" % at)
+		_check(made.shapes.size() == int(level == 0), "build: %s water shapes" % at)
+		if level == 0:
+			_check(made.shapes[0].body == "water" and made.shapes[0].layer == "water" and
+				_sorted(made.shapes[0].shape.get_faces()) == _sorted(baked.shapes[0].shape.get_faces()), "build: water collision")
 	var bytes := _tile("ground")
 	var b := _built(bytes, address, p)
 	_check(b.error == "", "build: a good tile refused: %s" % b.error)

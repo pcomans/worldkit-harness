@@ -1,21 +1,22 @@
+import { pierUnder } from "../lib/pier-decks.mjs";
 import { createHash } from "node:crypto";
 import { intersect } from "../lib/booleans.mjs";
 import { liftRecord } from "../lib/buildings.mjs";
 import { migratedWords } from "../lib/look-file.mjs";
-import { STEP_LISTED_M, buildingFileSolids, edgeSteps } from "../lib/building-draw.mjs";
-import { area, centroid } from "../lib/geometry.mjs";
+import { STEP_LISTED_M, edgeSteps } from "../lib/building-draw.mjs";
+import { area, centroid, bounds, boundsOverlap, pointInMultiPolygon } from "../lib/geometry.mjs";
 import { OPENING_MARGIN_M, PIECE_M, overGuess, wallsAcrossWays, SLAB_M } from "../lib/passages.mjs";
 import { compareSourceKeys, round3, stableJson } from "../lib/util.mjs";
 import { cellsTouched, locationOfPlan, squareOfPoints } from "../lib/world-tree.mjs";
 
 /** Place buildings and authored pieces and assign them to quarters. */
 export function buildBuildings({
-  site: { option, projection, cellRect, cellIndex, gridIdAt, rectM, gridCells, codes },
-  world: { tree, pieces, kindOf, quarters },
-  layers: { allBuildings, buildings },
+  site: { piers, option, projection, cellRect, cellIndex, gridIdAt, rectM, gridCells, codes },
+  world: { tree, pieces, kindOf },
+  layers: { allBuildings, buildings, areas },
   files: { fileBuildings },
   plans: { nearGridM, groundHeight },
-  decks: { quarterSupports },
+  decks: { ownerAt, quarterSupports, drawnRoads, cornerParts },
   shapes: {
     quarterRecords, contextRecords, raisedOf, boxOf, bandsOf, canopyOf, roofOf, worldAt, openingsOf, pieceList, passageOf,
     lookListedOf, lookBandsOf,
@@ -65,6 +66,7 @@ export function buildBuildings({
     if (drawn.length === 0 || (banded ? !banded.bands.length : raisedOf.get(feature.source_key)?.drawable === false)) continue;
     const [x, y] = centroid(footprint);
     const painted = file ? { look: true, surfaces: file.surfaces } : {};
+    const pier = pierUnder(footprint, piers.decks);
     const record = () => {
       const box = boxOf.get(feature.source_key);
       // A building in parts (rule e): its bands, from its foot; `polys`, every band's polygons.
@@ -72,7 +74,7 @@ export function buildBuildings({
         const canopy = !file && drawn === footprint && canopyOf(feature, footprint, banded);
         if (!file && !canopy) roofOf(feature, footprint, { parts: true });
         const shapes = openingsOf.get(feature.source_key);
-        return { source_key: feature.source_key, footprint: drawn, base_elevation_m: banded.foot_m, height_m: banded.bands.at(-1).hi_m, polys: banded.bands.flatMap((b) => b.plan.map((polygon) => [polygon])), bands: banded.bands,
+        return { pier, source_key: feature.source_key, footprint: drawn, base_elevation_m: banded.foot_m, height_m: banded.bands.at(-1).hi_m, polys: banded.bands.flatMap((b) => b.plan.map((polygon) => [polygon])), bands: banded.bands,
           ...(shapes ? { near: shapes } : {}), ...(canopy ? { canopy } : {}), ...painted };
       }
       // A footprint a rule changed is drawn one polygon a box (a tile's
@@ -80,10 +82,10 @@ export function buildBuildings({
       const changed = drawn !== footprint;
       const shapes = openingsOf.get(feature.source_key);
       const roof = file ? file.gable : roofOf(feature, footprint, { changed, openings: !!shapes, box });
-      return { source_key: feature.source_key, footprint: drawn, base_elevation_m: box.base_elevation_m, height_m: box.height_m, polys: changed ? drawn.map((polygon) => [polygon]) : [drawn], ...(box.raised ? { raised: true } : {}),
+      return { pier, source_key: feature.source_key, footprint: drawn, base_elevation_m: box.base_elevation_m, height_m: box.height_m, polys: changed ? drawn.map((polygon) => [polygon]) : [drawn], ...(box.raised ? { raised: true } : {}),
         ...(shapes ? { near: shapes } : {}), ...(roof ? { roof } : {}), ...painted };
     };
-    const quarter = quarters.find(({ rect: [x0, y0, x1, y1] }) => x * 1000 >= x0 && x * 1000 < x1 && y * 1000 >= y0 && y * 1000 < y1);
+    const quarter = ownerAt(x, y);
     if (quarter) {
       if (!quarterRecords.has(quarter.name)) quarterRecords.set(quarter.name, []);
       quarterRecords.get(quarter.name).push(record());
@@ -102,7 +104,7 @@ export function buildBuildings({
   const piecesNotShipped = []; // a cut-down build's pieces whose solids it does not ship
   for (const { ground, mesh } of pieces) {
     const [x, y] = centroid(ground.footprint);
-    const quarter = quarters.find(({ rect: [x0, y0, x1, y1] }) => x * 1000 >= x0 && x * 1000 < x1 && y * 1000 >= y0 && y * 1000 < y1);
+    const quarter = ownerAt(x, y);
     // A cut-down build that does not build the piece's quarter does not ship
     // its solids (its ground is the field's, solved whole, all the same):
     // said, per piece, naming the grid cells (the build's units: those its
@@ -138,11 +140,14 @@ export function buildBuildings({
   const quarterFileSolids = new Map(); // quarter name -> [{ key, near, far, area_m2 }] (heroes)
   const quarterLookSolids = new Map(); // quarter name -> [{ key, near }] (looks)
   const contextFileSolids = new Map(); // context cell code -> [...]
+  // Detached parking shares the member owner. Its pads enter the normal
+  // ground partition after grading, below roads and paths and clear of mapped water.
+  const parkingAreas = [], reserved = [];
   const fileEntries = [];
   const lookEntries = [];
   const facesOf = (report) => report.faces.map((x) => ({ edge: x.edge, kind: x.kind, ...(x.streets ? { streets: x.streets } : {}), openings: report.openings.filter((o) => o.edge === x.edge).length }));
   for (const f of fileBuildings.values()) {
-    const solids = f.look ? buildingFileSolids(f.raw, f.building, f.fit, { far: false }) : f.solids;
+    const { solids } = f;
     const base = f.building.fit.base.elevation_m;
     const steps = edgeSteps(f.key, f.fit.outline, base, groundHeight, nearGridM);
     // Continue the step numbering after the outer edges. The look's
@@ -153,7 +158,7 @@ export function buildBuildings({
       }
     }
     const [x, y] = f.middle;
-    const quarter = quarters.find(({ rect: [x0, y0, x1, y1] }) => x * 1000 >= x0 && x * 1000 < x1 && y * 1000 >= y0 && y * 1000 < y1);
+    const quarter = ownerAt(x, y);
     const contextCell = quarter ? null : codes.find((c) => kindOf.get(c) === "context" && (([x0, y0, x1, y1]) => x * 1000 >= x0 && x * 1000 < x1 && y * 1000 >= y0 && y * 1000 < y1)(cellRect(...cellIndex(c))));
     const item = f.look ? { key: f.key, near: solids.near } : { key: f.key, near: solids.near, far: solids.far, area_m2: area(f.drawn) };
     if (quarter) {
@@ -163,6 +168,24 @@ export function buildBuildings({
     } else if (contextCell) {
       if (!contextFileSolids.has(contextCell)) contextFileSolids.set(contextCell, []);
       contextFileSolids.get(contextCell).push(item);
+    }
+    if (quarter && f.parking?.length) {
+      const roads = [...drawnRoads.flatMap(road => road.parts.flat()), ...cornerParts.flat()];
+      for (const p of f.parking) {
+        const shapes = [p.apron, p.footprint];
+        const box = bounds([...p.apron, ...p.footprint]);
+        const touches = shape => boundsOverlap(box, bounds(shape)) && shapes.some(s => area(intersect(s, shape)) > 0);
+        const water = areas.find(a => a.material === "area_water" && touches(a.shape));
+        if (water) throw Error(p.id + ": parking overlaps water " + water.feature.source_key);
+        const other = allBuildings.find(b => b.feature.source_key !== f.key && touches(b.footprint));
+        const conflict = reserved.find(q => touches(q.apron) || touches(q.footprint));
+        if (other || conflict) throw Error(p.id + ": parking overlaps " + (other?.feature.source_key ?? conflict.id));
+        if (p.posts.some(point => pointInMultiPolygon(point, roads))) throw Error(p.id + ": post on a mapped road or path");
+        reserved.push(p);
+        parkingAreas.push(...p.areas);
+        if (!quarterPieces.has(quarter.name)) quarterPieces.set(quarter.name, []);
+        quarterPieces.get(quarter.name).push(p.mesh);
+      }
     }
     const ownerCell = gridIdAt(f.middle);
     const shipped = f.look && quarter ? `level 0 in ${quarter.name}; from level 1 its record's boxes in the look's colours`
@@ -194,11 +217,15 @@ export function buildBuildings({
     fileEntries.push({
       key: f.key, folder: f.folder, square: f.square, snapshot: f.building.key.snapshot, written: f.building.written,
       fit: { reports: f.fit.reports, members: f.members, stands_on: f.building.fit.stands_on }, base_m: base, at: worldAt(f.middle), owner: quarter?.name ?? contextCell ?? null, shipped,
+      ...(f.parking?.length ? { parking: f.parking.map(p => ({
+        id: p.id, posts: p.posts.length, triangles: p.mesh.groups.reduce((n,g) => n + g.triangles.length, 0),
+        levels: quarter ? [0,1] : [], surfaces: p.areas.map(a => a.feature.source_key),
+      })) } : {}),
       ...(f.building.lights ? { lights: f.building.lights } : {}),
       // A family hero's (docs/FAMILIES.md): its family, the photos it was judged from and its review, what it took from the family's
       // defaults, and its generated building file's hash, so a change to a family shows which members it moved.
-      ...(f.member ? { family: f.member.family, membership: { photos: f.member.membership.photos, reviewed: f.member.membership.reviewed }, listed: f.listed,
-        generated_sha256: createHash("sha256").update(stableJson(f.raw)).digest("hex") } : {}),
+      ...(f.member ? { family: f.member.family, ...(f.member.attachments.length ? {attachments: f.member.attachments} : {}), membership: { photos: f.member.membership.photos, reviewed: f.member.membership.reviewed }, listed: f.listed,
+        generated_sha256: createHash("sha256").update(stableJson(f.parking?.length ? [f.raw, f.parking] : f.raw)).digest("hex") } : {}),
       triangles: solids.triangles, colours: solids.colours, massing: solids.massing, parts: solids.parts,
       steps: { listed_over_m: STEP_LISTED_M, edges_checked: steps.length, edges: listed.map(({ listed: _, ...s }) => s) },
       replaces: { box: f.key, parts: f.members },
@@ -231,6 +258,7 @@ export function buildBuildings({
     for (const l of buildingsLifted) console.log(`  ${l.text}`);
   }
 
+  if (parkingAreas.length) areas.unshift(...parkingAreas);
   return {
     openingsByWay, wallsAcross, quarterPieces, piecesNotShipped, quarterFileSolids, quarterLookSolids, fileEntries, lookEntries,
     buildingsLifted,

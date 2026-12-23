@@ -172,7 +172,41 @@ func _init(bytes: PackedByteArray, decoder: Callable, collide: bool, material_of
 		error = "the placement gives no tile side in base steps (a version-4 tile is decoded over its rectangle)"
 		done = true
 		return
-	_units = [["parse", _parse]]
+	if expect.get("open_water") != null:
+		_units = [["mesh", _open_water]]
+	else:
+		_units = [["parse", _parse]]
+
+
+## Same quantized corners and placement as a baked sheet. Only the top
+## collides. Each edge has a skirt facing both ways, just as in tileStage.
+func _open_water() -> bool:
+	var water: Dictionary = _expect.open_water
+	var height := floorf(float(water.height) * 10000.0 + 0.5) / 10000.0
+	low = height - float(water.skirt)
+	var a := float(_placement.side) / Q_MAX
+	_quant[0] = {"a": a, "s_y": (height - low) / Q_MAX, "origin": Vector3(0, low, 0)}
+	var ring := [Vector3(0, 1, 1), Vector3.ONE, Vector3(1, 1, 0), Vector3.UP]
+	var vertices := PackedVector3Array([ring[0], ring[2], ring[1], ring[0], ring[3], ring[2]])
+	for i in 4:
+		var p: Vector3 = ring[i]
+		var q: Vector3 = ring[(i + 1) % 4]
+		var u := p + Vector3.DOWN
+		var v := q + Vector3.DOWN
+		vertices.append_array(PackedVector3Array([p, v, q, p, u, v, p, q, v, p, v, u]))
+	var positions := _place(Transform3D(Basis.from_scale(Vector3.ONE * Q_MAX), Vector3.ZERO) * vertices, 0)
+	if positions.is_empty():
+		return false
+	var normals := PackedVector3Array()
+	for i in range(0, positions.size(), 3):
+		var normal := (vertices[i + 2] - vertices[i]).cross(vertices[i + 1] - vertices[i]).normalized()
+		normals.append_array(PackedVector3Array([normal, normal, normal]))
+	var part := {"material": "water", "positions": positions, "normals": normals, "indices": PackedInt32Array(range(positions.size()))}
+	if not _mesh({"kind": "water", "name": "water_0", "node": 0}, [part]):
+		return false
+	if _collide:
+		return _trimesh({"kind": "water", "body": "water", "layer": "water", "type": "trimesh", "faces": positions.slice(0, 6)})
+	return true
 
 
 ## Runs units until `slice_ms` has passed (at least one). True when the tile is
@@ -290,7 +324,9 @@ func _check_prim(prim: Dictionary, m: Dictionary) -> String:
 		var f := glb.material_factors(prim)
 		var game_material: Material = _material_of.call(material)
 		var roughness: Variant = game_material.get_shader_parameter("roughness") if game_material is ShaderMaterial else null
-		if game_material is ShaderMaterial and game_material.get_shader_parameter("textured") == true:
+		if game_material is ShaderMaterial and game_material.has_meta("awaiting_maps"):
+			game_material.set_shader_parameter("albedo", glb.material_colour(prim))
+		if game_material is ShaderMaterial and (game_material.get_shader_parameter("textured") == true or game_material.has_meta("awaiting_maps")):
 			# Drawn in a swatch's maps, the roughness the map's as it is:
 			# the tile's factor (the palette's) must be the map's mean
 			# within SWATCH_ROUGHNESS (docs/LOOKS.md, Textures).

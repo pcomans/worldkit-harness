@@ -1,0 +1,737 @@
+//! Decodes a world tile (docs/TILES3D_FORMAT.md) into meshes and colliders, off the main thread.
+
+use std::sync::Arc;
+
+use bevy::{
+    asset::{AssetLoader, LoadContext, RenderAssetUsages, io::Reader},
+    camera::primitives::Aabb,
+    mesh::{Indices, PrimitiveTopology},
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
+use bevy_3d_tiles_prepare::meshopt::decode_buffer_view;
+use bevy_rapier3d::prelude::Collider;
+use rapier3d::geometry::SharedShape;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::street::{INFERRED_CLIFF, SHORE};
+use crate::{
+    geo::{FINEST, TileId},
+    release::Error,
+    verge::{Cover, Triangle},
+    work::{Job, plain},
+};
+
+/// What a surface is made of. Equal surfaces share one material across the world.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Surface {
+    pub name: String,
+    /// Linear RGB, roughness and metalness, in 1/65535ths.
+    pub values: [u16; 5],
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StreetObject {
+    pub kind: usize,
+    pub variant: usize,
+    pub model: usize,
+    /// 65536ths of a turn clockwise from north.
+    pub heading: u32,
+    pub scale: f32,
+    /// East fraction, height in metres, south fraction.
+    pub at: [f32; 3],
+}
+
+/// A decoded tile, in metres east, up and south of its north-west corner.
+#[derive(Asset, TypePath)]
+pub struct Tile {
+    pub id: TileId,
+    /// Each with the box it fills, so that Bevy need not go through its points again.
+    pub parts: Vec<(Handle<Mesh>, Aabb, Surface)>,
+    pub colliders: Vec<Collider>,
+    pub objects: Vec<StreetObject>,
+    /// The open ground, for standing things on it.
+    pub ground: Arc<Vec<Triangle>>,
+    /// The drop from the edge of the land into the sea.
+    pub shore: Arc<Vec<[Vec3; 3]>>,
+    /// Of each object, where a street tree there would have its square of soil. Only in the finest tiles.
+    pub wells: Vec<Option<Transform>>,
+    /// The grass that can grow on it.
+    pub grass: Vec<crate::verge::Patch>,
+    /// The height of its lowest point.
+    pub floor: f32,
+}
+
+#[derive(Default, TypePath)]
+pub struct TileLoader {
+    /// Whether things will stand and grow on the ground, and tall steep banks get rock faces.
+    pub streets: bool,
+    /// Whether to leave what was inferred in the build's orange.
+    pub unknown: bool,
+}
+
+impl AssetLoader for TileLoader {
+    type Asset = Tile;
+    type Settings = ();
+    type Error = Error;
+
+    async fn load(&self, reader: &mut dyn Reader, _: &(), ctx: &mut LoadContext<'_>) -> Result<Tile, Error> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await?;
+        let tile = crate::work::run::<Unpack>(bytes).await?;
+        let (id, mut parts) = (tile.id, tile.parts);
+        let (mut ground, mut shore, mut grass, mut wells) = <(Vec<_>, Vec<_>, _, _)>::default();
+        if self.streets {
+            // First, so that all that stands and grows does so on the rock.
+            cliffs(&mut parts, id);
+            ground = open_ground(parts.iter().map(|(s, p)| (s, p)));
+            shore = parts
+                .iter()
+                .filter(|(s, _)| s.name == SHORE)
+                .flat_map(|(_, p)| {
+                    let corners = p.indices.as_chunks::<3>().0.iter();
+                    corners.map(|t| t.map(|i| p.positions[i as usize]))
+                })
+                .collect();
+            if id.level == FINEST {
+                grass = crate::verge::patches(&ground, crate::street::offset(id));
+                let size = id.size_m().as_vec2();
+                wells = tile
+                    .objects
+                    .iter()
+                    .map(|o| crate::street::well_at(&ground, Vec2::new(o.at[0], o.at[2]) * size))
+                    .collect();
+            }
+        }
+        if self.unknown {
+            for (surface, _) in &mut parts {
+                mark(surface);
+            }
+        }
+        let parts: Vec<_> = parts
+            .into_iter()
+            .enumerate()
+            .map(|(i, (surface, part))| {
+                let bounds = Aabb::enclosing(&part.positions).unwrap_or_default();
+                (ctx.add_labeled_asset(format!("part{i}"), part.mesh()), bounds, surface)
+            })
+            .collect();
+        let floor = parts.iter().map(|(_, bounds, _)| bounds.min().y).reduce(f32::min);
+        Ok(Tile {
+            id,
+            ground: ground.into(),
+            shore: shore.into(),
+            grass,
+            wells,
+            floor: floor.unwrap_or_default(),
+            parts,
+            colliders: tile.colliders.into_iter().map(Collider::from).collect(),
+            objects: tile.objects,
+        })
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &["tile"]
+    }
+}
+
+/// A tile out of its file, not yet in Bevy's hands.
+#[derive(Serialize, Deserialize)]
+pub struct Unpacked {
+    id: TileId,
+    parts: Vec<(Surface, Part)>,
+    colliders: Vec<SharedShape>,
+    objects: Vec<StreetObject>,
+}
+
+pub struct Unpack;
+
+impl Job for Unpack {
+    const NAME: &str = "tile";
+    type Made = Unpacked;
+
+    fn run(bytes: &[u8]) -> Result<Unpacked, Error> {
+        let glb = Glb::open(bytes)?;
+        let mut parts: HashMap<Surface, Part> = default();
+        let mut colliders = Vec::new();
+        for node in glb.list("nodes") {
+            if node["name"].as_str().is_some_and(|n| n.ends_with("_0")) {
+                for primitive in glb.item("meshes", &node["mesh"])?["primitives"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                {
+                    glb.draw(node, primitive, &mut parts)?;
+                }
+            }
+            let geometry = &node["extensions"]["KHR_physics_rigid_bodies"]["collider"]["geometry"];
+            if !geometry.is_null() {
+                colliders.extend(glb.collider(glb.item("nodes", &geometry["node"])?, geometry["convexHull"] == true)?);
+            }
+        }
+        let extras = &glb.json["asset"]["extras"];
+        let address: Vec<u32> = extras["tile"]
+            .as_str()
+            .unwrap_or_default()
+            .split('/')
+            .filter_map(|n| n.parse().ok())
+            .collect();
+        let &[level, x, y] = &address[..] else {
+            return Err("the tile does not say its address".into());
+        };
+        let id = TileId {
+            level: level as u8,
+            x,
+            y,
+        };
+        if id.level != FINEST {
+            colliders.clear();
+        }
+        let ground = open_ground(&parts);
+        inferred(&mut parts, &ground);
+        // Ground textures carry on from tile to tile, so all ground of a kind can share one material.
+        let shift = crate::street::offset(id);
+        for (_, part) in parts.iter_mut().filter(|(s, _)| crate::street::is_ground(&s.name)) {
+            part.lay(shift);
+        }
+        Ok(Unpacked {
+            id,
+            parts: parts.into_iter().collect(),
+            colliders,
+            objects: if extras["objects"].is_null() {
+                vec![]
+            } else {
+                serde_json::from_value(extras["objects"].clone())?
+            },
+        })
+    }
+}
+
+/// Tops of kerbs and sidewalks the build inferred.
+pub const INFERRED_WALK: &str = "inferred_walk";
+/// Other concrete the build inferred: kerb faces, barriers, columns and girders.
+pub const INFERRED_CONCRETE: &str = "inferred_concrete";
+/// The build marks what it inferred in this orange (255, 128, 0), here in linear light.
+const INFERRED: [f32; 3] = [1.0, 0.21586, 0.0];
+/// A walk is at most this far above the ground it lies on.
+const WALK_M: f32 = 0.5;
+
+/// Takes the inferred solids out of the coloured ones, so that they are drawn as the concrete they
+/// stand for and things can stand on the walks.
+fn inferred(parts: &mut HashMap<Surface, Part>, ground: &[Triangle]) {
+    let mut taken = [Part::default(), Part::default()];
+    for part in parts.values_mut().filter(|p| !p.colours.is_empty()) {
+        let marked = |i: &u32| {
+            let colour = part.colours[*i as usize];
+            INFERRED.iter().zip(colour).all(|(a, b)| (a - b).abs() < 0.002)
+        };
+        let (out, rest): (Vec<[u32; 3]>, Vec<[u32; 3]>) = part
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .partition(|t| t.iter().all(marked));
+        if out.is_empty() {
+            continue;
+        }
+        for corners in out {
+            let at = corners.map(|i| part.positions[i as usize]);
+            let middle = (at[0] + at[1] + at[2]) / 3.0;
+            let level = corners.iter().all(|i| part.normals[*i as usize].y > 0.8);
+            let walk =
+                level && crate::street::ground_at(ground, middle.xz()).is_some_and(|g| (middle.y - g.0).abs() < WALK_M);
+            let to = &mut taken[usize::from(!walk)];
+            for i in corners.map(|i| i as usize) {
+                to.indices.push(to.positions.len() as u32);
+                to.positions.push(part.positions[i]);
+                to.normals.push(part.normals[i]);
+                to.uvs.push(part.uvs[i]);
+                to.tangents.push(part.tangents[i]);
+            }
+        }
+        part.indices = rest.into_flattened();
+    }
+    parts.retain(|_, p| !p.indices.is_empty());
+    for (name, part) in [INFERRED_WALK, INFERRED_CONCRETE].into_iter().zip(taken) {
+        if !part.indices.is_empty() {
+            let values = [0.18, 0.173, 0.158, 0.88, 0.0].map(|v: f32| (v * 65535.0) as u16);
+            parts.insert(
+                Surface {
+                    name: name.into(),
+                    values,
+                },
+                part,
+            );
+        }
+    }
+}
+
+/// Gives what was inferred its orange back, under a name that no material claims.
+fn mark(surface: &mut Surface) {
+    if [INFERRED_WALK, INFERRED_CONCRETE, INFERRED_CLIFF].contains(&surface.name.as_str()) {
+        let [r, g, b] = INFERRED;
+        *surface = Surface {
+            name: "inferred".into(),
+            values: [r, g, b, 0.9, 0.0].map(|v| (v * 65535.0) as u16),
+        };
+    }
+}
+
+/// Breaks up the tall steep banks of open ground.
+fn cliffs(parts: &mut Vec<(Surface, Part)>, id: TileId) {
+    let open = |s: &Surface| {
+        matches!(
+            crate::street::cover(&s.name),
+            Some(Cover::Unknown | Cover::Soil | Cover::Rough | Cover::Lawn)
+        )
+    };
+    // Whatever was built: roads and paving, and also decks, walls and buildings. To two metres.
+    let built: HashSet<[i32; 4]> = parts
+        .iter()
+        .filter(|(s, _)| !open(s) && s.name != "water")
+        .flat_map(|(_, p)| {
+            let corners = p.indices.as_chunks::<3>().0.iter();
+            corners.map(|t| {
+                let [a, b, c] = t.map(|i| p.positions[i as usize].xz() / 2.0);
+                let (low, high) = (a.min(b).min(c).floor(), a.max(b).max(c).ceil());
+                [low.x, low.y, high.x, high.y].map(|v| v as i32)
+            })
+        })
+        .collect();
+    let built: Vec<Rect> = built
+        .into_iter()
+        .map(|r| {
+            let [x, z, right, bottom] = r.map(|v| v as f32 * 2.0);
+            Rect::new(x, z, right, bottom)
+        })
+        .collect();
+    let mut faces = Part::default();
+    for (_, part) in parts.iter_mut().filter(|(s, _)| open(s)) {
+        let (offset, size) = (crate::street::offset(id), id.size_m().as_vec2());
+        let (rest, rock) = crate::cliffs::carve(
+            &part.positions,
+            &part.indices,
+            &built,
+            offset,
+            size,
+            (FINEST - id.level).saturating_sub(1),
+        );
+        part.indices = rest;
+        for face in rock {
+            for (p, normal) in face {
+                faces.indices.push(faces.positions.len() as u32);
+                faces.positions.push(p);
+                faces.normals.push(normal);
+                faces.uvs.push(p.xz());
+                faces.tangents.push(Vec4::new(1.0, 0.0, 0.0, 1.0));
+            }
+        }
+    }
+    if !faces.indices.is_empty() {
+        let surface = Surface {
+            name: INFERRED_CLIFF.into(),
+            // Dry, pale brown rock.
+            values: [0.24, 0.20, 0.15, 0.93, 0.0].map(|v: f32| (v * 65535.0) as u16),
+        };
+        if crate::street::is_ground(&surface.name) {
+            faces.lay(crate::street::offset(id));
+        }
+        parts.push((surface, faces));
+    }
+}
+
+/// The triangles of every surface that things can stand on.
+fn open_ground<'a>(parts: impl IntoIterator<Item = (&'a Surface, &'a Part)>) -> Vec<Triangle> {
+    parts
+        .into_iter()
+        // Nothing stands on a wall.
+        .filter(|(s, _)| s.name != SHORE)
+        .filter_map(|(s, p)| Some((crate::street::cover(&s.name)?, p)))
+        .flat_map(|(cover, p)| {
+            let corners = p.indices.as_chunks::<3>().0.iter();
+            corners.map(move |t| (t.map(|i| p.positions[i as usize]), cover))
+        })
+        .collect()
+}
+
+/// The triangles of one surface, gathered over the tile so it is one draw.
+#[derive(Default, Serialize, Deserialize)]
+struct Part {
+    #[serde(with = "plain")]
+    positions: Vec<Vec3>,
+    #[serde(with = "plain")]
+    normals: Vec<Vec3>,
+    #[serde(with = "plain")]
+    uvs: Vec<Vec2>,
+    #[serde(with = "plain")]
+    tangents: Vec<Vec4>,
+    #[serde(with = "plain")]
+    colours: Vec<[f32; 4]>,
+    #[serde(with = "plain")]
+    indices: Vec<u32>,
+}
+
+impl Part {
+    /// Lays the texture from above. A bank is textured from its side elsewhere, which on ground
+    /// would tear every triangle with one steep corner.
+    fn lay(&mut self, shift: Vec2) {
+        self.uvs = self.positions.iter().map(|p| p.xz() + shift).collect();
+        self.tangents.fill(Vec4::new(1.0, 0.0, 0.0, 1.0));
+    }
+
+    fn mesh(self) -> Mesh {
+        let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, self.tangents)
+            .with_inserted_indices(Indices::U32(self.indices));
+        if !self.colours.is_empty() {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.colours);
+        }
+        mesh
+    }
+}
+
+/// Texture coordinates in metres and their tangent: along a wall, or over the plan of a level surface.
+fn mapping(p: Vec3, n: Vec3) -> (Vec2, Vec4) {
+    if n.y.abs() < std::f32::consts::FRAC_1_SQRT_2 {
+        let flat = Vec2::new(n.x, n.z).normalize_or_zero();
+        let right = Vec3::new(flat.y, 0.0, -flat.x);
+        (Vec2::new(p.dot(right), -p.y), right.extend(1.0))
+    } else {
+        (p.xz(), Vec3::X.extend(n.y.signum()))
+    }
+}
+
+pub struct Glb<'a> {
+    pub json: Value,
+    pub bin: &'a [u8],
+}
+
+fn vec3(v: &Value) -> Result<Vec3, Error> {
+    Ok(serde_json::from_value::<[f32; 3]>(v.clone())?.into())
+}
+
+impl<'a> Glb<'a> {
+    pub fn open(bytes: &'a [u8]) -> Result<Self, Error> {
+        let word = |o: usize| {
+            bytes
+                .get(o..o + 4)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize)
+                .ok_or("tile is cut short")
+        };
+        if bytes.get(..4) != Some(b"glTF") {
+            return Err("not a glTF binary".into());
+        }
+        let end = 20 + word(12)?;
+        let json = serde_json::from_slice(bytes.get(20..end).ok_or("tile is cut short")?)?;
+        let bin = bytes.get(end + 8..end + 8 + word(end)?).ok_or("tile is cut short")?;
+        Ok(Self { json, bin })
+    }
+
+    fn list(&self, kind: &str) -> impl Iterator<Item = &Value> {
+        self.json[kind].as_array().into_iter().flatten()
+    }
+
+    fn item(&self, kind: &str, index: &Value) -> Result<&Value, Error> {
+        index
+            .as_u64()
+            .and_then(|i| self.json[kind].get(i as usize))
+            .ok_or_else(|| format!("{kind} {index} is missing").into())
+    }
+
+    /// An accessor's elements as `N` numbers each.
+    fn read<T, const N: usize>(
+        &self,
+        accessor: &Value,
+        component: u64,
+        get: fn(&[u8]) -> T,
+    ) -> Result<Vec<[T; N]>, Error> {
+        let accessor = self.item("accessors", accessor)?;
+        if accessor["componentType"] != component {
+            return Err(format!(
+                "accessor component type {} is not {component}",
+                accessor["componentType"]
+            )
+            .into());
+        }
+        let view = self.item("bufferViews", &accessor["bufferView"])?;
+        let packed = &view["extensions"]["EXT_meshopt_compression"];
+        let source = if packed.is_null() { view } else { packed };
+        let field = |v: &Value, k: &str| v[k].as_u64().unwrap_or(0) as usize;
+        let raw = self
+            .bin
+            .get(field(source, "byteOffset")..field(source, "byteOffset") + field(source, "byteLength"))
+            .ok_or("buffer view leaves the file")?;
+        let decoded;
+        let data = if packed.is_null() {
+            raw
+        } else {
+            let filter = packed["filter"].as_str().unwrap_or("NONE");
+            decoded = decode_buffer_view(
+                packed["mode"].as_str().unwrap_or_default(),
+                filter,
+                field(packed, "count"),
+                field(packed, "byteStride"),
+                raw,
+            )?;
+            &decoded[..]
+        };
+        let size = match component {
+            5120 | 5121 => 1,
+            5123 => 2,
+            _ => 4,
+        };
+        let stride = match (field(view, "byteStride"), packed.is_null()) {
+            (0, false) => field(packed, "byteStride"),
+            (0, true) => size * N,
+            (stride, _) => stride,
+        };
+        let from = field(accessor, "byteOffset");
+        (0..field(accessor, "count"))
+            .map(|i| {
+                let element = data
+                    .get(from + i * stride..from + i * stride + size * N)
+                    .ok_or("accessor leaves its buffer view")?;
+                Ok(std::array::from_fn(|c| get(&element[c * size..])))
+            })
+            .collect()
+    }
+
+    fn indices(&self, accessor: &Value) -> Result<Vec<u32>, Error> {
+        let flat = |v: Vec<[u32; 1]>| v.into_iter().flatten().collect();
+        Ok(match self.item("accessors", accessor)?["componentType"].as_u64() {
+            Some(5123) => flat(self.read(accessor, 5123, |b| u16_of(b) as u32)?),
+            _ => flat(self.read(accessor, 5125, |b| u32::from_le_bytes(b[..4].try_into().unwrap()))?),
+        })
+    }
+
+    fn positions(&self, node: &Value, primitive: &Value) -> Result<Vec<Vec3>, Error> {
+        let (t, s) = (vec3(&node["translation"])?, vec3(&node["scale"])?);
+        let raw = self.read::<_, 3>(&primitive["attributes"]["POSITION"], 5123, |b| u16_of(b) as f32)?;
+        Ok(raw.into_iter().map(|p| t + s * Vec3::from(p)).collect())
+    }
+
+    fn draw(&self, node: &Value, primitive: &Value, parts: &mut HashMap<Surface, Part>) -> Result<(), Error> {
+        let material = self.item("materials", &primitive["material"])?;
+        let pbr = &material["pbrMetallicRoughness"];
+        let unit = |v: &Value| (v.as_f64().unwrap_or(1.0) * 65535.0).round() as u16;
+        let colour = &pbr["baseColorFactor"];
+        let surface = Surface {
+            name: material["name"].as_str().ok_or("a material has no name")?.to_owned(),
+            values: [
+                unit(&colour[0]),
+                unit(&colour[1]),
+                unit(&colour[2]),
+                unit(&pbr["roughnessFactor"]),
+                unit(&pbr["metallicFactor"]),
+            ],
+        };
+        let part = parts.entry(surface).or_default();
+        let first = part.positions.len() as u32;
+        let positions = self.positions(node, primitive)?;
+        let scale = vec3(&node["scale"])?;
+        for (p, n) in positions
+            .iter()
+            .zip(self.read::<_, 3>(&primitive["attributes"]["NORMAL"], 5120, |b| b[0] as i8 as f32)?)
+        {
+            let normal = (Vec3::from(n) / scale).normalize_or(Vec3::Y);
+            let (uv, tangent) = mapping(*p, normal);
+            part.normals.push(normal);
+            part.uvs.push(uv);
+            part.tangents.push(tangent);
+        }
+        part.positions.extend(positions);
+        let colours = &primitive["attributes"]["COLOR_0"];
+        if !colours.is_null() {
+            part.colours
+                .extend(self.read::<_, 4>(colours, 5123, |b| u16_of(b) as f32 / 65535.0)?);
+        }
+        part.indices
+            .extend(self.indices(&primitive["indices"])?.into_iter().map(|i| first + i));
+        Ok(())
+    }
+
+    /// A solid for `node`'s mesh: its triangles, or the hull of its points.
+    fn collider(&self, node: &Value, hull: bool) -> Result<Option<SharedShape>, Error> {
+        let (mut points, mut triangles) = (Vec::new(), Vec::new());
+        for primitive in self.item("meshes", &node["mesh"])?["primitives"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let first = points.len() as u32;
+            let positions = self.positions(node, primitive)?;
+            let indices = self.indices(&primitive["indices"])?;
+            if hull {
+                points.extend(indices.iter().filter_map(|i| positions.get(*i as usize)));
+            } else {
+                points.extend(positions);
+                triangles.extend(indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| first + i)));
+            }
+        }
+        if hull {
+            // A sliver too thin to have a hull is too thin to stand on.
+            return Ok(SharedShape::convex_hull(&points));
+        }
+        if triangles.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(
+            SharedShape::trimesh(points, triangles).map_err(|e| format!("collision mesh: {e:?}"))?,
+        ))
+    }
+}
+
+fn u16_of(b: &[u8]) -> u16 {
+    u16::from_le_bytes([b[0], b[1]])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ground_with_one_steep_corner_keeps_its_texture_whole() {
+        let mut part = Part::default();
+        let up = [Vec3::Y, Vec3::Y, Vec3::new(0.8, 0.6, 0.0)];
+        for (p, normal) in [Vec3::ZERO, Vec3::Z, Vec3::new(1.0, 1.0, 0.0)].into_iter().zip(up) {
+            let (uv, tangent) = mapping(p, normal);
+            part.positions.push(p);
+            part.uvs.push(uv);
+            part.tangents.push(tangent);
+        }
+        part.lay(Vec2::new(4000.0, 7000.0));
+        for (p, uv) in part.positions.iter().zip(&part.uvs) {
+            assert_eq!(*uv - part.uvs[0], p.xz());
+        }
+    }
+
+    #[test]
+    fn what_was_inferred_can_be_shown_in_orange() {
+        let named = |name: &str| Surface {
+            name: name.into(),
+            values: [9000; 5],
+        };
+        for name in [INFERRED_WALK, INFERRED_CONCRETE, INFERRED_CLIFF] {
+            let mut surface = named(name);
+            mark(&mut surface);
+            assert_eq!(surface.values[..3], [65535, 14146, 0]);
+            assert!(crate::street::cover(&surface.name).is_none(), "no material claims it");
+        }
+        let mut surface = named("road_vehicle");
+        mark(&mut surface);
+        assert_eq!(surface, named("road_vehicle"));
+    }
+
+    #[test]
+    fn an_inferred_walk_is_ground_and_its_kerb_is_not() {
+        let solid = |name: &str, corners: [[f32; 3]; 3], normal: Vec3, colour: Option<[f32; 4]>| {
+            let part = Part {
+                positions: corners.map(Vec3::from).to_vec(),
+                normals: vec![normal; 3],
+                uvs: vec![Vec2::ZERO; 3],
+                tangents: vec![Vec4::X; 3],
+                colours: colour.map(|c| vec![c; 3]).unwrap_or_default(),
+                indices: vec![0, 1, 2],
+            };
+            let values = [colour.map_or(0, |c| (c[1] * 100.0) as u16); 5];
+            (
+                Surface {
+                    name: name.into(),
+                    values,
+                },
+                part,
+            )
+        };
+        let orange = Some([1.0, 0.21586, 0.0, 1.0]);
+        let flat = |y: f32| [[0.0, y, 0.0], [0.0, y, 9.0], [9.0, y, 0.0]];
+        let mut parts: HashMap<_, _> = [solid("terrain", flat(2.0), Vec3::Y, None)].into_iter().collect();
+        let mut pieces = solid("piece", flat(2.15), Vec3::Y, orange);
+        // A bridge's top, a kerb's face, and a solid of another colour.
+        for (corners, normal, colour) in [
+            (flat(8.0), Vec3::Y, orange.unwrap()),
+            (
+                [[0.0, 2.0, 0.0], [0.0, 2.15, 0.0], [0.0, 2.0, 9.0]],
+                Vec3::X,
+                orange.unwrap(),
+            ),
+            (flat(2.1), Vec3::Y, [0.5, 0.5, 0.5, 1.0]),
+        ] {
+            let first = pieces.1.positions.len() as u32;
+            pieces.1.positions.extend(corners.map(Vec3::from));
+            pieces.1.normals.extend([normal; 3]);
+            pieces.1.uvs.extend([Vec2::ZERO; 3]);
+            pieces.1.tangents.extend([Vec4::X; 3]);
+            pieces.1.colours.extend([colour; 3]);
+            pieces.1.indices.extend([first, first + 1, first + 2]);
+        }
+        parts.insert(pieces.0, pieces.1);
+        let mapped = open_ground(&parts);
+        inferred(&mut parts, &mapped);
+        let count = |name: &str| {
+            parts
+                .iter()
+                .filter(|(s, _)| s.name == name)
+                .map(|(_, p)| p.indices.len() / 3)
+                .sum::<usize>()
+        };
+        assert_eq!(
+            [count(INFERRED_WALK), count(INFERRED_CONCRETE), count("piece")],
+            [1, 2, 1]
+        );
+        let (height, ..) = crate::street::ground_at(&open_ground(&parts), Vec2::ONE).unwrap();
+        assert_eq!(height, 2.15);
+    }
+
+    #[test]
+    fn a_tile_comes_back_from_a_worker_as_it_left() {
+        let points = vec![Vec3::ZERO, Vec3::X, Vec3::Z, Vec3::new(1.0, 0.5, 1.0)];
+        let tile = Unpacked {
+            id: TileId { level: 3, x: 1, y: 2 },
+            parts: vec![(
+                Surface {
+                    name: "slate".into(),
+                    values: [1, 2, 3, 4, 5],
+                },
+                Part {
+                    positions: points.clone(),
+                    colours: vec![[0.25, 0.5, 0.75, 1.0]],
+                    indices: vec![0, 2, 1, 70_000],
+                    ..default()
+                },
+            )],
+            colliders: vec![SharedShape::trimesh(points, vec![[0, 2, 1], [1, 2, 3]]).unwrap()],
+            objects: vec![],
+        };
+        let back: Unpacked = postcard::from_bytes(&postcard::to_stdvec(&tile).unwrap()).unwrap();
+        let ((surface, part), (was, sent)) = (&back.parts[0], &tile.parts[0]);
+        assert_eq!((back.id, surface), (tile.id, was));
+        assert_eq!(part.positions, sent.positions);
+        assert_eq!((&part.colours, &part.indices), (&sent.colours, &sent.indices));
+        let (a, b) = (
+            back.colliders[0].as_trimesh().unwrap(),
+            tile.colliders[0].as_trimesh().unwrap(),
+        );
+        assert_eq!((a.vertices(), a.indices()), (b.vertices(), b.indices()));
+        assert_eq!(a.local_aabb(), b.local_aabb());
+    }
+
+    #[test]
+    fn a_mapped_surface_has_its_bitangent_up_the_image() {
+        for (n, up) in [
+            (Vec3::X, Vec3::Y),
+            (Vec3::NEG_Z, Vec3::Y),
+            (Vec3::Y, Vec3::NEG_Z),
+            (Vec3::NEG_Y, Vec3::NEG_Z),
+        ] {
+            let (uv, t) = mapping(Vec3::ZERO, n);
+            let bitangent = n.cross(t.xyz()) * t.w;
+            assert!((bitangent - up).length() < 1e-6, "{n}: {bitangent}");
+            // Moving up the image lowers v.
+            assert!(mapping(up, n).0.y < uv.y);
+        }
+    }
+}

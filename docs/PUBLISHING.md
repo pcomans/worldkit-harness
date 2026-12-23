@@ -2,6 +2,10 @@
 
 **Avoid new app downloads and Apple notarization for world updates.**
 
+The [Bevy player](../player/README.md) and the Godot app people download today read the
+same published world. Preparing textures and making that download
+[still need Godot](../player/README.md#what-still-needs-godot).
+
 A hosted player opens a public channel once per session. The channel
 selects an immutable release of the compiled world. The release pins the
 tile hierarchy, object library, asset index and material contract.
@@ -28,11 +32,14 @@ serves the build and evidence archives. Players need no storage credentials.
 ```mermaid
 flowchart TD
   A["Pinned joined build with release approval"] --> B["Verify receipt and reachable files"]
-  I["Matching Godot imports"] --> B
+  I["Matching texture imports"] --> B
   B --> C["Collect tile dependencies and compressed assets"]
   C --> D["Upload missing objects to Vercel Blob"]
   D --> E["Verify public bytes and immutable manifest"]
-  E --> F["Update channel if the expected release is still active"]
+  E --> M{"Signed contributor meshes supplied?"}
+  M -->|Yes| N["Verify and publish approved mesh areas"]
+  M -->|No| F["Update channel if the expected release is still active"]
+  N --> F
   F --> G["Confirm public readback"]
   P["Installed player"] --> H["Resolve channel once on startup"]
   G --> H
@@ -70,7 +77,7 @@ asset, tile, integrity and channel checks apply to every release.
 
 ### Import the player project
 
-Use a fresh copy for Godot imports. Set `JOINED` to the completed build
+Publishing uses Godot to compress the textures. Use a fresh copy for its imports. Set `JOINED` to the completed build
 directory, `STORE` to the local release store and `IMPORT` to a fresh
 project directory in scratch. Run heavy steps under the machine lock.
 
@@ -129,13 +136,20 @@ location does not establish simultaneous propagation worldwide.
 ## Launch and distribute the player
 
 Set `CHANNEL` to the public HTTPS URL ending in `/channels/v1.json`.
-Test the channel directly with a native development player.
+Test the channel directly with the Bevy player:
+
+```sh
+(cd player && cargo run --release -- --world "$CHANNEL")
+```
+
+Test it with the player people download today, too:
 
 ```sh
 "$WH_GODOT" --path game -- --world=real --world-file="$CHANNEL"
 ```
 
-For distribution, stage a fresh project from the compatible game directory
+The rest of this section makes that download, which is still the Godot
+app. For distribution, stage a fresh project from the compatible game directory
 with the native decoder built. Set `PLAYER` to a new directory. The
 stager includes game code, shaders, material definitions and the decoder.
 It embeds the public channel as the startup default. Inspect the export
@@ -166,7 +180,7 @@ player, signing job and pull requests free of Blob write credentials.
 Use the target release ID and the ID currently selected by the channel.
 The command walks the retained public graph and verifies its dependencies
 before changing the channel. It needs no source checkout of the old world,
-Godot imports or rebuilt tiles.
+texture imports or rebuilt tiles.
 
 ```sh
 node tools/world-release.mjs rollback "$STORE" "$TARGET" "$EXPECTED"
@@ -196,10 +210,114 @@ The loader fetches only the dependencies of requested tiles. Embedded
 tree textures and baked geometry stay inside their GLBs. Repeated uses
 share the same objects.
 
-The native [loader](TILES3D_LOADER.md#backends) uses Godot's HTTP queue.
-It verifies SHA-256 before installation, shares concurrent reads and
+The Bevy player keeps verified files in the system's cache folder, 4 GB at
+most. In a browser it relies on the browser's own cache.
+
+The rest of this section describes the Godot app's
+[loader](TILES3D_LOADER.md#backends). It schedules geometry and maps together, prioritizing nearby detail as the
+camera moves. Meshes can appear in baked colours while the material maps
+download. The player verifies SHA-256 before installation, shares concurrent reads and
 stores verified bytes under `user://world-objects-v1` across launches and releases.
 There is no size cap or automatic eviction. Disk use grows with the
 distinct content visited. A damaged cache entry triggers a fresh read. Missing content or
 a persistent digest mismatch reports the failed object. The player
 requires a reachable channel at startup, even with a warm disk cache.
+
+## Contributor terrain meshes
+
+A normal world publication leaves the contributor cache alone. To supply
+verified terrain meshes alongside a world, use the three jobs below.
+Keep them separate from the Mac release. The player never reads the mesh
+index. A world-only change needs no new player download or notarization.
+
+The signing and upload steps require a reviewed verification key, Blob
+prefix and minimum generation in [the release pin](../pipeline/lib/window-source.mjs).
+This checkout has no live pin. Both steps refuse an unconfigured release.
+Never take a key or host from the world checkout or the package being signed.
+
+### 1. Capture a clean release
+
+Use an empty store outside source control. Run the trusted producer with
+no signing key or Blob credentials. The joined build selects both main
+revisions, requires pinned assets and downloads, and records the toolchain.
+
+```sh
+node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}" --store="$FRESH_STORE" --capture-meshes
+```
+
+Capture deliberately recomputes regional solves and meshes. Budget for
+a cold build. It uses hard links to the existing pinned downloads in a
+temporary cache on the same volume. Solver and public cache reads and
+writes are disabled for that child. Normal acquisition can still use
+the configured private mirror during setup. The temporary cache is
+removed on normal exit.
+
+Use the completed directory printed by the command as `$JOINED`.
+Check the verdict and compare the tiles against the clean reference.
+Every recorded window must have been computed. A failed build, partial
+selection, preview or reused run cannot supply the release. Keep
+`meshes/inventory.json`, the selected archives and `complete.json`
+private. They sit beside `out/`, outside the playable content.
+
+### 2. Review and sign
+
+Review redistribution rights and attribution independently. Approve
+only entire level 14 areas. For tile `L/x/y`, divide both coordinates by
+`2^(L-14)` and round down to find its area. A signed page replaces the
+previous page for that area. Review coverage as well as additions.
+
+The protected approval JSON contains the SHA-256 of the exact
+`complete.json` bytes in `receipt`, a future Unix millisecond timestamp
+in `expires` and an `areas` array. Each element gives the next positive
+`generation` for that area (start at 1) and a `windows` array with
+the reviewed `name`, `key` and archive `sha` from the private inventory.
+Keep approval independent of the build job. Never generate consent by
+scanning the machine cache.
+
+The signing job reads the Ed25519 private key from standard input.
+Use a protected secret provider. Keep Blob credentials and fork jobs
+out of this environment. The destination must be new.
+
+```sh
+node tools/world-release.mjs sign-meshes "$JOINED" "$APPROVAL" "$SIGNED" < "$SIGNING_KEY_FILE"
+```
+
+The signer checks each approved file against its digest, task key and
+geometry schema. It signs the area indexes and a private proof binding
+the payload to the exact receipt and pinned host. Transfer the signed
+directory to the publisher. Never pass the private key to the publisher.
+
+### 3. Publish with the world
+
+Use the existing protected Blob writer and the same joined directory.
+The option cannot be combined with `--preview`.
+
+```sh
+node tools/machine-lock.mjs run --name=world-publish -- \
+  node tools/world-release.mjs publish "$JOINED" "$STORE" "$IMPORT" "$EXPECTED" --meshes="$SIGNED"
+```
+
+The publisher verifies the proof, receipt, areas, file inventory and
+Blob host before upload. After verifying the playable objects it writes
+the signed meshes, then conditionally updates the player channel.
+The proof stays private. Any mesh verification or upload failure stops
+the channel update. Individual objects are public upon upload. Multiple
+area updates are independent. A late failure or channel race can leave
+some new indexes visible while the player still uses the previous world.
+Exact mesh keys still govern reuse.
+
+Under `build-cache/v1/<verification-key-digest>/`, the writer verifies
+`objects/<sha256>`, retains `history/<area>/<generation>` and updates
+`indexes/<area>` using the prior ETag. Retry an interrupted upload with
+the same signed files. If an index expired after the history write, use
+the next generation. Existing task keys must retain identical archive
+bytes. A new signing key starts a separate namespace.
+
+See [contributor reads and opt-out](CONTRIBUTOR_CACHE_PLAN.md) for
+privacy and troubleshooting. To rehearse locally with a disposable key
+and an in-memory store, set the usual asset, scratch and lock paths and
+run the [synthetic comparison](../tests/bench/release-windows.mjs).
+
+```sh
+node tools/machine-lock.mjs run --name=mesh-release-fixture -- node tests/bench/release-windows.mjs
+```

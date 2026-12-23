@@ -64,6 +64,7 @@ export function injectFaults(dir, spec, projection) {
     if (skipAt[i] && f.skipKeys.some((pre) => tri.key.startsWith(pre))) for (const p of tri.points) skipAt[i].add(mmAt(p));
   });
   for (const t of tiles) {
+    if (t.waterBytes) continue; // This fixture injects faults in GLBs only.
     const path = join(dir, "tiles", contentUri(t.L, t.x, t.y));
     const bytes = readFileSync(path);
     const { json, bin } = parseGlb(bytes);

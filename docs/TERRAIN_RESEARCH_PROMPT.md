@@ -6,7 +6,7 @@ Act as an independent geospatial researcher and graphics engineer. Search the we
 
 What should we implement or reuse next to generate continuous, believable, traversable ground from airborne LiDAR and street maps at city scale? Can we detect where ground heights are unreliable well enough to justify intervening selectively? Specifically, can a cheap edge-preserving filter compete with fitting engineered surfaces or uncertainty-aware reconstruction?
 
-We are building Worldkit, a procedural pipeline for playable Godot worlds. Our test areas are downtown San Francisco (tall façades, ramps and stacked crossings), Treasure Island (flat streets, open carports and shoreline) and Yerba Buena Island (steep hills, retaining walls and multilevel roads). Ultimately we want global reuse. Players walk, drive and fly. We prefer less detail over implausible geometry, provided that genuine elevation breaks, route connectivity, clearances, building entrances, road slopes and collision survive. We can add cosmetic detail later. A few spectacular holes can outweigh a good average error.
+We are building Worldkit, a procedural pipeline for playable worlds. Our test areas are downtown San Francisco (tall façades, ramps and stacked crossings), Treasure Island (flat streets, open carports and shoreline) and Yerba Buena Island (steep hills, retaining walls and multilevel roads). Ultimately we want global reuse. Players walk, drive and fly. We prefer less detail over implausible geometry, provided that genuine elevation breaks, route connectivity, clearances, building entrances, road slopes and collision survive. We can add cosmetic detail later. A few spectacular holes can outweigh a good average error.
 
 ## Inputs and constraints
 

@@ -1,9 +1,10 @@
+import { pierUnder, deckSurface } from "../lib/pier-decks.mjs";
 import { ClipType, combine, intersect } from "../lib/booleans.mjs";
 import { boxOnSlope, groundProfile } from "../lib/buildings.mjs";
 import { raisedBase } from "../lib/building-rules.mjs";
 import { buildingsInParts, canopySlope, roofTagged } from "../lib/building-parts.mjs";
 import { fitCheck, openRing, readBuildingFile } from "../lib/building-file.mjs";
-import { farSurfaces, lookFacade, toBuildingFile } from "../lib/look-facade.mjs";
+import { farSurfaces, prepareLook } from "../lib/look-facade.mjs";
 import { generateMember } from "../lib/member-file.mjs";
 import { checkBuildingClearance } from "../lib/building-clearance.mjs";
 import { buildingFileSolids } from "../lib/building-draw.mjs";
@@ -27,7 +28,7 @@ export function heroTop(positions) {
 
 /** Resolve the masses, openings, looks and roofs against the graded field. */
 export function shapeBuildings({
-  site: { place, projection, surface, mapFeatures, clip },
+  site: { place, projection, surface, mapFeatures, piers, clip },
   world: { tree, heights, roofShapes, roofChoices },
   layers: { all, passagePlan, partsNotDrawn, partShapes, allBuildings, passageLines, openingsPlanned },
   files: { fileBuildings },
@@ -58,9 +59,12 @@ export function shapeBuildings({
   // net still holds its roof). Each listed (todo.json buildings raised).
   const raisedOf = new Map();
   const [footOf, highOf, takenOf] = [new Map(), new Map(), new Map()]; // per building: its lowest and highest outline ground, its height as taken
+  const baseEvidence = new Map();
   const boxOf = new Map(allBuildings.map(({ feature, footprint }) => {
     const key = feature.source_key;
-    const profile = groundProfile(footprint, surface);
+    const support = pierUnder(footprint, piers.decks);
+    baseEvidence.set(key, support ? (support.floating ? "guess: " : "measured: ") + support.key + " " + support.evidence : "measured: lowest survey ground along the outline");
+    const profile = groundProfile(footprint, support ? deckSurface(support) : surface);
     footOf.set(key, profile.base_elevation_m);
     highOf.set(key, profile.max_elevation_m);
     const given = buildingHeight(feature.tags);
@@ -115,14 +119,14 @@ export function shapeBuildings({
         const site = {
           outline: f.fit.outline,
           courtyards: f.fit.courtyards ?? [],
-          base: { elevation_m: round3(box.base_elevation_m), ev: "measured: the lowest survey ground along the outline (the build's groundProfile)" },
+          base: { elevation_m: round3(box.base_elevation_m), ev: baseEvidence.get(f.key) },
           height: { m: round3(box.height_m), ev: heightEv(takenOf.get(f.key).height_rule, Boolean(box.lift)) },
         };
-        const { raw, listed } = generateMember(f.member, site);
+        const { raw, listed, parking } = generateMember(f.member, { ...site, groundHeight });
         const building = readBuildingFile(raw, `${f.folder}/member.json, generated`);
         const fit = fitCheck(building, { map_id: f.key, snapshot: "unknown", outline: f.ring, courtyards: f.fit.courtyards, members: f.members, stands_on: f.stands_on });
         if (!fit.fits) throw new Error(`${f.key}: its generated building file does not fit: ${fit.failures.join("; ")}`);
-        Object.assign(f, { raw, building, fit, listed });
+        Object.assign(f, { raw, building, fit, listed, parking });
       } catch (error) {
         failures.push(`${error.message} (${f.folder}/member.json)`);
       }
@@ -159,7 +163,7 @@ export function shapeBuildings({
     const box = bounds(plan);
     return combine(ClipType.Union, [], ribbonsOf.filter((r) => boundsOverlap(r.box, box)).flatMap((r) => r.plan));
   };
-  const inParts = buildingsInParts({ buildings: allBuildings.filter((b) => !fileBuildings.has(b.feature.source_key)), partsOf: partsNotDrawn, partShapes, boxOf, footOf, highOf, takenOf, raisedOf, surface, clip, ribbonsUnder,
+  const inParts = buildingsInParts({ decks: piers.decks, buildings: allBuildings.filter((b) => !fileBuildings.has(b.feature.source_key)), partsOf: partsNotDrawn, partShapes, boxOf, footOf, highOf, takenOf, raisedOf, surface, clip, ribbonsUnder,
     drawnBy: new Map([...fileBuildings.values()].map((f) => [f.key, f.look ? `its look (${f.folder})` : f.member ? `its member file (${f.folder})` : `its building file (${f.folder})`])) });
   const bandsOf = inParts.bandsOf;
   const canopySupport = mappedSupport(mapFeatures);
@@ -286,7 +290,7 @@ export function shapeBuildings({
     const lookBuildings = [...fileBuildings.values()].filter((f) => f.look);
     const failures = [];
     const byKey = new Map(allBuildings.map((b) => [b.feature.source_key, b]));
-    const inLookParts = lookBuildings.length ? buildingsInParts({ buildings: lookBuildings.map((f) => byKey.get(f.key)), partsOf: partsNotDrawn, partShapes, boxOf, footOf, highOf, takenOf, raisedOf, surface, clip, ribbonsUnder }) : null;
+    const inLookParts = lookBuildings.length ? buildingsInParts({ decks: piers.decks, buildings: lookBuildings.map((f) => byKey.get(f.key)), partsOf: partsNotDrawn, partShapes, boxOf, footOf, highOf, takenOf, raisedOf, surface, clip, ribbonsUnder }) : null;
     for (const [key, banded] of inLookParts?.bandsOf ?? []) lookBandsOf.set(key, banded);
     const levelsOf = (tags) => (Number.isInteger(Number(tags["building:levels"])) && Number(tags["building:levels"]) > 0 ? Number(tags["building:levels"]) : null);
     const NEAR_M = 60;
@@ -328,7 +332,7 @@ export function shapeBuildings({
         const inParts = inLookParts.listed.parts.find((x) => x.key === f.key);
         const refused = inLookParts.listed.refused.find((x) => x.key === f.key);
         let members = [];
-        let base = { elevation_m: round3(box.base_elevation_m), ev: "measured: the lowest survey ground along the outline (the build's groundProfile)" };
+        let base = { elevation_m: round3(box.base_elevation_m), ev: baseEvidence.get(f.key) };
         let height = { m: round3(box.height_m), ev: heightEv(takenOf.get(f.key).height_rule, Boolean(box.lift)) };
         if (inParts) {
           const roofs = inParts.parts.filter((p) => p.roof).map((p) => p.key);
@@ -375,14 +379,9 @@ export function shapeBuildings({
         // Keep the shell on its low datum. Only street openings use local grade.
         const groundAt = f.stands_on === "ground" && !box.raised && !f.passageBase
           ? (east, north) => surface.elevationAt(east, north) - base.elevation_m : null;
-        const out = lookFacade(f.look, massing, { gable, groundAt });
-        const raw = toBuildingFile(out);
-        const building = readBuildingFile(raw, `${f.folder}/look.json, generated`);
-        const fit = fitCheck(building, { map_id: f.key, snapshot: "unknown", outline: f.ring, courtyards: f.fit.courtyards, members: f.members, stands_on: f.stands_on });
-        if (!fit.fits) throw new Error(`${f.key}: its generated building file does not fit: ${fit.failures.join("; ")}`);
-        // Its far colours: a surface per band of its record (none in parts: one).
-        const surfaces = farSurfaces(out, lookBandsOf.get(f.key)?.bands ?? null);
-        Object.assign(f, { raw, building, fit, generated: out, surfaces, gable });
+        const prepared = prepareLook(f.look, massing, { gable, groundAt, mapMembers: f.members });
+        const surfaces = farSurfaces(prepared.generated, lookBandsOf.get(f.key)?.bands ?? null);
+        Object.assign(f, prepared, { surfaces, gable });
         lookListedOf.set(f.key, listed);
       } catch (error) {
         failures.push(`${error.message} (${f.folder}/look.json)`);

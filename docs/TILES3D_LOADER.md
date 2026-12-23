@@ -1,4 +1,7 @@
-# 3D Tiles loader
+# 3D Tiles loader of the earlier player
+
+This describes the Godot player in `game/`, which the
+[Bevy player](../player/README.md) replaces.
 
 For a pinned world (`WK_WORLD_ROOT`), launch the staged project with
 `godot --path "$OUT/player" -- --world=real --world-file="$OUT/tiles/tileset.json"`.
@@ -147,8 +150,8 @@ in all: `WorldFiles.limit_s` = REQUEST_STALLS (6) stall times, doubled on
 each retry (120, 240, 480 s with the 20 s default). A download that keeps
 trickling bytes never stalls; at its limit it is cut ("not finished after
 N s", a warning naming the file) and goes through the retries like a
-stalled one, then fails as above. On the HTTP route it is HTTPRequest's
-`timeout`.
+stalled one, then fails as above. On the HTTP route it is the
+request's `timeout`.
 
 Every refusal is an explicit test with its own reason, in a debug and a
 release export alike: every value read from the JSON has its type tested
@@ -418,7 +421,12 @@ Only validated pages become visible. The build checks the complete tree
 against its tiles and reads back each subtree before writing the manifest.
 
 `EarthLoader` shares the file queue and its time limits with geometry.
-Selection refreshes demand every update. A completed read triggers another
+Each selection requests the focus block and its collision neighbours first,
+then known geometry, then other index pages. Refinement follows all known
+children immediately. The tiles under the player and the siblings required
+to replace their parents take priority. Other tiles use distance from the
+current and predicted positions, level bias and a penalty for rectangles
+entirely behind the camera. Selection refreshes demand every update. A completed read triggers another
 update even at rest. Pages for active blocks, boundary neighbours and a
 pending host destination stay resident, with up to 32 idle pages for reuse.
 The camera can pan away without leaving a queue of obsolete page requests.
@@ -431,8 +439,8 @@ command before restart.
 
 Refused, naming what: another `format_version`, a root other than
 the contract's two, a subtree file Tiles3DSubtree refuses, content above
-grid level 14, a tile available without content at levels 14 to 18 (the
-writer writes none: a sea cell is ordinary content), a tile below level 18, a content tile whose tile is
+grid level 14, open water with incomplete cell coverage, no water level or
+no positive skirt depth, a tile below level 18, a content tile whose tile is
 not available, a built cell without all its 4 quarters and 16 sixteenths,
 a world with no start, a `water_level_m` that is not a number. A world
 whose `water_level_m` is left out has no water. The geometric errors are
@@ -538,8 +546,11 @@ ground and where (start_ground_test).
 
 **Limits of the Earth today:**
 
-- Context cells are unsupported. T0 and T1 can carry [street objects](TILES3D_FORMAT.md). A sea cell is built as ordinary tiles of water
-  (docs/PLACE.md, `sea_area`); a tile available without content is refused.
+- Context cells are unsupported. T0 and T1 can carry [street objects](TILES3D_FORMAT.md). At levels
+  14–18 a built address without content generates [open water](TILES3D_FORMAT.md#subtrees).
+  It enters the ordinary build queue without a fetch and uses the same
+  material, placement, collision, edge walls and unload path. A mixed sea
+  cell can still carry GLBs at any level.
 - Hull collision accuracy: a hull is handed to the engine about its own
   middle and placed back by its node, so a contact on it lies off the drawn
   roof by the float32 rounding of that sum: about 0.3 mm at the frame's
@@ -567,13 +578,24 @@ is refused by name (PHP-218: the plain-tile route and the `backend` option
 are gone).
 
 For an HTTPS channel, `HostedFiles` pins the release for the session,
-resolves spatial addresses through sparse subtree pages and prepares
-each tile's tree models and texture maps before decoding. It shares the
-`Tiles3DFiles` HTTP queue and verifies downloaded and cached bytes. See
+resolves spatial addresses through sparse subtree pages and requests the
+GLB, tree models and compressed maps concurrently. Pending HTTP reads and
+retries follow the closest current consumer of each digest. Obsolete jobs
+release their selection slots. Active transfers finish within the same
+eight-request transport limit. All downloaded and cached bytes are verified.
+
+Geometry waits for required tree meshes. Until a swatch has all three
+maps, the mesh draws with its baked colour and the swatch mean roughness.
+The loader updates the shared shader material in place when the set is ready.
+A failed map fails its dependent tiles even if already drawn. A capture
+waits for the textures to finish. See
 [the runtime file layout](PUBLISHING.md#runtime-files-and-caching).
 
 Concurrency (`WorldFiles.IN_FLIGHT`, 8), order (the loader's priorities)
-and retries (`RETRIES` after `RETRY_S`) are decided in GDScript. No request waits for ever, and a slow connection is not a dead one:
+and retries (`RETRIES` after `RETRY_S`) are decided in GDScript. Natively
+each request in flight has a connection of its own, kept open for the next
+file (`http_connection.gd`; `http_files_test`). No request waits for ever,
+and a slow connection is not a dead one:
 
 - A tile request **stalls** when it gets no bytes for the stall time
   (`stall-timeout-s`, 20 s) while no other request of the loader gets any

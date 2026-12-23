@@ -16,7 +16,7 @@ import { deckWays, roadPieces, stationsOf } from "../lib/decks.mjs";
 
 /** Measure the survey and construct the elevation field read by every level. */
 export function gradeGround({
-  site: { gradeTolerance: tolerance, out, place, water, surface, clip, terrainHashes },
+  site: { gradeTolerance: tolerance, out, place, water, surface, terrainClip: clip, terrainHashes },
   world: { pieces, near, whole },
   layers: {
     all, surveyHeight, features, passageGround, deckEntries, decksOverPassages, structures, aboveGroundKeys, replaced,

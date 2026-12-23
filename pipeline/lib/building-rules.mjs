@@ -7,7 +7,7 @@
 //
 // 0. Which buildings are the place's (buildingOnLand): one whose
 //    footprint's centroid stands on the place's land, its outline or a
-//    pier the survey holds (piers.mjs), is drawn whole; any other is not
+//    pier with coverage (piers.mjs), is drawn whole; any other is not
 //    the place's. Every program reads it through this one function.
 // a. A part inside its building. A polygon tagged building:part (whatever
 //    else it carries: a part is often tagged building=* too, or nothing

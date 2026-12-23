@@ -1,46 +1,12 @@
-// Piers are land (owner, 2026-11-25; docs/PLACE.md, Piers): a pier drawn
-// in the map is ground at its deck height, and what stands on it is the
-// place's. A pier is one object, decided whole, never cell by cell.
-//
-// The deck's height is the survey's. A pier joins the place's land when
-// the survey holds it, by two tests on the survey as it is (no water fill):
-// - the build's own survey check (survey-gaps.mjs surveyGaps, the one
-//   function the build runs on all its land) passes on the pier and the
-//   margin round it: every survey vertex the build would mesh for it has
-//   data (one past the fetched raster says so, apart);
-// - the survey shows its deck: of the raster's own pixels whose middle lies
-//   in the pier's mapped area, at least PIER_DECK_SHARE stand more than the
-//   band above the water level. Read on the raster's pixels, not the build's
-//   grid, so the decision is the same at every grid; no reach inside the
-//   edge, so a narrow pier is read like a wide one. The band is half the
-//   coarsest level's vertical tolerance (pierBandM): a deck above it is
-//   land at every level (docs/SHAPES.md, The land outline and the
-//   waterline). Where the mapped pier's pixels show the water (its rim, the
-//   map lying off the survey), the build draws the water there, as the
-//   survey says, inside the land, as at any shore; each held pier lists how
-//   many of its pixels do (water_pixels).
-// And, for a pier reaching past the outline, the map extract must hold it
-// (its record, extract-record.mjs): past the extract's polygon what stands
-// on it is not in the map.
-//
-// The place's land is then its outline and those piers (landOf): every
-// cell it meets is built, its ground the survey there, the water round it
-// drawn as at any shore (the outside of the land is the sea, a skirt down
-// to it from the land's edge).
-//
-// A pier not held, one mapped as a line or a point (no area), one with no
-// pixel of the survey in it, or one past the extract is not given a height:
-// it is listed with why and left as it was (a water cell holding it is
-// refused, sea-area.mjs; in a built cell it is the water). Only with a
-// water level: without one every cell built is meshed as the survey, piers
-// and all, and the outline alone is the land.
-
+// The coverage envelope includes supported structures for selection and
+// ownership. Only terrainClip determines where the ground is meshed.
+import { pierDeck } from "./pier-decks.mjs";
 import { ClipType, combine, difference, intersect } from "./booleans.mjs";
 import { buildingOnLand } from "./building-rules.mjs";
 import { readExtractRecord } from "./extract-record.mjs";
 import { farLevelSettings } from "./far-levels.mjs";
 import { area, bounds, boundsOverlap, canonicalMultiPolygon, clipLine, distanceToLine, lineLength, pointInMultiPolygon } from "./geometry.mjs";
-import { placeClip, placeWater } from "./place.mjs";
+import { placeClip, placeWater, surveyWater } from "./place.mjs";
 import { metresPerDegree } from "./projection.mjs";
 import { LEVELS } from "./slice.mjs";
 import { levelsOutlineShiftM, surveyGaps } from "./survey-gaps.mjs";
@@ -138,29 +104,14 @@ function surveyHolds(key, shape, off, { survey, gridM, water, bandM, projection,
   if (heights.length === 0) return { held: false, why: `no pixel of the survey lies in it off the outline (the raster's pixels are ${round3(survey.pixelM)} m)`, pixels: 0 };
   const deck = heights.filter((h) => h != null && h > water + bandM).length;
   const counts = { pixels: heights.length, water_pixels: heights.length - deck };
-  if (deck >= PIER_DECK_SHARE * heights.length) return { held: true, ...counts };
+  if (deck >= PIER_DECK_SHARE * heights.length) return { held: true, ...counts, heights };
   return { held: false, why: `the survey shows its deck on ${deck} of the ${heights.length} survey pixels in it off the outline (${round3((100 * deck) / heights.length)} %, under ${100 * PIER_DECK_SHARE} %): the rest stand within ${round3(bandM)} m of the water level (${water} m) or under it, the survey's water (a floating pier, one under a bridge, a deck the survey left out)`, ...counts };
 }
 
-/**
- * The place's piers, decided whole (docs/PLACE.md, Piers). features:
- * osm.mjs readOsmFeatures (plan metres); outline: the place's outline (plan
- * multipolygon); seaArea: the sea area (plan multipolygon) or null;
- * survey: { surface (the raster as it is at the build's grid: vertexElevation,
- * extent), pixelsIn(shape), pixelM }; gridM, water (the water level), bandM
- * (pierBandM), projection, outlineShiftM (survey-gaps.mjs); extract: the
- * map extract's record, { polygons (plan) } or { missing: path } or
- * { error } (extract-record.mjs). A pier is the place's when it meets the
- * outline (overlaps or touches it) or the sea area. A held pier that would
- * meet the land made so far (the outline, then the held piers by key) at a
- * point only, touching it without sharing a side or any area, is refused:
- * the land would meet itself at a point, through which the ground is not
- * meshed (the ground check fails there). Returns { land: [{ key, tag, area
- * (canonical, to the millimetre), pixels, water_pixels }], refused: [{ key,
- * tag, why, ... }], inside_outline: [{ key, tag, pixels, water_pixels }]:
- * those wholly inside the outline, not decided }, each by key.
- */
-export function placePiers({ features, outline, seaArea = null, survey, gridM, water, bandM, projection, outlineShiftM, extract }) {
+// Decide complete polygons before selecting cells. land contains extensions
+// of the selection envelope. decks also includes interior structures.
+export function placePiers({ features, outline, seaArea = null, survey, gridM, water, surveyWater: threshold = water, bandM, projection, outlineShiftM, extract }) {
+  const decks = [];
   const land = [];
   const refused = [];
   const insideOutline = [];
@@ -186,17 +137,16 @@ export function placePiers({ features, outline, seaArea = null, survey, gridM, w
       continue;
     }
     if (!shape) {
-      refused.push({ key, tag, why: `mapped as a ${feature.line ? "line" : "point"}: the map has no area of it to make land` });
+      refused.push({ key, tag, why: `mapped as a ${feature.line ? "line" : "point"}: the map gives no footprint` });
       continue;
     }
-    // Wholly inside the outline, it adds nothing to the land: not decided
-    // (the outline is the land there, whatever the survey shows), but listed
-    // with its pixels and how many show no deck (no pier area is drawn, so
-    // nothing else would say a pier is mapped there).
+    const structural = tag === "man_made=pier" || tag === "man_made=jetty";
     const off = difference(shape, outline);
     if (area(off) <= ROUNDING_M2) {
       const heights = survey.pixelsIn(shape);
-      insideOutline.push({ key, tag, pixels: heights.length, water_pixels: heights.filter((h) => !(h != null && h > water + bandM)).length });
+      const deck = structural && pierDeck(key, shape, heights, water, bandM, feature.tags, threshold);
+      if (deck) decks.push(deck);
+      insideOutline.push({ key, tag, pixels: heights.length, water_pixels: heights.filter((h) => !(h != null && h > threshold + bandM)).length });
       continue;
     }
     // Past the outline, the extract must hold it.
@@ -213,8 +163,12 @@ export function placePiers({ features, outline, seaArea = null, survey, gridM, w
       refused.push({ key, tag, why: `it runs past the map extract's edge (${round3(outside)} m² of it outside the polygon the extract was cut to): what stands on it there is not in the map; fetch the place with a sea area that takes it in`, outside_extract_m2: round3(outside) });
       continue;
     }
-    const { held: holds, ...read } = surveyHolds(key, shape, off, { survey, gridM, water, bandM, projection, outlineShiftM });
-    if (holds) held.push({ key, tag, area: shape, ...read });
+    const floating = structural && feature.tags.floating === "yes";
+    const { held: holds, heights, ...read } = surveyHolds(key, shape, off, { survey, gridM, water: threshold, bandM, projection, outlineShiftM });
+    if (holds || (floating && read.pixels > 0)) {
+      const deck = structural && pierDeck(key, shape, heights ?? [], water, bandM, feature.tags, threshold);
+      held.push({ key, tag, area: shape, deck, pixels: read.pixels, water_pixels: read.water_pixels });
+    }
     else refused.push({ key, tag, ...read });
   }
   // The land made so far, a held pier at a time by key: one that would
@@ -225,34 +179,30 @@ export function placePiers({ features, outline, seaArea = null, survey, gridM, w
     if (at) {
       const union = combine(ClipType.Union, made, pier.area);
       if (union.length === made.length + pier.area.length) {
-        refused.push({ key: pier.key, tag: pier.tag, why: `it meets the land (the outline and the piers made land) at a point only, at plan ${at.map(round3).join(", ")}: the land would meet itself there, and the ground is not meshed through a point; draw the outline to take the pier in, or off it`, at: at.map(round3) });
+        refused.push({ key: pier.key, tag: pier.tag, why: `it meets the land (the outline and the accepted pier extensions) at a point only, at plan ${at.map(round3).join(", ")}: the land would meet itself there, and the ground is not meshed through a point; draw the outline to take the pier in, or off it`, at: at.map(round3) });
         continue;
       }
     }
     made = combine(ClipType.Union, made, pier.area);
-    land.push(pier);
+    if (pier.deck) decks.push(pier.deck);
+    const { deck, ...extension } = pier;
+    land.push(extension);
   }
-  return { land: land.sort(byKey), refused: refused.sort(byKey), inside_outline: insideOutline.sort(byKey) };
+  return { decks: decks.sort(byKey), land: land.sort(byKey), refused: refused.sort(byKey), inside_outline: insideOutline.sort(byKey) };
 }
 
 /** The land: the outline and the held piers' areas, one multipolygon to the millimetre. */
 export function landOf(outline, piers) {
   if (piers.length === 0) return outline;
   const union = piers.reduce((shape, pier) => combine(ClipType.Union, shape, pier.area), outline);
-  return canonicalMultiPolygon(union, { label: "the place's land (its outline and piers)", round: true, validate: true });
+  return canonicalMultiPolygon(union, { label: "the coverage envelope", round: true, validate: true });
 }
 
-/**
- * The place's land as every program reads it (the build, the derive steps,
- * the drive check, the suspect finder): { outline (placeClip), land (the
- * outline and the piers the survey holds; the outline alone without a
- * water level), piers ({ land, refused }: placePiers) }. features:
- * readOsmFeatures'; placePath: the place file (its extract's record lies
- * beside it). Reads the place's raster as it is.
- */
+// All derive steps use land for feature ownership. The bake uses terrainClip
+// for the survey mesh and piers.decks for the independent surfaces above it.
 export function placeLand(place, projection, features, placePath) {
   const outline = placeClip(place, projection, { round: true, validate: true });
-  if (placeWater(place) == null) return { outline, land: outline, piers: { land: [], refused: [], inside_outline: [] } };
+  if (placeWater(place) == null) return { outline, terrainClip: outline, land: outline, piers: { decks: [], land: [], refused: [], inside_outline: [] } };
   const raster = loadPlaceTerrain(place);
   const surface = createTerrainSurface({ raster, projection, gridM: place.terrain_grid_m });
 
@@ -261,8 +211,10 @@ export function placeLand(place, projection, features, placePath) {
   const read = readExtractRecord(placePath, place.osm);
   const extract = read.missing ? { missing: read.path } : read.error ? { error: read.error } : { polygons: read.polygons.map((polygon) => polygon.map((ring) => ring.map((p) => projection.toPlan(p)))) };
   const survey = { surface, pixelsIn: (shape) => rasterPixelsIn(raster.gridAt(...projection.toLonLat(shape[0][0][0])), projection, shape), pixelM: raster.pixelSize[1] * metresPerDegree(projection.origin.lat)[1] };
-  const piers = placePiers({ features, outline, seaArea, survey, gridM: place.terrain_grid_m, water: placeWater(place), bandM: pierBandM(place.far_levels), projection, outlineShiftM: levelsOutlineShiftM(place.far_levels), extract });
-  return { outline, land: landOf(outline, piers.land), piers };
+  const piers = placePiers({ features, outline, seaArea, survey, gridM: place.terrain_grid_m, water: placeWater(place), surveyWater: surveyWater(place), bandM: pierBandM(place.far_levels), projection, outlineShiftM: levelsOutlineShiftM(place.far_levels), extract });
+  const land = landOf(outline, piers.land);
+  const terrainClip = piers.decks.reduce((clip, deck) => difference(clip, deck.area), land);
+  return { outline, land, terrainClip, piers };
 }
 
 /** The heights (null: no data) of a raster's pixels (readTerrainGrid) whose middle lies in a plan multipolygon. */

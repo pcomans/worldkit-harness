@@ -6,6 +6,8 @@
 // building file it returns as a unique hero's (build-slice.mjs). Pure
 // functions: no file is read here.
 
+import { parkingOf, readParking } from "../families/detached-parking.mjs";
+import { readCarport } from "../families/carport.mjs";
 import { FAMILIES } from "../families/index.mjs";
 import { BUILDING_FORMAT, BUILDING_VERSION, checkFitRecord, markNumbers } from "./building-file.mjs";
 
@@ -29,7 +31,6 @@ export function readMemberFile(input, label) {
     for (const key of Object.keys(object)) {
       if (required.includes(key) || optional.includes(key)) continue;
       const at = path ? `${path}.${key}` : key;
-      if (!path && key === "attachments") fail(at, "no attachment kind exists yet (NOT YET BUILT: docs/FAMILIES.md, Attachments)");
       fail(at, "unknown field");
     }
     for (const key of required) if (!(key in object)) fail(path ? `${path}.${key}` : key, "missing");
@@ -44,7 +45,7 @@ export function readMemberFile(input, label) {
   };
 
   const file = structuredClone(input);
-  fields(file, "", ["format", "version", "key", "family", "written", "fit", "membership", "config"]);
+  fields(file, "", ["format", "version", "key", "family", "written", "fit", "membership", "config"], ["attachments"]);
   if (file.format !== MEMBER_FORMAT) fail("format", `"${file.format}" is not "${MEMBER_FORMAT}"`);
   if (file.version !== MEMBER_VERSION) fail("version", `${file.version} is not read: this harness reads member files of version ${MEMBER_VERSION} only`);
   fields(file.key, "key", ["map_id", "snapshot"]);
@@ -71,10 +72,13 @@ export function readMemberFile(input, label) {
     text(file.membership.reviewed.model, "membership.reviewed.model");
     date(file.membership.reviewed.date, "membership.reviewed.date");
   }
+  if (file.attachments !== undefined && (family.name !== "housing" || !Array.isArray(file.attachments) || !file.attachments.length))
+    fail("attachments", "expected a nonempty list of housing carports");
+  const attachments = (file.attachments ?? []).map((a, i) => (a?.kind === "detached_parking" ? readParking : readCarport)(a, fail, "attachments." + i));
   const config = family.readConfig(file.config, fail);
   return {
     key: file.key, written: file.written, family: { name: family.name, version: family.version }, fit: file.fit,
-    membership: { ...file.membership, reviewed: file.membership.reviewed ?? null }, config,
+    membership: { ...file.membership, reviewed: file.membership.reviewed ?? null }, config, attachments,
   };
 }
 
@@ -88,7 +92,7 @@ export function readMemberFile(input, label) {
 export function generateMember(member, site) {
   const family = FAMILIES.get(member.family.name);
   const key = member.key.map_id;
-  const { frame, volumes } = family.generate(member.config, { ...site, key, courtyards: site.courtyards ?? member.fit.courtyards ?? [] });
+  const { frame, volumes } = family.generate(member.config, { ...site, key, attachments: member.attachments.filter(a => a.kind === "carport"), courtyards: site.courtyards ?? member.fit.courtyards ?? [] });
   const raw = {
     format: BUILDING_FORMAT,
     version: BUILDING_VERSION,
@@ -98,5 +102,6 @@ export function generateMember(member, site) {
     frame,
     volumes,
   };
-  return { raw, listed: member.config.listed };
+  const parking = parkingOf(key, member.config.row, site, member.attachments.filter(a => a.kind === "detached_parking"));
+  return { raw, listed: member.config.listed, parking };
 }

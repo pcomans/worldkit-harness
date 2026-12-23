@@ -1,12 +1,10 @@
 // [Building looks] Makes the bundle a model writes one building's look from.
 //
 // The bundle maker of a looks batch: one self-contained folder per building,
-// bundles/<id>/ (PROMPT.md, plan.svg/png, facts.txt, catalogue.md, answer and basis skeletons, fixed.json, photos/, aerial.jpg).
+// bundles/<id>/ (plan.svg/png, facts.txt, catalogue.md, answer and basis skeletons, fixed.json, photos/, aerial.jpg).
 //   node tools/looks-make.mjs <batch folder> [ids...]
 // Reads (all in the batch folder): plan/batch.json, plan/osm/{bld,hw}.geojsonseq, captures/<id>/<view>.jpg + .json and
 // aerial.jpg, inputs/place/ (place.json, world/**/roof-heights.json), inputs/joined-place.json, inputs/osm/world.geojsonseq.
-// The harness (readers, catalogue 1.6, docs/LOOKS.md) is this checkout. PROMPT.md is the `look-prompt` block of
-// docs/LOOKS.md, word for word; no other file holds the look prompt.
 // Nothing is fetched; nothing outside bundles/ is written. Refuses with a reason; never skips a building.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -18,7 +16,7 @@ import { FIT_LENGTH_M } from "../pipeline/lib/building-file.mjs";
 import { joinedBuildings } from "./lib/looks-map.mjs";
 import { usableViews } from "./lib/looks-batch.mjs";
 import { markPhoto, MIN_SECTION_RATIO, poseOfSidecar, sectionShape, splitThinPhotos, targetBand } from "./lib/looks-mark.mjs";
-import { catalogueText, readLookPrompt } from "./lib/looks-prompt.mjs";
+import { catalogueText } from "./lib/looks-prompt.mjs";
 
 const W = fileURLToPath(new URL("..", import.meta.url)); // this harness checkout: its readers, its catalogue, its docs/LOOKS.md
 const ROOT = process.argv[2];
@@ -35,7 +33,6 @@ const { CATALOGUE } = await import(pathToFileURL(join(W, "pipeline/lib/look-file
 for (const id of ["roof_material", "roof_colour", "roof_shape", "ridge_axis"]) {
   if (!CATALOGUE.parameters.some((p) => p.id === id)) throw new Error(`catalogue ${CATALOGUE.version} lacks ${id}`);
 }
-const PROMPT = readLookPrompt(W); // refuses before any bundle is made when the block is not there, once, and whole
 const { ROAD_CLASSES } = await import(pathToFileURL(join(W, "pipeline/lib/classify.mjs")).href);
 const head = headNow;
 
@@ -156,7 +153,7 @@ for (const b of plan) {
   const dropped = split.dropped.map((p) => ({ file: p.file, width_px: Math.round(p.shape.width_px), height_px: p.shape.height_px, ratio: Number(p.shape.ratio.toFixed(3)), why: p.why }));
   const dir = `${OUT}/${b.id}`;
   if (split.no_photo) {
-    if (existsSync(`${dir}/PROMPT.md`)) fail(`${b.id}: ${split.no_photo}, but ${dir}/PROMPT.md is there from an earlier make: remove the bundle and rerun`);
+    if (existsSync(`${dir}/manifest.json`)) fail(`${b.id}: ${split.no_photo}, but ${dir}/manifest.json is there from an earlier make: remove the bundle and rerun`);
     mkdirSync(dir, { recursive: true });
     writeFileSync(`${dir}/no-look.json`, `${JSON.stringify({ id: b.id, key: b.key, no_look: split.no_photo, dropped_photos: dropped, min_section_ratio: MIN_SECTION_RATIO }, null, 1)}\n`);
     index.push(`${b.id} ${b.key} NO LOOK: ${split.no_photo}`);
@@ -282,7 +279,7 @@ for (const b of plan) {
   const fixed = { format: "worldkit/look", version: 2, key: { map_id: b.key, snapshot: SNAPSHOT }, fit: { outline: jf.outline, ...(jf.courtyards ? { courtyards: jf.courtyards } : {}), stands_on: jf.stands_on }, seen_faces: seen };
   writeFileSync(`${dir}/fixed.json`, `${JSON.stringify(fixed, null, 1)}\n`);
 
-  // ---------------------------------------------------------------- PROMPT.md and the photos (one self-contained folder per building)
+  // ---------------------------------------------------------------- The photos (one self-contained folder per building)
   mkdirSync(`${dir}/photos`, { recursive: true });
   // Each kept photo's bundle copy is marked (PHP-373): its band's two lines drawn, everything outside them dimmed.
   for (const p of photos) {
@@ -290,11 +287,9 @@ for (const b of plan) {
     markPhoto({ src: p.path, dst: `${dir}/photos/${p.file}`, band });
     p.mark = { left_deg: r1(band.left_deg), right_deg: r1(band.right_deg), left_on_photo: band.left.visible, right_on_photo: band.right.visible, section_ratio: Number(p.shape.ratio.toFixed(3)), marked_sha256: sha256(readFileSync(`${dir}/photos/${p.file}`)) };
   }
-  // PROMPT.md is the look-prompt block of docs/LOOKS.md, whole and unchanged (the aerial sentence is in it: every bundle has its aerial).
-  writeFileSync(`${dir}/PROMPT.md`, `${PROMPT}\n`);
 
   const manifest = { made_by: "tools/looks-make.mjs", make_sha256: sha256(readFileSync(new URL(import.meta.url))), worktree_head: head, fit_harness_head: headNow, catalogue_version: CATALOGUE.version, snapshot: SNAPSHOT, id: b.id, key: b.key,
-    files: Object.fromEntries(["PROMPT.md", "plan.svg", "plan.png", "facts.txt", "catalogue.md", "answer-skeleton.json", "basis-skeleton.json", "fixed.json", "aerial.jpg"].map((x) => [x, sha256(readFileSync(`${dir}/${x}`))])),
+    files: Object.fromEntries(["plan.svg", "plan.png", "facts.txt", "catalogue.md", "answer-skeleton.json", "basis-skeleton.json", "fixed.json", "aerial.jpg"].map((x) => [x, sha256(readFileSync(`${dir}/${x}`))])),
     photos: photos.map((p) => ({ file: p.file, path: `photos/${p.file}`, source_path: p.path, sha256: p.sha256, capture_date: p.side.capture_date, aims_at: p.letters, faces_extract: p.faces, mark: p.mark })), dropped_photos: dropped, min_section_ratio: MIN_SECTION_RATIO, aerial,
     seen_faces: seen, face_letters: faces.filter((x) => x.letter).map((x) => ({ letter: x.letter, fit_edges: x.fitEdges.map((j) => `e${j}`), facing: x.facing, length_m: x.length_m, street: x.street })),
     members: members.map((m) => ({ key: m.key, height: m.height ?? null, levels: m.levels ?? null, lidar_roof_m: m.lidar?.roof_m ?? null })), lidar_roof_m: ld?.roof_m ?? null, map_height: t.height ?? null, map_levels: t["building:levels"] ?? null };

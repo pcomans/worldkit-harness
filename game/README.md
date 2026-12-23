@@ -1,4 +1,10 @@
-# Godot player
+# The earlier player
+
+The [Bevy player](../player/README.md) replaces this one, which was made with
+Godot. It stays until
+[a few jobs have moved](../player/README.md#what-still-needs-godot): opening
+worlds you build yourself, preparing textures and the Mac app people download
+today. New player features go into the Bevy player.
 
 A [hosted player](../docs/PUBLISHING.md) opens its configured channel at
 startup. To test a public release from this checkout, run

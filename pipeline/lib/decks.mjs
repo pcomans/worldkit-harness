@@ -29,7 +29,7 @@ import { createHash } from "node:crypto";
 
 import { classify, parseMetres, roadType, ROAD_CLASSES, structureWidth } from "./classify.mjs";
 import { requireVertical } from "./datum.mjs";
-import { lineCrossings } from "./geometry.mjs";
+import { distanceToLine, lineCrossings, pointInMultiPolygon } from "./geometry.mjs";
 import { CLEARANCE_PATH_M, limitsFor } from "./road-limits.mjs";
 import { sliceDraws } from "./slice-draws.mjs";
 import { tilePoint } from "./tile-meshes.mjs";
@@ -160,6 +160,7 @@ export const MIN_HEADROOM_M = CLEARANCE_PATH_M;
 // The slab's thickness: a plain stated value, not measured (the underside is
 // listed for design).
 export const DECK_THICKNESS_M = 1;
+const slabThickness = plan => plan.lists?.gangway?.thickness_m ?? DECK_THICKNESS_M;
 // A slab whose top lies within this of the ground under it is drawn this
 // much over it, so the two do not fight for the same pixels.
 export const DRAW_OVER_GROUND_M = 0.05;
@@ -809,13 +810,28 @@ function unreadOver(hiddenRows, entry) {
   return n ? `, ${n} of them where that deck has no reading at its foot, against its reading nearest within ${round3(STAND_IN_M)} m` : "";
 }
 
+// A mapped pedestrian bridge can pivot with the tide. Match its actual
+// terminal nodes, including a shared outline vertex after millimetre rounding.
+function floatingSpan(d, piers) {
+  const { tags, line } = d.feature;
+  if (!piers?.length || !["footway", "pedestrian", "path"].includes(tags.highway) ||
+      !tags.bridge || tags.bridge === "no" || d.reason === "tube") return null;
+  const ends = [line[0], line.at(-1)].map(p => piers.filter(deck =>
+    pointInMultiPolygon(p, deck.area) || deck.area.some(poly => poly.some(ring =>
+      distanceToLine(p, [...ring, ring[0]]) <= 0.001))));
+  if (!ends.some(matches => matches.some(d => d.floating))) return null;
+  if (ends.some(matches => matches.length > 1)) return { why: "ambiguous gangway landing on overlapping pier decks" };
+  const [a,b] = ends.map(matches => matches[0]);
+  return a === b ? null : { ends: [a,b] };
+}
+
 /** The deck ways a measurement shows on the ground (readMeasurement): Map key → why. */
 export function decksOnGround(decks, entries, options) {
   const out = new Map();
   for (const d of decks) {
     if (!d.drawn) continue;
     const { onGround } = readMeasurement(d, entries.get(d.key) ?? null, options);
-    if (onGround) out.set(d.key, onGround);
+    if (onGround && !floatingSpan(d, options?.piers)) out.set(d.key, onGround);
   }
   return out;
 }
@@ -1241,7 +1257,7 @@ const drawnTop = (z, g) => (g == null || round3(g - z) > UNDER_GROUND_M || z >= 
  * "on_ground", "not_drawn"), why, stations [{ s, p, z, kind }], parts
  * [[station indices]], lists }.
  */
-export function planDecks({ decks, entries = new Map(), flown = null, newer = () => null, groundAt, surveyAt, inPlace, roadAt = new Map(), under = new Map(), landmarks = new Map(), asGround = new Map(), notDrawn = new Map(), between = new Map(), network: roadNetwork = null, roadLimits = {}, underAlong = () => [] }) {
+export function planDecks({ decks, piers = [], water = null, entries = new Map(), flown = null, newer = () => null, groundAt, surveyAt, inPlace, roadAt = new Map(), under = new Map(), landmarks = new Map(), asGround = new Map(), notDrawn = new Map(), between = new Map(), network: roadNetwork = null, roadLimits = {}, underAlong = () => [] }) {
   const plans = new Map();
   const onGround = new Set();
   const drawable = [];
@@ -1271,7 +1287,8 @@ export function planDecks({ decks, entries = new Map(), flown = null, newer = ()
     }
     const m = readMeasurement(d, entry, { newer, flown });
     plan.measurement = m.measurement;
-    if (m.onGround || asGround.has(d.key)) {
+    const spanEnds = m.measurement?.source === "profile" ? null : floatingSpan(d, piers);
+    if ((m.onGround && !spanEnds) || asGround.has(d.key)) {
       Object.assign(plan, { status: "on_ground", why: m.onGround ?? asGround.get(d.key) });
       onGround.add(d.key);
       continue;
@@ -1300,6 +1317,20 @@ export function planDecks({ decks, entries = new Map(), flown = null, newer = ()
         continue;
       }
       plan.lists.hidden_not_drawn = span.cut;
+    }
+    if (spanEnds && !span) {
+      const landings = spanEnds.ends?.map((deck, i) => {
+        if (deck) return { key: deck.key, height_m: deck.top, evidence: deck.evidence };
+        const p = i ? line.at(-1) : line[0];
+        const h = groundAt(p);
+        if (!roadAt.get(keyOf(p))?.length || !Number.isFinite(h) || (water != null && h <= water)) return null;
+        return { key: null, height_m: h, evidence: "ground at connected shore path" };
+      });
+      if (!landings || landings.includes(null)) {
+        Object.assign(plan, { status: "not_drawn", why: spanEnds.why ?? "gangway lacks a dry connected landing" });
+        continue;
+      }
+      plan.lists.gangway = { landings, thickness_m: 0.22, evidence: "inferred slope between the current landing heights" };
     }
     drawable.push({ d, plan, m, span });
   }
@@ -1344,6 +1375,17 @@ export function planDecks({ decks, entries = new Map(), flown = null, newer = ()
       if (st.joint) st.joins_decks = nodeWays.get(st.node).filter((key) => key !== d.key);
     }
     plan.stations = stations;
+    if (plan.lists.gangway) {
+      // Absolute survey heights belong to the tide at acquisition. Pin
+      // the hinges and let the usual deck solver interpolate between them.
+      plan.status = "guess";
+      for (const [i, st] of [stations[0], stations.at(-1)].entries()) {
+        const roads = roadAt.get(st.node) ?? [];
+        Object.assign(st, { z: plan.lists.gangway.landings[i].height_m, fixed: true,
+          kind: roads.length ? "road_end" : "guess", roads });
+      }
+      continue;
+    }
     const byMm = new Map((m.measurement?.read ? m.judged : []).map((r) => [Math.round(r.s * 1000), r]));
     for (const st of stations) {
       const r = byMm.get(Math.round(st.s * 1000));
@@ -1366,6 +1408,7 @@ export function planDecks({ decks, entries = new Map(), flown = null, newer = ()
   // stations within END_BLEND_M of a joined end are let go. Farther apart:
   // not joined, listed.
   for (const { plan } of drawable) {
+    if (plan.lists.gangway) continue;
     for (const st of [plan.stations[0], plan.stations.at(-1)]) {
       const roads = roadAt.get(st.node) ?? [];
       if (roads.length === 0) continue;
@@ -1422,6 +1465,9 @@ export function planDecks({ decks, entries = new Map(), flown = null, newer = ()
   // gives way, listed).
   for (const plan of network) {
     plan.lists.raise = [];
+    // A gangway must stay on both hinges. listPlan still measures every
+    // crossing and decksAcrossWays rejects a conflict instead of raising it.
+    if (plan.lists.gangway) continue;
     const st = plan.stations;
     const own = limitsFor(plan.highway, roadLimits).deck_grade;
     const G = Number.isFinite(own) ? own - TRANSITION_MARGIN : DECK_GRADE;
@@ -2215,7 +2261,7 @@ function listPlan(plan, { groundAt, under, landmark }) {
     if (plan.reason === "tube") continue;
     // The drawn ground over the deck's top: within UNDER_GROUND_M drawn on
     // it (counted), past it drawn at its own height and listed.
-    x.draw_z = drawnTop(x.z, g);
+    x.draw_z = plan.lists.gangway ? x.z : drawnTop(x.z, g);
     if (round3(g - x.z) > UNDER_GROUND_M) {
       if (!under0 || round3(g - x.z) > under0.by_m) under0 = { by_m: round3(g - x.z), deck_m: round3(x.z), ground_m: round3(g), kind: x.kind, at: [round3(x.p[0]), round3(-x.p[1])] };
     } else if (x.draw_z !== x.z) lifted += 1;
@@ -2282,7 +2328,7 @@ function listPlan(plan, { groundAt, under, landmark }) {
     let_go: letGo.length ? { stations: letGo.length, largest_m: round3(Math.max(...letGo.map((x) => Math.abs(x.let_go_m - x.z)))) } : null,
     clearances: under.map((c) => {
       const at = interpolate(st, c.s);
-      return { key: c.key, s: round3(c.s), ground_m: round3(c.ground_m), clearance_m: c.clearance_m, maxheight: c.maxheight ?? null, underside_m: at == null ? null : round3(at - DECK_THICKNESS_M - c.ground_m) };
+      return { key: c.key, s: round3(c.s), ground_m: round3(c.ground_m), clearance_m: c.clearance_m, maxheight: c.maxheight ?? null, underside_m: at == null ? null : round3(at - slabThickness(plan) - c.ground_m) };
     }),
     needs_design: landmark ? "landmark" : above > UNSUPPORTED_M ? "unsupported" : null,
     ...(landmark ? { landmark } : {}),
@@ -2338,8 +2384,13 @@ export function joinText(j) {
 // longer says whether the builder has placed anything below the deck.
 export function supportText(lists) {
   const sites = lists.supports.flatMap(r => r.sites);
-  const rejected = lists.supports.reduce((n, r) => n + r.rejected.length, 0);
-  return `provisional supports, needs design: ${sites.length} mapped piers drawn, ${rejected} rejected`;
+  const authored = lists.supports.flatMap(r => r.authored);
+  const rejected = lists.supports.flatMap(r => r.rejected);
+  const missing = lists.supports.filter(r => !r.sites.length && !r.authored.length).map(r => r.part);
+  return `provisional supports, needs design: ${sites.length} generated columns, ${rejected.length} rejected` +
+    (rejected.length ? ` (${rejected.map(s => s.source + " " + s.reason).join(", ")})` : "") +
+    (authored.length ? `; authored seats: ${authored.map(s => s.source + " in " + s.piece).join(", ")}` : "") +
+    (missing.length ? `; no mapped column drawn on parts: ${missing.join(", ")}` : "");
 }
 
 /** A plan's words for the lists. */
@@ -2357,7 +2408,7 @@ export function deckText(plan) {
     ? `measured (the survey's bridge-deck returns, flown ${m.flown}): ${round3(l.shares.measured * 100)} % of its stations its deck measured${l.shares.on_ground ? `, ${round3(l.shares.on_ground * 100)} % measured on the ground (no deck there: drawn at the ground)` : ""}, ${round3(l.shares.joined * 100)} % joined straight between measured stations, ${round3(l.shares.road_end * 100)} % at a road's end, ${round3(l.shares.guess * 100)} % a guess`
     : `a guess (${m ? `its measurement not used: ${m.unread ?? m.unused ?? "no station of a deck"}` : "no measurement"}): its ends at the ground road they meet, straight between${l.raised ? ", raised to clear the ways under it" : ""}`;
   const failures = m && Object.keys(m.failures).length ? `; stations not trusted: ${Object.entries(m.failures).map(([why, n]) => `${n} ${why}`).join(", ")}` : "";
-  const design = l.supports ? `; ${supportText(l)}` : l.needs_design === "landmark" ? `; a landmark, needs design (${l.landmark.folder}: ${l.landmark.reason})` : l.needs_design === "unsupported" ? `; unsupported, needs design: it stands up to ${l.above_ground_m} m over the ground (drawn as a plain slab, ${DECK_THICKNESS_M} m thick, no supports)` : "";
+  const design = l.supports ? `; ${supportText(l)}` : l.needs_design === "landmark" ? `; a landmark, needs design (${l.landmark.folder}: ${l.landmark.reason})` : l.needs_design === "unsupported" ? `; unsupported, needs design: it stands up to ${l.above_ground_m} m over the ground (drawn as a plain slab, ${slabThickness(plan)} m thick, no supports)` : "";
   const ends = l.ends_above.length ? `; ${l.ends_above.map((e) => `deck end above ground by ${e.over_ground_m} m at world ${e.at.join(", ")}`).join("; ")}` : "";
   const blend = l.let_go ? `; ${l.let_go.stations} measured stations within ${END_BLEND_M} m of a road's end let go (the road's height and the deck's up to ${l.let_go.largest_m} m apart)` : "";
   const notJoined = (l.joins ?? []).map((j) => (j.status === "not_joined" || j.status === "measured_continuation" || j.status === "guessed_transition" || j.ways_not_drawn?.length ? `; ${joinText(j)}` : "")).join("");
@@ -2472,7 +2523,7 @@ export function slabEdgesAcross(rows, p, n, { reach = 0 } = {}) {
  * row (slabRows). Triangles wound so their normal
  * points out.
  */
-export function deckMesh(plan, { caps = [true, true], span = null, thickness_m = DECK_THICKNESS_M, u_m = 0, colours = null, plan_width_m = plan.width_m, rowsAt = [] } = {}) {
+export function deckMesh(plan, { caps = [true, true], span = null, thickness_m = slabThickness(plan), u_m = 0, colours = null, plan_width_m = plan.width_m, rowsAt = [] } = {}) {
   const positions = [];
   const top = { colour: colours?.top ?? DECK_COLOUR_TOP, triangles: [] };
   const side = { colour: colours?.side ?? DECK_COLOUR_SIDE, triangles: [] };
@@ -2758,7 +2809,7 @@ export function decksAcrossWays(plans, { passages = [], groundAt }) {
       for (const w of passages) for (const c of lineCrossings(plan.line, w.line)) {
         const [top, ground] = [topAt(c.point), groundAt(c.point)];
         if (top == null || ground == null) continue;
-        const [room, need] = [top - DECK_THICKNESS_M - ground, clearanceOf(w.tags)];
+        const [room, need] = [top - slabThickness(plan) - ground, clearanceOf(w.tags)];
         if (room < need - 1e-9) found.push({ way: w.key, kind: "passage", at: c.point, room, need });
       }
     }

@@ -4,6 +4,34 @@ import { multiPolygonContains } from "../lib/geometry.mjs";
 import { round3, stableJson } from "../lib/util.mjs";
 import { gradeGate } from "../lib/way-check.mjs";
 
+// The road check includes both sides of every T0 rectangle. A lattice
+// lookup alone would lose the east and north edges of a sparse selection.
+// Bucket the same metre values we compare, including each upper bucket.
+export function roadCoverage(quarters) {
+  const rows = new Map();
+  const bucket = metres => Math.floor(metres / 128);
+  for (const { rect } of quarters) {
+    const box = rect.map(v => v / 1000);
+    const [left, bottom, right, top] = box.map(bucket);
+    for (let j = bottom; j <= top; j++) {
+      if (!rows.has(j)) rows.set(j, new Map());
+      const row = rows.get(j);
+      for (let i = left; i <= right; i++) {
+        if (!row.has(i)) row.set(i, []);
+        row.get(i).push(box);
+      }
+    }
+  }
+  return ([x, y]) => {
+    const candidates = rows.get(bucket(y))?.get(bucket(x));
+    if (!candidates) return false;
+    for (const box of candidates) {
+      if (x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3]) return true;
+    }
+    return false;
+  };
+}
+
 /** Compare the shipped road mesh with the fitted field before releasing it. */
 export function checkRoads({
   site: { out, clip },
@@ -18,7 +46,7 @@ export function checkRoads({
   let gate = null;
   if (graded) {
     const gateStarted = performance.now();
-    const fullRects = quarters.map(({ rect }) => rect.map((v) => v / 1000));
+    const inSelection = roadCoverage(quarters);
     // (Under a deck carried on along its road the road is not shipped: not
     // read there, the readings left out counted.)
     let notShipped = 0;
@@ -30,7 +58,7 @@ export function checkRoads({
     // (geometry.mjs multiPolygonContains, pointInMultiPolygon's answers).
     const [inClip, inSea] = [multiPolygonContains(clip), multiPolygonContains(sea)];
     const ground = (p, way) => {
-      if (!(fullRects.some(([x0, y0, x1, y1]) => p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1) && inClip(p) && !inSea(p))) return false;
+      if (!(inSelection(p) && inClip(p) && !inSea(p))) return false;
       if (underCarried(p)) {
         notShipped += 1;
         return false;

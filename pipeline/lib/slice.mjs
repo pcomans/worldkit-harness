@@ -84,7 +84,7 @@ function atTile(where, mesh) {
  * that level's triangles and simplification inside the quarter or group);
  * the shared borders are `tolerances`'.
  */
-export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [], roads, areas, openings = [], layers: givenLayers = null, levels = LEVELS, borderVerticalM = LEVEL0.vertical_tolerance_m, groups = [], onQuarter = () => {}, onGroup = () => {}, onProgress, withPartition = false, tolerances = {} }) {
+export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [], roads, areas, openings = [], layers: givenLayers = null, levels = LEVELS, borderVerticalM = LEVEL0.vertical_tolerance_m, groups = [], onQuarter = () => {}, onGroup = () => {}, onProgress, withPartition = false, tolerances = {} }, meshWindow = meshTile) {
   const k0 = surface.subdivision ?? 1;
   invariant(Number.isInteger(k0) && k0 >= 1 && (gridM * 1000) % k0 === 0, "the survey's subdivision is a whole number dividing its spacing in millimetres");
   // G: the survey's spacing as the meshes read it (mm); PG: the partition's.
@@ -213,7 +213,7 @@ export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [],
     const [x0, y0, x1, y1] = quarter.rect;
     // A level's meshing and its sea outside, an error in either said with where.
     const built = levels.map((settings) => atTile(`level ${settings.level}, tile ${quarter.name}`, () => {
-      const mesh = meshTile({
+      const mesh = meshWindow({
         tile: { owner, cuts }, cells: m, G: PG, survey, verticalM: settings.vertical_tolerance_m, outlineMm: Math.round(settings.outline_tolerance_m * 1000), waterM: water,
         verticalOf: (o) => (o >= 0 ? kindTolerances(settings)[ownerKey[o]] : null) ?? settings.vertical_tolerance_m,
         isGround: isGroundIn(k),
@@ -228,7 +228,7 @@ export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [],
           keep: (p) => shared.keep.has(`${p[0] + ox},${p[1] + oy}`),
           wet: (p) => shared.wet.has(`${p[0] + ox},${p[1] + oy}`),
         },
-      });
+      }, { name: quarter.name, level: settings.level, ox, oy, shared, heights });
       const vertices = mesh.vertices.map(({ point, height }) => ({ point: [point[0] + ox, point[1] + oy], height }));
       const triangles = mesh.triangles.map(({ owner: o, corners }) => ({ key: ownerKey[o], corners }));
       return { level: settings.level, name: quarter.name, bounds: quarter.rect, worst: mesh.worst, ...withSeaOutside(vertices, triangles, water, quarter.rect, shared) };
@@ -290,7 +290,7 @@ export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [],
     const [ox, oy] = [c0 * PG, r0 * PG];
     const keyAt = (o) => (o > OTHER ? merged[o].key : null);
     const built = group.levels.map((settings) => atTile(`level ${settings.level}, tile ${group.name}`, () => {
-      const mesh = meshTile({
+      const mesh = meshWindow({
         tile: { owner: owner2, cuts: cuts2 }, cells: m, G: PG, survey, verticalM: settings.vertical_tolerance_m, outlineMm: Math.round((settings.outline_tolerance_m * 1000) / 2), waterM: water,
         verticalOf: (o) => (keyAt(o) == null ? null : kindTolerances(settings)[keyAt(o)]) ?? settings.vertical_tolerance_m,
         isGround: (o) => o > OTHER,
@@ -306,7 +306,7 @@ export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [],
           keep: (p) => shared.keep.has(`${p[0] + ox},${p[1] + oy}`),
           wet: (p) => shared.wet.has(`${p[0] + ox},${p[1] + oy}`),
         },
-      });
+      }, { name: group.name, level: settings.level, ox, oy, shared, heights });
       const vertices = mesh.vertices.map(({ point, height }) => ({ point: [point[0] + ox, point[1] + oy], height }));
       const triangles = mesh.triangles.map(({ owner: o, corners }) => ({ key: merged[o].key, label: merged[o].label, corners }));
       const all = withSeaOutside(vertices, triangles, water, group.rect, shared);

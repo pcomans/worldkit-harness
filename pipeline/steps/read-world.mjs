@@ -10,7 +10,7 @@ import { readDecks, readRoofShapes, readTrees, loadWorldTree, readHeights } from
 /** Resolve hand work, derived inputs, start cells and the build extent. */
 export function readWorld({
   site: {
-    gradeTolerance, option, place, water, projection, surface, cellIndex, clip, placeCodes, lattice, seaCodes, seaRects, isSea,
+    gradeTolerance, option, place, water, projection, surface, cellIndex, terrainClip: clip, placeCodes, lattice, seaCodes, seaRects, isSea,
     keepOffOf, gridCells, codes, startable,
   },
 }) {

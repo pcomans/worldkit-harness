@@ -42,7 +42,7 @@ export function checkBuiltPlace(dir, projection) {
   const problems = [];
   const levels = [0, 1, 2, 3, 4].map((T) => treeTiles(dir, { T, projection }));
   // The side check once over every level: it reads which cells are built from the T2 tiles (sorted by level after).
-  const found = sideMismatches(levels.flat().map((t) => ({ L: t.L, x: t.x, y: t.y, glb: readFileSync(join(dir, "tiles", contentUri(t.L, t.x, t.y))) })));
+  const found = sideMismatches(levels.flat().map((t) => ({ L: t.L, x: t.x, y: t.y, glb: t.waterBytes ?? readFileSync(join(dir, "tiles", contentUri(t.L, t.x, t.y))) })));
   for (const [T, level] of levels.entries()) {
     report.tiles_per_tag[`l${T}`] = level.length;
     const atLevel = found.filter((m) => Number(m.a.split("/")[0]) === 18 - T);

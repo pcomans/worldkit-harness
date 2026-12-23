@@ -501,14 +501,10 @@ Tiles copy (3DEP keeps one per work unit on the AWS Open Data bucket
   the fetch, named; a dry run that could not read them has no total. On
   the first place: 16 sources, NAD83(2011) and NAVD88, each within 0.5 mm
   (measured 2026-12-04).
-- **Piers are not planned for.** The terrain and the point cloud are
-  planned from the outline, never the place's land: which piers are land
-  (PLACE.md, Piers) is decided on the survey, after it is fetched (the
-  point cloud is fetched after the terrain, but a dry run has neither, so
-  both plan alike). A pier whose survey margin reaches past the terrain's
-  area is refused, "outside the fetched terrain"; a building on a pier made
-  land, past the point cloud's area, has no return there, and the roof step
-  lists it as not measured (no return of the survey inside it).
+- **Pier coverage.** The fetch plans terrain and point-cloud bounds from
+  the outline. [Pier extensions](PLACE.md#piers) are decided after the
+  fetch. A pier past the terrain margin is refused. A building beyond the
+  point cloud is listed as unmeasured.
 - **The nodes** (`planEptNodes`): the hierarchy is walked from its root
   file, a sub-hierarchy file read only where its cube meets the area (a
   file naming any node not inside its own, such as one looping back up,

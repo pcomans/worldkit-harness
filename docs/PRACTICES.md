@@ -26,7 +26,8 @@ for you is in [AGENTS.md](../AGENTS.md); the rest is your judgement.
 ## Running the tests
 
 - `npm test`: the pipeline and tool tests, about 5 minutes.
-- The full suite, about an hour:
+- `cargo test` in `player/`: the Bevy player's tests.
+- The full suite with the earlier player's tests, about an hour:
   `node tools/godot-tests.mjs "${WK_SUITE_ARGS[@]}" --out="$WK_SCRATCH/suite-<name>"`;
   one entry with `--only=<entry>`.
 - Known reds on main are listed in [game/README.md](../game/README.md),

@@ -1,9 +1,8 @@
 # Building families
 
-The build reads `member.json` and runs the named family. The
-[registry](../pipeline/families/index.mjs) contains the housing family.
-Start with [Heroes](REFINING.md#heroes) for the choice of approach or
-[What exists](#what-exists-2026-12-18) for the implemented features.
+For an area survey, start with [family discovery](../.claude/skills/family-discovery/SKILL.md).
+For implementation, see [Heroes](REFINING.md#heroes). The build reads
+`member.json` and runs the named family from the [registry](../pipeline/families/index.mjs).
 
 ## The gap
 
@@ -66,6 +65,85 @@ for.
     cheaper grammar of blocks cut from the outline. The earlier project is
     evidence, not a template: its families are not copied, and the aim is
     at least twice its visual fidelity.
+
+## Finding candidate families
+
+An area survey asks which buildings share a design, including designs
+the harness cannot yet generate. Let the requested geography and visual
+evidence determine the sample and groups. Assess reuse separately. When
+the question is whether a specific design fits, its members are a useful
+starting point.
+
+**Decision, 2026-12-22.** Use the catalogue and architectural descriptions
+to find candidates. A person or agent decides membership from dated views
+of the identified building. Similarity has no authority to promote a look,
+and a catalogue mismatch cannot rule a building out.
+
+The question is whether the same construction explains what makes each
+building recognizable from the street. For example, two projecting bays
+starting over a shop and returning around a cornice are a stronger clue
+than a shared brick colour. A raised entrance beside one continuous bay
+can require a different generator even when both surveys say bay windows.
+
+Existing catalogue answers are inexpensive leads. When descriptions are
+available, a nearest-neighbour search over their embeddings found more
+of the recurring shapes in our trial. Useful descriptions say how the
+parts relate, including where a projection starts, what continues around
+a corner, and how an entrance or stair interrupts the grid. Keep uncertain
+and obscured details explicit. The wording, embedding model and number
+of neighbours are authoring choices. No model service is needed at build
+time.
+
+A group of similar photos is a hypothesis. Adjacent outlines may show
+one continuous facade. Different groups may share one generator if the
+observed differences can be expressed by meaningful dimensions, repeated
+parts and materials. Test a dissimilar member as well as the easy pair.
+If the design loses a defining shape, leave that candidate out. Missing
+coverage or uncertain identity is a separate reason to defer a decision.
+Keep unmatched buildings at their supported level of detail.
+
+### Implementing a family
+
+Record the evidence and the differences in the member file. A valid member
+can still be a partial reconstruction. For example, a roof spanning several
+houses may dominate the view even when each facade is accurate. Consider
+whether the roof belongs to a separate mapped structure or needs a shared
+extension. A visible roof alone does not locate its supports. Keep the
+placement constraints intact and say where the roof remains absent.
+
+Judge recognizability from the same street camera against the dated photo
+and the existing world. An isolated mesh helps refine the design. Only the
+in-game view shows its grade, neighbours and placement. A local building
+edit should reuse unchanged terrain.
+
+### Evidence and limits
+
+The trial had 137 clear references and 128 corresponding single-part
+catalogue records from six models. Nine photo-reviewed candidate groups
+gave 26 same-group pairs with both inputs. For each direction of each
+pair, we asked whether the other building was among the five nearest
+of the other 127. These are retrieval results for the original proposals,
+before deciding which buildings to model.
+
+| Candidate ranking | Same-group links recovered in the first five |
+| --- | ---: |
+| Equal weight per catalogue question | 32% |
+| Catalogue choices weighted by rarity | 27% |
+| Architectural description embeddings | 94% |
+
+The first score sums Jaccard overlap of the selected answers to each
+question, with no credit for empty or unknown answers. The second uses
+cosine similarity of question and choice indicators weighted by inverse
+document frequency. The third uses cosine similarity of the description
+vectors. Ties at the cutoff share credit. The catalogue supplied two
+additional links beyond the 49 of 52 found by descriptions.
+
+The descriptions helped discover these groups, so this comparison favours
+them. It measures how well the methods recover the shortlist, not whether
+an unseen building belongs to a family or which model writes better
+surveys. For an independent comparison, select a new area and record
+families from photos before revealing either ranking. Count missed
+members, wrong suggestions and the time spent reviewing candidates.
 
 ## What the earlier project teaches
 
@@ -152,12 +230,12 @@ refused, naming both):
 ```json
 { "format": "worldkit/member", "version": 1,
   "key": { "map_id": "w900200", "snapshot": "2026-01-15" },
-  "family": { "name": "housing", "version": 1 },
+  "family": { "name": "housing", "version": 2 },
   "written": { "model": "<model id>", "date": "2026-01-20", "description": "description of w900200, revision 1" },
   "fit": { "...": "the fit record, as in a building file" },
   "membership": { "photos": ["p1", "p3"], "matches": "two storeys under one gable; paired windows each side of a central door; an entry canopy", "differs": "a lean-to at the back", "reviewed": { "model": "<model id>", "date": "2026-01-21" } },
   "config": { "...": "the family's own fields, every number with an evidence mark" },
-  "attachments": [ { "kind": "external_stair", "edge": "e2", "s": [4.0, 7.5], "to_storey": 1, "ev": "seen: p3" } ]
+  "attachments": [ { "kind": "carport", "edge": "e4", "roof": "gable", "ev": "seen: p3" } ]
 }
 ```
 
@@ -239,14 +317,56 @@ The earlier project's member lists are the first candidates; its map keys
 may still match, but each member is confirmed again from photos. Candidate
 notes are free notes in the place, not a format.
 
-## What exists (2026-12-18)
+## Additional families and attachments
+
+- `garage-court` v1 starts at the first of two projecting triple-garage
+  wings. The 12-edge ring supplies the recessed court, stair placement
+  and rear extension. The member sets the eave height, rise, colours and
+  shutters. The rear loggias are by rule unless separately documented.
+- `screened-row` v1 uses a flush two-storey elevation, a narrow horizontal
+  belt, a shallow roof per long run and opaque capped privacy walls.
+  Its paired windows and doors follow the available bay width.
+- `stair-slab` v1 recesses open stairs into the named front. Stations
+  run in metres along that edge. A landing joins each half flight.
+- A housing v2 member can name a mapped shelter in its top-level
+  `attachments` array. For example,
+  `{"kind":"carport","edge":"e4","roof":"gable","ev":"inferred: p1"}`
+  identifies the middle edge of a five-edge front. The returns supply the
+  depth. The house ends at the wall line and the roof stands on posts.
+  The other roof choice is `flat`. The building list records each attachment.
+- For a surveyed freestanding carport, add one housing v2 attachment per
+  continuous roof. Keep the house fit unchanged. For example,
+
+  ```json
+  {
+    "kind": "detached_parking", "axis": [1, 0], "offset_m": [-12, 3],
+    "length_m": 12, "depth_m": 6, "roof_m": 8, "slope": [0, -0.015],
+    "stalls": 4, "pavement_m": [0.3, 8, 1], "ev": "inferred: p1"
+  }
+  ```
+
+  Measure `offset_m` east and north from the start of fitted e0 to the
+  first back corner of the roof. The unit vector `axis` runs along the
+  bays. Depth runs 90 degrees counterclockwise from it toward the street.
+  Give the absolute roof elevation at that corner in the ground survey
+  datum and the rise per metre along each axis in that order. Posts frame
+  pairs of stalls. Record estimates in the evidence.
+
+  The first two `pavement_m` values locate the back and street edges of
+  the pad along the depth axis from the roof back. The third is the width
+  of the walk behind the pad. The ground partition cuts in the walk, pad
+  and stall lines. Roads and paths take precedence. The house owns the
+  shelter mesh at levels 0 and 1. Check its alignment to a named front,
+  post clearances and surrounding buildings, water and roads in the build.
+
+## Original housing implementation (2026-12-18)
 
 - **The member file**, version 1, read by `pipeline/lib/member-file.mjs`:
   an unknown family or family version, an unknown field, an unmarked
-  number and attachments (no kind exists yet) are refused by name. Its
+  number and unsupported attachment kinds are refused by name. Its
   fit record is checked by the building file's own check
   (`checkFitRecord`).
-- **The family index**, `pipeline/families/index.mjs`, with one family:
+- **The family index**, `pipeline/families/index.mjs`, started with
   `housing`, version 2 (2026-12-19). Version 1 (2026-12-18) was lifted
   from 1212 Mariner Drive, the unique hero of step 2: a row of blocks, each two mirrored units under
   its own shallow gable, the upper storey overhanging the fronts, openings

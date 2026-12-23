@@ -1,3 +1,4 @@
+import { pierUnder } from "./pier-decks.mjs";
 // A building drawn in parts (docs/SHAPES.md, Buildings: parts, overlaps and
 // raised bases, rules a and e). A building is one object: its outline and
 // the parts lying inside it (building-rules.mjs partsInside), solved whole
@@ -292,7 +293,7 @@ const postsText = (posts) => `on ${posts.posts.length} post${posts.posts.length 
  * bandsOf (Map key → { foot_m, bands }), listed ({ parts, roofs,
  * lone_parts, refused, counts }), lines (for the console) }.
  */
-export function buildingsInParts({ buildings, partsOf, partShapes, boxOf, footOf, highOf, takenOf, raisedOf, surface, clip, drawnBy = new Map(), ribbonsUnder = () => [] }) {
+export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, boxOf, footOf, highOf, takenOf, raisedOf, surface, clip, drawnBy = new Map(), ribbonsUnder = () => [] }) {
   const hostParts = new Map();
   for (const [key, p] of partsOf) {
     if (!hostParts.has(p.host)) hostParts.set(p.host, []);
@@ -320,7 +321,7 @@ export function buildingsInParts({ buildings, partsOf, partShapes, boxOf, footOf
       const { feature, footprint } = partShapes.get(pk);
       const ownHeight = buildingHeight(feature.tags).height_rule !== "default";
       const isRoof = roofTagged(feature.tags);
-      const high = groundProfile(footprint, surface).max_elevation_m;
+      const high = pierUnder(footprint, decks)?.top ?? groundProfile(footprint, surface).max_elevation_m;
       let span = isRoof ? roofOnGround(roofSpan(feature.tags), foot, high)
         : !ownHeight && outline.hi_m == null ? { lo_m: null, hi_m: null, by: "default", drawable: false, note: "no height of its own, and its building has none: not drawn" }
           : partSpan(feature.tags, outline.hi_m, outline.by);

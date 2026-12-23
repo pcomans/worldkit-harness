@@ -161,7 +161,7 @@ func _step(job: Dictionary) -> bool:
 			return true
 		job.placement = placed
 		job.build = Tiles3DBuild.new(job.bytes, decoder, t.level == 0, func(name: String) -> Material: return _material(set, name),
-			{"tile": str(t.get("src", {}).get("tile", "")), "placement": placed})
+			{"tile": str(t.get("src", {}).get("tile", "")), "placement": placed, "open_water": t.file.get("open_water")})
 		job.erase("bytes")
 		job.phase = "build"
 	var b: Tiles3DBuild = job.build
@@ -305,8 +305,8 @@ func _step_tile(job: Dictionary, t: Dictionary, b: Tiles3DBuild):
 			add_child(instance)
 			nodes.append(instance)
 		job.place_mesh_ms = (Time.get_ticks_usec() - t0) / 1000.0
-		job.phase = "collision" if b.glb.lights.is_empty() else "lights"
-		if job.phase == "collision" and not b.glb.objects.is_empty():
+		job.phase = "collision" if b.glb == null or b.glb.lights.is_empty() else "lights"
+		if job.phase == "collision" and b.glb != null and not b.glb.objects.is_empty():
 			job.phase = "objects"
 			job.object_at = 0
 		if job.phase == "lights":
@@ -496,7 +496,7 @@ func _fail_tile(job: Dictionary, t: Dictionary, why: String) -> void:
 	t.erase("light_side")
 	t.nodes = []
 	job.erase("build")
-	if not t.get("refetched", false):
+	if not t.file.has("open_water") and not t.get("refetched", false):
 		t.refetched = true
 		stats.refetched = int(stats.get("refetched", 0)) + 1
 		push_warning("tile %s refused (%s): fetching it once more" % [t.key, why])

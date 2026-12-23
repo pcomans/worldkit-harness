@@ -4,5 +4,8 @@
 // (pipeline/families/housing.mjs says what each takes and returns).
 
 import * as housing from "./housing.mjs";
+import * as garage from "./garage-court.mjs";
+import * as screened from "./screened-row.mjs";
+import * as slab from "./stair-slab.mjs";
 
-export const FAMILIES = new Map([housing].map((family) => [family.name, family]));
+export const FAMILIES = new Map([housing, garage, screened, slab].map((family) => [family.name, family]));

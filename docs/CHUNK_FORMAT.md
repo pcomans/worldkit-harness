@@ -15,7 +15,7 @@ records and far tiles, written by `pipeline/build.mjs`) was retired on
 
 - 1 unit = 1 metre. Every coordinate and elevation is rounded to the
   millimetre (0.001) before it is stored.
-- World axes follow Godot: **+X east, +Y up, −Z north**. The origin is the
+- World axes: **+X east, +Y up, −Z north**. The origin is the
   place origin at elevation 0 (the terrain raster's vertical datum, NAVD 88
   for USGS 3DEP).
 - Horizontal projection: equirectangular around the origin on the WGS84
@@ -326,9 +326,8 @@ it there). The checks read the plan, so they cannot tell under from on: an
 object under a deck (a footbridge over a path) is listed `on_deck` as one
 on it is, and one in a building passage `inside_building` (the passage is
 inside the building's outline). Both are listed, never drawn wrong; a rule
-that reads heights would draw them, later. A pier the survey makes land (docs/PLACE.md, Piers) is ground,
-so what stands on it is drawn; a pier not made land is drawn as water,
-and what stands on it is listed `on_water`.
+that reads heights would draw them, later. Structural pier footprints participate in the same
+`on_deck` check (see [Piers](PLACE.md#piers)).
 
 **Height**: the ground the tile draws under the anchor, read from that
 tile's own mesh (slice.mjs `groundUnder`): at T0 the drawn, graded ground,
@@ -461,7 +460,8 @@ The raster is a float32 GeoTIFF in a geographic lon/lat model with
 PixelIsArea georeferencing. A pixel is missing when it equals the file's
 GDAL_NODATA value, is not finite, or lies outside −11 000…9 000 m; with the
 place's `water_level_m` set, a missing pixel joined to the raster's edge
-through other missing pixels (side to side) takes that elevation instead. A
+through other missing pixels (side to side) takes `survey_water_level_m`
+when specified, otherwise `water_level_m`. A
 point whose four surrounding pixel centres are not all present (inside the
 raster and not missing) has no elevation.
 

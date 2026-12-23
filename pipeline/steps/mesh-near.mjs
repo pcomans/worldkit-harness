@@ -1,22 +1,25 @@
+import { buildTerrain } from "../lib/mesh-window.mjs";
+import { blendEntrances } from "./plan-entrances.mjs";
+import { seatCrossings } from "./road-edges.mjs";
 import { acceptGround } from "../walls/ground.mjs";
 import { paintBoxes } from "../lib/building-parts.mjs";
 import { farBarrier } from "../lib/far-levels.mjs";
 import { tileId, tilesUnder } from "../lib/quad-grid.mjs";
-import { LEVELS, buildQuarters, levelTolerances, quarterBarriers } from "../lib/slice.mjs";
+import { LEVELS, levelTolerances, quarterBarriers } from "../lib/slice.mjs";
 import { compareSourceKeys, round3 } from "../lib/util.mjs";
 import { compareIds } from "../lib/street-objects.mjs";
 
 /** Mesh levels 0 to 2 on a shared partition. Retain the actual road triangles for the gate. */
 export function meshNear({
-  site: { place, water, cellRect, cellIndex, clip, lattice, keepOffOf, gridCells },
+  site: { place, water, cellRect, cellIndex, terrainClip, clip, lattice, keepOffOf, gridCells },
   world: { startCodes, quarters },
   layers: { areas },
   files: { fileBuildings },
   terrain: { sea, nearSurface, tolerances, graded },
-  plans: { tubeOpenings },
+  plans: { tubeOpenings, entrances },
   walls: { barrierLines },
-  decks: { quarterDecks, drawnRoads },
-  writer: { fitting, L2, ALL_LEVELS, checks, worst, meshSeconds, levelSeconds, writeTile, openGround },
+  decks: { quarterDecks, drawnRoads, cornerParts },
+  writer: { windows, fitting, L2, ALL_LEVELS, checks, worst, meshSeconds, levelSeconds, writeTile, openGround },
   shapes: { quarterRecords },
   buildings: { quarterPieces, quarterFileSolids, quarterLookSolids },
   boxes: { shellsAt, nearBoxes, simplifiedBorder, onBorder, farFileSolids },
@@ -49,9 +52,12 @@ export function meshNear({
   ];
   const rectsMeet = ([a0, b0, a1, b1], [c0, d0, c1, d1]) => a0 < c1 && c0 < a1 && b0 < d1 && d0 < b1;
   const t0 = performance.now();
-  buildQuarters({
+  buildTerrain(place, { windows,
     onProgress: (done, total, cuts) => process.stdout.write(`\rpartition T0–T2 ${done} / ${total} rows, ${cuts} cut cells   `),
-    quarters, clip, gridM: place.terrain_grid_m, surface: nearSurface, water, sea, roads: drawnRoads, areas, tolerances, openings: tubeOpenings,
+    quarters, clip: terrainClip, gridM: place.terrain_grid_m, surface: nearSurface, water, sea, roads: [...drawnRoads, { road_class: "vehicle", parts: cornerParts }], areas, tolerances,
+    // Partition the apron after the cut and before the draped surfaces.
+    // Only the opening: layers are removed by openGround.
+    openings: [...tubeOpenings, ...entrances.map(e => e.pavement)],
     levels: [LEVELS[0]],
     groups: groupTiles.map((t) => ({
       name: tileId(t.L, t.x, t.y), rect: lattice.rect(t.L, t.x, t.y), keepOff: keepOffOf(t.L, t.x, t.y), levels: [t.settings],
@@ -63,6 +69,7 @@ export function meshNear({
       worst[0] = Math.max(worst[0], mesh.worst);
       // A wall fit changes the partition and the shipped triangles. In
       // that case check them once, after the last terrain edit.
+      blendEntrances(mesh, entrances);
       if (!fitting) acceptGround(checks[0], mesh, graded);
       openGround(mesh);
       // Walls start a tolerance below the survey under the building, so they
@@ -75,7 +82,7 @@ export function meshNear({
       // barrier's end on a tile's side has one height at either (slice.mjs).
       mesh.barriers = quarterBarriers(barrierLines, mesh, clip, LEVELS[1].vertical_tolerance_m);
       // A building file's near form at T0 (docs/BUILDINGS.md), a hero's or a look's.
-      mesh.pieces = [...(quarterPieces.get(unit.name) ?? []), ...(quarterFileSolids.get(unit.name) ?? []).map((f) => f.near), ...(quarterLookSolids.get(unit.name) ?? []).map((f) => f.near)];
+      mesh.pieces = [...seatCrossings(quarterPieces.get(unit.name) ?? [], mesh), ...(quarterFileSolids.get(unit.name) ?? []).map((f) => f.near), ...(quarterLookSolids.get(unit.name) ?? []).map((f) => f.near)];
       mesh.decks = quarterDecks.get(unit.name) ?? [];
       mesh.objects = quarterObjects(unit.name, mesh, 0);
       writeTile(unit, mesh, { level: 0, skirt_m: ALL_LEVELS[0].skirt_m }, {
@@ -93,6 +100,7 @@ export function meshNear({
       const level = t.L === 17 ? 1 : 2;
       const mesh = { ...built.parts.full, bounds: rect, worst: built.worst };
       worst[level] = Math.max(worst[level], built.worst);
+      blendEntrances(mesh, entrances);
       if (!fitting) checks[level].add({ ...mesh, name: `${id} l${level}` });
       openGround(mesh);
       const records = names.flatMap((name) => quarterRecords.get(name) ?? []);

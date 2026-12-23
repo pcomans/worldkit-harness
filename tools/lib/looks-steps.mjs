@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { captureAerial } from "./looks-aerial.mjs";
 import { captureStreet } from "./looks-capture.mjs";
-import { catalogueMismatch } from "./looks-prompt.mjs";
+import { catalogueMismatch, clearReference } from "./looks-prompt.mjs";
 import { gatewayFanOut } from "./looks-gateway.mjs";
 import { lookModel } from "./looks-model.mjs";
 import { fanOut } from "./looks-fanout.mjs";
@@ -17,7 +17,7 @@ export const HARNESS = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 
 // A capture can survive a partial bundle copy. Check the actual writer inputs,
 // including the marked JPEG rather than the original camera image.
-function checkImages(batch, id, key) {
+function checkBundle(batch, id, key) {
   const dir = join(batch, "bundles", id);
   const refuse = (why) => { throw new BatchRefusal(2, `${dir}: ${why}`); };
   const read = (name) => {
@@ -47,18 +47,18 @@ export function realSteps({ batch, bb, fx, model, tag, settleStreetMs, settleAer
     capture: () => captureStreet({ batch, bb, settleMs: settleStreetMs, challengeMs, sessions }),
     aerial: (ids) => captureAerial({ batch, bb, settleMs: settleAerialMs, challengeMs, sessions, only: ids }),
     bundles: async (ids) => {
-      const todo = ids.filter((id) => !existsSync(join(batch, "bundles", id, "PROMPT.md")) && !existsSync(join(batch, "bundles", id, "no-look.json")));
+      const todo = ids.filter((id) => !existsSync(join(batch, "bundles", id, "manifest.json")) && !existsSync(join(batch, "bundles", id, "no-look.json")));
       if (todo.length) execFileSync("node", [join(HARNESS, "tools/looks-make.mjs"), batch, ...todo], { stdio: "inherit" });
       const keys = new Map(readPlan(batch).map(({ id, key }) => [id, key]));
       for (const id of ids) {
-        if (!existsSync(join(batch, "bundles", id, "no-look.json"))) checkImages(batch, id, keys.get(id));
+        if (!existsSync(join(batch, "bundles", id, "no-look.json"))) checkBundle(batch, id, keys.get(id));
       }
     },
     fanOut: (ids) => (model === lookModel().model ? gatewayFanOut : fanOut)({ batch, harness: HARNESS, fx, model, tag, ids }),
     write: async (id, run) => {
       const checked = execFileSync("node", [join(HARNESS, "tools/looks-check.mjs"), batch, id, run, "--model", model, "--write"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
       const result = JSON.parse(checked);
-      return { written: result.valid && result.shows !== "no" && existsSync(join(batch, "bundles", id, "look.json")) };
+      return { written: result.valid && clearReference(result.shows) && existsSync(join(batch, "bundles", id, "look.json")) };
     },
   };
 }

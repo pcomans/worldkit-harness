@@ -814,10 +814,7 @@ func _parent_until_ready() -> void:
 ## removed), started at the cell's middle (a corner of that tile's level-1
 ## parent, 17/160001/80001, so level 0 is wanted there): the place loads,
 ## nothing failed or logged; the parent is not shown, each of its three
-## other level-0 tiles is shown alone over its middle, and nothing over the
-## sea tile's. Known red (PHP-269): TreeSource refuses the sea tile (the
-## contract's "until the game draws the sea there"); once the game draws
-## the sea there, "nothing over it" wants a second look.
+## other level-0 tiles is shown alone over its middle, as is the generated water.
 func _empty_leaf_refines() -> void:
 	const S := "selection.empty-leaf-refines"
 	var sea := Vector3i(18, CELL.x * 4 + 3, CELL.y * 4 + 3)
@@ -836,7 +833,7 @@ func _empty_leaf_refines() -> void:
 		_check(false, S, "the place stopped: %s" % [str(l.failures[0]).replace(dir, "<world>") if not l.failures.is_empty() else "no reason given"])
 	else:
 		_check(ok and l.failures.is_empty() and caught.is_empty(), S, "not settled cleanly (settled %s, failures %s, errors logged %s)" % [ok, l.failures.slice(0, 2), Array(caught).slice(0, 2)])
-		for c: Array in [[sea.y - 1, sea.z - 1, [0]], [sea.y, sea.z - 1, [0]], [sea.y - 1, sea.z, [0]], [sea.y, sea.z, []]]:
+		for c: Array in [[sea.y - 1, sea.z - 1, [0]], [sea.y, sea.z - 1, [0]], [sea.y - 1, sea.z, [0]], [sea.y, sea.z, [0]]]:
 			var r := l.frame.rect_of(0, c[0], c[1])
 			var mid := Vector2((float(r[0]) + float(r[2])) * 0.5, (float(r[1]) + float(r[3])) * 0.5)
 			_check(_shown_over(l, mid) == c[2], S, "levels %s shown over the middle of 18/%d/%d, not %s" % [_shown_over(l, mid), c[0], c[1], c[2]])

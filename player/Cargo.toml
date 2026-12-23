@@ -1,0 +1,49 @@
+[package]
+name = "worldkit-player"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = [
+    "3d", "default_app", "default_platform", "https", "png", "jpeg", "webp",
+    "tonemapping_luts", "bluenoise_texture", "bevy_gltf", "gltf_animation", "ui", "bevy_ui_widgets", "bevy_settings",
+] }
+bevy_rapier3d = { version = "0.37.0", default-features = false, features = ["dim3", "async-collider"] }
+# Meshopt in Rust: the C++ crate does not compile for the browser.
+bevy_3d_tiles_prepare = "0.3.2"
+base64 = "0.23.1"
+bytemuck = "1.25"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+# The physics engine under bevy_rapier3d, for shapes that can be handed from a worker.
+rapier3d = { version = "0.36.1", default-features = false, features = ["dim3", "f32", "serde-serialize"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+reqwest = { version = "0.13.5", default-features = false, features = ["http2", "rustls", "brotli", "gzip"] }
+sha2 = "0.11.3"
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["webgpu"] }
+web-sys = { version = "0.3", features = ["Crypto", "Document", "Element", "Location", "SubtleCrypto", "UrlSearchParams", "Window"] }
+js-sys = "0.3"
+postcard = { version = "1.2", default-features = false, features = ["use-std"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+
+[dev-dependencies]
+postcard = { version = "1.2", default-features = false, features = ["use-std"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+[profile.release]
+lto = "thin"

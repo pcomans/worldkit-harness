@@ -21,7 +21,7 @@ game/trees/
   far.json                each model's far levels, measured: format world-harness/tree-far-levels, version 1
   <variant>/<i>.glb       a model: the i-th seed exported of that variant
   unknown/0.glb           the stand-in for a tree of no known species: magenta
-  .gdignore               Godot does not import them; the game reads the files
+  .gdignore             keeps them out of Godot's texture import
 ```
 
 `models.json` has `variants`, one per tree variant of the kind table

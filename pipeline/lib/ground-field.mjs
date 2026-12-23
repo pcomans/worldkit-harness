@@ -256,7 +256,7 @@ export function gradedField({ surface, gridM, fit, lines = {}, roads, clip, sea 
   // grid and run the piece, movement and shipped-surface checks as usual.
   const grid = { g, k, slope, least, most, i0, j0, nx, ny, count, inBox, at, ij, surveyAt };
   const state = read(() =>
-    solveField(grid, { fit, lines, roads, clip, sea, buildings, water, pieces }));
+    solveField(grid, { fit, lines, roads, clip, sea, buildings, water, pieces }), count);
   return fieldQueries(grid, state, surface, gridM, pieces);
 }
 

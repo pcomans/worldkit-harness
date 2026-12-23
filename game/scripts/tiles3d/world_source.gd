@@ -6,7 +6,7 @@ extends RefCounted
 ## 18 − L, level 2 a cell, 1 a quarter, 0 a sixteenth (i east, j north).
 ##
 ## TreeSource (the one world tree, tileset.json and its subtrees,
-## docs/TILES3D_FORMAT.md version 5) implements it. EarthLoader requests
+## docs/TILES3D_FORMAT.md version 8) implements it. EarthLoader requests
 ## availability pages before asking for a block and its children.
 ##
 ## A tile's content holds no position of the world: its address says where
@@ -61,7 +61,7 @@ func read(_data: Dictionary, _dir: String) -> String:
 
 
 ## The tile at (level, i, j): {} when there is none (not built), else
-## {file (a path the loader's files read), box (its boundingVolume.box, in
+## {file (a GLB path) or open_water (height and skirt), box (its boundingVolume.box, in
 ## the tile's own frame), error (geometricError)} and what `placement` needs.
 func tile(_level: int, _i: int, _j: int) -> Dictionary:
 	return {}

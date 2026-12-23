@@ -8,9 +8,12 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { BARRIER_CLASSES } from "../pipeline/lib/classify.mjs";
-import { readTile } from "../pipeline/lib/glb-read.mjs";
+import { tileStage } from "../pipeline/lib/tile-meshes.mjs";
+import { tileGlb, FORMAT_VERSION } from "../pipeline/lib/tiles3d-write.mjs";
+import { waterRecipe } from "../pipeline/lib/open-water.mjs";
+import { readTile, readSubtree } from "../pipeline/lib/glb-read.mjs";
 import { boxesOfTriangles } from "../pipeline/lib/jagged-tops.mjs";
-import { gridX, tileBounds, tileId, tileLonLat, tileSizeM } from "../pipeline/lib/quad-grid.mjs";
+import { contentUri, gridX, tileBounds, tileId, tileLonLat, tileSizeM } from "../pipeline/lib/quad-grid.mjs";
 
 // The partition's owner codes for a cell outside the place and a cut cell.
 const GROUND_OUTSIDE = 0xffff;
@@ -340,17 +343,40 @@ export function treeTiles(out, { T = 0, projection } = {}) {
   if (typeof projection?.toPlan !== "function") throw new Error(`treeTiles: ${out}: read with the place's projection (its tiles are decoded by their address, then planned), none given`);
   const L = 18 - T;
   const tiles = [];
+  const base = join(out, "tiles");
+  const world = JSON.parse(readFileSync(join(base, "tileset.json"))).metadata.properties;
+  if (world.format_version !== FORMAT_VERSION) throw Error("Unexpected world format_version " + world.format_version);
+  const d = L - 14, side = 2 ** d;
   for (const root of ["w", "e"]) {
-    const dir = join(out, "tiles", root, "t", String(L));
+    const dir = join(base, root, "s", "14");
     if (!existsSync(dir)) continue;
-    for (const ix of readdirSync(dir)) {
-      for (const file of readdirSync(join(dir, ix))) {
-        if (!/^\d+\.glb$/u.test(file) || !/^\d+$/u.test(ix)) throw new Error(`${join(dir, ix, file)}: not a tile's file (<x>/<y>.glb)`);
-        const [x, y] = [gridX(root, L, Number(ix)), Number(file.slice(0, -4))];
-        tiles.push({ id: tileId(L, x, y), L, x, y, ...readTreeTile(readFileSync(join(dir, ix, file)), { L, x, y, projection }) });
+    for (const ix of readdirSync(dir)) for (const file of readdirSync(join(dir, ix))) {
+      const page = readSubtree(readFileSync(join(dir, ix, file)));
+      for (let i = 0; i < side; i++) for (let j = 0; j < side; j++) {
+        if (!page.available(d, i, j)) continue;
+        const x = gridX(root, L, Number(ix) * side + i), y = parseInt(file, 10) * side + j;
+        const glb = page.content(d, i, j) ? readFileSync(join(base, contentUri(L, x, y)))
+          : waterBytes(L, x, y, projection, waterRecipe(page, d, i, j, world));
+        const tile = { id: tileId(L, x, y), L, x, y, ...readTreeTile(glb, { L, x, y, projection }) };
+        if (!page.content(d, i, j)) tile.waterBytes = glb;
+        tiles.push(tile);
       }
     }
   }
   if (tiles.length === 0) throw new Error(`${join(out, "tiles")}: no T${T} tile in the world tree`);
   return tiles.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+// Feed generated water to the same triangle and shared-side checks as files.
+const materials = JSON.parse(readFileSync(new URL("../game/materials.json", import.meta.url))).materials;
+function waterBytes(L, x, y, projection, { height, skirt }) {
+  const rect = planBox(L, x, y, projection);
+  const [w, s, e, n] = rect, key = "sea:outside";
+  const mesh = {
+    vertices: [[w,s], [e,s], [e,n], [w,n]].map(point => ({ point, height })),
+    triangles: [[0,1,2], [0,2,3]].map(corners => ({ key, corners })),
+    palette: [{ key, material: "water" }], buildings: [], barriers: [],
+  };
+  const stage = tileStage(mesh, { rect, level: 18 - L, skirt_m: skirt });
+  return tileGlb(stage, { L, x, y, projection, materials, rectMm: rect });
 }

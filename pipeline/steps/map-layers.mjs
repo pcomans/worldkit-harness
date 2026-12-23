@@ -1,3 +1,5 @@
+import { surveyWater } from "../lib/place.mjs";
+import { pierUnder } from "../lib/pier-decks.mjs";
 import { containsSquare } from "../lib/quad-grid.mjs";
 import { buildingOnLand } from "../lib/building-rules.mjs";
 import { belowGroundDrops, classify, roadTypeCounts, roadWidthFailures, roadWidthsNotRead, unclassifiedRoadFailures } from "../lib/classify.mjs";
@@ -109,7 +111,7 @@ export function mapLayers({
   // by it (decks.mjs guessedDecksOverPassages; docs/DECKS.md, A deck across a way).
   const decksOverPassages = guessedDecksOverPassages(deckList, passagePlan.passages.filter((p) => p.status === "drawn").map((p) => ({ key: p.key, line: p.line })),
     { entries: deckEntries, newer: deckNewer, flown: decksMeasured?.survey.flown ?? null, inPlace: deckInPlace });
-  const onGroundDecks = decksMeasured ? decksOnGround(deckList, deckEntries, { newer: deckNewer, flown: decksMeasured.survey.flown }) : new Map();
+  const onGroundDecks = decksMeasured ? decksOnGround(deckList, deckEntries, { piers: piers.decks, newer: deckNewer, flown: decksMeasured.survey.flown }) : new Map();
   // Its mirror: a ground road between two drawn decks the survey measures as
   // one clean deck along its whole length is a deck (decks.mjs decksBetween).
   // Its stretches are read on the structures after the on-ground rule, so a
@@ -232,28 +234,21 @@ export function mapLayers({
   // masks them all), and as drawn: less those a piece replaces; the place's
   // whole for the field, near the cells built for the meshes.
   const mappedBuildings = all.buildings;
-  // A building whose ground under its centroid is water (with a water
-  // level: the survey there at or under it; the water inside the outline, a
-  // pier's part the survey shows as the water) is not drawn: the survey shows
-  // nothing it stands on, and its box would stand on the water's survey as if
-  // measured. Listed with why (todo.json buildings_over_water, the console).
+  // An accepted deck can support a building over surveyed water.
+  // Report unsupported buildings in todo.json and omit them from the bake.
+  const threshold = surveyWater(place);
   const buildingsOverWater = water == null ? [] : ruledBuildings.flatMap(({ feature, footprint }) => {
     const middle = centroid(footprint);
+    if (pierUnder(footprint, piers.decks)) return [];
     const under = surveyHeight(...middle);
-    if (under == null || under > water) return [];
+    if (under == null || under > threshold) return [];
     return [{ key: feature.source_key, ground_under_centroid_m: round3(under), at: [round3(middle[0]), round3(-middle[1])],
-      why: `its ground is water: the survey under its centroid (${round3(under)} m) is at or under the water level (${water} m), so nothing it stands on is shown: not drawn` }];
+      why: `its ground is water: the survey under its centroid (${round3(under)} m) is at or under the survey water level (${threshold} m), so nothing it stands on is shown: not drawn` }];
   }).sort((a, b) => compareSourceKeys(a.key, b.key));
   const overWater = new Set(buildingsOverWater.map((b) => b.key));
   if (water != null) console.log(`buildings whose ground is water, NOT DRAWN (todo.json buildings_over_water): ${buildingsOverWater.length}${buildingsOverWater.length ? `: ${buildingsOverWater.map((b) => b.key).join(", ")}` : ""}`);
   const allBuildings = ruledBuildings.filter((b) => !replaced.buildings.has(b.feature.source_key) && !overWater.has(b.feature.source_key));
-  // The piers as todo.json lists them: each made land with the cells it
-  // meets and how many of its survey pixels show the water (drawn as the
-  // water, inside the land: the survey's own word, as at any shore); each
-  // not, with why and the map's buildings whose centroid stands on it, by
-  // what this build draws (allBuildings): those not drawn, and any drawn
-  // (a refused pier inside the outline, its buildings the outline's). World
-  // x, z.
+  // Keep survey counts and coverage separate from the decks actually planned.
   const piersListed = piers.land.length || piers.refused.length || piers.inside_outline.length ? (() => {
     const world = ([x, y]) => [round3(x), round3(-y)];
     const pierOf = new Map(mapFeatures.filter((f) => f.area).map((f) => [f.source_key, f.area]));
@@ -261,6 +256,7 @@ export function mapLayers({
     const footprints = mapFeatures.filter((f) => classify(f)?.kind === "building").map((f) => ({ key: f.source_key, footprint: canonicalMultiPolygon(f.area, { label: f.source_key, round: true, validate: true }) }));
     const standing = (key) => (pierOf.has(key) ? footprints.filter((b) => buildingOnLand(b.footprint, pierOf.get(key))).map((b) => b.key) : []);
     return {
+      decks: piers.decks.map(({ area: shape, box, ...deck }) => ({ ...deck, area_m2: round3(area(shape)), cells: cellsTouched(projection, { rings: shape.flat() }) })),
       land: piers.land.map(({ key, tag, area: shape, pixels, water_pixels: water }) => ({ key, tag, area_m2: round3(area(shape)), cells: cellsTouched(projection, { rings: shape.flat() }), pixels, water_pixels: water })),
       refused: piers.refused.map(({ at, ...r }) => {
         const on = standing(r.key);
@@ -272,11 +268,9 @@ export function mapLayers({
     };
   })() : null;
   for (const { key, buildings_not_drawn: off, buildings_drawn: on } of piersListed?.refused ?? []) {
-    if (off.length) console.log(`piers: ${key} is not land: the buildings standing on it are not drawn: ${off.join(", ")}`);
-    if (on.length) console.log(`piers: ${key} is not land, yet the buildings standing on it are drawn (their centroids lie in the outline): ${on.join(", ")}`);
+    if (off.length) console.log(`piers: ${key} is unresolved: the buildings standing on it are not drawn: ${off.join(", ")}`);
+    if (on.length) console.log(`piers: ${key} is unresolved, yet the buildings standing on it are drawn (their centroids lie in the outline): ${on.join(", ")}`);
   }
-  for (const { key, water_pixels: water, pixels } of piersListed?.inside_outline ?? []) if (water) console.log(`piers: ${key} lies wholly inside the outline (not decided); ${water} of its ${pixels} survey pixels show no deck: the survey's water there is drawn as the water (todo.json piers.inside_outline)`);
-  for (const { key, water_pixels: water, pixels } of piersListed?.land ?? []) if (water) console.log(`piers: ${key} is land; ${water} of its ${pixels} survey pixels show the water, drawn as the water there, inside the land (todo.json piers.land)`);
   const buildings = allBuildings.filter(isNear);
   // Rule d's openings in plan (passages.mjs openingPlan): each drawn
   // passage's ribbon and margin in its building, in pieces along it; their

@@ -8,7 +8,10 @@ file says why.
 The [illustrated terrain investigation](terrain/index.html) records the
 Worldkit, 3dfier, Surface First, City4CFD and CityLODer comparisons, including
 where the experiments misled us. Open the HTML file locally to flip between
-matched Godot views.
+matched views.
+
+The [Solari trial](BEVY_SOLARI.md) records what Bevy's ray traced lighting did in
+the Bevy player, and why the player does without it.
 
 **Adding an entry.** Add one when a finding is likely to matter again: a
 cause, a measured limit, a mistake and the check that prevents it. Put it
@@ -155,11 +158,9 @@ first place's one sea cell stopped building with a newer map snapshot.
 
 A method study found the coastline running through a building on a pier,
 with the building's centroid on the water side, and concluded that today's
-build would drop it. The owner decided on 2026-11-25 that a pier drawn in the
-map is land at its deck height, with its buildings kept: built since
-(docs/PLACE.md, Piers: a pier the survey holds joins the land and its
-buildings are drawn on its deck). [measured, 2026-11-26: the centroid test
-dropped such a building; on a city's waterfront it is now drawn]
+build would drop it. A pier can support a building beyond the coastline.
+Use [pier coverage](PLACE.md#piers) for ownership and the structural deck
+for its base. A centroid over water alone cannot rule out support.
 
 ### Check for a measurement before building a rule or a guess
 

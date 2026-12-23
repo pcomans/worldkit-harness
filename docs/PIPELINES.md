@@ -1,7 +1,7 @@
 # From a map revision to a playable world
 
 [Public walkthrough](https://worldkit.build/pipelines/) · [Spatial contract](WORLD.md) ·
-[Storage and recovery](WORLD_STORAGE.md) · [Decisions](STORAGE_DECISIONS.md)
+[Storage and recovery](WORLD_STORAGE.md) · [Incremental build measurements](INCREMENTAL_BUILDS.md) · [Decisions](STORAGE_DECISIONS.md)
 
 This guide covers the authoring, build and runtime pipeline. The
 public demo runs an earlier build.
@@ -48,7 +48,7 @@ flowchart TD
   H -->|Investigate failures and rebuild| B
   H -->|Pass| N["Release · Player + assets + tiles"]
   subgraph runtime["03 · Runtime"]
-    M["Load one release in Godot"]
+    M["Load one release in the player"]
     P["Stream nearby tiles and choose detail by distance"]
     Q["Play · Walk and drive with terrain collision"]
     M --> P --> Q
@@ -86,7 +86,7 @@ The optional agent passes above are available independently of this work.
 | World Build · During fitting | The builder reads the pinned survey and fits individual surfaces. | Compare each ambiguous return with candidate ground, wall and deck surfaces. Flag points that fit more than one surface or none. Check proposed labels against independent measurements. |
 | World Build · After wall fitting | The [wall fit](MAPPED_WALLS.md) already distinguishes ground on either side of a face. | Reclassify uncertain samples where the two sides meet around a wall end before fitting terrain. Measure error on both sides and around each wall end. Check that the correction leaves nearby roads intact. |
 | World Build · Terrain fitting | With a water level, qualifying [waterfront piers](PLACE.md#piers) use the surveyed deck as land. | Fit the transition from shore to pier. Compare the path profile with the survey and check for a step or dip at the join. |
-| World Build · Once deck and ground heights are known | Eligible [bridge supports](DECKS.md#freeway-undersides-and-mapped-piers) use fixed mapped positions. Conflicts can prevent placement. | Fit column width and crossbeam dimensions where measurements support them. Keep the mapped position fixed, verify contact at both ends and recheck traffic clearance. Leave missing locations unresolved. |
+| World Build · Once deck and ground heights are known | Eligible [bridge supports](DECKS.md) use fixed mapped positions. Conflicts can prevent placement. | Fit column width and crossbeam dimensions where measurements support them. Keep the mapped position fixed, verify contact at both ends and recheck traffic clearance. Leave missing locations unresolved. |
 | Runtime · Route inspection | Scripted drives already record frame metrics. | Automatically replay the same inputs on two releases and report where the vehicle path, collision or frame time diverges. |
 
 World Authoring preserves the survey and any approved corrections.
@@ -143,7 +143,7 @@ surfaces. See [the execution order](build-pipeline.html) and
 
 **Output.** The builder writes a tile hierarchy rooted at
 `tiles/tileset.json`, a model library and reports including `todo.json`.
-A pinned build stages a matching Godot project.
+A pinned build also stages a matching project for the [earlier player](../game/README.md).
 
 **Acceptance.** Check the exit status and review the reports for ground
 displacement, clearance, open edges and unsupported geometry. Inspect
@@ -166,14 +166,14 @@ for compatible world updates.
 
 ## 3. Runtime
 
-**Input.** Open the session's player project and matching tileset in Godot.
+**Input.** The [Bevy player](../player/README.md) opens a published release. A build on
+your own disk still opens in the [earlier player](../game/README.md).
 
-**Process.** The [loader](TILES3D_LOADER.md) requests tiles around the
-player and the vehicle's projected position. It retains the parent tile
-until all required children are ready. The finest level supplies collision
-for walking and driving. Missing coverage appears as unknown ground
-without collision. A failed finest-level tile stops the session after
-retries and identifies the tile.
+**Process.** The player requests tiles around the person or the car. It
+keeps the parent tile until all required children are ready. The finest
+level supplies collision for walking and driving. The end of the built map
+fades into haze. If the ground below has not arrived, the person waits
+where they are. A tile that fails is named in the log and asked for again.
 
 **Output.** A playable session remains on the release it opened. A new
 session picks up an activation or rollback.
@@ -217,12 +217,15 @@ trusted private rclone target for automatic restore and publication.
 A confirmed miss permits a fresh solve. Integrity failures and remote
 errors surface to the caller.
 
-Look for `Saved roads solution` or `Reused roads solution` in the log.
-Compare the inputs, projection, runtime and solver source revisions when a
-result misses. The fingerprint includes every module in `pipeline/lib`.
-Even an unrelated library edit can invalidate a solve. Moving or renaming
-the result cannot establish compatibility. Mesh generation, review and
-drive checks run again. See [how to repeat a graded build](REFINING.md#repeating-a-graded-build).
+The log distinguishes `Saved` from `Reused` for each regional solve and
+local terrain window. Compare the [producer dependencies](INCREMENTAL_BUILDS.md#solver-source-identity),
+inputs, projection and runtime when a result misses. Moving or renaming
+a file cannot establish compatibility. Local terrain windows stay on the machine. On a miss a configured
+[contributor reader](CONTRIBUTOR_CACHE_PLAN.md) can reuse a signed mesh
+before computing locally. Set `WK_PUBLIC_BUILD_CACHE=off` to disable public requests.
+The builder recalculates the partition and shared edges, assembles the
+tiles and runs review and drive checks on every build. See
+[how to repeat a graded build](REFINING.md#repeating-a-graded-build).
 
 Active work uses the shared scratch root. Archive reviewed outputs only
 after writes finish. Keep reference images under the distinct private

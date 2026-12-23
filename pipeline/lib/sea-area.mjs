@@ -25,9 +25,7 @@
 //   below): what may STAND in the sea (owner, 2026-11-25: "sea, plus what
 //   stands on it": a structure over or under the water is one object for
 //   the whole place, never the cell's ground), what REFUSES the cell (a
-//   pier, jetty or quay: piers are land, piers.mjs, and one the survey
-//   holds makes its cells land cells, never cells of the sea area, so one
-//   seen here is a pier not made land, its height unknown; the water body
+//   pier, jetty or quay without coverage, the water body
 //   itself carrying a key not known; water with a hole in it),
 //   and everything else physical, LAND EVIDENCE (an islet, a beach, a land
 //   use, a building, a road not on a bridge: most likely reclaimed land or
@@ -95,10 +93,8 @@ const linesMeet = (a, b) => a.slice(1).some((p, i) => b.slice(1).some((q, j) => 
 // its key too).
 const hasKey = (t, prefix) => Object.keys(t).some((k) => k === prefix || k.startsWith(`${prefix}:`));
 export const ROLES = [
-  // Refuses: piers are land (owner, 2026-11-25), and one the survey holds
-  // is the place's land (piers.mjs), its cells never the sea area's; one
-  // here was not made land (todo.json piers.refused says why).
-  ["refuses", "a pier, a jetty or a quay not made land (piers are land where the survey holds them: todo.json piers.refused says why not this one)", (t) => pierTag(t) != null],
+  // Resolved decks already have coverage. Missing structures cannot be open water.
+  ["refuses", "an unresolved pier, jetty or quay (see todo.json piers.refused)", (t) => pierTag(t) != null],
   // Refuses: the water body itself says more is there than water.
   ["refuses", "the water itself carrying a key not known", (t) => isWater(t)],
   // May stand in the sea.

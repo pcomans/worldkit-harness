@@ -1,17 +1,4 @@
-// Piers are land (docs/PLACE.md, Piers). The waterfront place
-// (tests/fixtures/sea-place.mjs, layout "pier") has a sea area; sea cells
-// are built on the halving grid (tests/sea-cells.test.mjs). Its build
-// tests (the held pier's ground at its deck in both cells and no gap at
-// the cell line, the building on it drawn on its deck, the piers not held
-// listed with why, the floating pier's shed, the building reaching off the
-// deck, the buildings whose ground is water at no level, two builds byte
-// for byte) were deleted with the WHFM layout they read and are not
-// rewritten for the halving grid. Kept: the roof derive (pipeline/derive-heights.mjs) reads the land
-// the piers make, and on the synthetic place with a water level over its
-// lower part (no sea area: built) a building whose ground is water is
-// drawn at no tile level, one on land at all five. Which piers the survey
-// holds, on made-up surveys, is tests/piers.test.mjs.
-
+// Pier coverage, support and structural geometry on a synthetic survey.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -21,7 +8,7 @@ import test from "node:test";
 
 import { centroid, pointInRing, signedRingArea } from "../pipeline/lib/geometry.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
-import { PIER, writeSeaPlace } from "./fixtures/sea-place.mjs";
+import { CELLS, PIER, writeSeaPlace } from "./fixtures/sea-place.mjs";
 import { temporaryDir } from "./helpers.mjs";
 import { treeTiles } from "./reader.mjs";
 import { readGenerated } from "../pipeline/lib/world-tree.mjs";
@@ -79,4 +66,42 @@ test("on the synthetic place with a water level over its lower part, a building 
   // A building drawn at level 0, the largest: held at every level.
   const ring = all.filter((b) => b.level === 0).map((b) => b.rings[0]).sort((a, b) => Math.abs(signedRingArea(b)) - Math.abs(signedRingArea(a)))[0];
   assert.deepEqual(levelsHolding(all, centroid([[ring]])), [0, 1, 2, 3, 4]);
+});
+
+test("fixed and floating pier buildings meet their slabs at every detail level", { timeout: 300_000 }, async () => {
+  const dir = temporaryDir();
+  const place = writeSeaPlace(join(dir, "place"), { layout: "pier" });
+  const out = join(dir, "out");
+  const bake = await run([fileURLToPath(new URL("../pipeline/build-slice.mjs", import.meta.url)), place, out, "--start=" + CELLS.SW]);
+  assert.equal(bake.code, 0, bake.output.slice(-1500));
+  for (let T = 0; T <= 4; T++) {
+    const tiles = treeTiles(out, { T, projection: createProjection(ORIGIN) });
+    for (const [feature, top] of [[PIER.building, 3], [PIER.offDeck, 3], [PIER.floatingShed, -0.4]]) {
+      const [a,b,c,d] = feature.rect;
+      const center = [(a+c)/2, -(b+d)/2];
+      const building = tiles.flatMap(t => t.buildings).find(box => pointInRing(center, box.rings[0]));
+      assert.ok(tiles.some(t => t.decks.some(deck => Math.abs(deck.top_m - top) < 0.01)));
+      assert.ok(building && Math.abs(building.base_m - top) < 0.01, `T${T} building ${feature.id} at ${building?.base_m} should meet ${top}`);
+    }
+  }
+});
+
+test("a baked gangway follows the floating dock at every level", {timeout: 300_000}, async () => {
+  const dir = temporaryDir();
+  const place = writeSeaPlace(join(dir, "place"), {layout: "pier",
+    fields: {water_level_m: 0.969, survey_water_level_m: -1},
+    ways: [{id: 901, points: [[250,135],[250,160]], tags: {highway:"footway", bridge:"yes"}}]});
+  const out = join(dir, "out");
+  const bake = await run([fileURLToPath(new URL("../pipeline/build-slice.mjs", import.meta.url)), place, out, "--start=" + CELLS.SW]);
+  assert.equal(bake.code, 0, bake.output.slice(-1600));
+  const world = JSON.parse(readFileSync(join(out, "tiles", "tileset.json"))).metadata.properties;
+  assert.equal(world.water_level_m, 0.969);
+  const todo = JSON.parse(readFileSync(join(out, "todo.json")));
+  assert.deepEqual(todo.decks.decks.find(d => d.key === "w901").lists.gangway.landings.map(l => l.height_m), [3,1.569]);
+  for (let T=0; T<=4; T++) {
+    const decks = treeTiles(out, { T, projection:createProjection(ORIGIN) }).flatMap(t => t.decks);
+    const pts = decks.flatMap(d => d.triangles.flatMap(t => t.points)).filter(([x,y,z]) =>
+      Math.abs(x-250)<1.1 && z < -135.1 && z > -159.9);
+    assert.ok(pts.some(([,y,z]) => Math.abs(y - (3+(z+135)*1.431/25)) < 0.025), "sloped deck missing at T"+T);
+  }
 });

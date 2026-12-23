@@ -70,3 +70,27 @@ test("prediction ignores abrupt jumps", async () => {
   const prior = frame.coords({ x: 0, z: 0 });
   assert.equal(predict(frame, { x: 300, z: 0 }, prior, 0.1).x, 300);
 });
+
+test("open water keeps its own address and covers its rectangle with a double-sided skirt", async () => {
+  const { waterPart } = await import("./water.js");
+  const { waterRecipe } = await import("../pipeline/lib/open-water.mjs");
+  const world = { water_level_m: -1.23456, level_skirt_m: [0.55, 0.55, 1.2, 1.2, 2.4] };
+  const page = { available: (d, x, y) => d === 2 && x === 1 && y === 2 };
+  const recipe = waterRecipe(page, 4, 5, 9, world);
+  assert.deepEqual(recipe, { height: -1.2346, skirt: 0.55 });
+  assert.throws(() => waterRecipe(page, 0, 0, 0, world), /Invalid open water/);
+  const tree = makeTree(descendants(top).map(t => t.L === 18 ? { ...t, openWater: recipe } : t));
+  const tile = [...tree.values()].find(t => t.openWater);
+  const { position, normal, index } = waterPart(tile);
+  assert.equal(index.length, 18 * 3);
+  const heights = new Set(position.filter((_, i) => i % 3 === 1));
+  assert.deepEqual(heights, new Set([Math.fround(recipe.height), Math.fround(recipe.height - recipe.skirt)]));
+  assert.deepEqual(Array.from(normal.slice(0, 3)), [0, 1, 0]);
+  for (let k = 0; k < index.length; k += 3) {
+    const [a,b,c] = index.slice(k,k+3).map(i => i*3);
+    const u = position.slice(b,b+3).map((p,i) => p-position[a+i]);
+    const v = position.slice(c,c+3).map((p,i) => p-position[a+i]);
+    const n = normal.slice(a,a+3);
+    assert(n[0]*(u[1]*v[2]-u[2]*v[1]) + n[1]*(u[2]*v[0]-u[0]*v[2]) + n[2]*(u[0]*v[1]-u[1]*v[0]) > 0);
+  }
+});

@@ -17,6 +17,37 @@ changes.
   City of Helsinki's 2021 elevation model and 2017 reality mesh (City of
   Helsinki, CC BY 4.0). Keep those credits with the images.
 
+## The Bevy player's street files
+
+`player/mac-app.sh` packs these into the app. They are kept in
+[worldkit-assets](https://github.com/pcomans/worldkit-assets/tree/main/streets);
+[how they are made](tools/street-study/README.md).
+
+| Files | Where they come from | Terms |
+| --- | --- | --- |
+| `models/car-*.glb` | the street car kit of `pcomans/treasure-island`, written out by `tools/street-study/cars.mjs` | CC BY 4.0, see below |
+| `boulder.png` | `boulder_albedo.png` of `pcomans/treasure-island`, generated there from a text prompt with Codex image generation; unchanged | CC BY 4.0, see below |
+| other `models/*.glb` | street furniture written by our own scripts, with the mesh helpers of that car kit | © 2026 Philipp Comans, CC BY 4.0 |
+| `ground_*.png` | generated from text prompts with fal's PATINA by `tools/street-study/ground.py`. fal marks the model for commercial use and claims no rights in what it makes | CC BY 4.0, to the extent we hold rights in them |
+| `<level>_<x>_<y>*.png`, `objects.json`, `rocks.json`, `index.json` | drawn from map data, with inferred wear, parking and stones | © OpenStreetMap contributors, ODbL, <https://www.openstreetmap.org/copyright> |
+| `waves.png` | computed by `tools/street-study/waves.mjs` | MIT, as this repository |
+
+Credit for the files from `pcomans/treasure-island`: "Grand Treasure Island by Philipp Comans
+(<https://grandtreasureisland.vercel.app/>), licensed under CC BY 4.0
+(<https://creativecommons.org/licenses/by/4.0/>)". We changed the car kit's
+output format.
+
+## Code by others in the Bevy player
+
+`water.wesl` is ported from the bay water shader of
+`pcomans/treasure-island` (MIT, © 2026 Philipp Comans). Its `hash` is Dave
+Hoskins' "Hash without Sine", and the `hash` of `street.wesl` and `verge.rs`
+is adapted from it:
+
+> Copyright (c) 2014 David Hoskins. MIT License: the permission and
+> warranty text of [LICENSE](LICENSE) applies to it under this copyright
+> notice.
+
 ## Not covered
 
 - The tree models and material textures the harness installs into

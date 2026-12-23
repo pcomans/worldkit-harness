@@ -103,8 +103,8 @@ const UPDATE_M := 4.0
 const UPDATE_S := 0.25
 ## A car moving faster than this (m/s) holds the quarter under it.
 const MOVING_MPS := 0.5
-## Fetch and build order: distance from where the focus will be, plus this
-## per level (coarse tiles are few and cover much, so they come early).
+## Keep coarse coverage ahead at distance, but never delay the siblings
+## needed to replace a parent under the player.
 const LEVEL_BIAS := [0.0, 300.0, 200.0, 120.0, 0.0, 0.0]
 
 ## The terrain material marks unknown ground in the build. The player
@@ -507,7 +507,7 @@ func _update() -> void:
 	held.append_array(places)
 	var points: Array[Vector2] = held.duplicate()
 	points.append(focus + velocity * LOOKAHEAD_S)
-	for key: String in tiles:
+	for key: String in tiles.keys():
 		var t: Dictionary = tiles[key]
 		if t.level < 4:
 			continue
@@ -560,7 +560,7 @@ func _visit(t: Dictionary, can_draw: bool, points: Array[Vector2], held: Array[V
 	if refine:
 		if t.children == null:
 			_request_block(t)
-		else:
+		if t.children != null:
 			for k: String in t.children:
 				kids.append(tiles[k])
 	var kids_ready := not kids.is_empty()
@@ -598,6 +598,10 @@ func _request(t: Dictionary) -> void:
 	t.state = "wanted"
 	if t.level == 0:
 		stats.l0_requested += 1
+	if t.file.has("open_water"):
+		t.state = "arrived"
+		_jobs.append({"tile": t, "bytes": PackedByteArray(), "step": 0})
+		return
 	_pending.append({"tile": t, "path": files.cell_file(t.file.file), "priority": 0.0})
 
 
@@ -609,7 +613,29 @@ func _request_block(_t: Dictionary) -> void:
 func _priority(job: Dictionary) -> float:
 	var ahead := focus + velocity * LOOKAHEAD_S
 	var t: Dictionary = job.tile
-	return _dist(t.rect, [ahead]) + LEVEL_BIAS[t.level]
+	var here := _dist(t.rect, [focus])
+	var distance := minf(here, _dist(t.rect, [ahead]))
+	if here == 0.0:
+		return -100.0 + t.level
+	# A refinement is visible only when every sibling is built. This also
+	# gives ancestors of the visible group priority over distant scenery.
+	if tiles.has(t.parent) and _dist(tiles[t.parent].rect, [focus]) == 0.0:
+		return -80.0 + t.level
+	# A pending move holds a second collision ring until it is safe to land.
+	if t.level == 0 and not sources.is_empty() and _dist(t.rect, _sources_in_place()) < ring_of(1):
+		return -60.0
+	var camera := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var behind := 0.0
+	if camera != null:
+		var dir := -camera.global_transform.basis.z
+		var r: Array = t.rect
+		# The support corner furthest forward: never penalize a rectangle
+		# straddling the camera plane, or an overhead view.
+		var corner := Vector2(r[2] if dir.x > 0 else r[0], r[3] if dir.z > 0 else r[1])
+		var eye := Vector2(camera.global_position.x + origin_x, camera.global_position.z + origin_z)
+		if Vector2(dir.x, dir.z).dot(corner - eye) < -1.0:
+			behind = 160.0
+	return distance + behind + LEVEL_BIAS[t.level]
 
 
 ## Hands pending fetches to `files` while it has room.

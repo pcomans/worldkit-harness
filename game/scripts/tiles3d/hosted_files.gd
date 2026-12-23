@@ -17,11 +17,68 @@ var _pending := {}
 var _installed := {}
 var _error := ""
 var _install: Callable
+signal texture_failed(asset: String, reason: String)
+var _loading := {}
+var _failed := {}
+var _ranks := {}
+var _consumers := {}
+class Admission:
+	var path: String
+	var obsolete := false
+
+
+var _scheduled: Array[Admission] = []
+var _obsolete := 0
+
+
+## Count logical slots in the current view. The HTTP transport still caps
+## actual transfers across all views, including requests already on the wire.
+func busy() -> int:
+	return super() - _obsolete
+
+
+## Distance to the closest consumer wins, even for a shared map. Rebuild
+## from current demand so an unloaded tile cannot hold its old priority.
+func reprioritize(demand: Dictionary) -> void:
+	_obsolete = 0
+	for job: Admission in _scheduled:
+		job.obsolete = not demand.has(job.path)
+		if job.obsolete:
+			_obsolete += 1
+	_ranks.clear()
+	for path: String in demand:
+		var key := path.trim_prefix("hosted/")
+		var rank: float = demand[path]
+		if pages.has(key):
+			_ranks[pages[key]] = rank
+			continue
+		var entry: Dictionary = tiles.get(key, {})
+		if not _valid(entry.get("hash")):
+			continue
+		_ranks[entry.hash] = minf(rank, _ranks.get(entry.hash, INF))
+		if not entry.get("assets", []) is Array:
+			continue
+		for name: Variant in entry.get("assets", []):
+			if not name is String or _installed.has(name):
+				continue
+			_ranks[name] = minf(rank, _ranks.get(name, INF))
+	for id: String in _consumers:
+		for name: String in _consumers[id]:
+			_ranks[id] = minf(_ranks.get(id, INF), _ranks.get(name, INF) + _consumers[id][name])
+
+
+func _rank(url: String) -> float:
+	return _ranks.get(url.get_slice("?", 0).get_file(), INF)
+
+
+func textures_pending() -> bool:
+	return not _loading.is_empty()
 
 
 func _init(pin: Dictionary) -> void:
 	super("")
 	session = pin
+	transport.http_priority = _rank
 	add_child(transport)
 
 
@@ -148,39 +205,80 @@ func forget(path: String) -> void:
 	_installed.erase(key)
 
 
-func _asset(name: String) -> bool:
-	if _installed.has(name):
+## Start each unique asset once. Tree meshes are required for placement.
+## Swatches can draw immediately with their baked colour and roughness.
+func _prepare(asset: String) -> bool:
+	if _installed.has(asset) or _loading.has(asset):
 		return true
-	if name.begins_with("trees/"):
-		var tree: Variant = assets.trees.get(name.trim_prefix("trees/"))
-		if not tree is Dictionary:
-			return false
-		if (await _object(tree.get("hash"))).is_empty():
-			return false
-		if not _install.call(name, tree, CACHE.path_join(tree.hash)):
-			return false
-	elif name.begins_with("swatches/"):
-		var swatch: Variant = assets.swatches.get(name.trim_prefix("swatches/"))
-		if not swatch is Dictionary or not swatch.get("etc2") is Dictionary or not swatch.get("s3tc") is Dictionary:
-			return false
-		var maps: Dictionary = swatch.get("etc2" if OS.has_feature("etc2") and not OS.has_feature("s3tc") else "s3tc", {})
-		var textures := {}
-		for map in ["basecolor", "normal", "roughness"]:
-			var id: Variant = maps.get(map)
-			if (await _object(id)).is_empty():
-				return false
-			if _installed.has(name):
-				return true
-			var texture := CompressedTexture2D.new()
-			if texture.load(CACHE.path_join(id)) != OK:
-				return false
-			textures[map] = texture
-		if not _install.call(name, swatch, textures):
-			return false
-	else:
+	if _failed.has(asset):
 		return false
-	_installed[name] = true
+	if asset.begins_with("trees/"):
+		var tree: Variant = assets.trees.get(asset.trim_prefix("trees/"))
+		if not tree is Dictionary or not _valid(tree.get("hash")):
+			return false
+		_loading[asset] = {}
+		_track(asset, tree.hash, 0.0)
+		_tree(asset, tree)
+		return true
+	if not asset.begins_with("swatches/"):
+		return false
+	var spec: Variant = assets.swatches.get(asset.trim_prefix("swatches/"))
+	if not spec is Dictionary or not spec.get("etc2") is Dictionary or not spec.get("s3tc") is Dictionary:
+		return false
+	var maps: Dictionary = spec.etc2 if OS.has_feature("etc2") and not OS.has_feature("s3tc") else spec.s3tc
+	for key in ["basecolor", "normal", "roughness"]:
+		if not _valid(maps.get(key)):
+			return false
+	if not _install.call(asset, spec, {}):
+		return false
+	_loading[asset] = {}
+	for key in ["basecolor", "normal", "roughness"]:
+		_track(asset, maps[key], 100.0)
+		_map(asset, spec, key, maps[key])
 	return true
+
+
+func _track(asset: String, id: String, bias: float) -> void:
+	if not _consumers.has(id):
+		_consumers[id] = {}
+	_consumers[id][asset] = bias
+	_ranks[id] = minf(_ranks.get(id, INF), _ranks.get(asset, INF) + bias)
+
+
+func _untrack(asset: String, id: String) -> void:
+	_consumers[id].erase(asset)
+	if _consumers[id].is_empty():
+		_consumers.erase(id)
+
+
+func _tree(asset: String, spec: Dictionary) -> void:
+	var bytes := await _object(spec.hash)
+	_untrack(asset, spec.hash)
+	if not bytes.is_empty() and _install.call(asset, spec, CACHE.path_join(spec.hash)):
+		_installed[asset] = true
+	else:
+		_failed[asset] = "Failed tree " + asset + " " + spec.hash
+	_loading.erase(asset)
+
+
+func _map(asset: String, spec: Dictionary, key: String, id: String) -> void:
+	var bytes := await _object(id)
+	_untrack(asset, id)
+	if _failed.has(asset):
+		return
+	var texture := CompressedTexture2D.new()
+	if not bytes.is_empty() and texture.load(CACHE.path_join(id)) == OK:
+		var textures: Dictionary = _loading[asset]
+		textures[key] = texture
+		if textures.size() < 3:
+			return
+		if _install.call(asset, spec, textures):
+			_installed[asset] = true
+			_loading.erase(asset)
+			return
+	_loading.erase(asset)
+	_failed[asset] = "Failed texture %s/%s (%s)" % [asset, key, id]
+	texture_failed.emit(asset, _failed[asset])
 
 
 func _resolve(path: String) -> PackedByteArray:
@@ -197,11 +295,18 @@ func _resolve(path: String) -> PackedByteArray:
 	if not entry is Dictionary or not _valid(entry.get("hash")) or not entry.get("assets",[]) is Array:
 		return _bad("Missing entry " + key)
 	for name: Variant in entry.get("assets", []):
-		if not name is String:
-			return _bad("Invalid dependency for " + key)
-		if not await _asset(name):
-			return _bad("Failed asset %s for %s. %s" % [name,key,_error])
-	return await _object(entry.hash, false, path.contains("retry=1"))
+		if not name is String or not _prepare(name):
+			return _bad("Invalid dependency %s for %s" % [name, key])
+	var geometry := await _object(entry.hash, false, path.contains("retry=1"))
+	if geometry.is_empty():
+		return _bad("Failed geometry %s for %s. %s" % [entry.hash, key, _error])
+	for name: String in entry.get("assets", []):
+		while name.begins_with("trees/") and _loading.has(name):
+			await get_tree().process_frame
+	for name: String in entry.get("assets", []):
+		if _failed.has(name):
+			return _bad(_failed[name] + " for " + key)
+	return geometry
 
 
 func fetch(path: String) -> PackedByteArray:
@@ -218,11 +323,17 @@ func fetch(path: String) -> PackedByteArray:
 
 
 func queue(path: String, done: Callable, on_failed := Callable()) -> void:
+	var job := Admission.new()
+	job.path = path.get_slice("?", 0)
+	_scheduled.append(job)
 	# Even a cache hit must complete after the caller finishes scheduling.
 	_busy += 1
 	await get_tree().process_frame
 	_busy -= 1
 	var bytes := await fetch(path)
+	_scheduled.erase(job)
+	if job.obsolete:
+		_obsolete -= 1
 	if not bytes.is_empty():
 		done.call(bytes)
 	elif on_failed.is_valid():

@@ -240,7 +240,7 @@ const workers = Array.from({ length: 2 }, () => {
   };
   return worker;
 });
-workers[0].postMessage({ index: true });
+workers[0].postMessage({ index: true, properties });
 
 function stopLoading(message) {
   failed = true;
@@ -251,10 +251,10 @@ function pump() {
   if (failed) return;
   for (const worker of workers) {
     if (worker.busy || !queue.length) continue;
-    const { id, L, x, y } = queue.shift().tile;
+    const { id, L, x, y, openWater } = queue.shift().tile;
     worker.busy = true;
     pending.add(id);
-    worker.postMessage({ id, L, x, y });
+    worker.postMessage({ id, L, x, y, openWater });
   }
 }
 

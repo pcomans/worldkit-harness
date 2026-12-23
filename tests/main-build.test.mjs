@@ -211,8 +211,14 @@ test("each input moved builds anew: harness main, places main, the data, the too
     assert.equal(h.state, "built", w.lines.join("\n"));
     assert.equal(record(h.dir).harness, sha, "origin/main fetched");
     keys.add(h.key);
-    w.commit(w.placesUp, "README.md", "changed");
-    keys.add((await w.run()).key);
+    const docs = w.commit(w.placesUp, "README.md", "changed");
+    const updated = await w.run();
+    assert.equal(updated.state, "built", w.lines.join("\n"));
+    assert.equal(record(updated.dir).places, docs);
+    assert.equal(record(updated.dir).harness, sha);
+    assert.equal(record(updated.dir).key, updated.key);
+    assert.deepEqual(readFileSync(join(updated.dir, "out/tiles/tileset.json")), readFileSync(join(h.dir, "out/tiles/tileset.json")));
+    keys.add(updated.key);
     writeFileSync(join(w.data, "map.osm.pbf"), "made-up maP");
     keys.add((await w.run()).key);
     keys.add((await w.run("ok", { toolchain: { ...TOOLS, osmium: "osmium version 9" } })).key);
@@ -507,4 +513,18 @@ test("a joined build cannot ignore an orphaned snapshot pin and use unrelated lo
     await assert.rejects(w.run(),/sources.json/);
     assert.equal(w.builds(),0);
   } finally { w.done(); }
+});
+
+test("mesh capture refuses ordinary unpinned runs and keeps the locked build entry separate", async () => {
+  const w = world();
+  try {
+    await assert.rejects(w.run("ok", {captureMeshes:true}), /pinned downloads/);
+    assert.equal(w.builds(),0);
+    assert.ok(lockedBuild("/src","/place","/out","test",BUILD_ARGS,true).includes("/src/tools/lib/capture-windows.mjs"));
+  } finally { w.done(); }
+});
+
+test("capture rejects upload credentials before starting a build",async()=>{
+  await assert.rejects(mainBuild({captureMeshes:true,env:{BLOB_READ_WRITE_TOKEN:"synthetic"},
+    harness:"no-such-checkout"}),/upload credentials/);
 });

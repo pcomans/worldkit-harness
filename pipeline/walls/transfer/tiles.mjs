@@ -203,7 +203,12 @@ export function checkedFile(dir, name, sha) {
   return bytes;
 }
 export function checkedScene(dir) {
-  const context = read(join(dir, "index.json"));
+  return readScene(dir).context;
+}
+
+function readScene(dir) {
+  const index = fs.readFileSync(join(dir, "index.json"));
+  const context = JSON.parse(index);
   if (context.node !== process.version)
     throw Error("Use the same Node release as the capture");
   const map = JSON.parse(checkedFile(dir, "map.json", context.mapHash));
@@ -213,13 +218,17 @@ export function checkedScene(dir) {
     !isDeepStrictEqual(map.origin, context.origin)
   )
     throw Error("Different capture origin");
-  checkedFile(dir, "materials.zst", context.materialsHash);
-  return context;
+  const materials = checkedFile(dir, "materials.zst", context.materialsHash);
+  return { context, materials, sourceHash: digest(index) };
 }
 export function checkedPlan(dir, input) {
+  return readPlan(input, digest(fs.readFileSync(join(dir, "index.json"))));
+}
+
+function readPlan(input, sourceHash) {
   const bytes = fs.readFileSync(join(input, "plan.json"));
   const plan = JSON.parse(bytes);
-  if (plan.sourceHash !== digest(fs.readFileSync(join(dir, "index.json"))))
+  if (plan.sourceHash !== sourceHash)
     throw Error("Placement plan belongs to a different scene");
   for (const key of ["sections", "coverage", "surface"])
     checkedFile(
@@ -235,11 +244,9 @@ export function planTile(input, plan, id) {
 }
 
 function capture(dir) {
-  const context = checkedScene(dir);
+  const { context, materials: bytes, sourceHash } = readScene(dir);
   const projection = createProjection(context.origin);
-  const materials = deserialize(
-    zstdDecompressSync(fs.readFileSync(join(dir, "materials.zst"))),
-  );
+  const materials = deserialize(zstdDecompressSync(bytes));
   const load = (row) => {
     const raw = fs.readFileSync(join(dir, row.id + ".zst"));
     if (digest(raw) !== row.stageSha256)
@@ -253,7 +260,7 @@ function capture(dir) {
       throw Error("Unexpected tile " + row.id);
     return { stage, args, barriers };
   };
-  return { context, materials, load };
+  return { context, materials, load, sourceHash };
 }
 // Use the road that goes into this world as the final bearing surface.
 // A separate survey estimate of width or grade can leave an air gap.
@@ -326,7 +333,7 @@ function facesOf(stage, node, colours) {
 }
 
 export function extract(dir, dst) {
-  const { context, load } = capture(dir);
+  const { context, load, sourceHash } = capture(dir);
   fs.mkdirSync(dst);
   const records = [];
   for (const row of context.index) {
@@ -366,7 +373,7 @@ export function extract(dir, dst) {
     });
   }
   const inputHash = write(join(dst, "input.json"), {
-    sourceHash: digest(fs.readFileSync(join(dir, "index.json"))),
+    sourceHash,
     records,
   });
   fs.writeFileSync(join(dst, "input.sha256"), inputHash + "\n", { flag: "wx" });
@@ -376,14 +383,15 @@ export function extract(dir, dst) {
 
 // Apply once, before the caller writes the tree. The regular build and the
 // research colour comparison use the same surfaces, placements and collision.
-export function fitTiles(dir, input, { highlight, inspect } = {}) {
-  const { context, load, materials } = capture(dir);
-  const { plan, planHash } = checkedPlan(dir, input);
+export function fitTiles(dir, input, { highlight, inspect, stock } = {}) {
+  const { context, load, materials, sourceHash } = capture(dir);
+  const { plan, planHash } = readPlan(input, sourceHash);
   const selected = new Set(plan.ways), tiles = [], seen = new Set();
   let pieces = 0;
   for (const row of context.index) {
     const { stage, args, barriers } = load(row);
     const edit = Object.hasOwn(plan.tiles, row.id) ? planTile(input, plan, row.id) : null;
+    const boxes = stage.barrier_boxes;
     removeReplaced(stage, barrierOwners(barriers), selected);
     // replaceGround assigns new buffers. Hold the old ones through the
     // readback so the ordinary builder can report authored ground edits.
@@ -394,7 +402,10 @@ export function fitTiles(dir, input, { highlight, inspect } = {}) {
       addPieces(stage, edit.pieces, materials, highlight);
       pieces += edit.pieces.length;
     }
-    const glb = tileGlb(stage, args);
+    // The recorder verified the stock array in index order and extract
+    // replayed it. A removed barrier can change a tile even without a plan entry.
+    const unchanged = !edit && stage.barrier_boxes === boxes;
+    const glb = stock && unchanged ? stock[tiles.length].glb : tileGlb(stage, args);
     inspect?.({ row, stage, args, edit, glb, barriers, selected, originals });
     tiles.push({ L: row.L, x: row.x, y: row.y, glb });
   }

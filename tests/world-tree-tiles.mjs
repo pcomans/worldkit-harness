@@ -114,5 +114,21 @@ const tiles = {
   normals: tile(I, J, [{ node: "ground", material: "terrain", q: [[0, 0], [0, 100], [100, 0]], y: [3, 3, 3 + 0.001 * Q], tris: [[0, 1, 2]], normal: [0.6, 0.8, 0] }]),
 };
 mkdirSync(out, { recursive: true });
+// Reference sheets use the ordinary GLB writer, including its quantization
+// of heights and double-sided skirts. Compare with Godot at every level.
+const { tileStage } = await import(join(repo, "pipeline/lib/tile-meshes.mjs"));
+const { createPlanLattice } = await import(join(repo, "pipeline/lib/quad-grid.mjs"));
+for (const [level, skirt_m] of [0.55, 0.55, 1.2, 1.2, 2.4].entries()) {
+  const L = 18 - level, x = I >> level, y = J >> level;
+  const rect = createPlanLattice(projection).rect(L, x, y);
+  const [w, s, e, n] = rect, key = "sea:outside";
+  const stage = tileStage({
+    palette: [{ key, material: "water" }], buildings: [], barriers: [],
+    vertices: [[w,s], [e,s], [e,n], [w,n]].map(point => ({ point, height: 1.23454 })),
+    triangles: [[0,1,2], [0,2,3]].map(corners => ({ key, corners })),
+  }, { rect, skirt_m, level });
+  tiles[`water-${level}`] = tileGlb(stage, { L, x, y, projection, rectMm: rect, materials });
+}
+
 for (const [name, bytes] of Object.entries(tiles)) writeFileSync(join(out, `${name}.glb`), bytes);
 console.log(JSON.stringify({ tiles: Object.keys(tiles), cell: `16/${CELL.join("/")}` }));

@@ -106,24 +106,24 @@ test("more than 10% invalid after the retry refuses with exit 2, lists each with
   assert.ok(!calls.some((c) => c.startsWith("write")));
 });
 
-test("exactly 10% invalid passes: the valid looks (not those that say no) are written and the invalid ones are listed in report.json", async () => {
+test("exactly 10% invalid passes: only clear references are written and the invalid ones are listed in report.json", async () => {
   const { dir, plan } = batchFolder(100);
   const bad = new Set(plan.slice(0, 10).map((b) => b.id));
-  const { s, calls } = steps(dir, plan, { fanOut: async (ids) => ({ fault: null, results: ids.map((id) => ({ id, run: "r", valid: !bad.has(id), shows_building: id === "t050" ? "no" : "partly", problems: bad.has(id) ? ["x"] : [], usage: { input_tokens: 5, output_tokens: 1 }, provider: "token-pass" })) }) });
-  for (const id of ["t001", "t050"]) {
+  const { s, calls } = steps(dir, plan, { fanOut: async (ids) => ({ fault: null, results: ids.map((id) => ({ id, run: "r", valid: !bad.has(id), shows_building: id === "t050" ? "no" : id === "t051" ? "partly" : "yes", problems: bad.has(id) ? ["x"] : [], usage: { input_tokens: 5, output_tokens: 1 }, provider: "token-pass" })) }) });
+  for (const id of ["t001", "t050", "t051"]) {
     mkdirSync(join(dir, "bundles", id), { recursive: true });
     writeFileSync(join(dir, "bundles", id, "look.json"), "previous run");
   }
   let delivered;
   s.deliver = ids => { delivered = ids; };
   const report = await runBatch({ batch: dir, steps: s, prices: PRICES, refused: NONE });
-  assert.equal(calls.filter((c) => c.startsWith("write")).length, 89); // t050 says shows_building "no": no look for it
+  assert.equal(calls.filter((c) => c.startsWith("write")).length, 88);
   assert.equal(report.invalid.length, 10);
-  assert.equal(report.written, 89);
-  assert.deepEqual(delivered, plan.map(b => b.id).filter(id => !bad.has(id) && id !== "t050"));
-  assert.equal(report.no_look, 1);
+  assert.equal(report.written, 88);
+  assert.deepEqual(delivered, plan.map(b => b.id).filter(id => !bad.has(id) && id !== "t050" && id !== "t051"));
+  assert.equal(report.no_look, 2);
   const saved = JSON.parse(readFileSync(join(dir, "report.json"), "utf8"));
-  assert.deepEqual(saved.shows_building, { no: 1, partly: 89 });
+  assert.deepEqual(saved.shows_building, { no: 1, partly: 1, yes: 88 });
   assert.equal(saved.tokens.input, 500); // 100 runs x 5, measured from the runs' usage
 });
 

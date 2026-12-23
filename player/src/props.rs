@@ -1,0 +1,763 @@
+//! Street objects and trees: one shared model per kind, placed by the tiles.
+
+use std::f32::consts::TAU;
+
+use bevy::{
+    asset::RenderAssetUsages,
+    camera::{
+        primitives::{Aabb, MeshAabb},
+        visibility::{NoAutoAabb, RenderLayers, VisibilityRange},
+    },
+    gltf::{Gltf, GltfMesh},
+    light::NotShadowCaster,
+    mesh::{Indices, PrimitiveTopology, VertexAttributeValues, skinning::SkinnedMesh},
+    platform::collections::HashMap,
+    prelude::*,
+};
+use bevy_rapier3d::prelude::Collider;
+use serde::Deserialize;
+
+use crate::{
+    geo::FINEST,
+    look::SHADOW_ONLY,
+    release::{Error, Release, object},
+    stream::RETRY_S,
+    tile::Tile,
+};
+
+/// Full bark is tens of thousands of triangles; a plain trunk stands in beyond this.
+const BARK_REACH: f32 = 25.0;
+/// Every leaf up close. Beyond, one in so many, each as much larger, drawn as far as given.
+const LEAF_REACH: f32 = 30.0;
+const THINNED: [(usize, f32); 2] = [(4, 80.0), (16, f32::MAX)];
+
+#[derive(Deserialize)]
+struct Library {
+    kinds: Vec<Kind>,
+}
+
+#[derive(Deserialize)]
+struct Kind {
+    index: usize,
+    draw_m: f32,
+    shadow: bool,
+    variants: Vec<Variant>,
+}
+
+#[derive(Deserialize)]
+struct Variant {
+    index: usize,
+    solid: Option<Solid>,
+    collision: Option<Shape>,
+    #[serde(default)]
+    models: Vec<TreeModel>,
+}
+
+#[derive(Deserialize)]
+struct TreeModel {
+    file: String,
+    height_m: f32,
+    collision: Option<Shape>,
+}
+
+#[derive(Deserialize)]
+struct Solid {
+    positions: Vec<[f32; 3]>,
+    groups: Vec<Group>,
+}
+
+#[derive(Deserialize)]
+struct Group {
+    colour: String,
+    roughness: Option<f32>,
+    metallic: Option<f32>,
+    triangles: Vec<[usize; 3]>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(tag = "shape", rename_all = "lowercase")]
+enum Shape {
+    Capsule {
+        radius_m: f32,
+        height_m: f32,
+        centre_m: Vec3,
+    },
+    Cylinder {
+        radius_m: f32,
+        height_m: f32,
+        centre_m: Vec3,
+    },
+    Box {
+        size_m: Vec3,
+        centre_m: Vec3,
+    },
+}
+
+impl Shape {
+    fn collider(&self, scale: f32) -> (Collider, Vec3) {
+        match *self {
+            Self::Capsule {
+                radius_m: r,
+                height_m: h,
+                centre_m,
+            } => (Collider::capsule_y((h / 2.0 - r) * scale, r * scale), centre_m * scale),
+            Self::Cylinder {
+                radius_m: r,
+                height_m: h,
+                centre_m,
+            } => (Collider::cylinder(h / 2.0 * scale, r * scale), centre_m * scale),
+            Self::Box { size_m: s, centre_m } => {
+                let half = s / 2.0 * scale;
+                (Collider::cuboid(half.x, half.y, half.z), centre_m * scale)
+            }
+        }
+    }
+}
+
+struct Model {
+    parts: Vec<(Handle<Mesh>, Handle<StandardMaterial>, VisibilityRange)>,
+    shadow: bool,
+    collision: Option<Shape>,
+}
+
+enum Source {
+    Solid(Model),
+    /// A tree file, fetched when the first one is placed.
+    Tree {
+        file: String,
+        asked: bool,
+        /// Filled when the file arrives: the bark, and the crown with fewer leaves each time.
+        bark: Handle<Mesh>,
+        crowns: [Handle<Mesh>; 3],
+        /// A tree of unknown kind has plain colours, which claim no species.
+        /// Those of the bark, the leaves, and the plain trunk farther off.
+        colours: [Handle<StandardMaterial>; 3],
+        known: bool,
+        height_m: f32,
+        draw_m: f32,
+        shadow: bool,
+        collision: Option<Shape>,
+    },
+}
+
+/// What a tree of unknown kind looks like in play: plain, green and close to the stand-in's height.
+const GENERIC: &str = "brisbane_box/";
+
+#[derive(Resource, Default)]
+pub struct Props(
+    HashMap<(usize, usize, usize), Source>,
+    /// The plain trunk of a tree farther off.
+    Handle<Mesh>,
+    /// Tree files on their way, and when the last try failed. Those that arrive stay: all are in use
+    /// within minutes, and together they take a third of a gigabyte.
+    Vec<((usize, usize, usize), Handle<Gltf>, Option<f32>)>,
+    /// The trees shown for those of unknown kind; none to show the plain stand-in.
+    Vec<(usize, usize, usize)>,
+);
+
+/// Fills in a tree when its file arrives. The parts are taken out of the file, and the file let go:
+/// asking Bevy for them one by one would load it again for each.
+pub fn arrive(
+    mut props: ResMut<Props>,
+    time: Res<Time<Real>>,
+    server: Res<AssetServer>,
+    files: Res<Assets<Gltf>>,
+    gltf_meshes: Res<Assets<GltfMesh>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    images: Res<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) -> Result {
+    let Props(sources, _, coming, _) = &mut *props;
+    let mut result = Ok(());
+    coming.retain_mut(|(key, handle, failed)| {
+        let Some(Source::Tree {
+            file,
+            bark,
+            crowns,
+            colours,
+            known,
+            ..
+        }) = sources.get_mut(key)
+        else {
+            return false;
+        };
+        if server.is_loaded_with_dependencies(&*handle) {
+            let mut fill = || -> Result {
+                let gltf = files.get(&*handle).ok_or("it is gone")?;
+                let mut mesh = |i: usize| {
+                    let part = gltf.meshes.get(i).and_then(|m| gltf_meshes.get(m))?;
+                    meshes.remove(&part.primitives.first()?.mesh)
+                };
+                let (trunk, crown) = (mesh(0).ok_or("it has no bark")?, mesh(1).ok_or("it has no leaves")?);
+                for (handle, (one_in, _)) in crowns[1..].iter().zip(THINNED) {
+                    meshes.insert(handle, thinned(&crown, one_in)?)?;
+                }
+                meshes.insert(&*bark, trunk)?;
+                meshes.insert(&crowns[0], crown)?;
+                for (i, colour) in colours.iter().enumerate().filter(|_| *known) {
+                    let mut material = server
+                        .get_handle(format!("{file}#Material{}/std", i % 2))
+                        .and_then(|h| materials.get(&h))
+                        .ok_or("it lacks a material")?
+                        .clone();
+                    if i == 1 {
+                        // Files ask for blended leaves; cut out, they cast shadows and need no sorting.
+                        material.alpha_mode = AlphaMode::Mask(0.4);
+                        material.diffuse_transmission = 0.25;
+                    }
+                    if i == 2 {
+                        let bark = material.base_color_texture.take().ok_or("its bark has no texture")?;
+                        material.base_color = mean_colour(images.get(&bark).ok_or("its bark is gone")?)?;
+                    }
+                    materials.insert(colour, material)?;
+                }
+                Ok(())
+            };
+            if let Err(e) = fill() {
+                result = Err(format!("tree file {file}: {e}").into());
+            }
+            return false;
+        }
+        let now = time.elapsed_secs();
+        match *failed {
+            None if server.load_state(&*handle).is_failed() => {
+                error!("tree file {file} could not be loaded; asking again in {RETRY_S} s");
+                *failed = Some(now);
+            }
+            Some(at) if now - at > RETRY_S => {
+                *handle = server.load(file.clone());
+                *failed = None;
+            }
+            _ => {}
+        }
+        true
+    });
+    result
+}
+
+/// Gives everything that stands still its box, worked out once for each mesh. Bevy would go through
+/// a crown's points again for every tree that has it.
+pub fn bound(
+    mut commands: Commands,
+    mut known: Local<HashMap<AssetId<Mesh>, Aabb>>,
+    meshes: Res<Assets<Mesh>>,
+    new: Query<(Entity, &Mesh3d), (Without<Aabb>, Without<SkinnedMesh>)>,
+) {
+    for (entity, mesh) in &new {
+        let id = mesh.id();
+        let Some(bounds) = known.get(&id).copied().or_else(|| meshes.get(id)?.get_aabb()) else {
+            continue;
+        };
+        known.insert(id, bounds);
+        commands.entity(entity).try_insert((bounds, NoAutoAabb));
+    }
+    known.retain(|id, _| meshes.contains(*id));
+}
+
+/// The colour of an image as a whole, without the black gaps between the patches of a bark.
+fn mean_colour(image: &Image) -> Result<Color> {
+    let texels = (image.width() * image.height()) as usize;
+    let data = image.data.as_ref().ok_or("an image has no data")?;
+    let linear: [f32; 256] = std::array::from_fn(|v| Color::srgb_u8(v as u8, 0, 0).to_linear().red);
+    let (mut sum, mut n) = (Vec3::ZERO, 0.0);
+    for [r, g, b, _] in data.as_chunks::<4>().0.iter().take(texels) {
+        if r.max(g).max(b) > &16 {
+            sum += Vec3::from([r, g, b].map(|v| linear[*v as usize]));
+            n += 1.0;
+        }
+    }
+    let [r, g, b] = (sum / f32::max(n, 1.0)).to_array();
+    Ok(Color::linear_rgb(r, g, b))
+}
+
+/// Keeps one leaf in so many, each enlarged to cover for those left out.
+fn thinned(mesh: &Mesh, one_in: usize) -> Result<Mesh> {
+    let mut mesh = mesh.clone();
+    let indices: Vec<usize> = mesh.indices().ok_or("a crown has no triangles")?.iter().collect();
+    let Some(VertexAttributeValues::Float32x3(points)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) else {
+        return Err("a crown has no positions".into());
+    };
+    // A leaf is whatever its triangles join together.
+    let mut leaf: Vec<usize> = (0..points.len()).collect();
+    fn root(leaf: &mut [usize], mut i: usize) -> usize {
+        while leaf[i] != i {
+            leaf[i] = leaf[leaf[i]];
+            i = leaf[i];
+        }
+        i
+    }
+    for t in indices.as_chunks::<3>().0 {
+        for other in [t[1], t[2]] {
+            let (a, b) = (root(&mut leaf, t[0]), root(&mut leaf, other));
+            leaf[a.max(b)] = a.min(b);
+        }
+    }
+    let mut leaves: HashMap<usize, (usize, Vec3, f32)> = default();
+    for i in 0..points.len() {
+        let next = leaves.len();
+        let entry = leaves.entry(root(&mut leaf, i)).or_insert((next, Vec3::ZERO, 0.0));
+        entry.1 += Vec3::from(points[i]);
+        entry.2 += 1.0;
+    }
+    // Fewer pieces are no crown of leaves, or cost little as they are.
+    if leaves.len() < 1000 {
+        return Ok(mesh);
+    }
+    // No leaf grows past two fifths of the crown.
+    let mean = |v: &mut dyn Iterator<Item = f32>| v.sum::<f32>() / points.len() as f32;
+    let middle = points.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / points.len() as f32;
+    let crown = mean(&mut points.iter().map(|p| middle.distance(Vec3::from(*p))));
+    let size = mean(&mut (0..points.len()).map(|i| {
+        let (_, sum, n) = leaves[&root(&mut leaf, i)];
+        (sum / n).distance(Vec3::from(points[i]))
+    }));
+    let one_in = one_in.min((crown * 0.4 / size).powi(2) as usize).max(1);
+    let grow = (one_in as f32).sqrt();
+    for i in 0..points.len() {
+        let (_, sum, n) = leaves[&root(&mut leaf, i)];
+        let centre = sum / n;
+        points[i] = (centre + (Vec3::from(points[i]) - centre) * grow).into();
+    }
+    let kept = indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter(|t| leaves[&root(&mut leaf, t[0])].0 % one_in == 0)
+        .flatten()
+        .map(|i| *i as u32)
+        .collect();
+    mesh.insert_indices(Indices::U32(kept));
+    Ok(mesh)
+}
+
+fn within(near: f32, far: f32) -> VisibilityRange {
+    let fade = |d: f32| d..d + d * 0.1;
+    VisibilityRange {
+        start_margin: fade(near),
+        end_margin: fade(far),
+        use_aabb: false,
+    }
+}
+
+impl Props {
+    pub fn read(
+        release: &Release,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+        show_unknown: bool,
+    ) -> Result<Self, Error> {
+        let library: Library = serde_json::from_value(release.library.clone())?;
+        let mut plain = |r, g, b| {
+            materials.add(StandardMaterial {
+                base_color: Color::srgb(r, g, b),
+                perceptual_roughness: 0.95,
+                ..default()
+            })
+        };
+        let (plain_bark, plain_green) = (plain(0.32, 0.27, 0.22), plain(0.27, 0.38, 0.17));
+        let mut out = HashMap::default();
+        let mut generic = Vec::new();
+        let mut any_unknown = false;
+        for kind in library.kinds {
+            for variant in kind.variants {
+                if let Some(solid) = variant.solid {
+                    let parts = solid
+                        .groups
+                        .iter()
+                        .map(|g| {
+                            Ok((
+                                meshes.add(solid_mesh(&solid.positions, g)),
+                                materials.add(StandardMaterial {
+                                    base_color: Srgba::hex(&g.colour)?.into(),
+                                    perceptual_roughness: g.roughness.unwrap_or(1.0),
+                                    metallic: g.metallic.unwrap_or(0.0),
+                                    ..default()
+                                }),
+                                within(0.0, kind.draw_m),
+                            ))
+                        })
+                        .collect::<Result<_, Error>>()?;
+                    out.insert(
+                        (kind.index, variant.index, 0),
+                        Source::Solid(Model {
+                            parts,
+                            shadow: kind.shadow,
+                            collision: variant.collision,
+                        }),
+                    );
+                }
+                for (i, model) in variant.models.into_iter().enumerate() {
+                    // A release publishes only the models it places; placing another is reported below.
+                    let Some(hash) = release.tree_hashes.get(&model.file).cloned() else {
+                        continue;
+                    };
+                    if model.file.starts_with(GENERIC) && !show_unknown {
+                        generic.push((kind.index, variant.index, i));
+                    }
+                    let known = !model.file.starts_with("unknown/");
+                    any_unknown |= !known;
+                    out.insert(
+                        (kind.index, variant.index, i),
+                        Source::Tree {
+                            file: object(&hash, "glb"),
+                            asked: false,
+                            bark: meshes.reserve_handle(),
+                            crowns: std::array::from_fn(|_| meshes.reserve_handle()),
+                            colours: if known {
+                                std::array::from_fn(|_| materials.reserve_handle())
+                            } else {
+                                [plain_bark.clone(), plain_green.clone(), plain_bark.clone()]
+                            },
+                            known,
+                            height_m: model.height_m,
+                            draw_m: kind.draw_m,
+                            shadow: kind.shadow,
+                            collision: model.collision,
+                        },
+                    );
+                }
+            }
+        }
+        let trunk = meshes.add(
+            Cylinder::new(1.0, 1.0)
+                .mesh()
+                .resolution(6)
+                .anchor(bevy::mesh::CylinderAnchor::Bottom),
+        );
+        if any_unknown && generic.is_empty() && !show_unknown {
+            return Err(format!("the release has no {GENERIC} tree to show for trees of unknown kind").into());
+        }
+        Ok(Self(out, trunk, default(), generic))
+    }
+
+    /// How tall a placed object is if it is a tree.
+    pub fn tree_height(&self, o: &crate::tile::StreetObject) -> Option<f32> {
+        match self.0.get(&(o.kind, o.variant, o.model))? {
+            Source::Tree { height_m, .. } => Some(height_m * o.scale),
+            Source::Solid(_) => None,
+        }
+    }
+
+    /// How many tree files are still on their way.
+    pub fn coming(&self) -> usize {
+        self.2.len()
+    }
+
+    pub fn spawn(&mut self, commands: &mut Commands, root: Entity, visual: Entity, tile: &Tile, server: &AssetServer) {
+        let size = tile.id.size_m().as_vec2();
+        for o in &tile.objects {
+            let (mut key, mut scale) = ((o.kind, o.variant, o.model), o.scale);
+            if let Some(Source::Tree {
+                known: false, height_m, ..
+            }) = self.0.get(&key)
+                && !self.3.is_empty()
+            {
+                key = self.3[o.heading as usize % self.3.len()];
+                let Source::Tree { height_m: own, .. } = &self.0[&key] else {
+                    unreachable!("a tree file gives a tree")
+                };
+                scale *= height_m / own;
+            }
+            let Some(source) = self.0.get_mut(&key) else {
+                error!(
+                    "tile {:?} places object {}/{}/{}, which the release does not have",
+                    tile.id, o.kind, o.variant, o.model
+                );
+                continue;
+            };
+            let at = Vec3::new(o.at[0] * size.x, o.at[1], o.at[2] * size.y);
+            let turn = Quat::from_rotation_y(-(o.heading as f32) / 65536.0 * TAU);
+            let place = Transform {
+                translation: at,
+                rotation: turn,
+                scale: Vec3::splat(scale),
+            };
+            let part = |commands: &mut Commands,
+                        mesh: &Handle<Mesh>,
+                        material: &Handle<StandardMaterial>,
+                        range: VisibilityRange,
+                        place: Transform,
+                        shadow: bool| {
+                let mut e = commands.spawn((
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(material.clone()),
+                    range,
+                    place,
+                    ChildOf(visual),
+                ));
+                if !shadow {
+                    e.insert(NotShadowCaster);
+                }
+                e.id()
+            };
+            let collision = match source {
+                Source::Solid(model) => {
+                    for (mesh, material, range) in &model.parts {
+                        part(commands, mesh, material, range.clone(), place, model.shadow);
+                    }
+                    &model.collision
+                }
+                Source::Tree {
+                    file,
+                    asked,
+                    bark,
+                    crowns,
+                    colours: [brown, leaves, trunk],
+                    known: _,
+                    height_m,
+                    draw_m,
+                    shadow,
+                    collision,
+                } => {
+                    if !*asked {
+                        *asked = true;
+                        self.2.push((key, server.load(file.clone()), None));
+                    }
+                    part(commands, bark, brown, within(0.0, BARK_REACH), place, *shadow);
+                    // The far crown's shadow is as good, for a quarter of the leaves.
+                    part(commands, &crowns[0], leaves, within(0.0, LEAF_REACH), place, false);
+                    if *shadow {
+                        let shade = part(commands, &crowns[1], leaves, within(0.0, LEAF_REACH), place, true);
+                        commands.entity(shade).insert(RenderLayers::layer(SHADOW_ONLY));
+                    }
+                    let mut from = LEAF_REACH;
+                    for (crown, (_, reach)) in crowns[1..].iter().zip(THINNED) {
+                        let to = reach.min(*draw_m);
+                        if from < to {
+                            part(commands, crown, leaves, within(from, to), place, *shadow);
+                        }
+                        from = to;
+                    }
+                    if let Some(Shape::Cylinder { radius_m, .. }) = collision {
+                        let stem =
+                            place.with_scale(Vec3::new(*radius_m * scale, *height_m * 0.4 * scale, *radius_m * scale));
+                        part(commands, &self.1, trunk, within(BARK_REACH, *draw_m), stem, *shadow);
+                    }
+                    collision
+                }
+            };
+            if tile.id.level == FINEST
+                && let Some(shape) = collision
+            {
+                let (collider, centre) = shape.collider(scale);
+                commands.spawn((
+                    collider,
+                    Transform::from_translation(at + turn * centre).with_rotation(turn),
+                    ChildOf(root),
+                ));
+            }
+        }
+    }
+}
+
+fn solid_mesh(positions: &[[f32; 3]], group: &Group) -> Mesh {
+    let corners: Vec<_> = group.triangles.iter().flatten().map(|i| positions[*i]).collect();
+    let indices = (0..corners.len() as u32).collect();
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32; 2]; corners.len()])
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, corners)
+    .with_inserted_indices(Indices::U32(indices))
+    .with_duplicated_vertices()
+    .with_computed_flat_normals()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::{
+        asset::io::{
+            AssetSourceBuilder, AssetSourceId,
+            memory::{Dir, MemoryAssetReader},
+        },
+        render::{RenderPlugin, settings::WgpuSettings},
+    };
+    use serde_json::json;
+
+    #[test]
+    fn a_far_crown_has_a_quarter_of_the_leaves_and_the_same_cover() {
+        let area = |m: &Mesh| {
+            let Some(VertexAttributeValues::Float32x3(p)) = m.attribute(Mesh::ATTRIBUTE_POSITION) else {
+                panic!()
+            };
+            let i: Vec<_> = m.indices().unwrap().iter().map(|i| Vec3::from(p[i])).collect();
+            (
+                i.len() / 3,
+                i.as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|t| (t[1] - t[0]).cross(t[2] - t[0]).length() / 2.0)
+                    .sum::<f32>(),
+            )
+        };
+        // 2000 separate square leaves.
+        let points: Vec<_> = (0..2000)
+            .flat_map(|i| [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].map(|[x, y]| [x + i as f32 * 3.0, y, 0.0]))
+            .collect();
+        let indices = (0..2000u32)
+            .flat_map(|i| [0, 1, 2, 0, 2, 3].map(|c| c + i * 4))
+            .collect();
+        let near = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
+            .with_inserted_indices(Indices::U32(indices));
+        let far = thinned(&near, 4).unwrap();
+        assert_eq!(area(&far).0, 1000);
+        assert!((area(&far).1 - area(&near).1).abs() < 1.0);
+    }
+
+    /// Trees of unknown kind are a plain ball of flat panels.
+    #[test]
+    fn a_far_crown_of_large_panels_stays_whole() {
+        let ball = Sphere::new(2.0)
+            .mesh()
+            .uv(16, 10)
+            .with_duplicated_vertices()
+            .with_computed_flat_normals();
+        let panels = ball.count_vertices();
+        let ball = ball.with_inserted_indices(Indices::U32((0..panels as u32).collect()));
+        let far = thinned(&ball, 16).unwrap();
+        assert_eq!(far.indices().unwrap().len(), panels);
+    }
+
+    /// A made-up tree: bark and leaves of 1024 squares each, the leaves blended as real files ask.
+    fn tree_file() -> Vec<u8> {
+        let mut webp = std::io::Cursor::new(vec![]);
+        image::RgbaImage::from_fn(8, 8, |x, _| {
+            image::Rgba(if x < 4 { [40, 80, 20, 255] } else { [0, 0, 0, 255] })
+        })
+        .write_to(&mut webp, image::ImageFormat::WebP)
+        .unwrap();
+        let corners = (0..1024).flat_map(|i| {
+            [[0.0f32, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]].map(|[x, y]| [x + i as f32 * 3.0, y, 0.0])
+        });
+        let mut buffer: Vec<u8> = corners.flatten().flat_map(f32::to_le_bytes).collect();
+        let points = buffer.len();
+        buffer.extend(
+            (0..1024u16)
+                .flat_map(|i| [0, 1, 2, 0, 2, 3].map(|c| c + i * 4))
+                .flat_map(u16::to_le_bytes),
+        );
+        let (drawn, webp) = (buffer.len(), webp.into_inner());
+        buffer.extend(&webp);
+        let mesh = |material| json!({"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 0}, "indices": 1, "material": material}]});
+        let colour = json!({"baseColorTexture": {"index": 0}});
+        let json = json!({
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0, 1]}],
+            "nodes": [{"mesh": 0}, {"mesh": 1}],
+            "meshes": [mesh(0), mesh(1)],
+            "materials": [
+                {"pbrMetallicRoughness": colour},
+                {"pbrMetallicRoughness": colour, "alphaMode": "BLEND", "doubleSided": true},
+            ],
+            "textures": [{"source": 0}],
+            "images": [{"bufferView": 2, "mimeType": "image/webp"}],
+            "bufferViews": [
+                {"buffer": 0, "byteLength": points},
+                {"buffer": 0, "byteOffset": points, "byteLength": drawn - points},
+                {"buffer": 0, "byteOffset": drawn, "byteLength": webp.len()},
+            ],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 4096, "type": "VEC3",
+                 "min": [0, 0, 0], "max": [3070, 1, 0]},
+                {"bufferView": 1, "componentType": 5123, "count": 6144, "type": "SCALAR"},
+            ],
+        });
+        crate::mips::glb(json, buffer).unwrap()
+    }
+
+    #[test]
+    fn a_tree_arrives_whole_with_leaves_cut_out_and_smaller_textures() {
+        let dir = Dir::default();
+        dir.insert_asset("tree.glb".as_ref(), tree_file());
+        let mut app = App::new();
+        app.register_asset_source(
+            AssetSourceId::Default,
+            AssetSourceBuilder::new(move || {
+                Box::new(crate::mips::Prepared::models(Box::new(MemoryAssetReader {
+                    root: dir.clone(),
+                })))
+            }),
+        )
+        .add_plugins((DefaultPlugins
+            .set(RenderPlugin {
+                render_creation: WgpuSettings {
+                    backends: None,
+                    ..default()
+                }
+                .into(),
+                ..default()
+            })
+            .disable::<bevy::winit::WinitPlugin>()
+            .disable::<bevy::log::LogPlugin>(),))
+        .init_resource::<Props>()
+        .add_systems(Update, arrive);
+        app.finish();
+        app.cleanup();
+
+        let handle = app.world().resource::<AssetServer>().load("tree.glb");
+        let meshes = app.world().resource::<Assets<Mesh>>();
+        let (bark, crowns) = (
+            meshes.reserve_handle(),
+            std::array::from_fn(|_| meshes.reserve_handle()),
+        );
+        let materials = app.world().resource::<Assets<StandardMaterial>>();
+        let colours: [Handle<StandardMaterial>; 3] = std::array::from_fn(|_| materials.reserve_handle());
+        let tree = Source::Tree {
+            file: "tree.glb".into(),
+            asked: true,
+            bark: bark.clone(),
+            crowns: Clone::clone(&crowns),
+            colours: colours.clone(),
+            known: true,
+            height_m: 8.0,
+            draw_m: 100.0,
+            shadow: true,
+            collision: None,
+        };
+        let mut props = app.world_mut().resource_mut::<Props>();
+        props.0.insert((0, 0, 0), tree);
+        props.2.push(((0, 0, 0), handle, None));
+
+        let small_copies = |app: &App| {
+            let leaves = app.world().resource::<Assets<StandardMaterial>>().get(&colours[1])?;
+            let images = app.world().resource::<Assets<Image>>();
+            Some(
+                images
+                    .get(leaves.base_color_texture.as_ref()?)?
+                    .texture_descriptor
+                    .mip_level_count,
+            )
+        };
+        for _ in 0..500 {
+            app.update();
+            if small_copies(&app) == Some(4) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(small_copies(&app), Some(4), "8, 4, 2 and 1 texels wide");
+        let leaves = app
+            .world()
+            .resource::<Assets<StandardMaterial>>()
+            .get(&colours[1])
+            .unwrap();
+        assert_eq!(leaves.alpha_mode, AlphaMode::Mask(0.4));
+        let trunk = app
+            .world()
+            .resource::<Assets<StandardMaterial>>()
+            .get(&colours[2])
+            .unwrap();
+        assert_eq!(trunk.base_color.to_srgba().to_u8_array(), [40, 80, 20, 255]);
+        let meshes = app.world().resource::<Assets<Mesh>>();
+        let squares = |h| meshes.get(h).unwrap().indices().unwrap().len() / 6;
+        assert_eq!(
+            (squares(&bark), crowns.each_ref().map(squares)),
+            (1024, [1024, 256, 64])
+        );
+        assert_eq!(app.world().resource::<Props>().coming(), 0);
+    }
+}

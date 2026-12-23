@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { createProjection } from "../../pipeline/lib/projection.mjs";
 import { createPlanLattice, rootOf, tileBounds } from "../../pipeline/lib/quad-grid.mjs";
 import { tileStage } from "../../pipeline/lib/tile-meshes.mjs";
-import { tileGlb } from "../../pipeline/lib/tiles3d-write.mjs";
+import { subtreeFile, tilesOf } from "../cesium/subtree-bytes.mjs";
+import { FORMAT_VERSION, tileGlb } from "../../pipeline/lib/tiles3d-write.mjs";
 
 const MATERIALS = JSON.parse(readFileSync(new URL("../../game/materials.json", import.meta.url), "utf8")).materials;
 export const L = 18;
@@ -89,6 +90,13 @@ export function oneTileTree() {
   const out = mkdtempSync(join(tmpdir(), "worldkit-reader-"));
   const { root, ix } = rootOf(L, X);
   mkdirSync(join(out, "tiles", root, "t", String(L), String(ix)), { recursive: true });
+  const page = join(out, "tiles", root, "s", "14", String(ix >> 4));
+  mkdirSync(page, { recursive: true });
+  const bit = tilesOf(7, [[4, ix & 15, Y & 15]]);
+  writeFileSync(join(page, (Y >> 4) + ".subtree"), subtreeFile({
+    tile: bit, content: bit, child: 0, lengthTile: (4 ** 7 - 1) / 3, lengthChild: 4 ** 7,
+  }));
+  writeFileSync(join(out, "tiles", "tileset.json"), JSON.stringify({ metadata: { properties: { format_version: FORMAT_VERSION } } }));
   writeFileSync(join(out, "tiles", root, "t", String(L), String(ix), `${Y}.glb`), glb());
   return { out, done: () => rmSync(out, { recursive: true, force: true }) };
 }

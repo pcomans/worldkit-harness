@@ -110,3 +110,16 @@ test("rollback by immutable release ID rechecks dependencies without a local pro
   await assert.rejects(rollback(store,b.id,a.id),/missing/);
   assert.equal(JSON.parse(store.data.get("channels/v1.json")).release,a.id);
 });
+
+test("signed meshes finish before channel activation, never on a stale channel",async()=>{
+  const store=memory(), plan=build("A");
+  let calls=0;
+  const fail=async()=>{calls++;throw Error("mesh verification failed")};
+  await assert.rejects(upload(store,plan,"new",fail),/mesh verification/);
+  assert.equal(calls,1);
+  assert(!store.data.has("channels/v1.json"));
+  await upload(store,plan,"new",async()=>{calls++;});
+  assert.equal(calls,2);
+  await assert.rejects(upload(store,plan,"new",fail),/changed/);
+  assert.equal(calls,2);
+});

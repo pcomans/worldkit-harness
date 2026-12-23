@@ -25,7 +25,7 @@ import test from "node:test";
 
 import { loadPlace, validatePlace } from "../pipeline/lib/place.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
-import { tileAt } from "../pipeline/lib/quad-grid.mjs";
+import { contentUri, tileAt } from "../pipeline/lib/quad-grid.mjs";
 import { clipGeoJson } from "../tools/lib/fetch-plan.mjs";
 import { ClipType, combine, difference } from "../pipeline/lib/booleans.mjs";
 import { area } from "../pipeline/lib/geometry.mjs";
@@ -83,8 +83,16 @@ async function builtSea(dir, name, options) {
 test("a sea area's grid cells (T2, 16/<x>/<y>) are built as the water at the water level at every tile level, every side matching; shore, refused and undecided cells are not built (the open row and the span)", { timeout: 600_000 }, async () => {
   const dir = temporaryDir();
   for (const [name, options] of Object.entries(PLACES)) {
-    const { todo, report, problems, tiles, result, world } = await builtSea(dir, name, options);
+    const { out, todo, report, problems, tiles, result, world } = await builtSea(dir, name, options);
     const sea = todo.sea_area.sea;
+    const stats = JSON.parse(readFileSync(join(out, "stats.json"))).tiles;
+    assert(stats.some(t => t.open_water), name + ": no open water generated");
+    for (const t of stats.filter(t => t.open_water)) {
+      assert.equal(t.bytes, 0);
+      assert.equal(t.brotli_bytes, 0);
+      assert.deepEqual(t.triangles_by_key, { "sea:outside": 2 });
+      assert(!existsSync(join(out, "tiles", contentUri(...t.name.split("/").map(Number)))));
+    }
     for (const id of sea) assert.match(id, GRID_ID, `${name}: the sea cell ${id} is not a grid cell`);
     assert.ok(sea.length >= 6, `${name}: sea cells ${sea.join(", ")}`);
     assert.deepEqual(problems, [], name);

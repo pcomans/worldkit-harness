@@ -1,4 +1,4 @@
-// A looks batch as one deterministic command (PHP-369): select's plan in, a look per building out, no agent watching.
+// A looks batch as one deterministic command (PHP-369): select's plan in, a look per clearly referenced building out, no agent watching.
 // This is the orchestration and its refusals; the steps themselves are injected (tools/looks-batch.mjs wires the real
 // ones: looks-capture, looks-aerial, looks-make, looks-fanout, looks-check). Each refusal is a BatchRefusal with an exit
 // code (3: Google or the capture stopped it; 2: anything else) and a reason a person can act on. Nothing carries on by
@@ -6,6 +6,7 @@
 // is on disk. Nothing here names a real place: the plan is data in the batch folder.
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { clearReference } from "./looks-prompt.mjs";
 
 /** More than this share of the batch invalid after the retry refuses the batch (the lead, 2026-12-10). */
 export const INVALID_BAR = 0.1;
@@ -127,7 +128,7 @@ export async function runBatch({ batch, steps, prices, refused }) {
   for (const r of results) {
     if (!r.valid) continue;
     shows[r.shows_building] = (shows[r.shows_building] ?? 0) + 1;
-    if (r.shows_building === "no") { noLook += 1; continue; }
+    if (!clearReference(r.shows_building)) { noLook += 1; continue; }
     const w = await steps.write(r.id, r.run);
     if (!w.written) refuse(2, `${r.id}: valid by the check but no look written`);
     written.push(r.id);

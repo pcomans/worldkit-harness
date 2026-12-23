@@ -5,7 +5,7 @@ enough to spot a missing turn, a steep hill that should be flat, or a shop
 entrance on the wrong side of the street.
 
 > Model the walk from [starting point] to [landmark] in [town, country]
-> with WorldKit. I want to walk it in Godot on this computer. Start from
+> with WorldKit. I want to walk it on this computer. Start from
 > public data. My download budget is [size]. Keep the work local and give
 > me a command to reopen it.
 
@@ -51,7 +51,8 @@ Install Node 26.9+ and osmium-tool, run `npm ci` in the harness and
 [set the local paths](PRACTICES.md#setup), including `WK_MACHINE_LOCK` and
 `WK_ASSETS`. Run `node tools/world-assets.mjs install` for the tree models
 and textures.
-For desktop playback build the [native mesh decoder](../game/addons/meshopt_decoder/README.md#build)
+The Bevy player [opens published worlds only](../player/README.md#what-still-needs-godot)
+so far, so a local preview uses the earlier player. Build its [native mesh decoder](../game/addons/meshopt_decoder/README.md#build)
 for your platform. Set `WH_GODOT` to the Godot 4.7.2 executable.
 The [fetch plan](FETCH.md) supports `--new` and a dry run before you
 commit to a download.

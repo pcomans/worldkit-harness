@@ -170,7 +170,7 @@ func _pick_tiles(path: String) -> Array:
 		var picked := false
 		for key: String in keys:
 			var t: Dictionary = _loader.tiles[key]
-			if int(t.level) != level or t.state != "built":
+			if int(t.level) != level or t.state != "built" or not t.src.has("file"):
 				continue
 			var placed: Dictionary = _loader._placement(t)
 			if placed.has("error"):

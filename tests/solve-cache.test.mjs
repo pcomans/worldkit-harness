@@ -83,8 +83,10 @@ test("a running builder never labels loaded code with a later edit", async t => 
   mkdirSync(join(root, "tools/lib"), { recursive: true });
   writeFileSync(join(root, "package-lock.json"), "{}");
   writeFileSync(join(root, "tools/lib/point-cloud-fetch.mjs"), "");
+  const graph = new URL("../pipeline/lib/solver-sources.mjs", import.meta.url);
+  writeFileSync(join(lib, "solver-sources.mjs"), `export * from ${JSON.stringify(graph.href)};`);
   const copy = join(lib, "solve-cache.mjs");
-  for (const name of ["solve-cache","shared-cache","file-inventory"]) copyFileSync(new URL(`../pipeline/lib/${name}.mjs`, import.meta.url), join(lib, name + ".mjs"));
+  for (const name of ["solve-cache","solution-archive","shared-cache","file-inventory"]) copyFileSync(new URL(`../pipeline/lib/${name}.mjs`, import.meta.url), join(lib, name + ".mjs"));
   // Keep the real recipe loader outside the isolated solver source tree.
   const loader = new URL("../pipeline/lib/place.mjs", import.meta.url);
   writeFileSync(join(lib, "place.mjs"), `export { loadPlace } from ${JSON.stringify(loader.href)};`);
@@ -99,4 +101,72 @@ test("a running builder never labels loaded code with a later edit", async t => 
   assert.equal(existsSync(cache.solveFile(place, "roads", roads.key)), false);
   assert.throws(() => cache.stageCache(place, "field", {}), /solver.*changed/i);
   assert.throws(() => cache.solverVersion("walls"), /solver.*changed/i);
+});
+
+test("a solver cannot read or promote under a stale input fingerprint", t => {
+  const root = temporaryDir();
+  t.mock.property(process, "env", { ...process.env, WK_CACHE_REMOTE: "", WK_CACHE_ROOT: root });
+  const inputs = { borders: [[1,2]] };
+  const task = stageCache(place, "roads", inputs);
+  assert.throws(() => task.read(() => { inputs.borders[0][1]++; return 3; }), /inputs changed/);
+  assert.ok(!existsSync(solveFile(place, "roads", task.key)));
+  inputs.borders[0][1] = 2;
+  task.read(() => 2);
+  inputs.borders.length = 0;
+  assert.throws(() => task.read(unexpected), /inputs changed/);
+});
+
+test("a second writer verifies the winning result and never overwrites a conflict", t => {
+  const root = temporaryDir();
+  t.mock.property(process, "env", { ...process.env, WK_CACHE_REMOTE: "", WK_CACHE_ROOT: root });
+  const task = stageCache(place, "roads", {});
+  assert.throws(() => task.read(() => {
+    task.read(() => [1]);
+    return [2];
+  }), /Conflicting/);
+  assert.throws(() => task.read(unexpected), /Conflicting/);
+  const same = stageCache(place, "roads", { a: 1 });
+  assert.deepEqual(same.read(() => same.read(() => [3])), [3]);
+  assert.deepEqual(same.read(unexpected), [3]);
+});
+
+test("two writers with different iteration order conflict", t => {
+  t.mock.property(process, "env", { ...process.env, WK_CACHE_REMOTE:"", WK_CACHE_ROOT:temporaryDir() });
+  const task = stageCache(place, "roads", {});
+  assert.throws(() => task.read(() => {
+    task.read(() => new Map([["a",1],["b",2]]));
+    return new Map([["b",2],["a",1]]);
+  }), /Conflicting/);
+});
+
+test("a process exiting after staging leaves no readable partial result", async t => {
+  const { spawnSync } = await import("node:child_process");
+  const root = temporaryDir();
+  t.mock.property(process, "env", { ...process.env, WK_CACHE_REMOTE:"", WK_CACHE_ROOT:root });
+  const solver = new URL("../pipeline/lib/solve-cache.mjs",import.meta.url);
+  const child = spawnSync(process.execPath, ["--input-type=module","-e",`
+    import { syncBuiltinESMExports } from "node:module";
+    import fs from "node:fs";
+    import { stageCache } from ${JSON.stringify(solver.href)};
+    fs.linkSync = from => process.exit(fs.statSync(from).size > 128 ? 42 : 43);
+    syncBuiltinESMExports();
+    stageCache(${JSON.stringify(place)}, "roads", {}).read(() => [1]);
+  `], {encoding:"utf8", env:{...process.env, WK_CACHE_ROOT:root, WK_CACHE_REMOTE:""}});
+  assert.equal(child.status,42,child.stderr);
+  const task = stageCache(place, "roads", {});
+  assert.equal(existsSync(solveFile(place,"roads",task.key)),false);
+  assert.deepEqual(task.read(() => [2]), [2]);
+});
+
+test("mesh windows are shared locally and never consult the private solver remote", t => {
+  const root = temporaryDir();
+  // An invalid endpoint rejects any attempt to restore or publish.
+  t.mock.property(process, "env", {...process.env, WK_CACHE_ROOT:root, WK_CACHE_REMOTE:"invalid"});
+  const task = () => stageCache(place, "window", {tile:"18/1/1", height:2});
+  const mesh = {vertices:[], triangles:[], worstOf:new Map([[5,0],[1,2]])};
+  assert.deepEqual(task().read(() => mesh), mesh);
+  assert.deepEqual([...task().read(() => assert.fail("unexpected recompute")).worstOf], [...mesh.worstOf]);
+  const file = solveFile(place, "window", task().key);
+  writeFileSync(file, "truncated");
+  assert.throws(() => task().read(() => assert.fail("unexpected recompute")), /Corrupt window/);
 });

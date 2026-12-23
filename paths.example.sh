@@ -3,7 +3,8 @@
 # source it: `. ./paths.local.sh`. Nothing in the repository reads it; it
 # exists so that machine paths stay out of tracked files.
 
-# The Godot 4.7.2 binary (tools/godot-test.mjs and tools/godot-tests.mjs read WH_GODOT).
+# The Godot 4.7.2 binary, for what still needs it (player/README.md;
+# tools/godot-test.mjs and tools/godot-tests.mjs read WH_GODOT).
 export WH_GODOT=/path/to/Godot.app/Contents/MacOS/Godot
 # A godot-cpp 10.0.0-stable checkout, for building the meshopt decoder
 # (game/addons/meshopt_decoder/README.md, Build).

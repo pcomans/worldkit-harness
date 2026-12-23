@@ -136,11 +136,12 @@ export function closedSolidFaults(mesh, { listed = 3 } = {}) {
 /**
  * NO COPLANAR OVERLAP: the pairs of triangles that lie in one plane and
  * overlap with area: { a, b (triangle indices), area_m2, facing: "same" or
- * "opposite" }. Degenerate triangles are left to CLOSED.
+ * "opposite" }. Degenerate triangles are left to CLOSED. With a source per
+ * triangle, only report contacts between different volumes.
  */
-export function coplanarOverlaps(mesh) {
+export function coplanarOverlaps(mesh, sources = null) {
+  if (sources && sources.length !== mesh.triangles.length) throw Error("expected one source per triangle");
   const planes = new Map();
-  const items = [];
   mesh.triangles.forEach((t, k) => {
     const n = normalOf(mesh, t);
     const length = Math.hypot(...n);
@@ -155,7 +156,6 @@ export function coplanarOverlaps(mesh) {
     let flat = t.map((v) => [mesh.positions[v][i], mesh.positions[v][j]]);
     if (signedRingArea(flat) < 0) flat = flat.reverse();
     const item = { k, unit, sign, offset, flat, scale: Math.abs(unit[axis]), box: [Math.min(...flat.map((p) => p[0])), Math.min(...flat.map((p) => p[1])), Math.max(...flat.map((p) => p[0])), Math.max(...flat.map((p) => p[1]))] };
-    items.push(item);
     const key = `${unit.map((v) => Math.round(v / PLANE_NORMAL)).join(",")}`;
     if (!planes.has(key)) planes.set(key, []);
     planes.get(key).push(item);
@@ -166,6 +166,7 @@ export function coplanarOverlaps(mesh) {
     for (let x = 0; x < list.length; x += 1) {
       for (let y = x + 1; y < list.length && list[y].offset - list[x].offset <= PLANE_OFFSET_M; y += 1) {
         const [p, q] = [list[x], list[y]];
+        if (sources && sources[p.k] === sources[q.k]) continue;
         if (p.box[2] <= q.box[0] || q.box[2] <= p.box[0] || p.box[3] <= q.box[1] || q.box[3] <= p.box[1]) continue;
         const common = clipToConvex(p.flat, q.flat);
         const size = common.length < 3 ? 0 : Math.abs(signedRingArea(common)) / p.scale;

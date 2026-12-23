@@ -304,8 +304,8 @@ finer ground beside it shows a gap.
 
 ## The land outline and the waterline
 
-- **The land outline** is the place's land, its outline and the piers the
-  survey holds (PLACE.md, Piers), as for the near tier.
+- **The land outline** uses the same terrain mask at every tier. Coverage
+  includes [pier decks](PLACE.md#piers), with water beneath their footprints.
 - **The waterline** (only when `water_level_m` is set) is, at full
   detail, where the ground meets the water: the boundary of the survey
   surface above `water_level_m`, exact on the survey's triangles. A sea
@@ -440,8 +440,8 @@ level 2 and 11.6 m at level 3, the spikes' slopes.
 The near tier has no water triangles in step 1: until step 2 gives it
 its own, from the same waterline, the consumer draws a water plane at
 `water_level_m` within the near ring only, over the near ground, which is
-the survey everywhere. The no-data fill is `water_level_m` itself, as
-before the far levels (PLACE.md).
+the survey everywhere. Edge-connected missing survey samples use the survey water level
+([place settings](PLACE.md)).
 
 Earlier rounds drew the water as one plane over everything, near and
 far, and the far shore was wherever far ground crossed it. Round 2
@@ -819,21 +819,16 @@ build's output, never dropped unsaid:
   compared with the survey nowhere (a tower part mapped 83.1 m where the
   survey reads about 76 m).
 
-A box whose base, its outline's lowest ground, lies more than a storey
-(`METRES_PER_LEVEL`, 3 m, nobody measured) below the ground under its
-footprint's centroid (an outline reaching down a slope, or off a pier's deck
-or a seawall over the water) is listed in `todo.json` `buildings_low_base`
-(its base, that ground, the drop, where) and said on the console; it is
-drawn as before. With a water level, a building whose ground under
-its centroid is water (the survey there at or under `water_level_m`: the
-water inside the outline, a pier's part the survey shows as the water) is
-not drawn: the survey shows nothing it stands on, and its box would stand
-on the water's survey as if measured. It is listed in `todo.json`
-`buildings_over_water` (that ground, where, why) and said on the console;
-it is no longer among the buildings drawn, so a pier's lists name it as not
-drawn. One whose centroid stands on land and reaches over the water is
-drawn, and listed in `buildings_low_base` when its base lies more than a
-storey below.
+A [pier deck](PLACE.md#piers) that overlaps the footprint and contains its
+centroid supplies the building’s base even when the survey reads water.
+The baker keeps this support height at every detail level.
+
+Without deck support, the baker omits a building if the survey at its
+centroid is at or below the survey water level. It reports the location, height
+and reason in `todo.json` under `buildings_over_water`. For a building on
+land, it reports a base more than one storey (`METRES_PER_LEVEL`, 3 m)
+below the centroid ground in `buildings_low_base` and draws the building.
+This can happen when the outline extends down a slope or across a seawall.
 
 - **(g) A building file.** A building with a building file in the world
   tree is drawn from the file, not by these rules: no box, no bands, its

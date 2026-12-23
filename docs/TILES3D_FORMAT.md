@@ -1,13 +1,18 @@
-# 3D Tiles format, version 7: the one tile format
+# 3D Tiles format, version 8: the world tree and its tiles
 
 The build (`pipeline/build-slice.mjs`) writes the world as one OGC 3D Tiles
 1.1 tileset: a `tileset.json`, subtree files and one GLB (glTF 2.0 binary)
-per tile, on the halving grid (WorldCRS84Quad). It is the only tile format:
+per tile with content, on the halving grid (WorldCRS84Quad). It is the only tile format:
 the game reads it (docs/TILES3D_LOADER.md), the build's own checks and tests
 read it (`pipeline/lib/glb-read.mjs`), and a general 3D Tiles viewer can
 open it. This document is the contract between the writer
 (`pipeline/lib/tiles3d-write.mjs`) and every reader: everything a reader must
 handle is here, and nothing else occurs in the files.
+
+**Changes from version 7** (2026-12-22). The world tree can mark a built
+address as open water. Version 7 worlds are refused. The GLB contract is
+unchanged. A general 3D Tiles viewer can traverse the tree but sees no
+geometry at these addresses unless it implements the WorldKit water rule.
 
 **Changes from version 6** (2026-12-20, so that a tree is drawn at its
 size): each street object's entry holds `scale`, its model's uniform size
@@ -186,23 +191,41 @@ one after another from the subtree's root, bit i in byte i/8 at bit i mod 8.
 
 - Levels 0 to 13 are available where a built tile lies below, without
   content.
-- Levels 14 to 18: **available with content** is a built tile (a sea
-  cell's too: its water is ordinary tile content, docs/PLACE.md
-  `sea_area`); **not available** is not built (nothing drawn; unknown
-  ground).
-- Every available tile's parent is available, every content's tile too, and
-  every T2 tile (cell) that is available has all four of its T1 and sixteen
-  of its T0 tiles available: a cell is built whole.
-- A cell is **full** where its T2 tile is available with content, else
-  **none** (the coverage the game's edge walls follow).
-- A reader refuses a tile available without content at levels 14 to 18:
-  the writer writes none.
+- Levels 14 to 18 use the two existing availability bits at each address.
+
+| Tile | Content | Meaning |
+| --- | --- | --- |
+| 0 | 0 | Unbuilt. Keep the unknown ground. |
+| 1 | 1 | Built. Read the GLB at the template URI. A failed read is an error. |
+| 1 | 0 | Built open water. Generate it locally, with no file request. |
+| 0 | 1 | Invalid. |
+
+Every available tile has an available parent except at the roots. A cell is
+full exactly when its T2 tile is available. It has all four T1 and sixteen
+T0 descendants available. Selection, edge walls and refinement use tile
+availability. Each address has its own content bit. A water parent says
+nothing about the content of its children.
+
+An open-water address requires every T2 cell it covers to be built, a
+finite `water_level_m` and a positive `level_skirt_m[T]`. The builder checks
+the original triangles, skirts, collision and shared sides before omitting
+a file. Only a complete flat rectangle of two `sea:outside` triangles at
+the water level qualifies, with no openings, other geometry, masks,
+lights or objects. Both diagonals qualify. No cell label grants eligibility.
+
+Generate the water material over the four corners at the world's height
+rounded as in the baker (`floor(m * 10000 + 0.5) / 10000`). Split southwest
+to northeast. Add the same double-sided skirts on all four edges as the
+baker, using the level's depth. Decode the corners through the same 16-bit
+placement as the GLB, including the vertical range from skirt bottom to
+surface. At T0 only, the two surface triangles collide on the water body
+and layer. Keep the skirt bottom as the tile's lowest point.
 
 ### World metadata (class `world`)
 
 | Property | Type | Meaning |
 |---|---|---|
-| `format_version` | UINT16 | 7. Refuse another. |
+| `format_version` | UINT16 | 8. Refuse another. |
 | `water_level_m` | FLOAT64 | Optional: the water's height. Absent: no water is drawn (the place says `"none"`, PLACE.md). Present, it must be a number. |
 | `level_vertical_tolerance_m` | FLOAT64[5] | T0 to T4: how far a tile's land may lie off the survey (the build's meshing tolerance; not the selection's error). |
 | `level_skirt_m` | FLOAT64[5] | T0 to T4: the skirts' depth baked in the tiles. |
@@ -691,6 +714,4 @@ The game's readers are Tiles3DSubtree, Tiles3DGlb and TreeSource.
   viewer culls by the derived regions; content overhanging its tile may pop
   at a view's edge in a viewer (exp-implicit). The game selects by the
   tile's rectangle and never culls by box.
-- Context cells, water collision: not supported by the writer (the
-  format above has room for them). Sea cells are written as ordinary tiles
-  (docs/PLACE.md, `sea_area`).
+- Context cells are unsupported.

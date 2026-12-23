@@ -12,9 +12,10 @@
 // For translated tests of CesiumJS 1.148 / cesium-native v0.67.0, Apache
 // License 2.0: sources, copyright and changes in tests/cesium/support.mjs.
 
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
+import { objectLibrary } from "../../pipeline/lib/object-models.mjs";
 import { contentUri } from "../../pipeline/lib/quad-grid.mjs";
 import { writeFlatWorld } from "./make-worlds.mjs";
 
@@ -31,6 +32,8 @@ export const TILESET_WORLDS = Object.freeze({
 export function writeTilesetWorld(out, name) {
   if (!(name in TILESET_WORLDS)) throw new Error(`no tileset world ${name}`);
   writeFlatWorld(out, { cells: [CELL], start: CELL });
+  const { variants } = JSON.parse(readFileSync(new URL("../../game/trees/models.json", import.meta.url)));
+  writeFileSync(join(out, "library.json"), JSON.stringify(objectLibrary(new Map(Object.entries(variants)))));
   const gone = TILESET_WORLDS[name];
   if (gone) {
     const file = join(out, contentUri(...gone));

@@ -657,16 +657,14 @@ func _deeper_subtrees() -> void:
 ## waits for its file. Ours: a cell on the prime meridian (the east root's
 ## first column) and its three siblings under the same T3, available
 ## without content (grid level 16): the world must read, the cell with its
-## file, the three with none. A known red (PHP-269): the game refuses a
-## tile available without content at levels 14 to 18, a sea tile, until it
-## draws the sea there (docs/TILES3D_FORMAT.md, Subtrees: "NOT YET BUILT").
+## file, its siblings carrying open water.
 func _children_without_content() -> void:
 	const S := "implicit-loader.children-without-content"
 	var cell := Vector2i(COLS / 2, ROW)
 	var sea := []
 	for c: Vector2i in [Vector2i(cell.x + 1, cell.y), Vector2i(cell.x, cell.y + 1), Vector2i(cell.x + 1, cell.y + 1)]:
 		sea.append("16/%d/%d" % [c.x, c.y])
-	var dir := _world("sea-siblings", [cell], Callable(), sea)
+	var dir := _world("sea-siblings", [cell, cell + Vector2i.RIGHT, cell + Vector2i.DOWN, cell + Vector2i.ONE], Callable(), sea)
 	var r := await _read(dir)
 	if r.has("error"):
 		_check(false, S, "refused: %s" % str(r.error).replace(dir, "<world>"))
@@ -677,7 +675,7 @@ func _children_without_content() -> void:
 	_check(file == dir.path_join("e/t/16/0/%d.glb" % cell.y) and FileAccess.file_exists(str(file)), S, "the cell's file %s" % file)
 	for id: String in sea:
 		var p := id.split("/")
-		_check(src.tile(2, int(p[1]), int(p[2])).is_empty(), S, "%s, available without content, has a file: %s" % [id, src.tile(2, int(p[1]), int(p[2]))])
+		_check(src.tile(2, int(p[1]), int(p[2])).has("open_water"), S, "%s, available without content, has a file: %s" % [id, src.tile(2, int(p[1]), int(p[2]))])
 	run.done(S)
 
 

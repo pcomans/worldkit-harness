@@ -2042,3 +2042,13 @@ test("street sills and thresholds follow grade without moving upper floors", () 
   assert.ok(!steep.solids.some(s => s.id === "service_doors"));
   assert.ok(steep.report.listed.some(l => l.reason.includes("no storefront fits")));
 });
+
+test("the build keeps the checked mesh and reports map members missing from the generated file", async () => {
+  const { prepareLook } = await import("../pipeline/lib/look-facade.mjs");
+  const { out, file, drawn } = generate(RECT);
+  const prepared = prepareLook(out.look, out.massing, { mapMembers: ["w900399"] });
+  assert.deepEqual(prepared.raw, file);
+  assert.deepEqual(prepared.solids.near, drawn.near);
+  assert.deepEqual(prepared.generated.report.checked, out.report.checked);
+  assert.ok(prepared.fit.reports.some((r) => r.includes("w900399")));
+});

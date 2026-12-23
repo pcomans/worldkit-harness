@@ -729,14 +729,19 @@ function cutEdges(inner, outer) {
  * fault, with the check's own reason.
  */
 export function checkGenerated(out, palette = PALETTE) {
+  const { solids } = checkedGeometry(out, palette);
+  return { near: solids.triangles.near };
+}
+
+function checkedGeometry(out, palette, mapMembers = out.members ?? []) {
   const key = out.key;
   try {
     const file = toBuildingFile(out, palette);
     const building = readBuildingFile(file, `${key} (generated)`);
-    const fitted = fitCheck(building, { map_id: out.massing.map_id, snapshot: out.massing.snapshot, outline: out.massing.outline, courtyards: out.massing.courtyards, members: out.members ?? [], stands_on: out.massing.stands_on });
+    const fitted = fitCheck(building, { map_id: out.massing.map_id, snapshot: out.massing.snapshot, outline: out.massing.outline, courtyards: out.massing.courtyards, members: mapMembers, stands_on: out.massing.stands_on });
     if (!fitted.fits) throw new Error(`the generated file does not fit: ${fitted.failures.join("; ")}`);
     const drawn = buildingFileSolids(file, building, fitted, { far: false });
-    return { near: drawn.triangles.near };
+    return { raw: file, building, fit: fitted, solids: drawn };
   } catch (error) {
     const message = error.message;
     const indexed = /volumes\[(\d+)\]/u.exec(message);
@@ -776,7 +781,21 @@ function buildingFrame(ring) {
  * outline, a massing field missing, an outline it cannot inset, more than
  * BUILDING_TRIANGLES triangles, and a generated file its checks refuse.
  */
-export function lookFacade(look, massing, { palette = PALETTE, check = true, frame = null, gable = null, groundAt = null } = {}) {
+export function lookFacade(look, massing, options = {}) {
+  if (options.check === false && massing.members?.length === 0) return generateFacade(look, massing, options);
+  return prepareLook(look, massing, options).generated;
+}
+
+// Keep the exact geometry that passed validation. The map can contain more
+// members than the generator used, for example when parts were refused.
+export function prepareLook(look, massing, options = {}) {
+  const generated = generateFacade(look, massing, options);
+  const geometry = checkedGeometry(generated, options.palette, options.mapMembers);
+  generated.report.checked = { near: geometry.solids.triangles.near };
+  return { generated, ...geometry };
+}
+
+function generateFacade(look, massing, { palette = PALETTE, frame = null, gable = null, groundAt = null }) {
   const key = look.key.map_id;
   const fail = (message) => {
     throw new Error(`${key}: ${message}`);
@@ -2054,7 +2073,6 @@ export function lookFacade(look, massing, { palette = PALETTE, check = true, fra
       checked: null,
     },
   };
-  if (check) result.report.checked = checkGenerated(result, palette);
   return result;
 }
 
@@ -2339,7 +2357,7 @@ function partsFacade(look, massing, palette, groundAt) {
       const pieceMassing = { map_id: key, snapshot: massing.snapshot, outline: record.ring, base: massing.base, height: { m: piece.hi, ev: member.ev }, bottom_m: piece.lo, grid_from_m: member.lo_m, grid_top_m: member.hi_m, levels: member.levels ?? null, levels_over_m: member.hi_m - member.lo_m, members: [], stands_on: massing.stands_on, neighbours: [...massing.neighbours, ...siblings], streets: massing.streets };
       const placedDoors = placedByPart.get(part.id) ?? new Set();
       pieceLook.placedDoors = placedDoors;
-      const out = lookFacade(pieceLook, pieceMassing, { palette, check: false, frame, groundAt });
+      const out = generateFacade(pieceLook, pieceMassing, { palette, frame, groundAt });
       for (const s of out.solids) if (s.id === "vehicle_entry" || s.id === "service_doors") placedDoors.add(s.id);
       placedByPart.set(part.id, placedDoors);
       for (const s of out.solids) solids.push({ ...s, id: `${id}-${s.id}` });
@@ -2384,7 +2402,6 @@ function partsFacade(look, massing, palette, groundAt) {
       checked: null,
     },
   };
-  result.report.checked = checkGenerated(result, palette);
   return result;
 }
 

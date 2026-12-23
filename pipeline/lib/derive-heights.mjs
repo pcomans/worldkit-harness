@@ -1,3 +1,4 @@
+import { pierUnder } from "../lib/pier-decks.mjs";
 // The roof-height derive step (docs/HEIGHTS.md): reads a survey's point
 // cloud from files on disk once, measures each building's roof on 1 m
 // cells inside its outline, and returns the heights files the world tree
@@ -96,7 +97,7 @@ function cellsInside(shape) {
  * (groundProfile, as the build places its box). [{ key, tags, footprint,
  * outline_m2, shrink_m, cells, ground_m, digest }].
  */
-export function readingAreas(buildings, surface, projection) {
+export function readingAreas(buildings, surface, projection, decks = []) {
   const offTerrain = [];
   const areas = buildings.map((b) => {
     const whole = area(b.footprint);
@@ -109,7 +110,7 @@ export function readingAreas(buildings, surface, projection) {
     if (cells.length === 0) cells = [centroid(b.footprint).map((v) => Math.floor(v / CELL_M))];
     let ground;
     try {
-      ground = groundProfile(b.footprint, surface).base_elevation_m;
+      ground = pierUnder(b.footprint, decks)?.top ?? groundProfile(b.footprint, surface).base_elevation_m;
     } catch (error) {
       if (!error.noTerrain) throw error;
       offTerrain.push(offTerrainText(b, error.noTerrain, surface.extent));
@@ -416,9 +417,9 @@ export async function readSurvey({ projection, surface, clip, sources, survey, c
  * Stops (throws) when the survey's ground is not the terrain's (DATUM_LIMIT_M)
  * or its flight day is not among its points' days.
  */
-export async function deriveHeights({ place, projection, surface, clip, sources, survey, crs = null, eptDatum = null, log = () => {} }) {
+export async function deriveHeights({ place, projection, surface, clip, decks = [], sources, survey, crs = null, eptDatum = null, log = () => {} }) {
   const buildings = placeBuildings(place, projection, clip);
-  const areas = readingAreas(buildings, surface, projection);
+  const areas = readingAreas(buildings, surface, projection, decks);
   const acc = createAccumulator(areas, sourceNamesOf(sources).length);
   const { checks } = await readSurvey({ projection, surface, clip, sources, survey, crs, eptDatum, log, add: (east, north, z, cls, source) => acc.add(east, north, z, cls, source) });
   // A building with no return at all lies outside what the survey covers
@@ -454,9 +455,9 @@ export async function deriveHeights({ place, projection, surface, clip, sources,
  * measureRoofShape). Returns { files (roof-shapes bodies, one per square,
  * filed as the heights are), checks, readings }.
  */
-export async function deriveRoofShapes({ place, projection, surface, clip, sources, survey, crs = null, eptDatum = null, log = () => {} }) {
+export async function deriveRoofShapes({ place, projection, surface, clip, decks = [], sources, survey, crs = null, eptDatum = null, log = () => {} }) {
   const buildings = placeBuildings(place, projection, clip);
-  const areas = readingAreas(buildings, surface, projection);
+  const areas = readingAreas(buildings, surface, projection, decks);
   const acc = createAccumulator(areas, sourceNamesOf(sources).length);
   const { checks } = await readSurvey({ projection, surface, clip, sources, survey, crs, eptDatum, log, add: (east, north, z, cls, source) => acc.add(east, north, z, cls, source) });
   const all = acc.measure();

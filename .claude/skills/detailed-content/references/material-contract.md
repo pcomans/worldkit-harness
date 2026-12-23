@@ -1,14 +1,14 @@
-# Godot material, channel, and scale contract
+# Material, channel, and scale contract
 
 NOT YET USABLE: textures were decided for detailed content on 2026-11-25, but tiles carry no texture coordinates or materials beyond colours yet (docs/TILES3D_FORMAT.md). This contract states what that format work must hold. "Receiver" means the surface of a built tile that carries the material.
 
-Read this reference when specifying maps, importing a candidate, or reviewing it on a Godot receiver.
+Read this reference when specifying maps, importing a candidate, or reviewing it on a receiver.
 
 ## Representation boundary
 
 - Albedo may carry neutral surface color and small-scale variation.
 - A roughness map is justified only by visible spatial variation; otherwise use a scalar.
-- Use an OpenGL normal map for shallow relief that does not affect silhouette or collision. Godot expects X+, Y+, Z+ normals; explicitly invert Y for a DirectX source.
+- Use an OpenGL normal map for shallow relief that does not affect silhouette or collision. The player expects X+, Y+, Z+ normals; explicitly invert Y for a DirectX source.
 - Metalness describes actual dielectric/metal class, not generic shininess. A uniformly coated metal surface is normally dielectric at the coating layer and may use a scalar.
 - AO is only for local material cavities. Do not bake sun shadows, facade recess shadows, or story bands into generic albedo/AO.
 - Deep reveals, ledges, openings, setbacks, roof forms, silhouette, and collision belong to geometry or a separately approved representation.
@@ -19,7 +19,7 @@ Use the smallest honest map set. Neutral albedo plus scalar roughness/metalness 
 
 Record the following rather than inferring it from filenames:
 
-| Data | Godot role |
+| Data | Role |
 |---|---|
 | Albedo/base color | sRGB color; no directional light, cast shadow, reflection, or baked highlight |
 | Roughness, metalness, AO, height | Linear/non-color data |
@@ -37,13 +37,13 @@ physical_span_status: measured | reference_bounded | inferred
 physical_span_m: {x: number, y: number}
 pixels_per_metre: {x: number, y: number}
 receiver_uv_convention: string
-godot_uv1_scale: {x: number, y: number}
+uv1_scale: {x: number, y: number}
 expected_repeats_on_receiver: {x: number, y: number}
 ```
 
 For a mesh whose UV advances by one unit per metre, a tile spanning `W × H` metres uses approximately `uv1_scale = (1/W, 1/H)`. Derive other scales from the actual UV convention. When source measurements are unavailable, choose and label a reversible `inferred` span from reference-relative, human, door, story, and neighboring-motif cues. Never call it measured or scale facade motifs merely to force a desired story count.
 
-In this harness one Godot unit is one metre (docs/CHUNK_FORMAT.md, Units and coordinates).
+In this harness one unit is one metre (docs/CHUNK_FORMAT.md, Units and coordinates).
 
 ## Exact receiver proof
 

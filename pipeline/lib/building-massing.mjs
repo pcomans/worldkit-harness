@@ -248,9 +248,18 @@ function unionMassing(key, parts, base) {
  * and more than BUILDING_TRIANGLES triangles in all.
  */
 export function buildingMassing(building, fit) {
-  const key = building.key.map_id;
+  return prepareMassing(building, fit).massing;
+}
+
+// The far stand-ins and the report need the same checked plans as the union.
+export function prepareMassing(building, fit) {
   const frame = buildingFrame(building, fit);
-  const parts = buildingPlans(building, fit, frame);
+  const plans = buildingPlans(building, fit, frame);
+  return { frame, plans, massing: meshPlans(building, plans) };
+}
+
+function meshPlans(building, parts) {
+  const key = building.key.map_id;
   const base = building.fit.base.elevation_m;
   const union = unionMassing(key, parts.filter((part) => part.kind === "union"), base);
   const { positions, triangles, state, source, colour, roughness, metallic, swatch } = union;
@@ -281,8 +290,9 @@ export function buildingMassing(building, fit) {
   // another solid): facing the same way they would flicker, so refused;
   // facing each other they touch (a statue on a roof), listed.
   const together = new Map();
-  for (const pair of coplanarOverlaps({ positions, triangles })) {
-    if (source[pair.a] === source[pair.b]) continue;
+  // The union was checked above and the reader checked each free solid.
+  const contacts = solids.length && parts.length > 1 ? coplanarOverlaps({ positions, triangles }, source) : [];
+  for (const pair of contacts) {
     const names = [source[pair.a], source[pair.b]];
     const id = `${pair.facing} ${names.join(" ")}`;
     if (!together.has(id)) together.set(id, { facing: pair.facing, volumes: names, area_m2: 0, at: positions[triangles[pair.a][0]] });

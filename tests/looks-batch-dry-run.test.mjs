@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 // A looks batch end to end on a made-up place (PHP-369): the real command's steps (capture, aerial, bundle maker, fan-out,
 // check, write) with a fake Browserbase wrapper and a fake fx writer. No real place, no network, no model call.
 import { spawnSync } from "node:child_process";
@@ -60,18 +61,18 @@ test("a made-up batch goes from plan to one look per building, with every step r
     const look = JSON.parse(readFileSync(join(m.batch, "bundles", id, "look.json"), "utf8"));
     assert.equal(look.key.map_id, `w${1000 + Number(id.slice(1)) - 1}`);
     assert.equal(look.key.snapshot, "2026-01-01");
-    assert.ok(existsSync(join(m.batch, "bundles", id, "PROMPT.md")));
+    const dir = join(m.batch, "bundles", id);
+    assert.ok(!existsSync(join(dir, "PROMPT.md")));
+    assert.ok(!("PROMPT.md" in JSON.parse(readFileSync(join(dir, "manifest.json"))).files));
+    const record = JSON.parse(readFileSync(join(dir, "run-fx-k/record.json")));
+    assert.equal(record.prompt_md_sha256, createHash("sha256").update(readLookPrompt(HARNESS) + "\n").digest("hex"));
     assert.ok(existsSync(join(m.batch, "captures", id, "aerial.jpg")));
   }
-  assert.deepEqual(report.shows_building, { partly: 2 });
+  assert.deepEqual(report.shows_building, { yes: 2 });
   assert.equal(JSON.parse(readFileSync(join(m.batch, "report.json"), "utf8")).tokens.input, 200);
-  const prompt = readFileSync(join(m.batch, "bundles/t1/PROMPT.md"), "utf8");
-  assert.equal(prompt, `${readLookPrompt(HARNESS)}\n`, "the bundle's PROMPT.md is the whole look-prompt block, nothing cut, nothing replaced");
-  assert.ok(prompt.includes("a fifth of the image width"), "the visibility rule reaches the bundle's prompt");
-  assert.ok(prompt.includes("## What you write") && prompt.trimEnd().endsWith("then the value of `shows_building.answer`."), "the example, the rules and the final `done` line are in it");
 });
 
-test("a resumed bundle refuses missing or changed writer images before dispatch", async () => {
+test("a resumed bundle ignores an old prompt copy and refuses changed writer images before dispatch", async () => {
   const m = madeUpBatch(1);
   const real = steps(m);
   await real.capture();
@@ -86,6 +87,8 @@ test("a resumed bundle refuses missing or changed writer images before dispatch"
     await assert.rejects(real.bundles(["t1"]), (e) => e instanceof BatchRefusal && e.message.includes(name));
     writeFileSync(file, original);
   }
+  await real.bundles(["t1"]);
+  writeFileSync(join(dir, "PROMPT.md"), "An earlier visibility rule");
   await real.bundles(["t1"]);
   const manifest = join(dir, "manifest.json");
   const saved = JSON.parse(readFileSync(manifest));
@@ -127,7 +130,7 @@ test("two mapped piers under one centroid refuse the bundle before the writer", 
   const result = spawnSync(process.execPath, [join(HARNESS, "tools/looks-make.mjs"), m.batch], { encoding: "utf8" });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /w1000.*centroid lies in 2.*piers .*r7, r8/);
-  assert.ok(!existsSync(join(m.batch, "bundles/t1/PROMPT.md")));
+  assert.ok(!existsSync(join(m.batch, "bundles/t1/manifest.json")));
 });
 
 test("a rerun of a finished made-up batch loads nothing and asks no model again", async () => {
@@ -174,7 +177,7 @@ test("a building whose only photo's marked section is a thin strip gets no bundl
   assert.equal(report.no_look_from_photos.length, 1);
   assert.equal(report.no_look_from_photos[0].id, "t2");
   assert.match(report.no_look_from_photos[0].why, /no look from photos.*t2-s1\.jpg/);
-  assert.ok(!existsSync(join(m.batch, "bundles/t2/PROMPT.md")) && !existsSync(join(m.batch, "bundles/t2/look.json")));
+  assert.ok(!existsSync(join(m.batch, "bundles/t2/manifest.json")) && !existsSync(join(m.batch, "bundles/t2/look.json")));
   const nl = JSON.parse(readFileSync(join(m.batch, "bundles/t2/no-look.json"), "utf8"));
   assert.deepEqual(nl.dropped_photos.map((d) => d.file), ["t2-s1.jpg"]);
   assert.ok(nl.dropped_photos[0].ratio < 0.05, JSON.stringify(nl));
@@ -221,7 +224,7 @@ test("the skeleton asks about every photo, and the prompt says how to refuse one
   const m = madeUpBatch(1);
   await runBatch({ batch: m.batch, steps: steps(m), prices: PRICES, refused: NONE });
   assert.deepEqual(JSON.parse(readFileSync(join(m.batch, "bundles/t1/answer-skeleton.json"), "utf8")).photos, { "t1-s1.jpg": "FILL" });
-  const prompt = readFileSync(join(m.batch, "bundles/t1/PROMPT.md"), "utf8");
+  const prompt = readLookPrompt(HARNESS);
   assert.ok(prompt.includes('"too_little"') && prompt.includes('"usable"'), "the prompt names both answers");
 });
 
@@ -247,7 +250,7 @@ test("roof observations can cite street and aerial views together, finish stays 
   assert.ok(check("run-stale").some(p => p.includes("catalogue_version")));
   writeFileSync(manifest, saved);
   assert.deepEqual(check("run-valid"), []);
-  assert.match(readFileSync(join(dir, "PROMPT.md"), "utf8"), /catalogue\.md/);
+  assert.match(readLookPrompt(HARNESS), /catalogue\.md/);
   assert.match(readFileSync(join(dir, "catalogue.md"), "utf8"), /ridge_axis/);
   answer.answers.roof_material = { pick: ["metal"] };
   basis.roof_material = "t1-s1.jpg";
@@ -272,7 +275,7 @@ test("DeepSeek runs through the checker, counts a retry and resumes without payi
     assert.equal(body.model, model);
     assert.equal(body.response_format.type, "json_schema");
     const answer = fill("answer", "cannot_tell");
-    answer.shows_building = { answer:"partly", why:"The target is partly visible." };
+    answer.shows_building = { answer:"yes", why:"The street facade is clear." };
     answer.confidence = "low";
     answer.summary = "Seen in: t1-s1.jpg. A small wall.";
     answer.photos = { "t1-s1.jpg": "usable" };
@@ -303,4 +306,25 @@ test("a relation keeps the joined courtyard in the look and shows its opening on
   assert.equal(look.key.map_id, "r1000");
   assert.equal(look.fit.courtyards[0].length, 4);
   assert.match(readFileSync(join(folder, "facts.txt"), "utf8"), /courtyard/iu);
+});
+
+test("a partial reference is a valid survey but never previews, writes or delivers a look, even on resume", async () => {
+  const m = madeUpBatch(1);
+  process.env.FAKE_FX_MODE = "partial";
+  const real = steps(m);
+  const dir = join(m.batch, "bundles", "t1");
+  const run = () => runBatch({ batch: m.batch, steps: { ...real, deliver: () => assert.fail("delivered a partial look") }, prices: PRICES, refused: NONE });
+  const report = await run();
+  assert.equal(report.no_look, 1);
+  assert.deepEqual(report.invalid, []);
+  assert.equal(report.written, 0);
+  const check = JSON.parse(readFileSync(join(dir, "run-fx-k", "check.json")));
+  assert.equal(check.shows_building.answer, "partly");
+  assert.equal(check.preview, undefined);
+  assert.equal((await real.write("t1", "run-fx-k")).written, false);
+  assert.ok(!existsSync(join(dir, "look.json")));
+  writeFileSync(join(dir, "look.json"), "previous run");
+  assert.equal((await run()).written, 0);
+  assert.equal((await real.write("t1", "run-fx-k")).written, false);
+  assert.equal(readFileSync(join(dir, "look.json"), "utf8"), "previous run");
 });

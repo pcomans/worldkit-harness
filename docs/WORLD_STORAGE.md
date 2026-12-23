@@ -13,7 +13,7 @@ See [Contribute a place](../CONTRIBUTING.md) for access and pull requests.
 
 | Repository | What belongs there |
 | --- | --- |
-| `worldkit` | Pipeline, reusable generators, Godot project, game logic, shaders and tests |
+| `worldkit` | Pipeline, reusable generators, the [Bevy player](../player/README.md), the earlier player and tests |
 | World data (currently `worldkit-places`) | Accepted annotations, building definitions, corrections, placements, source manifests, attribution and region selections |
 | `worldkit-assets` | Redistributable models, textures, editable art sources and their provenance, all in plain Git |
 
@@ -29,7 +29,7 @@ The world root owns `assets.lock.json`. Its `commit` is the full Git
 revision of the asset repository. Its `files` object maps relative paths
 under `trees/` and `textures/` to lowercase SHA-256 digests: every file
 that revision holds there, the models and textures with their metadata and
-Godot import settings. Custom hero art needs a consuming model definition
+the import settings publishing uses. Custom hero art needs a consuming model definition
 before it can ship. The player character stays in the harness.
 
 The harness has an `assets.lock.json` of its own in the same form. Its
@@ -141,6 +141,11 @@ where available and may require temporary space for a full copy elsewhere.
 There is no background sweep or automatic eviction. Verify a restore
 before retiring the local originals.
 
+The optional [mesh release capture](PUBLISHING.md#contributor-terrain-meshes)
+uses a fresh joined store. Its private `meshes/` directory and approval
+proof stay outside player releases. Only signed indexes and approved
+window bundles go to the public cache.
+
 ## Shared build cache
 
 All worktrees use one `~/.worldkit-cache` per user. `WK_CACHE_ROOT` is an
@@ -152,7 +157,7 @@ absolute override for an isolated test or a different shared volume.
 | `geofabrik/` | Regional map extracts used by [fetch](FETCH.md). Local only. |
 | `objects/<sha256>` | One read-only file per distinct content digest. Remote objects use the same key. |
 | `snapshots/<manifest digest>/data/` | The relative paths a recipe reads, hard-linked to the objects. A checkout’s `data/` symlink selects its snapshot. |
-| `solutions/` | [Solver results](REFINING.md#repeating-a-graded-build) keyed by stage, inputs, source and toolchain. Multiple revisions coexist. |
+| `solutions/` | [Regional solves and terrain meshes](REFINING.md#repeating-a-graded-build) keyed by stage, inputs, source and toolchain. Multiple revisions coexist. |
 | `main-builds/` | Recommended local store for [joined builds](../tools/main-build.mjs). Their identity includes both commits, data, flags and toolchain. |
 
 Set `WK_CACHE_REMOTE` once on the machine to a private rclone target such
@@ -171,9 +176,18 @@ objects. Checksums detect damage and cannot authenticate an untrusted writer.
   A local receipt records a successful
   upload for that remote and snapshot. Existing
   unpinned data needs verified acquisition before it can be synchronized.
-- On a local solver miss, try `solutions/<stage>/<fingerprint>` remotely.
+- Terrain windows use `solutions/<digest>.window` across worktrees.
+  Private synchronization skips them. Verified [public imports](CONTRIBUTOR_CACHE_PLAN.md)
+  stay separate in `public-windows/<verification-key-digest>/` and are never promoted
+  to local producer results. Entries accumulate across revisions without automatic eviction.
+- On a regional solver miss, try `solutions/<stage>/<fingerprint>` remotely.
   A missing result triggers computation. Offer local results without
   replacing an existing remote key. Corrupt entries fail by name.
+  Road and field cache writers recheck their inputs before committing.
+  Concurrent local writers compare decoded results. A disagreement leaves a
+  `.conflict` marker next to the entry and stops reuse of that key locally.
+  Preserve both files and investigate the producer before trusting that
+  result. This marker cannot revoke previously synchronized objects.
   Wall publication requires a verified survey ledger. The survey reader
   hashes and decodes one buffer. The node-name digest alone is insufficient.
 - Remote failures can stop a build. A sync failure after acquisition leaves
@@ -200,7 +214,7 @@ The ID hashes a manifest of harness, world and asset commits, input
 digest, acquisition ID, toolchain, flags and file hashes. The packer checks the local
 desktop player, decoder path, library, reachable subtrees, GLBs and
 model references. `open` returns the session project and pinned tileset
-path. Run that copy with Godot to keep import state outside the store.
+path. Run that copy with the [earlier player](../game/README.md) to keep import state outside the store.
 Reactivate an earlier verified ID for rollback. Retain every release
 still in use. Use [Publishing WorldKit](PUBLISHING.md) to publish the
 verified runtime graph, stage a player without world art and roll back

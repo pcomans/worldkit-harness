@@ -20,7 +20,7 @@ import { readFileSync } from "node:fs";
 
 import { deriveDecks } from "./lib/derive-decks.mjs";
 import { buildInputs } from "./lib/shared-cache.mjs";
-import { placeOutlines, placeWater, validatePlace } from "./lib/place.mjs";
+import { placeOutlines, surveyWater, validatePlace } from "./lib/place.mjs";
 import { readOsmFeatures } from "./lib/osm.mjs";
 import { placeLand } from "./lib/piers.mjs";
 import { placeGridCells, readSeaRecord } from "./lib/place-cells.mjs";
@@ -51,7 +51,7 @@ const { placePath, place, input } = inputs.recipe(recipe);
 const folder = input(sourceFolder);
 validatePlace(place, { path: placePath });
 const projection = createProjection(place.origin);
-// The place's land: its outline and the piers the survey holds
+// The place's land: its outline and accepted pier coverage
 // (piers.mjs placeLand), as the build reads it.
 const seaRecord = readSeaRecord(place, placePath, projection);
 const mapFeatures = [...readOsmFeatures(place.osm, projection)];
@@ -69,7 +69,7 @@ console.log(`point cloud ${folder}: ${sources.tiles.length} LAS/LAZ tile${source
 // The terrain's vertical datum: its fetch's record (refused without one),
 // NAVD88 as every source's here (pipeline/lib/datum.mjs).
 terrainVerticalOf(placePath);
-const surface = createTerrainSurface({ raster: loadPlaceTerrain(place, placeWater(place)), projection, gridM: place.terrain_grid_m });
+const surface = createTerrainSurface({ raster: loadPlaceTerrain(place, surveyWater(place)), projection, gridM: place.terrain_grid_m });
 const { files, checks, entries, between } = await deriveDecks({
   place, projection, surface, clip, inPlace: deckInPlace, sources, survey,
   crs: option("crs") ? readFileSync(input(option("crs")), "utf8").trim() : null,

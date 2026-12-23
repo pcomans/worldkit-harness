@@ -9,12 +9,12 @@
 //    not returned by an API; date; this harness's catalogue; run_record = sha256 of the run record) + one part, read by readLook.
 // 3. A preview without a build: lookFacade on a massing made from the map (base 0 m marked guess, height from the map tag,
 //    the laser, or storeys at 3 m; streets within 60 m; neighbours with their map heights); its counts are reported.
-// Writes <run>/check.json; with --write, a valid look and shows_building not "no", also bundles/<id>/look.json.
+// Writes <run>/check.json; with --write, a valid look and shows_building "yes", also bundles/<id>/look.json.
 // The catalogue and readers are this checkout's own.
 import { joinedBuildings } from "./lib/looks-map.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { catalogueMismatch } from "./lib/looks-prompt.mjs";
+import { catalogueMismatch, clearReference, writerPrompt } from "./lib/looks-prompt.mjs";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -33,7 +33,7 @@ if (!batchArg || !id || !run) throw new Error("usage: node tools/looks-check.mjs
 const { ROAD_CLASSES } = await import(pathToFileURL(join(W, "pipeline/lib/classify.mjs")).href);
 const imp = (p) => import(pathToFileURL(join(W, p)).href);
 const { readLook, CATALOGUE } = await imp("pipeline/lib/look-file.mjs");
-const { lookFacade, toBuildingFile } = await imp("pipeline/lib/look-facade.mjs");
+const { lookFacade } = await imp("pipeline/lib/look-facade.mjs");
 const { createProjection } = await imp("pipeline/lib/projection.mjs");
 const { canonicalMultiPolygon } = await imp("pipeline/lib/geometry.mjs");
 const { outlineDigest } = await imp("pipeline/lib/roof-heights.mjs");
@@ -97,9 +97,10 @@ if (answer) {
   const written = { model: "PENDING", date: "2026-11-30", catalogue: CATALOGUE.version, run_record: "PENDING" };
   if (!MODEL) problems.push("--model <writer model id> not given: written.model cannot be filled");
   if (!existsSync(`${dir}/record.json`) && MODEL && answer && basis) {
+    const request = existsSync(`${dir}/request.json`) ? JSON.parse(readFileSync(`${dir}/request.json`)) : null;
     const gateway = existsSync(join(dir,"gateway.json")) ? readFileSync(join(dir,"gateway.json")) : null;
     const record = { kind: "look", catalogue: CATALOGUE.version, harness_head: execFileSync("git", ["rev-parse", "HEAD"], { cwd: W, encoding: "utf8" }).trim(), written_by: MODEL, model_source: gateway ? "Vercel AI Gateway response sha256:" + sha(gateway) : "stated by the writer (subscription session, no API): claimed", finished: new Date().toISOString(),
-      prompt_md_sha256: sha(readFileSync(`${pkg}/PROMPT.md`)), catalogue_md_sha256: sha(readFileSync(`${pkg}/catalogue.md`)), package_manifest_sha256: sha(readFileSync(`${pkg}/manifest.json`)),
+      prompt_md_sha256: request?.prompt_md_sha256 ?? writerPrompt(W).sha256, catalogue_md_sha256: sha(readFileSync(`${pkg}/catalogue.md`)), package_manifest_sha256: sha(readFileSync(`${pkg}/manifest.json`)),
       outputs: { answer: { sha256: sha(readFileSync(`${dir}/answer.json`)) }, basis: { sha256: sha(readFileSync(`${dir}/basis.json`)) } } };
     writeFileSync(`${dir}/record.json`, `${JSON.stringify(record, null, 1)}\n`);
   }
@@ -162,8 +163,9 @@ if (answer?.answers && basis) {
   if (extra.length) problems.push(`basis.json: unknown entries ${extra.join(", ")}`);
 }
 
-// The preview (only if the look reads).
-if (result.reads) {
+// Only a readable look with clear references needs a geometry preview.
+const clear = clearReference(result.shows_building?.answer);
+if (result.reads && clear) {
   // The preview is made in the joined place's frame (the frame of the look's fit), outline = the package's joined ring.
   const place = JSON.parse(readFileSync(`${ROOT}/inputs/joined-place.json`, "utf8"));
   const proj = createProjection(place.origin);
@@ -207,9 +209,8 @@ if (result.reads) {
       measurement: measurement?.outline_digest === digest ? measurement : null, tags: t,
     });
     const out = lookFacade(model, massing, { gable: roof });
-    const file = toBuildingFile(out);
     const r = out.report;
-    return { roof: decision, counts: r.counts, tiers: r.tiers, openings: r.openings.length, triangles: r.triangles, storeys: r.storeys.length, honoured: r.honoured.length, honoured_by_rule: r.honoured.filter((x) => String(x.ev).startsWith("guess")).length, not_drawn: r.not_drawn.map((x) => `${x.param}${x.zone ? `.${x.zone}` : ""}=${x.value}`), listed: r.listed.map((x) => `${x.what}: ${x.reason}`.slice(0, 200)), volumes: file.volumes?.length ?? null };
+    return { roof: decision, counts: r.counts, tiers: r.tiers, openings: r.openings.length, triangles: r.triangles, storeys: r.storeys.length, honoured: r.honoured.length, honoured_by_rule: r.honoured.filter((x) => String(x.ev).startsWith("guess")).length, not_drawn: r.not_drawn.map((x) => `${x.param}${x.zone ? `.${x.zone}` : ""}=${x.value}`), listed: r.listed.map((x) => `${x.what}: ${x.reason}`.slice(0, 200)), volumes: out.solids.length };
   };
   if (!h) result.preview = { error: "no height in the map, the laser or the storeys: no preview" };
   else {
@@ -222,7 +223,7 @@ if (result.reads) {
 }
 result.valid = problems.length === 0;
 writeFileSync(`${dir}/check.json`, `${JSON.stringify(result, null, 1)}\n`);
-if (flag === "--write" && result.valid && result.shows_building?.answer !== "no") {
+if (flag === "--write" && result.valid && clear) {
   readLook(look, `${id}/look.json`);
   writeFileSync(`${RUNS}/${id}/look.json`, `${JSON.stringify(look, null, 1)}\n`);
   result.written = `${RUNS}/${id}/look.json`;

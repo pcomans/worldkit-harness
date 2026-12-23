@@ -1,5 +1,8 @@
 # From a survey to a playable world
 
+A build on your own disk still opens in the [earlier player](../game/README.md);
+the [Bevy player](../player/README.md) opens published worlds only so far.
+
 For a pinned world (`WK_WORLD_ROOT`), launch the staged project with
 `godot --path "$OUT/player" -- --world=real --world-file="$OUT/tiles/tileset.json"`.
 Set `OUT` to an absolute build path. Commands using `--path game` below
@@ -10,7 +13,11 @@ stand on public inputs alone. Use lower-cost agents for broad refinement
 and higher-cost agents for individual heroes. Both contribute inputs to
 the same builder.
 
-Run **one place build**. Terrain, street objects, decorated buildings and
+To propose which buildings to tackle together, use
+[family discovery](../.claude/skills/family-discovery/SKILL.md). A survey
+can stand on its photographic evidence.
+
+When implementing changes, run **one place build**. Terrain, street objects, decorated buildings and
 heroes meet in [the same command](../pipeline/build-slice.mjs). The work
 before it differs. A survey can supply a roof height, a photo can tell
 you how many windows face the street, and a building family can describe
@@ -39,7 +46,7 @@ After [setup](PRACTICES.md) and [fetching the place](FETCH.md), set
 `PLACE` to the place directory and `OUT` to an absolute output directory.
 Surveyed places with mapped walls need the
 [solver dependencies](MAPPED_WALLS.md#running-a-surveyed-build).
-Run the build and open its tiles in [Godot](../game/README.md).
+Run the build and open its tiles in the [earlier player](../game/README.md).
 
 ```sh
 node tools/machine-lock.mjs run --name=place -- npm run build -- "$PLACE/place.json" "$OUT" --grade
@@ -105,6 +112,21 @@ omissions, inferred support and changes inside authored ground.
 [Photo review](MAPPED_WALLS.md#optional-photo-review) can supply a
 missing purpose for a specific span in later builds.
 
+### Overpass supports
+
+Make the crossing convincing from street level. A pier can carry several
+decks. Judge how it meets each slab, the ground and the bridge edges, and
+whether the routes underneath stay clear.
+
+The [deck report](DECKS.md#freeway-edges-undersides-and-mapped-piers)
+shows generated columns, matching authored seats and reasons a mapped
+site was skipped. Keep the mapped locations and footprints. Use survey
+data and dated views to interpret the shape and record what you infer.
+Leave spans floating where no support is mapped.
+
+An exceptional support can live in the place as a
+[piece or structure](#a-piece-or-a-structure) for subsequent builds.
+
 ### Repeating a graded build
 
 A small selection still needs the connected wall beyond its edge and the
@@ -117,6 +139,7 @@ All checkouts share `~/.worldkit-cache/solutions`. Scratch can vary by build.
 | `roads` | Survey raster bytes and frame, road traces and widths, grade limits, covered stretches, passage elevations and authored profiles |
 | `field` | The road solution, terrain grid, clip, water, building footprints and hand-built pieces |
 | `automatic` | The field used to check what the ground would do without those pieces, using the mapped buildings |
+| `window` | A terrain mesh at one level, including its survey margin, owner rules, cuts and shared border decisions |
 | `walls` | The [connected survey and fit](MAPPED_WALLS.md#reusing-a-wall-solution), including observations beyond the selected cells |
 
 Each line says `Saved` or `Reused` and shows a short fingerprint. Solver
@@ -127,14 +150,39 @@ requested tiles, fits the walls to the current scene and checks the
 shipped geometry every time. A stored solution says nothing about whether
 the world passes those checks.
 
-A change to a solver or a shared pipeline library also invalidates its
-entries. Each fingerprint has its own file. Concurrent cold builds may
+Between builds, [solver dependencies](INCREMENTAL_BUILDS.md#solver-source-identity)
+determine which code edits invalidate a result. For example, editing
+`look-facade.mjs` alone preserves the solver keys. Changing `way-fit.mjs`
+invalidates roads and both fields. Editing a loaded checkout during a
+build can still stop the build. Restart it with a stable checkout.
+
+A `Reused window solution` line means the builder read a verified
+[terrain mesh](INCREMENTAL_BUILDS.md#local-terrain-windows). These files
+stay local even when a private remote is configured. Changing the ground
+on one side of a seam can change the keys on both sides.
+A `Contributor mesh` hit identifies a verified signed import.
+[Opt out](CONTRIBUTOR_CACHE_PLAN.md) with `WK_PUBLIC_BUILD_CACHE=off`.
+
+Each fingerprint has its own file. Concurrent cold builds may
 compute the same result. With `WK_CACHE_REMOTE` configured, a local miss
-tries the private rclone remote before solving. A verified local result
+for a regional solve tries the private rclone remote before solving. A verified regional result
 is offered to the remote without replacing an existing entry. A corrupt
 entry stops the build. Removing a local file allows a remote restore.
 Keep solver data out of the
 world tree, the player and version control.
+
+JavaScript solver archives use independently compressed frames of at most
+8 MiB of input each. For `field` and `automatic`, the reader gets the
+vertex count from the current grid and reconstructs six typed arrays.
+The writer reads back the staged file and compares it with the solve
+before installation. Reads check the fingerprint, format, stored checksum,
+frame lengths, decoded checksum and end of file. The wall solver uses its
+own archive format.
+
+The [archive change](INCREMENTAL_BUILDS.md#large-terrain-archives) changes
+the shared source fingerprint for all solver stages, including walls.
+Expect a cold solve unless a matching new entry is available. Earlier
+checkouts keep their own entries. Never rename an older file to a new key.
 
 ## Refining a block
 
@@ -150,6 +198,10 @@ world-tree square holding the outline.
 | Decorated | [`look.json`](LOOKS.md) | The general renderer using catalogue choices | `configured` |
 | Family hero | [`member.json`](FAMILIES.md) | A registered family with this member's fit and configuration | `family_hero` |
 | Unique hero | [`building.json`](BUILDINGS.md) | Volumes and solids authored for this building | `unique_hero` |
+
+Keep grey massing when the available views cannot support a recognizable
+model of this building. The [look prompt](LOOKS.md#the-look-prompt) gives
+the same standard for decoration and hero selection.
 
 For an ordinary house, use dated views to record exposed faces, wall
 finish, openings and roof details. The [looks batch](../tools/looks-batch.mjs)
@@ -176,13 +228,16 @@ in `todo.json` to distinguish a placed object from an omitted one.
 projecting storey, mirrored entrances and the same roof construction,
 one family can make them all. A catalogue style supplies defaults for
 decoration. A building family constructs the repeated geometry.
+See [Finding candidate families](FAMILIES.md#finding-candidate-families)
+for using catalogue answers and architectural descriptions to find
+similar buildings and judging the match from photos.
 
 - **Family hero.** Select members from dated evidence. Keep the reviewed
   generator in the [family registry](../pipeline/families/index.mjs) and
   each building's measurements, membership evidence and configuration
   with the place. The build runs the named version once it has measured
   the boxes. It records the defaults used and a hash of the generated
-  building file. The registered family today is [housing](../pipeline/families/housing.mjs).
+  building file.
 - **Unique hero.** For a handpicked landmark, retain the description and
   evidence with the place. Author the [building file](BUILDINGS.md) in
   the building's local frame with its base elevation, volumes, free

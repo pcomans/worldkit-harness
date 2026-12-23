@@ -7,7 +7,7 @@ import test from "node:test";
 
 import { BUILDING_TRIANGLES, SOLID_TRIANGLES, buildingPlans, fitCheck, readBuildingFile } from "../pipeline/lib/building-file.mjs";
 import { buildingMassing } from "../pipeline/lib/building-massing.mjs";
-import { closedSolidFaults, coplanarOverlapFaults, signedVolume } from "../pipeline/lib/solid-checks.mjs";
+import { closedSolidFaults, coplanarOverlapFaults, coplanarOverlaps, signedVolume } from "../pipeline/lib/solid-checks.mjs";
 import { BLOCK_VOLUME_M3, WHEEL_BOXES, blockNow, blockWithTower, boxesSolid, wheelNow, wheelOnly } from "./fixtures/building-files.mjs";
 
 const refused = (file, pattern) => assert.throws(() => readBuildingFile(file, "made-up.json"), pattern);
@@ -158,4 +158,11 @@ test("hero building can exceed both triangle limits without disabling mesh check
   assert.equal(massing(file, wheelNow()).triangles.length, 32400);
   file.volumes[0].triangles.pop();
   refused(file, /closed|edge/);
+});
+
+test("the cross-volume check only compares faces from different sources", () => {
+  const mesh = { positions: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], triangles: [[0, 1, 2], [0, 1, 2], [0, 2, 1]] };
+  const all = coplanarOverlaps(mesh);
+  assert.equal(all.length, 3);
+  assert.deepEqual(coplanarOverlaps(mesh, ["wall", "wall", "cap"]), all.filter((p) => p.b === 2));
 });

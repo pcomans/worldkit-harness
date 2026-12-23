@@ -1,6 +1,7 @@
 # Talking to the game from the page that hosts it
 
-Interface version **1**.
+Interface version **1**, of the earlier player in `game/`. The
+[Bevy player](../player/README.md) has no such interface.
 
 The commands the running game takes and the replies and events it sends.
 They go through one dispatcher (`game/scripts/host/host_commands.gd`,

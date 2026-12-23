@@ -48,6 +48,7 @@ export function meshWallTerrain({ fit, placement, walls, site, world, terrain, w
   const groups = new Map(), overlap = groundOverlap(world.pieces);
   let checked = 0, index = 0;
   const { tiles, pieces } = fitTiles(fit.scene, dir, {
+    stock: writer.worldTiles,
     inspect(data) {
       const { row, stage, edit, glb, barriers, selected } = data;
       const { L, x, y, rectMm, id } = row;

@@ -6,7 +6,7 @@
 // compared or the owner reviews. The lead runs it by hand after every
 // landing; branches and reviews look it up.
 //
-//   node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}"
+//   node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}" [--capture-meshes]
 //   node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}" --print-latest
 //   node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}" --for=<harness commit> --places-sha=<places commit>
 //
@@ -73,7 +73,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { ensureDownloads, snapshotData } from "../pipeline/lib/shared-cache.mjs";
+import { cacheRoot, ensureDownloads, snapshotData } from "../pipeline/lib/shared-cache.mjs";
 import { fileDigest as fileHash } from "../pipeline/lib/file-inventory.mjs";
 import { inventory, verify } from "../pipeline/lib/file-inventory.mjs";
 import { tmpdir } from "node:os";
@@ -159,8 +159,8 @@ export function dataDigest(dir) {
 /** The command that builds `placeJson` into `out` with the harness tree
  * `src` and the build's options `flags` (buildFlags): the joined build
  * under the machine lock, as `main-build-<id>`. */
-export function lockedBuild(src, placeJson, out, id, flags = BUILD_ARGS) {
-  return [process.execPath, join(ROOT, "tools/machine-lock.mjs"), "run", `--name=main-build-${id}`, "--max-wait-min=300", "--max-load-wait-min=300", "--", process.execPath, HEAP, join(src, "pipeline/build-slice.mjs"), placeJson, out, ...flags];
+export function lockedBuild(src, placeJson, out, id, flags = BUILD_ARGS, captureMeshes = false) {
+  return [process.execPath, join(ROOT, "tools/machine-lock.mjs"), "run", `--name=main-build-${id}`, "--max-wait-min=300", "--max-load-wait-min=300", "--", process.execPath, HEAP, join(src, captureMeshes ? "tools/lib/capture-windows.mjs" : "pipeline/build-slice.mjs"), placeJson, out, ...flags];
 }
 
 /** Bytes under `path`, links counted as links (never followed). */
@@ -315,13 +315,20 @@ export function lookup({ harness = ROOT, places, place, data, store, start, forH
  * failed), key, dir, why}. `command(src, placeJson, out, flags)` is the
  * build's command line (default lockedBuild); `env` its environment.
  * Refusals throw, naming what and where. */
-export async function mainBuild({ harness = ROOT, places, place, data, store, start, env = process.env, command, say = console.log, keep = KEEP, toolchain = toolchainNow(), wallToolchain = wallEnvironment }) {
+export async function mainBuild({ harness = ROOT, places, place, data, store, start, env = process.env, command, captureMeshes = false, say = console.log, keep = KEEP, toolchain = toolchainNow(), wallToolchain = wallEnvironment }) {
+  if (captureMeshes && [process.env,env].some(vars=>Object.keys(vars).some(k=>/BLOB_READ_WRITE_TOKEN|VERCEL_OIDC_TOKEN|VERCEL_TOKEN/.test(k))))
+    throw Error("The capture job must not receive upload credentials");
   const { inputs, key, downloads } = keyed({ harness, env, wallToolchain, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, start });
+  if (captureMeshes) {
+    if (!downloads || !inputs.toolchain.decoder) throw Error("Mesh capture requires pinned downloads and assets");
+    if (existsSync(store) && readdirSync(store).length) throw Error("Mesh capture requires a fresh empty store. Refusing reuse.");
+  }
   if (downloads) data = snapshotData(downloads);
   const dir = join(store, key);
   say(`main: harness ${inputs.harness}, places ${inputs.places}, place ${place}, ${toolchain.node}, ${toolchain.osmium}, key ${key}`);
   mkdirSync(store, { recursive: true });
   const mine = readStore(store).filter((e) => e.key === key);
+  if (captureMeshes && mine.length) throw Error("Capture store already claimed. Refusing reuse.");
   const done = mine.find((e) => e.state === "complete");
   if (done) {
     say(`REUSED ${dir}: complete since ${done.complete.finished}, ${done.complete.verdict ? `failing its checks: ${done.complete.verdict}` : "passed"}`);
@@ -345,7 +352,7 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
     archive(inputs.places, join(runDir, "places"), places);
     const placeDir = join(runDir, "places", place);
     if (existsSync(join(placeDir, "data"))) return fail(`the places' origin/main holds ${place}/data itself; the data folder is given with --data`);
-    symlinkSync(resolve(data), join(placeDir, "data"));
+    if (!captureMeshes) symlinkSync(resolve(data), join(placeDir, "data"));
     const src = join(runDir, "src");
     const notTaken = takeTree(inputs.harness, src, harness);
     if (notTaken) return fail(notTaken);
@@ -368,7 +375,7 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
       verify(join(src,decoder,"bin"),inputs.toolchain.decoder);
     }
     const out = join(runDir, "out");
-    const cmd = (command ?? ((s, p, o, f) => lockedBuild(s, p, o, key.slice(0, 16), f)))(src, join(placeDir, "place.json"), out, inputs.flags);
+    const cmd = (command ?? ((s, p, o, f) => lockedBuild(s, p, o, key.slice(0, 16), f, captureMeshes)))(src, join(placeDir, "place.json"), out, inputs.flags);
     say(`building ${runDir}: ${cmd.join(" ")}`);
     const outLog = join(runDir, "build.out.log");
     const errLog = join(runDir, "build.err.log");
@@ -378,6 +385,7 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
     const [code, signal, err] = await new Promise((settle) => {
       const world = join(runDir, "places");
       const childEnv = { ...env, WK_WORLD_ROOT: existsSync(join(world,"assets.lock.json")) ? world : "" };
+      if (captureMeshes) Object.assign(childEnv,{WK_CACHE_ROOT:cacheRoot(),WK_CACHE_REMOTE:"",WK_PUBLIC_BUILD_CACHE:"off"});
       const child = spawn(cmd[0], cmd.slice(1), { cwd: src, env:childEnv, stdio: ["ignore", fo, fe] });
       child.on("error", (e) => settle([null, null, e.message]));
       child.on("exit", (c, s) => settle([c, s, ""]));
@@ -408,6 +416,10 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
       complete[r.verdict ? "previewInputs" : "release"] = { assets: commit, downloads, files: {
         player: inventory(join(out,"player"),".godot"), tiles: inventory(join(out,"tiles")),
       }};
+    }
+    if (captureMeshes) {
+      if (r.verdict || !complete.release) return fail("Mesh capture requires a successful pinned release");
+      complete.meshInventory = fileHash(join(runDir,"meshes","inventory.json"));
     }
     writeFileSync(join(runDir, "complete.json"), JSON.stringify(complete, null, 1));
     return { state: "renaming", verdict: r.verdict, complete };
@@ -444,14 +456,15 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
 }
 
 function usage(why) {
-  process.stderr.write(`usage: node tools/main-build.mjs --places=<checkout> --place=<folder> --data=<folder> --store=<folder> [--start=<code>[,<code>...]] [--print-latest | --for=<harness commit> --places-sha=<places commit>] (${why})\n`);
+  process.stderr.write(`usage: node tools/main-build.mjs --places=<checkout> --place=<folder> --data=<folder> --store=<folder> [--start=<code>[,<code>...]] [--capture-meshes | --print-latest | --for=<harness commit> --places-sha=<places commit>] (${why})\n`);
   process.exit(2);
 }
 
 async function main() {
   const o = {};
   for (const a of process.argv.slice(2)) {
-    if (a === "--print-latest") o.latest = true;
+    if (a === "--capture-meshes") o.captureMeshes = true;
+    else if (a === "--print-latest") o.latest = true;
     else {
       const m = a.match(/^--(places|place|data|store|start|for|places-sha)=(.+)$/);
       if (!m) usage(`unknown or empty argument ${a}`);
@@ -459,11 +472,12 @@ async function main() {
     }
   }
   if (o["places-sha"] && !o.for) usage("--places-sha only with --for");
+  if (o.captureMeshes && (o.latest || o.for)) usage("capture requires a fresh build");
   if (!o.store) usage("no --store");
   for (const k of ["places", "place", "data"]) if (!o[k]) usage(`no --${k}`);
   if (o.for && !o["places-sha"]) usage("--for needs --places-sha: the places commit the base was built with is named, never guessed");
   if (o.latest && o.for) usage("--print-latest or --for, not both");
-  const where = { places: resolve(o.places), place: o.place, data: resolve(o.data), store: resolve(o.store), start: o.start };
+  const where = { captureMeshes:o.captureMeshes, places: resolve(o.places), place: o.place, data: resolve(o.data), store: resolve(o.store), start: o.start };
   try {
     if (o.latest || o.for) {
       console.log(lookup({ ...where, forHarness: o.for, placesSha: o["places-sha"] }));

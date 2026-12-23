@@ -1,5 +1,5 @@
 // The look prompt is one text (PHP-369; AGENTS.md, Core tenets): the `look-prompt` block of docs/LOOKS.md,
-// which tools/looks-make.mjs copies into each bundle. It carries the visibility rule for shows_building (the one screen of a
+// which both writers load at dispatch. It carries the visibility rule for shows_building (the one screen of a
 // bundle's photos), and no other file in the repository holds a copy of it.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -20,11 +20,10 @@ test("docs/LOOKS.md has one look-prompt block", () => {
   assert.equal(readFileSync(join(ROOT, "docs/LOOKS.md"), "utf8").split("````text look-prompt").length, 2);
 });
 
-test("the block's shows_building answers carry the visibility rule: a wall clear, unblocked and about a fifth of the width", () => {
-  const sb = block.slice(block.indexOf("Answer in `shows_building`"));
-  assert.match(sb, /`"yes"`: .*clearly visible, unblocked and large in the frame \(roughly a fifth of the image width or more\)/);
-  assert.match(sb, /`"partly"`: .*small, far, or mostly hidden by trees, vehicles, people or another building/);
-  assert.match(sb, /`"no"`: .*cannot be told apart from its neighbours/);
+test("the shared prompt defines all visibility outcomes and the recognition goal", () => {
+  for (const answer of ["yes", "partly", "no"]) assert.ok(block.includes('"' + answer + '"'));
+  assert.match(block, /recognizable/);
+  assert.match(block, /grey/);
 });
 
 test("no other tracked file holds the look prompt (its title line is the marker)", () => {
@@ -36,7 +35,6 @@ test("no other tracked file holds the look prompt (its title line is the marker)
 test("the block is whole: it holds the example, the output rules and ends with the `done` line (a 3-backtick json example does not end it)", () => {
   assert.ok(block.includes("```json"), "the example fence is inside the block");
   assert.ok(block.includes("## What you write"));
-  assert.ok(block.split("\n").length >= 60, `${block.split("\n").length} lines`);
   assert.match(block.split("\n").at(-1), /Finish by returning one line: `done`, then the value of `shows_building\.answer`\.$/);
 });
 

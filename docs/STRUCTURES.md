@@ -290,6 +290,84 @@ bearing one way, stacked bottom to top:
 - `todo.json structures[].parts` lists each tube: its levels and their
   plans, its openings (end, s range) and faces, each with its evidence.
 
+## Subway entrances
+
+The build can open the ground for a short, static escalator ending at a
+closed landing. It uses the same opening polygons and closed deck solids
+as tube portals at T0–T2. Farther out, the terrain stays whole. No
+station interior or vehicle passage is implied.
+
+[The planner](../pipeline/steps/plan-entrances.mjs) matches one level-zero
+`railway=subway_entrance` point at the start of one straight 6–18 m
+`highway=steps` way marked `incline=down`, `conveying=reversible` and
+levels zero and minus one. The map reader supplies projected positions,
+so points must coincide exactly. Elevators, tunnel continuations and
+ambiguous matches do not qualify. The full canopy footprint must clear
+vehicle roads, buildings and other openings. A mapped retaining wall
+around the run shortens the cut to leave room for its return. The well
+has independent rails even if a later pass trims the wall.
+
+The upper landing takes the built ground height. Terrain samples around
+the opening seat the lining. The generic flight descends 42% of the
+opening length, capped at 4.5 m. The estimated shape includes a 2.6 m
+canopy with orange edges. See `todo.json` under `subway_entrances` for
+the entrance point, way, depth, the inferred depth flag, any matched
+retaining wall and the invented parts.
+
+The entrance step runs after grading and needs no wall fit. At T0–T2
+the mesher partitions a strip of pavement between the well and the
+outside edge of the canopy footprint. It keeps the strip separate
+through triangulation so an overlapping footway cannot carry the new
+slope beyond that edge. The inner edge meets the landing height. The
+outer edge keeps the surrounding elevation. Intermediate vertices
+interpolate between the two. The strip then takes the pedestrian
+material and shares the ground mesh used for collision and validation.
+If wall placement runs, it receives the cut as a protected opening,
+just as it does for a tunnel portal.
+
+## Closed vehicle entrances
+
+During building, after road grading, the structure step looks for an
+OSM `amenity=parking_entrance` or a basement `entrance=service` at the
+exact end of a single `highway=service` road. The road can be mapped in
+either direction. A `level=-1` endpoint supplies direct evidence. For
+parking without that level, require at least 1.5 m of descent along
+the last segment and a mean slope at most 25%. The first version covers
+straight terminal segments 8–60 m long on roads 3–9 m wide.
+
+The road already supplies the ramp, grade and collision. Nothing cuts,
+lowers or repaves it. If the survey misses a mapped basement descent,
+the door still sits on the built road and the slope remains missing.
+The wall resolver has no role in placement. The roller door and concrete
+frame are closed solids with world collision at T0–T2, clipped like a
+portal. The orange strip marks the invented geometry. The build lists
+the endpoint, way, sampled drop and invented parts in `todo.json` under
+`vehicle_entrances`. There is no underground interior.
+
+The frame occupies the last metre of the road. A building at the edge
+can trim a jamb if at least 1.5 m remains on each side of the centre.
+Skip shared nodes, passages, bridges and conflicts with other roads,
+buildings, openings or already placed doors.
+
+### Unmapped ramp sides
+
+The entrance builder can add a concrete retaining wall and cap beside
+a descending terminal segment. It reads the original OSM barriers
+before any trimming. A mapped barrier crossing or occupying the side
+reserves that side, even if the wall fit is absent. The two sides are
+checked independently. An adjacent road, bend, building, opening or
+another door or wall also takes precedence.
+
+For this first pass the bank must rise at least 0.8 m within 3.1 m of
+the road edge at the door. Sample every metre uphill until the rise
+falls below 0.25 m or the bend starts. Require at least 4 m of run.
+The solid fills the bank out to the edge of the lane and extends
+below the low shoulder. Its crest follows a smoothed bank height and
+tapers at the uphill end. The existing road and terrain meshes are
+unchanged. The door's orange band marks the generated assembly.
+Each inferred side and length is listed in the vehicle entrance's
+`retaining_walls` report, looking out from the door.
+
 ## The roads it bears
 
 **The structure holds no road height, and no other measure of the road.**

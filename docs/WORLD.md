@@ -2,7 +2,7 @@
 
 WorldKit uses **WorldCRS84Quad** for authored records, build selection,
 car starts, review lists and streamed tiles. [Grid arithmetic](../pipeline/lib/quad-grid.mjs)
-and [the Godot frame](../game/scripts/tiles3d/earth_frame.gd) implement
+and [the player's](../player/src/geo.rs) implement
 the same south-origin convention. See [the tile format](TILES3D_FORMAT.md#the-grid)
 for binary encoding and [world storage](WORLD_STORAGE.md) for repositories,
 assets, releases and private data.
@@ -25,8 +25,8 @@ from source geometry before rounding local mesh coordinates.
 | Build a subset | `--cells=16/54614/47442,16/54615/47442` |
 | Choose a car start during build | `--start=16/54614/47442` selects a built land cell with a usable vehicle road |
 | Inspect the build | `world.json.grid_cells` includes accepted sea cells. `world.json.cells` is the sorted land subset used for review lists. |
-| Select a position in Godot | `--at-cell=16/54614/47442` chooses the start nearest the cell centre. Use `--at-lat` and `--at-lon` for a point. Add `--exact-start` to start above the target itself. |
-| Locate a tile on disk | Use [contentUri](../pipeline/lib/quad-grid.mjs). The east subtree subtracts `2^L` from global x for storage. |
+| Select a position in the player | `--at <lat,lon>` starts at a point. The [earlier player](../game/README.md) also takes `--at-cell=16/54614/47442`. |
+| Locate a tile on disk | For an address with content use [contentUri](../pipeline/lib/quad-grid.mjs). The east subtree subtracts `2^L` from global x for storage. Built open water has no file. |
 
 ## The authored tree
 
@@ -497,8 +497,10 @@ again, since its sizes and patches were for the old geometry.
 
 ## The Earth in the game
 
-Godot opens `--world=real --world-file=<output>/tiles/tileset.json`.
-The [loader](TILES3D_LOADER.md) reads the [tile tree](TILES3D_FORMAT.md)
+The [Bevy player](../player/README.md) opens a published world. A build on disk opens in
+the [earlier player](../game/README.md) with
+`--world=real --world-file=<output>/tiles/tileset.json`.
+Its [loader](TILES3D_LOADER.md) reads the [tile tree](TILES3D_FORMAT.md)
 and its sibling `library.json`, checks the packaged models and streams
 tiles by global address. The player's local origin can move without
 changing those addresses. Uncovered ground remains unknown. The game

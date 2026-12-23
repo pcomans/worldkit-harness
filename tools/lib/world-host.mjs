@@ -117,7 +117,7 @@ export function hostedPlan(root,project,validate) {
   });
 }
 
-async function activate(store,plan,expected,write) {
+async function activate(store,plan,expected,write,beforeActivation) {
   const current = await store.read(channel);
   const previous = current ? JSON.parse(current.bytes).release : "new";
   if (previous !== expected || (current && !current.etag)) throw Error("Channel changed. Expected "+expected+", got "+previous);
@@ -146,11 +146,12 @@ async function activate(store,plan,expected,write) {
   }
   await Promise.all(Array.from({length:6},worker));
   await ensure("releases/"+plan.id+".json",plan.id,()=>plan.bytes);
+  if (beforeActivation) await beforeActivation();
   if (previous!==plan.id) await store.write(channel,encode({version:1,release:plan.id}),current?.etag);
   return plan.id;
 }
 
-export const upload = (store,plan,expected) => activate(store,plan,expected,true);
+export const upload = (store,plan,expected,beforeActivation) => activate(store,plan,expected,true,beforeActivation);
 export const switchChannel = (store,plan,expected) => activate(store,plan,expected,false);
 
 // Walk the immutable graph, never a mutable local checkout or imported
@@ -220,7 +221,7 @@ export async function blobStore(prefix = "",receipts = null) {
     async write(path,bytes,etag) {
       const result = await put(prefix+path,bytes,{access:"public",addRandomSuffix:false,
         contentType:path.endsWith(".json")?"application/json":"application/octet-stream",
-        cacheControlMaxAge:path===channel?60:31536000,allowOverwrite:!!etag,...(etag?{ifMatch:etag}:{})});
+        cacheControlMaxAge:path===channel || path.startsWith("indexes/") ? 60 : 31536000,allowOverwrite:!!etag,...(etag?{ifMatch:etag}:{})});
       if (path===channel) {
         console.log(result.url);
         const deadline = Date.now()+90000;

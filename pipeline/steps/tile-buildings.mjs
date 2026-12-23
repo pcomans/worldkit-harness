@@ -1,3 +1,4 @@
+import { pierContact } from "../lib/pier-decks.mjs";
 import { groundProfile } from "../lib/buildings.mjs";
 import { boxesOnNothing } from "../lib/rests-on.mjs";
 import { bandedShells, paintBoxes } from "../lib/building-parts.mjs";
@@ -36,17 +37,22 @@ export function tileBuildings({
   // covers exactly what its pieces at levels 0 and 1 cover.)
   // A building in parts (rule e): its bands' shells (building-parts.mjs bandedShells).
   // Each box in its record's colours where it has them (a look's: paintBoxes).
-  const shellsAt = (records, settings) => records.flatMap((record) => paintBoxes(record, record.bands ? bandedShells(record, settings, footprintsNear(record.footprint))
-    : record.polys.map((footprint) => farBuilding({ ...record, footprint }, record.near ? { ...settings, building_tolerance_m: 0 } : settings, footprintsNear(footprint))).filter(Boolean)));
+  const shellsAt = (records, settings) => records.flatMap((record) => {
+    // A slab stays at the same height at every level. Only terrain needs
+    // extra wall depth to accommodate mesh simplification.
+    const level = record.pier ? { ...settings, vertical_tolerance_m: 0 } : settings;
+    return paintBoxes(record, record.bands ? bandedShells(record, level, footprintsNear(record.footprint))
+      : record.polys.map((footprint) => farBuilding({ ...record, footprint }, record.near ? { ...level, building_tolerance_m: 0 } : level, footprintsNear(footprint))).filter(Boolean));
+  });
   // Each box in its record's colours where it has them (a look's: paintBoxes).
-  const nearBoxes = (record, tolerance) => paintBoxes(record, unpaintedNearBoxes(record, tolerance));
+  const nearBoxes = (record, tolerance) => paintBoxes(record, unpaintedNearBoxes(record, record.pier ? 0 : tolerance));
   // Every box drawn at level 0 rests on something (rests-on.mjs, PHP-317):
   // the ground, another box's top, or a box wall to wall beside it over its
   // whole height (a bridge between buildings, a passage opening's slab). One
   // resting on nothing fails the build, each said.
-  const onNothing = boxesOnNothing([...quarterRecords.values()].flat().flatMap((record) => nearBoxes(record, LEVELS[0].vertical_tolerance_m).map((b) => ({ key: record.source_key, ...b }))),
-    { lowestGround: (footprint) => groundProfile(footprint, surface).base_elevation_m, tolerance: LEVELS[0].vertical_tolerance_m })
-    .map((b) => ({ ...b, text: `the building ${b.key}: a box drawn from ${round3(b.base_elevation_m)} to ${round3(b.base_elevation_m + b.height_m)} m at world ${worldAt(centroid(b.footprint)).join(", ")} rests on nothing (the lowest ground under it ${round3(b.ground_m)} m, no box's top at its base, no box wall to wall beside it over its height): it would float` }));
+  const onNothing = boxesOnNothing([...quarterRecords.values()].flat().flatMap((record) => nearBoxes(record, LEVELS[0].vertical_tolerance_m).map((b) => ({ key: record.source_key, pier: record.pier, ...b }))),
+    { lowestGround: (footprint, { pier }) => pier && pierContact(footprint, pier) ? pier.top : groundProfile(footprint, surface).base_elevation_m, tolerance: LEVELS[0].vertical_tolerance_m })
+    .map(({ pier, ...b }) => ({ ...b, text: `the building ${b.key}: a box drawn from ${round3(b.base_elevation_m)} to ${round3(b.base_elevation_m + b.height_m)} m at world ${worldAt(centroid(b.footprint)).join(", ")} rests on nothing (the lowest ground under it ${round3(b.ground_m)} m, no box's top at its base, no box wall to wall beside it over its height): it would float` }));
   console.log(`drawn building boxes resting on nothing at level 0 (rests-on.mjs; each fails the build): ${onNothing.length}`);
   for (const b of onNothing) console.log(`  fails the build: ${b.text}`);
 

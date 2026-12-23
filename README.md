@@ -2,7 +2,9 @@
 
 WorldKit is an open set of tools and conventions for building real places
 in 3D. It helps your coding agent turn map and survey data into a playable
-Godot world, and keeps track of what was measured, seen or guessed.
+world, and keeps track of what was measured, seen or guessed. You can walk,
+drive and fly through it in the [WorldKit player](player/README.md), made
+with Bevy. [Try it in Chrome](https://worldkit.build/play).
 
 The terrain, roads and walls are worked out by rule. Your agent can spend
 its effort on the buildings and details that make a place recognizable.
@@ -13,7 +15,7 @@ its effort on the buildings and details that make a place recognizable.
 | Plain shapes from map outlines and heights | A short record adds windows and materials. Some are estimates |
 | **With hero buildings** | **With lived-in streets** |
 | ![The same street with the clock and arches of the Ferry Building, the tan Southern Pacific Building at the right and the Hyatt Regency at the left](https://worldkit.build/gallery/market-street-3.jpg) | ![The same street with worn asphalt, lane markings, crosswalks and rows of street trees leading to the Ferry Building](https://worldkit.build/gallery/market-street-4.jpg) |
-| Landmarks get detailed models of their own | Trees, lane markings and worn pavement. Preview of our next player |
+| Landmarks get detailed models of their own | Trees, lane markings and worn pavement. Preview of what the player gets next |
 
 *Market Street to the Ferry Building, San Francisco, from the same spot in
 the game. The trees nearest the camera are left out of the last picture to
@@ -31,13 +33,15 @@ Elevation: USGS 3D Elevation Program.*
 | A place you know | Ground, roads, water and building shapes from OpenStreetMap and survey elevation |
 | Lidar, where it exists | Better roof, bridge and wall heights |
 | Dated photos, for reference only | Evidence for windows, shopfronts and landmarks |
-| A coding agent | A world of [3D Tiles](docs/TILES3D_FORMAT.md) to walk, drive and fly through in Godot |
+| A coding agent | A world of [3D Tiles](docs/TILES3D_FORMAT.md) to walk, drive and fly through |
 
 ## Build your first place
 
 Start with a short walk you know by heart. You'll need
 [Node 26.9+](https://nodejs.org), `osmium-tool`
-(`brew install osmium-tool` on macOS) and Godot 4.7.2.
+(`brew install osmium-tool` on macOS) and, for now, Godot 4.7.2 to open
+your build: the Bevy player
+[opens published worlds only](player/README.md#what-still-needs-godot) so far.
 
 ```sh
 git clone https://github.com/pcomans/worldkit-harness.git
@@ -48,12 +52,19 @@ npm ci
 Then open the folder in your coding agent and ask:
 
 > Read docs/HOMETOWN.md. Model the walk from [starting point] to
-> [landmark] in [town] with WorldKit. I want to walk it in Godot on this
+> [landmark] in [town] with WorldKit. I want to walk it on this
 > computer. My download budget is [size]. Keep the work local and give me
 > a command to reopen it.
 
 [Model your hometown](docs/HOMETOWN.md) covers the remaining setup, the
 commands behind that prompt, and how to refine a street or a landmark.
+
+Repeat builds automatically [reuse matching terrain meshes and solver
+results](docs/REFINING.md#repeating-a-graded-build) across worktrees on
+this machine. No credentials are needed for local reuse. The builder still
+assembles and checks the requested tiles. [Contributor mesh downloads](docs/CONTRIBUTOR_CACHE_PLAN.md)
+default to on when a release pins a trusted source. This checkout has no
+live source. Set `WK_PUBLIC_BUILD_CACHE=off` to keep public reads off.
 
 ## The conventions
 
@@ -74,7 +85,8 @@ WorldKit is pre-alpha, and its file formats still change.
 - **Survey data:** the fetcher gets elevation for places covered by
   [USGS 3DEP](docs/FETCH.md) in the United States. Elsewhere you need to
   supply a [local elevation raster](docs/PLACE.md).
-- **Setup:** desktop playback needs a
+- **Setup:** opening your own build still uses our earlier player, which
+  needs a
   [native mesh decoder](game/addons/meshopt_decoder/README.md#build) that
   you compile yourself.
 - **Walls:** the [wall solver](docs/MAPPED_WALLS.md) has been tested on
@@ -90,7 +102,7 @@ finish the build.
 
 | Repository | What it holds |
 | --- | --- |
-| **worldkit-harness** (this one) | The tools, solvers and Godot game |
+| **worldkit-harness** (this one) | The tools, solvers and the Bevy player |
 | [worldkit-places](https://github.com/pcomans/worldkit-places) | The data behind the shared world, starting with the San Francisco Bay Area |
 | [worldkit-assets](https://github.com/pcomans/worldkit-assets) | Tree models and building materials. The harness [installs them from a clone](docs/HOMETOWN.md#open-a-local-preview), and you can reuse them |
 
@@ -101,7 +113,7 @@ Read the [working agreement](AGENTS.md), then
 
 - **How it works:** [pipeline](docs/PIPELINES.md),
   [from survey to playable world](docs/REFINING.md),
-  [world grid and inputs](docs/WORLD.md), [Godot game](game/README.md)
+  [world grid and inputs](docs/WORLD.md), [player](player/README.md)
 - **Place inputs:** [building catalog](docs/CATALOG.md),
   [roof heights](docs/HEIGHTS.md), [bridge decks](docs/DECKS.md),
   [hand-made pieces](docs/PIECES.md), [artist handoff](docs/HANDOFF.md)

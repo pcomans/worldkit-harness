@@ -14,9 +14,9 @@ export function writeTodo({
   world: { tree, heights, roofShapes, decksMeasured, decksSurveyDiffers, pieces, surveyGapsFound, noDataOutside },
   layers: { all, belowGround, roadTypes, buildingsOverWater, allBuildings, piersListed },
   files: { fileBuildings },
-  plans: { deckPlan, structuresPlanned },
+  plans: { deckPlan, structuresPlanned, entrances, vehicleEntrances },
   walls: { omittedBarriers, flaggedBarriers },
-  decks: { carriedListing, inventoryListed, betweenListed, deckSquare },
+  decks: { carriedListing, inventoryListed, betweenListed, deckSquare, roadEdges },
   buildings: { piecesNotShipped, fileEntries, lookEntries, buildingsLifted },
   buildingLists: { heightEntries, roofEntries, measuredElsewhere, buildingsLowBase, buildingRules, passagesListed },
   objects: { judged, treeList },
@@ -60,7 +60,7 @@ export function writeTodo({
     // sorted by what the map says each is; the refused water cells with what
     // is mapped in them, and their count by kind.
     ...(seaArea ? { sea_area: seaArea } : {}),
-    // With a water level (docs/PLACE.md, Piers): the piers made land, and
+    // With a water level (docs/PLACE.md, Piers): the accepted pier extensions, and
     // those not, each with why and the buildings standing on it, not drawn.
     ...(piersListed ? { piers: piersListed } : {}),
     // The ways through buildings (passages.mjs): building passages, openings,
@@ -100,6 +100,8 @@ export function writeTodo({
       between: betweenListed,
       smears: deckSmears.map((m) => ({ way: m.key, under: m.by, from_m: m.from_m, to_m: m.to_m, at: [round3(m.worst.at[0]), round3(-m.worst.at[1])], survey_m: m.worst.survey_m, line_m: m.worst.line_m, excess_m: m.worst.excess_m, deck_m: m.worst.deck_m, drawn_m: m.drawn_m ?? null })),
     } } : {}),
+    ...(vehicleEntrances.length ? { vehicle_entrances: vehicleEntrances.map(gate => gate.report) } : {}),
+    ...(entrances.length ? { subway_entrances: entrances.map(well => well.report) } : {}),
     // The structure files (structuresListing, above).
     ...(structuresListing ? { structures: structuresListing } : {}),
     // The inventory of structures against the decks (docs/DECKS.md); only a place stating one.
@@ -111,6 +113,7 @@ export function writeTodo({
     // The highway values in the place, by what the build makes of them; a
     // value with no class fails the build.
     road_types: roadTypes,
+    ...(roadEdges.length ? { inferred_road_edges: roadEdges } : {}),
     areas_above_ground: areasAboveGround,
     // The street objects (docs/CHUNK_FORMAT.md, Street objects): drawn, with their evidence; listed with why; counts per kind.
     objects: objectsDrawn, objects_listed: objectsListed, objects_by_kind: judged.counts, objects_tags_not_read: objectsTagsNotRead,

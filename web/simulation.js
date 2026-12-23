@@ -124,6 +124,9 @@ export function simulation(scene, camera, simFrame, properties, fail) {
         ) > 110
       )
         continue;
+      // The simulation only installs world-layer colliders. Open water
+      // has exactly one water-layer collider and no file to wait for.
+      if (tile.openWater) continue;
       nearby++;
       const source = loaded.get(tile.id)?.userData.collisionSource;
       if (!source) {

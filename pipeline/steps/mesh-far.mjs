@@ -1,18 +1,18 @@
+import { buildTerrain } from "../lib/mesh-window.mjs";
 import { intersect } from "../lib/booleans.mjs";
 import { levelLayers, levelSea } from "../lib/far-levels.mjs";
 import { bounds, boundsOverlap } from "../lib/geometry.mjs";
 import { tileId, tilesUnder } from "../lib/quad-grid.mjs";
-import { buildQuarters } from "../lib/slice.mjs";
 import { round3 } from "../lib/util.mjs";
 
 /** Mesh the coarser levels on their own partitions and simplify the shared borders. */
 export function meshFar({
-  site: { place, water, surface, clip, lattice, keepOffOf, gridCells },
+  site: { place, water, surface, terrainClip: clip, lattice, keepOffOf, gridCells },
   world: { x2Blocks, x4Blocks, near },
   layers: { structures, areas },
   terrain: { farSurface },
   decks: { quarterDecks, drawnRoads, quarterSupports },
-  writer: { L3, L4, checks, worst, levelSeconds, writeTile },
+  writer: { windows, L3, L4, checks, worst, levelSeconds, writeTile },
   shapes: { quarterRecords },
   buildings: { quarterFileSolids },
   boxes: { shellsAt, farFileSolids },
@@ -49,7 +49,7 @@ export function meshFar({
       });
       return { name: block.id, rect: lattice.rect(L, block.x, block.y), keepOff: keepOffOf(L, block.x, block.y), members, levels: [levelSettings] };
     });
-    buildQuarters({
+    buildTerrain(place, { windows,
       onProgress: (done, total, cuts) => process.stdout.write(`\rpartition T${settings.level} ${done} / ${total} rows, ${cuts} cut cells   `),
       quarters: units, clip, gridM: place.terrain_grid_m, surface: farSurface, water, layers, levels: [], borderVerticalM: settings.vertical_tolerance_m, groups,
       onGroup: (k, [built]) => {

@@ -21,9 +21,10 @@ extends WorldFiles
 ##   tree (a loader started before its first frame).
 ##   The tile's JSON part is capped by Tiles3DGlb.MAX_JSON_BYTES when it is
 ##   parsed.
-## - http (desktop or web): `cell_dir` an absolute http(s) URL; HTTPRequest
-##   nodes, IN_FLIGHT at a time, RETRIES after RETRY_S (WorldFiles' web path,
-##   also natively).
+## - http (desktop or web): `cell_dir` an absolute http(s) URL; IN_FLIGHT
+##   at a time, natively over connections kept open (http_connection.gd; on
+##   the web HTTPRequest nodes), RETRIES after
+##   RETRY_S.
 ##
 ## What arrives is the GLB as stored; TilesLoader decodes it (the native
 ## meshopt extension: every tile is compressed; the web: docs/TILES3D_LOADER.md,
@@ -33,11 +34,14 @@ extends WorldFiles
 ## or the loader's `stall-timeout-s`), while no other request gets any
 ## either, is given up and tried again (WorldFiles' retries); each retry may
 ## stall twice as long as the try before. A slow but flowing download never
-## stalls; one that has not finished within WorldFiles.limit_s (HTTPRequest's
-## timeout, the whole request) fails all the same.
+## stalls; one that has not finished within WorldFiles.limit_s (the
+## whole request's timeout) fails all the same.
 
 ## Fetch over HTTP (else from disk).
 var http := false
+## Hosted requests share this queue. Re-evaluate their order at dispatch,
+## including retries. Unranked backends retain FIFO ordering.
+var http_priority: Callable
 ## Tiles given up for stalling.
 var stalled := 0
 ## request -> [job, ms when sent, bytes seen, its completion callable]
@@ -95,15 +99,23 @@ func _process(_delta: float) -> void:
 		return
 	var now := Time.get_ticks_msec()
 	while not _waiting.is_empty() and _busy < IN_FLIGHT:
-		var job: Array = _waiting.pop_front()
-		var request: HTTPRequest = _idle.pop_back() if not _idle.is_empty() else _new_request()
+		var next := 0
+		if http_priority.is_valid():
+			var best := INF
+			for i in _waiting.size():
+				var rank: float = http_priority.call(_waiting[i][0])
+				if rank < best:
+					next = i
+					best = rank
+		var job: Array = _waiting.pop_at(next)
+		var request: Node = _idle.pop_back() if not _idle.is_empty() else _new_request()
 		_busy += 1
 		if _active.is_empty():
 			_last_bytes_ms = now
 		request.timeout = limit_s(int(job[3]))
 		var completed := _on_completed.bind(request, job)
 		request.request_completed.connect(completed, CONNECT_ONE_SHOT)
-		var error := request.request(job[0])
+		var error: Error = request.request(job[0])
 		if error != OK:
 			push_warning("%s: the request did not start (error %d)" % [job[0], error])
 			request.request_completed.disconnect(completed)
@@ -287,12 +299,12 @@ func fetch(path: String) -> PackedByteArray:
 ## Requests that got no bytes for their stall time, while none got any:
 ## cancelled and tried again.
 func _check_stalls(now: int) -> void:
-	for request: HTTPRequest in _active:
+	for request: Node in _active:
 		var seen: int = request.get_downloaded_bytes()
 		if seen != int(_active[request][2]):
 			_active[request][2] = seen
 			_last_bytes_ms = now
-	for request: HTTPRequest in _active.keys():
+	for request: Node in _active.keys():
 		var job: Array = _active[request][0]
 		if now - maxi(int(_active[request][1]), _last_bytes_ms) > stall_s * 1000.0 * pow(2.0, int(job[3])):
 			var completed: Callable = _active[request][3]
@@ -306,7 +318,7 @@ func _check_stalls(now: int) -> void:
 			_retry_or_fail(job)
 
 
-func _on_completed(result: int, code: int, headers: PackedStringArray, body: PackedByteArray, request: HTTPRequest, job: Array) -> void:
+func _on_completed(result: int, code: int, headers: PackedStringArray, body: PackedByteArray, request: Node, job: Array) -> void:
 	_active.erase(request)
 	_last_bytes_ms = Time.get_ticks_msec()
 	super(result, code, headers, body, request, job)

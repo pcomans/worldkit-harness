@@ -2,6 +2,9 @@
 
 Status: draft v2, 2026-11-07, revised after a staff-engineer review. Nothing has been built yet.
 
+Kept as a record of how WorldKit began. The player is now made with
+[Bevy](../player/README.md).
+
 ## Goal
 
 A private repo that lets someone (and their agents) turn open map data, public

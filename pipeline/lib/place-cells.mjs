@@ -36,7 +36,7 @@ export function readSeaRecord(place, placePath, projection) {
 
 /**
  * The place's grid cells. place, projection; clip: the place's land (its
- * outline and the piers made land, piers.mjs placeLand), in plan; features:
+ * outline and the accepted pier extensions, piers.mjs placeLand), in plan; features:
  * the map as read (readOsmFeatures); seaRecord: readSeaRecord's. Returns
  * { lattice (the halving grid's plan lattice, its lines whole millimetres),
  * landGridCells [{ id, x, y, rect (plan mm) }] (every grid cell meeting the

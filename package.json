@@ -17,6 +17,7 @@
   "dependencies": {
     "@kninnug/constrainautor": "4.1.0",
     "@vercel/blob": "2.9.0",
+    "acorn": "8.15.0",
     "clipper2-ts": "2.0.1-19",
     "delaunator": "5.1.0",
     "earcut": "3.2.4",

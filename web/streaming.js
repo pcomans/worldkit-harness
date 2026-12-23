@@ -32,9 +32,9 @@ export function placement(frame, { L, x, y }) {
 
 export function makeTree(addresses) {
   const nodes = new Map();
-  for (const { L, x, y } of addresses) {
+  for (const { L, x, y, openWater } of addresses) {
     const id = tileId(L, x, y);
-    nodes.set(id, { L, x, y, id, level: fine - L, children: [] });
+    nodes.set(id, { L, x, y, openWater, id, level: fine - L, children: [] });
   }
   for (const t of nodes.values()) {
     if (t.L === coarse) continue;

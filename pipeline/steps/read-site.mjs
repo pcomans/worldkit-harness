@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { intersect } from "../lib/booleans.mjs";
 import { area, pointInMultiPolygon, rectangle } from "../lib/geometry.mjs";
 import { readOsmFeatures } from "../lib/osm.mjs";
-import { placeWater, validatePlace } from "../lib/place.mjs";
+import { placeWater, surveyWater, validatePlace } from "../lib/place.mjs";
 import { placeLand } from "../lib/piers.mjs";
 import { placeGridCells, readSeaRecord } from "../lib/place-cells.mjs";
 import { indexOf as cellIndex } from "../lib/quad-grid.mjs";
@@ -63,7 +63,7 @@ export function readSite({ args, observer, command, inputs }) {
   const terrainHashes = [];
   const observe = gradeTolerance != null
     ? data => terrainHashes.push(createHash("sha256").update(data).digest("hex")) : undefined;
-  const raster = loadPlaceTerrain(place, water, observe);
+  const raster = loadPlaceTerrain(place, surveyWater(place), observe);
   const surface = createTerrainSurface({ raster, projection, gridM: place.terrain_grid_m });
   // The place's sea cells (docs/PLACE.md, sea_area): the halving grid's cells
   // (T2, grid level 16, each 16/<x>/<y>) the sea area takes in whole, off the
@@ -73,7 +73,7 @@ export function readSite({ args, observer, command, inputs }) {
   // at the water level at every tile level (outside the outline, all of it is
   // the sea outside, slice.mjs); a deck standing in one is drawn (deckInPlace,
   // below), nothing else standing in it is. A water cell holding anything that
-  // refuses it (a pier not made land, water with a key not known) is refused:
+  // refuses it (an unresolved pier, water with a key not known) is refused:
   // not built, so unknown ground, and listed by kind (todo.json sea_area);
   // what such a cell becomes is the owner's decision. A cell the map cannot
   // place on either side of the coastline is undecided: not built either, and
@@ -99,14 +99,10 @@ export function readSite({ args, observer, command, inputs }) {
   // sea area in): the place's piers and the sea area's cells are found on
   // it, and every shape the build draws comes from it.
   const mapFeatures = [...readOsmFeatures(place.osm, projection)];
-  // The place's land (piers.mjs placeLand; docs/PLACE.md, Piers): its outline
-  // and the piers the survey holds. Everything the outline governed reads it
-  // from here on: the cells built, the survey's check, what is clipped and
-  // drawn, the buildings that are the place's. A pier not made land is
-  // listed with why (todo.json piers.refused) and left as it was.
-  const { land: clip, piers } = placeLand(place, projection, mapFeatures, placePath);
-  if (water != null) console.log(`piers: ${piers.land.length} made land (the survey holds them: todo.json piers.land), ${piers.refused.length} NOT made land, left as they were (todo.json piers.refused)`);
-  for (const { key, tag, why } of piers.refused) console.log(`piers: ${key} (${tag}) is NOT made land: ${why}`);
+  // Coverage selects features and cells. Terrain excludes structural decks.
+  const { land: clip, terrainClip, piers } = placeLand(place, projection, mapFeatures, placePath);
+  if (water != null) console.log(`piers: ${piers.decks.length} decks, ${piers.refused.length} unresolved outside or without geometry (todo.json piers)`);
+  for (const { key, tag, why } of piers.refused) console.log(`piers: ${key} (${tag}) unresolved: ${why}`);
   // The place's grid cells, land and sea, and where a deck is in the place
   // (place-cells.mjs placeGridCells, the one meaning the derive step reads
   // too); the halving grid's plan lattice, its lines whole millimetres,
@@ -209,7 +205,7 @@ export function readSite({ args, observer, command, inputs }) {
 
   return {
     downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, surface, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
-    piers, placeCodes, lattice, seaArea, seaCodes, seaRects, gridIdAt, deckInPlace, isSea, keepOffOf, rectM, gridCells, builtIds,
+    terrainClip, piers, placeCodes, lattice, seaArea, seaCodes, seaRects, gridIdAt, deckInPlace, isSea, keepOffOf, rectM, gridCells, builtIds,
     inBuilt, inPlace, codes, startable,
   };
 }

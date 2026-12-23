@@ -181,7 +181,11 @@ func _floor(l: EarthLoader, start: Vector2) -> void:
 		var t: Dictionary = q.l0
 		if t.state != "built":
 			continue
-		var want := _lowest_in_file(str(t.src.file))
+		var want: float
+		if t.src.has("open_water"):
+			want = floorf(float(l.water_level) * 10000.0 + 0.5) / 10000.0 - float(l.source.world.level_skirt_m[0])
+		else:
+			want = _lowest_in_file(str(t.src.file))
 		if is_nan(want):
 			_fail("floor: %s's file %s: no mesh node with a translation read" % [t.key, t.src.file])
 			continue

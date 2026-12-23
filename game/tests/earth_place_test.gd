@@ -862,17 +862,16 @@ static func _drawn_faces(t: Dictionary, kinds: Array, material := "") -> PackedV
 	return out
 
 
-## A built tile's level-0 ground collision shape (under the loader's ground body), or null.
-func _ground_shape(t: Dictionary) -> ConcavePolygonShape3D:
+## A built tile's level-0 shape under the given shared body, or null.
+func _shared_shape(t: Dictionary, body: StaticBody3D) -> ConcavePolygonShape3D:
 	for n: Variant in t.nodes:
-		if is_instance_valid(n) and n is CollisionShape3D and (n as Node).get_parent() == loader.ground:
+		if is_instance_valid(n) and n is CollisionShape3D and (n as Node).get_parent() == body:
 			return (n as CollisionShape3D).shape as ConcavePolygonShape3D
 	return null
 
 
 ## (a) each loaded level-0 tile's collision against what it draws (a.counts:
-## the ground shape holds every ground triangle not a skirt; water has no
-## collision in version 5's writer yet) and its ground and water triangles
+## each shared shape holds its surface triangles, excluding skirts) and its ground and water triangles
 ## per feature key against the build's stats.json (a.stats: `--stats=`;
 ## without it a.stats is not run, which fails unless declared not
 ## applicable).
@@ -891,11 +890,19 @@ func _test_tile_counts() -> void:
 	var rows := []
 	for q: Dictionary in loaded_quarters:
 		var glb: Tiles3DGlb = q.glb
-		var features := glb.features()
+		var generated: bool = q.tile.src.has("open_water")
+		var features := [] if generated else glb.features()
 		var by_key := {}
 		var water := 0
 		var total := 0
-		for m: Dictionary in glb.mesh_nodes():
+		if generated:
+			var drawn: Array = q.tile.nodes.filter(func(n): return n is MeshInstance3D)
+			if drawn.size() != 1 or drawn[0].get_meta("kind") != "water" or drawn[0].mesh.get_faces().size() != 54:
+				failures.append("%s: expected a water surface with four double-sided skirts" % q.name)
+			total = 2
+			water = 2
+			by_key["sea:outside"] = 2
+		for m: Dictionary in ([] if generated else glb.mesh_nodes()):
 			if m.kind != "ground" and m.kind != "water":
 				continue
 			for prim: Dictionary in glb.json.meshes[m.mesh].primitives:
@@ -940,11 +947,11 @@ func _test_tile_counts() -> void:
 						failures.append("%s %s: %d triangles, stats say %d" % [q.name, key, by_key.get(key, -1), want.triangles_by_key[key]])
 		if int(times.collision_triangles) != total - water:
 			failures.append("%s: %d collision triangles, expected %d" % [q.name, times.collision_triangles, total - water])
-		var shape := _ground_shape(q.tile)
-		if shape == null:
-			failures.append("%s: built at level 0 with no ground collision shape" % q.name)
-		elif shape.get_faces().size() / 3 != total - water:
-			failures.append("%s: the shape holds %d faces" % [q.name, shape.get_faces().size() / 3])
+		for pair: Array in [[loader.ground, total - water], [loader.water, water]]:
+			var shape := _shared_shape(q.tile, pair[0])
+			var faces := 0 if shape == null else shape.get_faces().size() / 3
+			if faces != pair[1]:
+				failures.append("%s: %s holds %d faces, expected %d" % [q.name, pair[0].name, faces, pair[1]])
 		rows.append({"name": q.name, "triangles": total, "water": water, "by_key": by_key, "times": times, "stats_compared": stats_read})
 	report.counts = rows
 	if rows.size() < loaded_quarters.size():

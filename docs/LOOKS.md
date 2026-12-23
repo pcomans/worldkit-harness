@@ -623,48 +623,35 @@ photo identification, visibility, citations and delivery.
 
 ## The look prompt
 
-The text every look bundle starts from (the `PROMPT.md` of `tools/looks-make.mjs`); this block is the one copy, and no other
-file holds a look prompt. Its `shows_building` answer is the one screen of a bundle's photos: no other judgement of the
-photos happens before the look is written (the shootout of 2026-12-10, `scratch/kimi-screen-test`).
+Both writers load the block below once at dispatch. The evidence bundle
+is reusable across prompt changes. Its manifest marks it ready. Writers
+ignore any old `PROMPT.md` in that folder. The run records the prompt hash.
+Use a fresh `--tag` to ask again with changed instructions while retaining
+the original answers and captures.
 
 ````text look-prompt
 # Task: describe one building with the catalogue
 
-You describe one city building by picking values from a fixed catalogue of building looks, and say which photos each answer rests on. A program then checks your reply. You do this alone: there is nothing else to look at and nobody to ask.
+Would someone who knows this street recognize this particular building in a model based on these photos? We want the features that give it its identity at street level. Exact reproduction is unnecessary. Leave it grey if its character would come mostly from guesswork.
 
-## The files (all in this folder; open every one with the Read tool before you answer)
+The target is outlined in red on `plan.png` (north up, lettered sides, green camera positions and directions). `facts.txt` gives the map, survey and camera details. Yellow lines in `photos/*.jpg` mark where the intended wall projects, even when something else blocks it. `aerial.jpg` is north up.
 
-1. `facts.txt`: what the map and the laser survey say: footprint, height, storeys, the parts, each side's facing and length, and for each photo its date, its point and the side it aims at.
-2. `plan.png`: a map drawing, north up. **The building to describe is the one outlined in red.** Grey shapes are other buildings; light grey bands are streets. Blue dashed lines (if any) are parts of this building that the map holds separately. Red letters in circles name the sides of the building. Each green point is where one photo was taken; its line and wedge show where the camera looked; the label is the photo's name.
-3. `photos/*.jpg`: every photo of this building (street level, Street View). Open all of them. In each photo the two yellow lines bracket the side of the building the photo was aimed at, and what is outside them is darkened (a line may fall outside the photo).
-4. `catalogue.md` defines the answer rules, zones, questions and allowed values. Follow it for every pick.
-5. `answer-skeleton.json` and `basis-skeleton.json`: the files to copy, every slot `"FILL"`.
+## Is the reference clear?
 
-Do not open `fixed.json`, `manifest.json`, `joined-ring.json` or any other building's folder: they are not for you and nobody checks you against them.
+Give one `shows_building` judgment across the street photos. Several views can complement one another. A crop might show the stepped parapet and deep window bays that define the building. A whole frame of its back wall might tell you very little.
 
-Look at every photo before you answer. A photo may also show neighbours: use the plan, the heights and the sides to tell which building in the photo is the one outlined in red. Open `aerial.jpg` too (in this folder): a satellite view looking straight down on the building, north up. Use the evidence specified for each field in `catalogue.md`. Cite the filenames that support your answer, for example `"n00-s1.jpg, aerial.jpg"` when both views show the roof shape.
+- `"yes"` — You can identify the target and see enough to make it recognizable. A simple, unmistakably plain facade counts.
+- `"partly"` — You can attribute some detail to the target, but its defining features are still unclear.
+- `"no"` — You cannot reliably distinguish the target from its neighbours or see any usable detail of it.
 
-## First: do the photos show the building outlined in red?
+Only `"yes"` gets a look. In `why`, name the decisive views and what they reveal or leave uncertain.
 
-Decide this before anything else, from the plan, the facts and the photos. Answer in `shows_building`:
-- `"yes"`: at least one photo clearly shows this building's walls: at least one wall of the building outlined in red is clearly visible, unblocked and large in the frame (roughly a fifth of the image width or more).
-- `"partly"`: the building is in the photos, but small, far, or mostly hidden by trees, vehicles, people or another building; or the photos show only some of it (for example only the ground floor, or only part of one side); or you are not sure which building in the photos is this one.
-- `"no"`: the building is not in any photo (only neighbours, the street, trees or vehicles), or it cannot be told apart from its neighbours.
-`why`: one or two sentences saying which photos show it and what in them matches the plan and the facts (height, sides, position), or why none does.
-
-If the answer is `"no"`, still fill everything, with `["cannot_tell"]` for every pick and `"none"` for every basis entry (so the reply is complete), and set `confidence` to `"low"`.
-
-## Each photo: does it show enough of the marked building?
-
-Judge every photo on its own, between its two yellow lines. Answer in `photos`, one entry per photo file (answer-skeleton.json lists them):
-- `"usable"`: between the lines the photo shows enough of the building outlined in red to describe it: its walls, windows or storeys.
-- `"too_little"`: the photo does not show enough of the marked building to describe it: between the lines there is only a thin sliver or an edge of it, or mostly another building, a tree or a vehicle.
-Nothing you answer may come from a `"too_little"` photo: never name one in the summary's `Seen in:` or in any basis entry, even if a neighbour in it is large and clear. If every photo is `"too_little"`, `shows_building` is `"no"`.
+In `photos`, mark each street photo `"usable"` for detail attributable to the target or `"too_little"` otherwise. Only usable street photos belong in `Seen in:`. For each pick, cite usable views and `aerial.jpg` as specified in `catalogue.md`. If all are `"too_little"`, answer `"no"`. For `"no"`, use `["cannot_tell"]` for every pick, `"none"` for every basis entry and `"low"` confidence.
 
 ## Then describe it
 
 Copy answer-skeleton.json and replace every `"FILL"`:
-- `summary`: starts with `Seen in:`, then names by file name every photo that shows this building (or `none`), then one short sentence on what the building looks like.
+- `summary`: starts with `Seen in:`, then names by file name every usable street photo (or `none`), then one short sentence on what the building looks like.
 - `confidence`: `"low"`, `"medium"` or `"high"`: how sure you are of the answers as a whole.
 - `answers` follows `catalogue.md`. Include any additional fields it requires.
 
@@ -700,11 +687,10 @@ Never create, edit or delete any other file. Finish by returning one line: `done
 
 ## Landing a look: the bar
 
-A look is decoration, not a survey of the building (owner, 2026-12-10:
-"As long as they don't look broken I'd say they are fine"). A look lands
-when it reads (`readLook`), draws (the generator refuses nothing), and is
-the only look for its building. Nobody checks its picks against the photos
-before it lands; a pick the owner sees as wrong in play is fixed then.
+A look needs a clear street reference for the specific building. The writer
+makes that judgment once in [the look prompt](#the-look-prompt). Only a
+`yes` proceeds to preview and writing. It must also read (`readLook`), draw
+without a generator refusal and be the only look for its building.
 
 ## Which buildings get what (owner, 2026-12-10)
 
@@ -712,7 +698,7 @@ The owner's words: "Buildings will get a decorated look if possible. They
 will get the hero treatment if they end up on the handpicked list, and
 otherwise they will stay grey for now".
 
-- **A look** for every building the build allows one (In the build, above).
+- **A look** for eligible buildings with clear references (In the build, above).
 - **A unique hero** (a `building.json`, docs/BUILDINGS.md) only for a building on
   the place's hand-picked hero list. The lead drafts the list, each entry
   with a one-line reason; the owner approves every entry. The list names
@@ -769,9 +755,9 @@ challenge page still there after 30 s, a consent wall, four failed loads, or
 a view that fails every try (exit 3); a building with no usable photo or no aerial (listed,
 before any model call); the fan-out failing (a Gateway or fx error, or a non-Token Pass result for fx); more
 than 10% of the batch invalid after the retry (no look written). A building
-whose `shows_building` is `no` gets no look; `partly` lands. The photos are not
-screened by eye or by Claude: the prompt's `shows_building` rule is the
-screen. On resume, each capture needs an image and matching metadata. The capture
+with a valid `partly` or `no` counts as `no_look`, without a retry. Neither
+delivers a look, even if an older file exists in the bundle. A batch does
+not remove existing place inputs. On resume, each capture needs an image and matching metadata. The capture
 step preserves incomplete pairs in a separate folder before retrying. A
 different building key or street view ID stops the run. Before dispatch,
 the batch checks each writer

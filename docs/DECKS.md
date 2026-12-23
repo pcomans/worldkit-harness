@@ -9,7 +9,7 @@ survey can measure (the deck's top, where it meets the ground, whether
 the ground under it was seen) and lists, visibly, everything it does not:
 distinctive towers, cables and trusses need a designer working from photos.
 
-## Freeway undersides and mapped piers
+## Freeway edges, undersides and mapped piers
 
 Ordinary elevated motorways, trunks, their links and primary or secondary
 roads and links marked as expressways get two longitudinal girders. They
@@ -17,18 +17,120 @@ follow the retained slab rows without changing the road or terrain. Skip
 authored roadways, tunnels, declared landmarks and special spans such as
 suspension bridges.
 
-Only an active mapped `bridge:support=pier` or `column` can place a
-column and crossbeam. Use the point, halfway along an open line, or the
-centroid of an area. Keep the location fixed. Reject a poor fit or a
-conflict with the ground, protected traffic clearance, buildings, water,
-barriers, hand pieces or other decks. Omit blocked girder sections.
-Leave missing piers and end walls to artists. Neither survey gaps nor
-inventory span counts establish pier locations.
+On these same freeways, the provisional concrete parapet follows each
+outer slab edge, including its tilt and mitred turns. Its traffic face
+starts at the pavement boundary. Its inferred section rises 0.90 m and
+projects 0.56 m outward at the lip, tapering back to the slab 0.46 m
+below the surface. The road width and the deck mesh stay unchanged.
 
-The sections are invented, drawn orange and cut with the slab into
-colliding tile pieces at every level. Each deck’s `lists.supports` in
-`todo.json` lists the part, girder count, placed and rejected map keys
+An edge must rise at least a metre above terrain somewhere along the
+stretch. Its parapet can then continue down to a flush landing. The
+build omits an interval buried more than 15 cm, one that turns too
+tightly for the offset, conflicts with a
+protected area or crosses a neighbouring roadway at a similar height.
+It reserves space for the opposite parapet on another eligible freeway.
+A shared end row alone leaves both runs intact. These are conservative
+cuts at existing rows, so the ends can stop short of a fork. The build
+does not infer a median, end treatment or transition to a ground rail.
+
+Only an active mapped `bridge:support=pier`, `column` or `pillar` can
+place a column and crossbeam. Exclude disused, abandoned, demolished,
+removed, proposed and under-construction features. Keep the location
+fixed at the point, halfway along an open line or at an area's centroid.
+
+- Use a simple mapped outer ring as the shaft footprint. Leave multipart
+  and hollow foundations to designers. Keep open lines aligned with the
+  mapped path, with square ends and the tagged width (default 1.4 m).
+- At a point use a round shaft for a tagged diameter, otherwise a square
+  shaft of the tagged width or a 1.4 by 1.6 m default with clipped corners.
+  Dimensions use the builder's length parser. Reject unreadable sizes.
+- Fit the shaft beneath the deck and check its full footprint against
+  obstacles. Reject a poor fit instead of shrinking or moving the shaft.
+  Crossbeams follow the slab crossfall with chamfered ends. Check their
+  full envelope for clearance. Omit blocked girder sections.
+
+Leave spans without usable sites floating. Neither survey gaps nor
+inventory span counts establish pier locations. The deck text identifies
+parts with no mapped column drawn. A rejected site can still be valid for
+another deck at the same interchange.
+
+The inferred sections are orange and cut with the slab into colliding
+tile pieces at every level. Each deck’s `lists.supports` in `todo.json`
+lists the part, girder count, inferred parapet run count (`parapets`), placed and rejected map keys
 and locations. The design flag stays open even with provisional geometry.
+
+Each report separates generated columns (`sites`), matching piece seats
+(`authored`, with the piece ID) and skipped candidates (`rejected`, with
+the first `reason` the standard column failed). Read these per deck part.
+The same mapped pier can have a seat on one deck and miss another.
+
+The builder recognises an authored seat when a piece follows the same
+single mapped ring (corresponding vertices within 1 mm) and a solid at
+its centroid reaches the estimated slab underside from below with at
+most 5 cm of embed. This is a reporting hint. A different outline or
+off-centre bearings can escape it. Check the actual contact and clearance
+in the built world.
+
+## Ground road boundaries
+
+After cutting out stretches carried onto decks, the build unites the
+vehicle road ribbons. It follows the exposed perimeter, including holes
+between carriageways. Internal seams and transverse end faces receive
+no border. Each interval takes its treatment from the adjacent road and
+its height from the graded pavement at most a metre apart.
+
+Ground freeways use a provisional 0.90 m concrete barrier without the
+deck lip. Residential streets can receive a 0.15 m high, 0.20 m wide
+curb. Primary, secondary, tertiary and unclassified roads need curb,
+sidewalk or crossing evidence. Side-specific tags, negative tags and
+unpaved surfaces can rule out a street curb. Skip inferred raised edges
+where the way specifies a flush or lowered curb. Leave openings at side
+streets, driveways, entrance footprints, portal cuts and other paths. A barrier tapers over the last 6 m
+where its edge meets a curb.
+
+### Sidewalks and corners
+
+Extend the curb into a single raised walk where that side has a sidewalk
+tag, a roughly parallel mapped sidewalk within 4 m or a nearby mapped
+crossing. The existing pedestrian path stays in the ground mesh. The walk
+follows the graded heights along both edges. Start with 2.4 m including
+the curb and narrow at obstructions, steep cross slopes and opposing
+edges. A curb alone can remain where a walk will not fit.
+
+Round a corner only between two walkable edges. Average the outline
+over 4.5 m on either side of each sample near the turn. This pulls the
+walk back into the block.
+Check the resulting strip against pavement, paths, buildings, barriers,
+water, low decks and authored footprints before drawing it.
+
+For each accepted rounded span, add the strip between the original road
+outline and the curb to the vehicle layer of the T0–T2 ground partition.
+Keep the original turn when removing a close pair of curb samples. Cut
+out obstacles as for the walk. The strip shares the ground surface and
+its collision mesh. The source widths, grading, driving lines and distant
+simplified roads stay unchanged.
+
+At a mapped `footway=crossing`, drop the walk to 8 mm above the ground
+and flare back to its usual height over 1.8 m. On a freeway link, use a
+curb near the crossing (within 9 m of its footprint) before transitioning
+to a concrete barrier. These distances are visual defaults. A crossing
+recorded only as a point does not supply a crossing footprint.
+
+At T0 the ground mesh can deviate from the sampled heights by more than
+the 8 mm lip. Before writing the tile, intersect lowered walking faces
+with its ground triangles in plan. Compare the two planes at each vertex
+of the overlap. Raise each affected section of the walk and its bevel by
+the largest shortfall to 3 mm clearance, up to 30 mm. The cap keeps a
+larger terrain error from turning into a tall step. Keep cut vertices
+and tile borders fixed. The original solids serve the coarser levels.
+
+Ground borders use the same orange colliding solids as the raised
+edges. The optional `inferred_road_edges` list in `todo.json` records
+each planned run’s source way, kind and endpoints in local plan metres
+before clipping to tiles. Flags `sidewalk`, `corner` and `lowered` mean
+the run includes that detail somewhere. Several runs can describe a
+single corner. All profiles are inferred. Mismatched widths or heights
+at deck landings can still leave gaps.
 
 ## What is a deck
 
@@ -46,15 +148,30 @@ Where the survey shows a built deck along one the listing says so ("the
 survey shows a built deck at N of its M stations", after "the map says it
 is not finished, but" for `highway=construction` only) and the finder
 flags it. A road on a `layer` above 0 with no bridge tag and
-no outline stays on the ground, as before. A pier is not a deck: piers are
-land (docs/PLACE.md, Piers).
+no outline stays on the ground, as before. Mapped pier polygons use the same solid cutter as road decks.
+[Their support elevations](PLACE.md#piers) are independent of road profiles.
+
+## Gangways to floating docks
+
+A mapped pedestrian bridge with an endpoint on a floating dock takes
+its landing heights from the planned decks. For a shore endpoint, the
+baker requires a connected ground path above the playable sea surface.
+An ambiguous or missing landing leaves the span undrawn with a reason
+in `todo.json`. An authored bridge profile retains control.
+
+Survey heights record a particular tide. The planner pins the endpoints
+for the selected water level and interpolates the slope through the same
+bridge solver that feeds the slab mesh and walking collision. The assumed slab thickness is 0.22 m. The report
+records both elevations and their sources in `lists.gangway.landings`.
+A crossing underneath cannot raise the gangway off its landings. A
+clearance conflict goes through the ordinary deck failure check.
 
 ## Where a deck is drawn
 
 "In the place", for a deck the build plans and draws, is **anywhere in the
 place's grid cells** (T2, grid level 16; docs/TILES3D_FORMAT.md), land or
 sea, built by this build or not: every grid cell meeting the place's land
-(the outline and the piers made land), its part outside the outline too,
+(the outline and accepted pier coverage), its part outside the outline too,
 and every sea cell (docs/PLACE.md, `sea_area`). So a bridge leaving the
 outline over the water is drawn on to the edge of the land's grid cells,
 and across the sea cells to the far shore; a deck leaving the place's grid
@@ -1194,7 +1311,7 @@ world tree's lists the same.
 **What follows**, each its own branch, in the owner's order of sources:
 deck widths from the inventory where a deck has a record and from the
 lidar's edges where a deck stands alone (PHP-141); side barriers from the
-lidar (PHP-142); piers at mapped locations only (Freeway undersides and mapped piers); landmark structures by an artist from photos (ROADMAP.md).
+lidar (PHP-142); piers at mapped locations only (Freeway edges, undersides and mapped piers); landmark structures by an artist from photos (ROADMAP.md).
 
 ## What changes for a place
 
@@ -1245,8 +1362,8 @@ PHP-144): at a mapped bridge's end the deck takes the road's height
 (The heights), which bends measured decks by up to about 0.5 m against the
 yield order (AGENTS.md, Guardrails; measured 2026-11-26: on a city's downtown 6 of 15
 joined ends by more than 0.1 m, at most 0.41 m; on a small place 4 of 9, at
-most 0.48 m); a carried deck ends in a listed step; no side barriers or end walls
-are drawn; a deck is drawn at its class's width, which the
+most 0.48 m); a carried deck ends in a listed step; side barriers are inferred on exposed freeway edges, and end walls
+are missing; a deck is drawn at its class's width, which the
 inventory of structures shows wrong by up to two to three times (The
 inventory of structures). That width is a second path, kept until PHP-141
 (the owner, 2026-12-10): a ground road is drawn by the lane rule

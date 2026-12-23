@@ -2,7 +2,7 @@ class_name EarthLoader
 extends TilesLoader
 ## Streams the Earth (docs/TILES3D_LOADER.md, The Earth): tiles by position on
 ## the halving grid (EarthFrame; the one world tree, TreeSource,
-## docs/TILES3D_FORMAT.md version 5; a level-1 tile, the quarter, has four
+## docs/TILES3D_FORMAT.md version 8; a level-1 tile, the quarter, has four
 ## level-0 tiles, the sixteenths, which are WorldLoader's `quarters` here,
 ## parts_per_cell 16), asked of a WorldSource ("what is at this address?"),
 ## not read from one tileset.json. Everything else is TilesLoader's and
@@ -187,6 +187,7 @@ func start(world_files: WorldFiles) -> void:
 		return
 	var kind := str(files.get_meta("world_kind", ""))
 	if files.has_method("open"):
+		files.connect("texture_failed", _texture_failed)
 		var hosted_error: String = await files.call("open", files.get_meta("world_file"), _install_asset)
 		if hosted_error != "":
 			_refuse(hosted_error)
@@ -361,7 +362,7 @@ func _make_tile(level: int, i: int, j: int, parent: String) -> Dictionary:
 	var src := source.tile(level, i, j)
 	if src.is_empty():
 		return {}
-	var t := _tile(key, id, level, frame.rect_of(level, i, j), {"file": str(src.file)}, parent)
+	var t := _tile(key, id, level, frame.rect_of(level, i, j), src, parent)
 	t.error = float(src.error)
 	t.box = src.box
 	t.src = src
@@ -392,28 +393,31 @@ func _make_tile(level: int, i: int, j: int, parent: String) -> Dictionary:
 const IDLE_PAGES := 32
 var _keep := {}
 var _wanted := {}
+var _urgent := {}
 var _reading := {}
 var _preflight := {}
 
 
-func _resolved(i: int, j: int) -> bool:
+func _resolved(i: int, j: int, urgent := false) -> bool:
 	var key := source.missing_page(i, j, _keep)
 	if key == TreeSource.RESOLVED:
 		return true
 	_wanted[key] = true
+	if urgent:
+		_urgent[key] = true
 	return false
 
 
 ## A full block can acquire collision on any side. Resolve the four
 ## adjacent blocks first so an unknown neighbour never becomes an edge.
-func _block_ready(i: int, j: int) -> bool:
-	if not _resolved(i, j):
+func _block_ready(i: int, j: int, urgent := false) -> bool:
+	if not _resolved(i, j, urgent):
 		return false
 	if not source.pages.has(Vector3i(14, i, j)):
 		return true
 	var ready := true
 	for d: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
-		if not _resolved(posmod(i + d.x, EarthFrame.BLOCK_COLS), j + d.y):
+		if not _resolved(posmod(i + d.x, EarthFrame.BLOCK_COLS), j + d.y, urgent):
 			ready = false
 	return ready
 
@@ -439,15 +443,38 @@ func _install_asset(asset: String, spec: Dictionary, data: Variant) -> bool:
 	var id := asset.trim_prefix("swatches/")
 	if not spec.get("tile_m") is float or spec.tile_m <= 0 or not spec.get("roughness_mean") is float or spec.roughness_mean < 0 or spec.roughness_mean > 1:
 		return false
-	var swatch: Dictionary = data
-	swatch.tile_m = spec.tile_m
-	swatch.roughness_mean = spec.roughness_mean
+	# Keep the same material resource on already-built mesh surfaces.
+	var keys := [SWATCH_PREFIX + id]
+	for key: String in MATERIALS:
+		if MATERIALS[key].get("swatch") == id:
+			keys.append(key)
 	for layer in CONTEXT + 1:
-		_materials[layer][SWATCH_PREFIX + id] = tile_material(Color.WHITE, swatch.roughness_mean, false, swatch)
-		for key: String in MATERIALS:
-			if MATERIALS[key].get("swatch") == id:
-				_materials[layer][key] = _pinked(tile_material(Color.WHITE, MATERIALS[key].roughness, false, swatch), key)
+		for key: String in keys:
+			if data.is_empty():
+				var m := _pinked(tile_material(Color.WHITE, spec.roughness_mean), key)
+				m.set_meta("awaiting_maps", true)
+				m.set_shader_parameter("roughness_mean", spec.roughness_mean)
+				_materials[layer][key] = m
+			else:
+				var m: ShaderMaterial = _materials[layer][key]
+				m.set_shader_parameter("albedo", Color.WHITE)
+				m.set_shader_parameter("tile_m", spec.tile_m)
+				for map in ["basecolor", "normal", "roughness"]:
+					m.set_shader_parameter("albedo_map" if map == "basecolor" else map + "_map", data[map])
+				m.set_shader_parameter("textured", true)
+				m.remove_meta("awaiting_maps")
 	return true
+
+
+func _texture_failed(asset: String, reason: String) -> void:
+	for t: Dictionary in tiles.values():
+		if t.state not in ["arrived", "building", "built"] or not t.file.has("file"):
+			continue
+		var key := str(t.file.file).trim_prefix("hosted/")
+		if asset in files.get("tiles").get(key, {}).get("assets", []):
+			_unload(t)
+			_tile_failed(t, "%s: %s" % [t.key, reason])
+			_dirty = true
 
 
 func _read_page(key: Vector3i) -> void:
@@ -472,13 +499,12 @@ func _read_page(key: Vector3i) -> void:
 
 
 func _feed() -> void:
-	# Start one index read before geometry, then use any remaining slots.
-	for key: Vector3i in _wanted:
+	# Resolve the focus block and collision neighbours first. Giving every
+	# freed slot to the next index page starves already discoverable tiles.
+	for key: Vector3i in _urgent:
 		if files.busy() >= WorldFiles.IN_FLIGHT:
-			break
-		if not _reading.has(key):
-			_read_page(key)
-			break
+			return
+		_read_page(key)
 	super()
 	for key: Vector3i in _wanted:
 		if files.busy() >= WorldFiles.IN_FLIGHT:
@@ -487,7 +513,7 @@ func _feed() -> void:
 
 
 func _settled() -> bool:
-	return _wanted.is_empty() and super()
+	return _wanted.is_empty() and super() and not (files.has_method("textures_pending") and files.call("textures_pending"))
 
 
 ## A host destination uses the same read, but failure outside the current
@@ -498,6 +524,7 @@ func destination_problem(cell: Vector2i) -> String:
 		var key := source.missing_page(cell.x >> 2, cell.y >> 2, _preflight)
 		if key == TreeSource.RESOLVED:
 			break
+		_refresh_priorities()
 		_read_page(key)
 		var request: Dictionary = _reading[key]
 		while _reading.has(key) and not _stopped:
@@ -517,7 +544,7 @@ func _want_areas(p: Vector2) -> void:
 	if frame == null or source == null:
 		return
 	var centre := frame.cell_of(p.x, p.y)
-	_block_ready(centre.x >> 2, centre.y >> 2)
+	_block_ready(centre.x >> 2, centre.y >> 2, true)
 	var reach := draw_m
 	# The blocks' range by cells from the focus's cell, one cell more each
 	# way (the focus lies anywhere in its cell); each block then by its own
@@ -656,6 +683,19 @@ func _request_block(t: Dictionary) -> void:
 		_add_edges()
 
 
+func _refresh_priorities() -> void:
+	if files.has_method("reprioritize"):
+		var demand := {}
+		for t: Dictionary in tiles.values():
+			if t.state not in ["", "failed"] and t.file.has("file"):
+				demand[t.file.file] = _priority({"tile":t})
+		for key: Vector3i in _wanted:
+			demand[source.page_path(key)] = -110.0 if _urgent.has(key) or key.x != 14 else _dist(frame.rect_of(4, key.y, key.z), [focus])
+		for key: Vector3i in _preflight:
+			demand[source.page_path(key)] = -120.0
+		files.call("reprioritize", demand)
+
+
 ## As WorldLoader's, then: the tiles no longer visited (unloaded by
 ## WorldLoader) are forgotten. A focus that is not a finite position stops
 ## the game.
@@ -663,9 +703,11 @@ func _update() -> void:
 	_unknown_wanted = {}
 	_keep.clear()
 	_wanted.clear()
+	_urgent.clear()
 	super()
 	if _stopped or frame == null:
 		return
+	_refresh_priorities()
 	_update_unknown()
 	if not focus.is_finite():
 		_stop_place("the focus is not a position: %s" % focus)

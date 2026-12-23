@@ -1,8 +1,14 @@
 // The one look prompt (PHP-369): the `look-prompt` block of docs/LOOKS.md, a four-backtick fence so the prompt's own
-// ```json example does not end it. tools/looks-make.mjs writes it, whole, as each bundle's PROMPT.md.
+// ```json example does not end it.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CATALOGUE, roofConflictMessage } from "../../pipeline/lib/look-file.mjs";
+
+// A valid answer can still leave the building at grey massing.
+export function clearReference(answer) {
+  return answer === "yes";
+}
 
 export function catalogueMismatch(manifest) {
   if (manifest.catalogue_version !== CATALOGUE.version)
@@ -20,6 +26,12 @@ export function readLookPrompt(harness) {
   const text = BLOCK.exec(md)[1];
   if (!/Finish by returning one line:/u.test(text.split("\n").at(-1))) throw new Error(`${harness}/docs/LOOKS.md: the look-prompt block does not end with its "Finish by returning one line" line: it is cut or edited`);
   return text;
+}
+
+// Freeze one prompt per dispatch. Keep the historical trailing newline for run fingerprints.
+export function writerPrompt(harness = join(import.meta.dirname, "../..")) {
+  const text = readLookPrompt(harness) + "\n";
+  return { text, sha256: createHash("sha256").update(text).digest("hex") };
 }
 
 // Format the same catalogue for the file and Gateway writers. All answer

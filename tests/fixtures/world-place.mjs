@@ -340,7 +340,7 @@ export const UNDERGROUND_WAYS = [
 // Nodes of the fences' ways that carry tags: w23's gates.
 const NODE_TAGS = new Map([["100,228", { barrier: "gate" }], ["120,228", { barrier: "gate" }], ["124,228", { barrier: "gate" }]]);
 const GATE = { id: 900, point: [150, 141.5], tags: { barrier: "gate" } };
-function osm({ underground = false, building = false, layerBridge = false, fences = false, slopes = false, roofs = false, roofsMoved = false, sloped = false, decks = false, roadTypes = false, buildingRules = false, passages = false, buildingParts = false, buildingFile = false, buildingFileCase = false, looks = false } = {}) {
+function osm({ underground = false, building = false, layerBridge = false, fences = false, slopes = false, roofs = false, roofsMoved = false, sloped = false, decks = false, roadTypes = false, buildingRules = false, passages = false, buildingParts = false, buildingFile = false, buildingFileCase = false, lookWays = LOOK_WAYS, looks = false } = {}) {
   const nodes = [];
   const index = new Map();
   const ref = (p) => {
@@ -351,7 +351,7 @@ function osm({ underground = false, building = false, layerBridge = false, fence
     }
     return index.get(key);
   };
-  const ways = [...WAYS, ...(decks ? DECK_WAYS : []), ...(decks === "between" ? BETWEEN_WAYS : []), ...(typeof decks === "string" && decks.startsWith("stacked") ? stackedWays(decks) : []), ...(roadTypes ? ROAD_TYPE_WAYS : []), ...(buildingRules ? BUILDING_RULE_WAYS : []), ...(passages ? PASSAGE_WAYS : []), ...(buildingParts ? PART_WAYS : []), ...(buildingFile ? BUILDING_FILE_WAYS.map((w) => (buildingFile === "stale" && w.id === 200 ? { ...w, points: w.points.map(([x, y]) => (x === 120 && y === 120 ? [121, 120] : [x, y])) } : w)) : []), ...(buildingFileCase ? CASE_WAYS[buildingFileCase] : []), ...[...(looks ? LOOK_WAYS : []), ...(looks === "refuse-gen" ? REFUSE_GEN_WAYS : [])].sort((a, b) => a.id - b.id), ...(building ? [BUILDING] : []), ...(underground ? UNDERGROUND_WAYS : []), ...(fences ? FENCES : []), ...(slopes ? SLOPE_BUILDINGS : []), ...(roofs ? ROOF_BUILDINGS.filter((b) => !(roofsMoved && b.id === 56)).map((b) => roofWay(b, roofsMoved)) : []), ...(sloped ? SLOPED_BUILDINGS.map((b) => roofWay(b, false)) : [])]
+  const ways = [...WAYS, ...(decks ? DECK_WAYS : []), ...(decks === "between" ? BETWEEN_WAYS : []), ...(typeof decks === "string" && decks.startsWith("stacked") ? stackedWays(decks) : []), ...(roadTypes ? ROAD_TYPE_WAYS : []), ...(buildingRules ? BUILDING_RULE_WAYS : []), ...(passages ? PASSAGE_WAYS : []), ...(buildingParts ? PART_WAYS : []), ...(buildingFile ? BUILDING_FILE_WAYS.map((w) => (buildingFile === "stale" && w.id === 200 ? { ...w, points: w.points.map(([x, y]) => (x === 120 && y === 120 ? [121, 120] : [x, y])) } : w)) : []), ...(buildingFileCase ? CASE_WAYS[buildingFileCase] : []), ...[...(looks ? lookWays : []), ...(looks === "refuse-gen" ? REFUSE_GEN_WAYS : [])].sort((a, b) => a.id - b.id), ...(building ? [BUILDING] : []), ...(underground ? UNDERGROUND_WAYS : []), ...(fences ? FENCES : []), ...(slopes ? SLOPE_BUILDINGS : []), ...(roofs ? ROOF_BUILDINGS.filter((b) => !(roofsMoved && b.id === 56)).map((b) => roofWay(b, roofsMoved)) : []), ...(sloped ? SLOPED_BUILDINGS.map((b) => roofWay(b, false)) : [])]
     .map((w) => (layerBridge && w.id === 5 ? { ...w, tags: { highway: "service", layer: "1" } } : w))
     .map((w) => ({ ...w, refs: w.points.map(ref) }));
   return [
@@ -746,7 +746,7 @@ export const STRADDLE = { format: "world-harness/piece", version: 2, id: "stradd
 // finds: a piece the build fails on (pieceFailing).
 // With { hill: <rise> }: the hill rising <rise> m a metre, not 0.8 (and the
 // mouth piece's walls its height): DRIVABLE_HILL for the game's drives.
-export function writeWorldPlace(dir, { underground = false, westCut = false, straddle = false, building = false, layerBridge = false, ripple = false, staleTouches = false, fences = false, slopes = false, roofs = false, sloped = false, decks = false, roadTypes = false, buildingRules = false, passages = false, buildingParts = false, buildingFile = false, buildingFileCase = false, looks = false, lookFiles = null, hill = 0.8 } = {}) {
+export function writeWorldPlace(dir, { edgeLift = false, underground = false, westCut = false, straddle = false, building = false, layerBridge = false, ripple = false, staleTouches = false, fences = false, slopes = false, roofs = false, sloped = false, decks = false, roadTypes = false, buildingRules = false, passages = false, buildingParts = false, buildingFile = false, buildingFileCase = false, lookWays = LOOK_WAYS, looks = false, lookFiles = null, hill = 0.8 } = {}) {
   mkdirSync(dir, { recursive: true });
   // Include a sliver of the next cell for the bridges past the outline.
   const edge = decks === true || decks === "between" ? 235 : 220;
@@ -757,13 +757,15 @@ export function writeWorldPlace(dir, { underground = false, westCut = false, str
   };
   writeFileSync(join(dir, "place.json"), json(place));
   markMadeUp(dir, "tests/fixtures/world-place.mjs");
-  writeFileSync(join(dir, "place.osm"), osm({ underground, building, layerBridge, fences, slopes, roofs, sloped, decks, roadTypes, buildingRules, passages, buildingParts, buildingFile, buildingFileCase, looks }));
+  writeFileSync(join(dir, "place.osm"), osm({ underground, building, layerBridge, fences, slopes, roofs, sloped, decks, roadTypes, buildingRules, passages, buildingParts, buildingFile, buildingFileCase, lookWays, looks }));
   // With { ripple: true } (the suspect finder's fault injections): a 5 cm
   // ripple on the ground at a 1 m raster, so the drawn mesh has vertices
   // every metre or two to move.
   const g = hillGround(hill);
   const base = westCut ? (e, n) => g(e, n) + MOUND(e, n) : slopes ? (e, n) => g(e, n) + RAMP(e, n) : decks ? (e, n) => g(e, n) + DECK_HUMP(e, n) : buildingFile ? plinth(g) : g;
-  writeTerrain(join(dir, "terrain.tif"), ripple ? (e, n) => base(e, n) + 0.05 * Math.sin(e * 1.3) * Math.sin(n * 1.7) : base, { origin:ORIGIN, extent: { halfEastM: 480, halfNorthM: 460, pixelM: ripple || decks || buildingFile ? 1 : 4 } });
+  // The shared edge is at about -5.89 m. Only west-side samples move.
+  const lift = (e,n) => e < -6 ? 0.55 * Math.max(0,1-Math.hypot(e+7,n-114)/9) : 0;
+  writeTerrain(join(dir, "terrain.tif"), edgeLift ? (e,n) => base(e,n) + lift(e,n) : ripple ? (e, n) => base(e, n) + 0.05 * Math.sin(e * 1.3) * Math.sin(n * 1.7) : base, { origin:ORIGIN, extent: { halfEastM: 480, halfNorthM: 460, pixelM: ripple || decks || buildingFile ? 1 : 4 } });
   const root = join(dir, "world");
   mkdirSync(root, { recursive: true });
   const selection=join(root,"selections",place.id);

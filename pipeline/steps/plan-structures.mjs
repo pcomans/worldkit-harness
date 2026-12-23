@@ -1,3 +1,5 @@
+import { planVehicleEntrances } from "./plan-vehicle-entrances.mjs";
+import { planEntrances } from "./plan-entrances.mjs";
 import { lineCrossings } from "../lib/geometry.mjs";
 import { compareSourceKeys, round3 } from "../lib/util.mjs";
 import { project } from "../lib/ground-moves.mjs";
@@ -9,10 +11,10 @@ import { clearanceOf, maxheightOf, planDecks, roadNetwork } from "../lib/decks.m
 
 /** Reconcile the ground, decks, hand-built structures and tunnel portals. */
 export function planStructures({
-  site: { place, deckInPlace },
+  site: { place, deckInPlace, piers, water, inPlace },
   world: { tree, decksMeasured, pieces },
   layers: {
-    all, surveyHeight, passagePlan, features, structureFiles, deckNewer, deckEntries, carried, decksOverPassages, betweenDecks,
+    all, allBuildings, surveyHeight, passagePlan, features, structureFiles, deckNewer, deckEntries, carried, decksOverPassages, betweenDecks,
     structures, deckPlanned, deckAsGround, areas,
   },
   terrain: { nearSurface },
@@ -99,7 +101,7 @@ export function planStructures({
   }
   const deckLandmarks = new Map(Object.entries(tree?.deckDeclarations ?? {}).map(([id, d]) => [id.slice(DECK_SPOT.length + 1), { reason: d.reason, folder: d.folder }]));
   const deckPlan = planDecks({
-    decks: deckPlanned, entries: deckEntries, flown: decksMeasured?.survey.flown ?? null, newer: deckNewer, between: betweenDecks.decks,
+    decks: deckPlanned, piers: piers.decks, water, entries: deckEntries, flown: decksMeasured?.survey.flown ?? null, newer: deckNewer, between: betweenDecks.decks,
     groundAt: (p) => groundHeight(p[0], p[1]), surveyAt: (p) => surveyHeight(p[0], p[1]), inPlace: deckInPlace, roadAt, under: deckUnder, landmarks: deckLandmarks, asGround: deckAsGround, notDrawn: decksOverPassages.notDrawn,
     // Where a deck meets its road (docs/DECKS.md): the roads as the derive
     // step reads them, the place's road limits, the ways under a stretch.
@@ -127,6 +129,15 @@ export function planStructures({
   if (piecesInTubes.length) throw new Error(`pieces stand inside a structure file's tube (docs/STRUCTURES.md, A tube); nothing is drawn:\n  ${piecesInTubes.join("\n  ")}`);
   // Each portal's room (tube.mjs portalRoom; docs/STRUCTURES.md, A portal's room) opened with its portals: one layer of openings.
   const tubeOpenings = tubesPlanned.tubes.flatMap((t) => [...t.openings, ...t.rooms.map((r) => r.opening)]);
+  const entrances = planEntrances({ features, inPlace, height: groundHeight, roads: all.roads, buildings: allBuildings, openings: tubeOpenings });
+  for (const well of entrances) {
+    tubeOpenings.push(well.opening);
+    console.log("subway entrance", well.report);
+  }
+  const vehicleEntrances = planVehicleEntrances({
+    features, inPlace, height: groundHeight, roads: all.roads, buildings: allBuildings, openings: tubeOpenings,
+  });
+  for (const gate of vehicleEntrances) console.log("vehicle entrance", gate.report);
   // A tube's portal face holds the map's walls as a piece's footprint does
   // (pieces.mjs pieceReplacements; docs/STRUCTURES.md, A tube; docs/PIECES.md,
   // What it replaces): each wall's stretch in its footprint (its outline's
@@ -142,6 +153,6 @@ export function planStructures({
 
   return {
     viewOf, materialOf, nearGridM, groundHeight, deckLandmarks, deckPlan, structuresPlanned, structuresOutside, tubesPlanned,
-    tubeOpenings, facesReplaced,
+    tubeOpenings, entrances, vehicleEntrances, facesReplaced,
   };
 }

@@ -1484,10 +1484,11 @@ func _process(delta: float) -> void:
 	# A shot whose window took the focus hands it back (ViewShot).
 	if _view != null and not _view.done:
 		_view.hand_back_focus(get_window())
-		# A covered macOS window can stop drawing while the shot waits
-		# for its rendered frames (also tests/support/window_run.gd).
-		if _view.viewport != null and not DisplayServer.window_can_draw():
-			RenderingServer.force_draw(false)
+	# Godot stops drawing while macOS has its window covered or minimized. A
+	# shot waits for rendered frames (also tests/support/window_run.gd), and
+	# --measure would report the last frame drawn, often of a half-built city.
+	if (_measure or (_view != null and not _view.done and _view.viewport != null)) and not DisplayServer.window_can_draw():
+		RenderingServer.force_draw(false)
 	_frames.append(delta * 1000.0)
 	if not _drive.is_empty() and _drive.phase == "run":
 		_drive.max_frame_ms = maxf(_drive.max_frame_ms, delta * 1000.0)
