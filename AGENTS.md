@@ -71,6 +71,10 @@ Above every other rule here:
    published with the world and streamed. The player carries only what every
    world shares, or its download grows with each place we add. See the
    [publishing design](docs/PUBLISHING.md).
+6. **Time is precious.** Before a run, know the question it answers, and
+   take the smallest run that gives the same signal. A full build or a whole
+   city is for what nothing smaller can show. Run the tests that relate to
+   the change. Stop a run once its answer no longer matters.
 
 ## Done is in the built world
 
