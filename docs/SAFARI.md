@@ -64,7 +64,7 @@ otherwise it was **measured** on an iPhone 17 Pro with iOS 27.2, with Bevy
 | Idle workers, each with the memory it once needed | number of workers alive | let go after 2 s |
 | 400 MB of buffers that page and workers had both finished with | `heap` on a page stopped at its peak | `buffer.transfer(0)` frees one at once |
 | One shore of rock armour, 450 MB | every mesh over 4 MB named as it is made | shared corners, packed numbers, a coarser ball by touch |
-| Large textures | counted by format and size | largest level left out by touch ([mips.rs](../player/src/mips.rs)) |
+| Large textures | counted by format and size | largest level left out by touch: of what the player unpacks in [mips.rs](../player/src/mips.rs), of building surfaces when the world is [published](PUBLISHING.md) |
 | Main-memory copies of models already uploaded | reading what Bevy keeps | dropped after upload |
 
 Bevy does not return the memory of a place that is left, so the largest
@@ -76,6 +76,50 @@ loads, 1,406 MB over eight places, and 1,529 MB over six reloads in one tab,
 sampled every 3 s. iOS itself noted 1,657 MB for a moment in five minutes of
 walking, driving and flying: samples miss the short peaks.
 The player before it peaked between 1,600 and 1,976 MB on the same phone.
+
+## How long it takes to show the world
+
+Seconds until the loading cover lifts, on an iPhone 17 Pro over Wi-Fi, from a
+local server through a tunnel (2026-12-24):
+
+| | Before | After |
+|---|---|---|
+| First visit ever: files and drawing programs from nothing | 76, 77 | 57, 58 |
+| Files from nothing, drawing programs known | 51 to 56 | 33, 35 |
+| Repeat visit | 32, 32, 36 | 13, 18, 19 |
+
+- **What is far must not share the line with what is near.** All files were
+  asked for at once, and HTTP/2 gave each a little: the street map under the
+  player's feet came after 42 s, between surfaces for the other end of the
+  city. Now, at the start, a page asks for nothing beyond 100 m until what is
+  nearer stands, and for no tree until the cover lifts ([stream.rs](../player/src/stream.rs)).
+- **The cover waits for the near only.** It used to wait for every tile to the
+  horizon.
+- **The ground goes before the trees** in the workers' queue too. A few large
+  trees held it up for 3 s.
+- **Ask the page what it waits for.** Several plausible causes were not it:
+  faster workers (vector instructions and `opt-level = 3` in the picture and
+  mesh crates took a fifth off their work and nothing off the wait), more
+  tiles at once, a larger share of each frame for loading. Each was measured
+  after it was built. A line a second with the tiles still missing, by level
+  and state, showed the cause at once: 174 blocks of horizon counted as near.
+- **One lost file must not hold up the rest.** The first version waited for
+  every near tile, so one that was missing kept the horizon and all trees away
+  for good. And one dropped request looks to a page like a refusal, after which
+  it asked for nothing for 30 s; now it asks again after 0.5, 1, 2 and 4 s
+  first, as the native player does. Test with a file missing and with the
+  connection cut for a few seconds, not only with everything in order.
+- **Runs differ by up to 5 s** on the same build. Take several, in turns.
+- **What is left of a first visit is mostly drawing programs.** 17 variants of
+  Bevy's surface shader were built before the cover lifted, about 2 s each,
+  and the page does nothing else meanwhile, not even take in a file. The
+  trees' own variant is built after it: one stop of about 3 s, that first time.
+- What is left of a repeat visit: about 5 s until the program knows its
+  release, about 3 s to unpack the 12 ground pictures before the first tile
+  can be laid, then the near tiles, the largest of which alone takes 3 s.
+- Serve the player's own files from a local server under the real site's
+  caching rule, or a repeat visit measures the server. Compare builds under
+  the same rule.
 
 ## Drawing programs
 

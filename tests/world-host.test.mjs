@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { digest } from "../pipeline/lib/file-inventory.mjs";
-import { planWorld, upload, switchChannel, worldFolder } from "../tools/lib/world-host.mjs";
+import { forPhones, planWorld, rollback, upload, switchChannel, worldFolder } from "../tools/lib/world-host.mjs";
 
 function memory() {
   const data = new Map(), writes = [];
@@ -15,7 +15,7 @@ function memory() {
   }};
 }
 
-function build(change) {
+function build(change,swatches=()=>({})) {
   const objects = new Map();
   const add = bytes => {
     const id = digest(bytes);
@@ -29,7 +29,7 @@ function build(change) {
     pages.get(side+"/s/14/0/0.subtree").tiles[side+"/t/14/0/0.glb"] =
       add(side === "e" ? change : "unchanged");
   }
-  return planWorld(objects,pages,{tileset:add("tileset"),library:add("library"),assets:add(JSON.stringify({trees:{},swatches:{}}))});
+  return planWorld(objects,pages,{tileset:add("tileset"),library:add("library"),assets:add(JSON.stringify({trees:{},swatches:swatches(add)}))});
 }
 
 test("a changed tile writes only its branch, release and channel. Rollback reuses all bytes", async()=>{
@@ -42,6 +42,19 @@ test("a changed tile writes only its branch, release and channel. Rollback reuse
   await assert.rejects(upload(store,a,a.id),/changed/);
   await switchChannel(store,a,b.id);
   assert.equal(JSON.parse(store.data.get("channels/v1.json")).release,a.id);
+});
+
+test("a release goes back only with every map, the phones' too", async()=>{
+  const maps = (add,size) => ({basecolor:add("b"+size),normal:add("n"+size),roughness:add("r"+size)});
+  const store = memory();
+  const whole = build("a",add=>({brick:{tile_m:2,...maps(add,""),small:maps(add,"-small")}}));
+  const old = build("b",add=>({brick:{tile_m:2,...maps(add,"")}}));
+  await upload(store,old,"new");
+  await upload(store,whole,old.id);
+  await assert.rejects(rollback(store,old.id,whole.id),/no small maps of brick/);
+  assert.equal(await rollback(store,whole.id,whole.id),whole.id);
+  store.data.delete("objects/"+digest("n-small"));
+  await assert.rejects(rollback(store,whole.id,whole.id),/missing/);
 });
 
 test("failed uploads, corrupt immutable objects and concurrent publication never replace a good release",async()=>{
@@ -107,4 +120,29 @@ test("a world is published to the folder its public address names", () => {
   assert.equal(worldFolder("https://store.test/a/b2/channels/v1.json"), "a/b2/");
   for (const wrong of [undefined, "", "http://store.test/channels/v1.json", "https://store.test/a/", "https://store.test/a/channels/v1.json?x"])
     assert.throws(() => worldFolder(wrong), /WK_WORLD_CHANNEL/);
+});
+
+test("a phone's picture is the same file without its largest level", () => {
+  const picture = (width, levels) => {
+    const bytes = Buffer.alloc(80 + 24 * levels.length), at = level => 80 + 24 * level;
+    [[20, width], [24, width / 2], [40, levels.length]].forEach(([where, value]) => bytes.writeUInt32LE(value, where));
+    const parts = [bytes];
+    let end = bytes.length;
+    for (let level = levels.length - 1; level >= 0; level--) {
+      bytes.writeBigUInt64LE(BigInt(end), at(level));
+      bytes.writeBigUInt64LE(BigInt(levels[level].length), at(level) + 8);
+      parts.push(Buffer.from(levels[level]));
+      end += levels[level].length;
+    }
+    return Buffer.concat(parts);
+  };
+  const read = ktx2 => ({ size: [20, 24].map(at => ktx2.readUInt32LE(at)), levels: Array.from({ length: ktx2.readUInt32LE(40) }, (_, level) => {
+    const [from, length] = [0, 8].map(at => Number(ktx2.readBigUInt64LE(80 + 24 * level + at)));
+    return ktx2.toString("utf8", from, from + length);
+  }) });
+  const small = forPhones(picture(1024, ["the largest", "middle", "tip"]));
+  assert.deepEqual(read(small), { size: [512, 256], levels: ["middle", "tip"] });
+  assert.ok(!small.includes("the largest"));
+  const already = picture(512, ["middle", "tip"]);
+  assert.equal(forPhones(already), already);
 });

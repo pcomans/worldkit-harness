@@ -30,8 +30,14 @@ const LOOK_AHEAD_S: f32 = 2.0;
 /// So many tiles are on their way at once, from the first byte until they stand.
 const IN_FLIGHT: usize = 96;
 /// The same on a phone, where what is on its way must not add up: it takes several times the memory of
-/// what has arrived, and what the program once took it keeps.
+/// what has arrived, and what the program once took it keeps. At the start little has arrived yet.
 const IN_FLIGHT_PHONE: usize = 8;
+const FIRST_IN_FLIGHT_PHONE: usize = 16;
+/// At the start a page asks for nothing farther off before what is nearby stands. Side by side on a phone's
+/// connection, the files of the whole city kept those of the street ahead waiting for half a minute.
+const FIRST_THINGS_FIRST: bool = cfg!(target_arch = "wasm32");
+/// What nearby means there. Beyond it, coarser tiles do until the finer ones come.
+const NEARBY: f32 = 100.0;
 const SPAWNS_PER_FRAME: usize = 6;
 /// A tile outlives its last use by this long, so turning back is free.
 const KEEP_S: f32 = 8.0;
@@ -107,6 +113,8 @@ pub struct Streaming {
     broken: HashMap<TileId, f32>,
     nodes: HashMap<TileId, Node>,
     missing: usize,
+    /// Whether all that the first place needs at once has stood, with its paint and stones.
+    around: bool,
     pages_pending: bool,
     drawn: usize,
     pub finest_drawn: usize,
@@ -122,6 +130,12 @@ impl Streaming {
 
     pub fn settled(&self) -> bool {
         self.begun && self.missing == 0 && !self.pages_pending
+    }
+
+    /// Whether the player can look and walk around while the rest arrives.
+    #[cfg(target_arch = "wasm32")]
+    pub fn around(&self) -> bool {
+        self.around
     }
 
     pub fn missing(&self) -> usize {
@@ -276,6 +290,13 @@ fn refines_at(level: u8, viewer: &Viewer) -> f32 {
         .max(viewer.detail_m)
 }
 
+/// Whether each of these tiles that is in use now can be shown, or failed: its parent is drawn instead.
+fn all_stand(nodes: &HashMap<TileId, Node>, now: f32, these: impl Fn(TileId) -> bool) -> bool {
+    nodes
+        .iter()
+        .all(|(id, n)| n.used < now || n.complete() || matches!(n.state, State::Failed { .. }) || !these(*id))
+}
+
 struct Cut<'a> {
     frame: &'a Frame,
     viewer: &'a Viewer,
@@ -406,6 +427,9 @@ fn stream(
     // Move each wanted tile one step along, the most needed first.
     wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
     streaming.missing = wanted.len();
+    // A tile is drawn once the four of its square are there, so what is nearby needs those beside it.
+    let first = |id: TileId| distance(id.ancestor((id.level - 1).max(COARSEST)), &frame, &viewer) < NEARBY;
+    streaming.around = streaming.around || !streaming.pages_pending && all_stand(&streaming.nodes, now, first);
     // What a teleport left behind does not hold up the new place.
     let mut in_flight = streaming
         .nodes
@@ -413,7 +437,12 @@ fn stream(
         .filter(|n| n.used == now && matches!(n.state, State::Loading(_)))
         .count();
     let (most, keep_s) = if crate::touch::fingers() {
-        (IN_FLIGHT_PHONE, KEEP_S_PHONE)
+        let most = if streaming.around {
+            IN_FLIGHT_PHONE
+        } else {
+            FIRST_IN_FLIGHT_PHONE
+        };
+        (most, KEEP_S_PHONE)
     } else {
         (IN_FLIGHT, KEEP_S)
     };
@@ -448,7 +477,9 @@ fn stream(
                     edged: false,
                 }
             }
-            (State::Wanted, Content::Glb(hash)) if in_flight < most => {
+            (State::Wanted, Content::Glb(hash))
+                if in_flight < most && (!FIRST_THINGS_FIRST || streaming.around || first(id)) =>
+            {
                 in_flight += 1;
                 State::Loading(server.load(object(hash, "tile")))
             }
@@ -642,6 +673,24 @@ mod tests {
         assert!(ready(false).complete());
         assert!(!ready(true).complete());
         assert!(!Node::default().complete());
+
+        // The page is uncovered once those nearby stand, whatever is still missing farther off.
+        let tile = |x| TileId { level: FINEST, x, y: 0 };
+        let near = |id: TileId| id.x < 2;
+        let used = |node| Node { used: 1.0, ..node };
+        let mut nodes: HashMap<_, _> = [(tile(0), used(ready(false))), (tile(5), used(default()))]
+            .into_iter()
+            .collect();
+        assert!(all_stand(&nodes, 1.0, near));
+        nodes.insert(tile(1), used(ready(true)));
+        assert!(!all_stand(&nodes, 1.0, near), "its paint is still on its way");
+        assert!(all_stand(&nodes, 2.0, near), "left behind");
+        let failed = Node {
+            state: State::Failed { at: 0.0 },
+            ..default()
+        };
+        nodes.insert(tile(1), used(failed));
+        assert!(all_stand(&nodes, 1.0, near), "one that failed keeps nobody waiting");
     }
 }
 

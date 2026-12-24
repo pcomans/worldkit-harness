@@ -15,6 +15,9 @@ use crate::stream::Streaming;
 /// Loading work a frame may start. The last piece can run over.
 const SHARE: Duration = Duration::from_millis(6);
 
+/// Whether the page shows the world, and who waits for that.
+static SHOWN: Mutex<(bool, Vec<Waker>)> = Mutex::new((false, Vec::new()));
+
 static SPENT: Mutex<(Duration, Vec<Waker>)> = Mutex::new((Duration::ZERO, Vec::new()));
 
 #[wasm_bindgen]
@@ -26,9 +29,15 @@ extern "C" {
 
 pub fn plugin(app: &mut App) {
     app.add_systems(Last, |streaming: Res<Streaming>, mut told: Local<bool>| {
-        if !*told && streaming.settled() {
+        if !*told && streaming.around() {
             *told = true;
             arrived();
+            let waiting = {
+                let mut shown = SHOWN.lock().unwrap();
+                shown.0 = true;
+                std::mem::take(&mut shown.1)
+            };
+            waiting.into_iter().for_each(Waker::wake);
         }
     });
     app.add_systems(First, || {
@@ -39,6 +48,19 @@ pub fn plugin(app: &mut App) {
         };
         waiting.into_iter().for_each(Waker::wake);
     });
+}
+
+/// Waits until the page shows the world: what can come later must not take the line from what cannot.
+pub async fn shown() {
+    poll_fn(|cx| {
+        let mut shown = SHOWN.lock().unwrap();
+        if shown.0 {
+            return Poll::Ready(());
+        }
+        shown.1.push(cx.waker().clone());
+        Poll::Pending
+    })
+    .await;
 }
 
 /// Waits until this frame has time left. What is done until the answer is dropped counts.

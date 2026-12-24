@@ -234,23 +234,42 @@ fn ktx2(
     for [w, h] in sizes {
         let level;
         (level, texels) = texels.split_at(w * h * 4);
-        let mut add = |texels: &[u8]| {
-            let at = out.len();
-            out.resize(at + block.compressed_size(w, h), 0);
-            block.compress(texels, w, h, how, &mut out[at..]);
-        };
-        add(level);
         if form == Form::Pairs {
-            let second: Vec<u8> = level
-                .as_chunks()
-                .0
-                .iter()
-                .flat_map(|[_, _, b, a]| [*b, *a, 0, 255])
-                .collect();
-            add(&second);
+            for channels in [[0, 1], [2, 3]] {
+                pairs(level.as_chunks().0, w, h, channels, &mut out);
+            }
+            continue;
         }
+        let at = out.len();
+        out.resize(at + block.compressed_size(w, h), 0);
+        block.compress(level, w, h, how, &mut out[at..]);
     }
     Ok(out)
+}
+
+/// Two channels as BC5. Each block's eight steps go from its least to its greatest value. A search for
+/// better ends took most of the time a street map needs, and shows nothing more of a map of wear.
+fn pairs(texels: &[[u8; 4]], w: usize, h: usize, channels: [usize; 2], out: &mut Vec<u8>) {
+    for y in (0..h).step_by(4) {
+        for x in (0..w).step_by(4) {
+            let block: [[u8; 4]; 16] =
+                std::array::from_fn(|i| texels[(y + i / 4).min(h - 1) * w + (x + i % 4).min(w - 1)]);
+            for channel in channels {
+                let values = block.map(|t| t[channel]);
+                let least = values.into_iter().fold(u8::MAX, u8::min) as u32;
+                let most = values.into_iter().fold(0, u8::max) as u32;
+                let range = (most - least).max(1);
+                let steps = values.iter().rev().fold(0u64, |steps, v| {
+                    let down = ((most - *v as u32) * 14 + range) / (2 * range);
+                    // The two ends come first, then what lies between them from the greatest down.
+                    let step = [0, 2, 3, 4, 5, 6, 7, 1][down as usize];
+                    steps << 3 | step
+                });
+                out.extend([most as u8, least as u8]);
+                out.extend(&steps.to_le_bytes()[..6]);
+            }
+        }
+    }
 }
 
 /// Unpacks a picture and adds its smaller copies.

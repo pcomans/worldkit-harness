@@ -53,7 +53,10 @@ function share() {
   while (waiting.length && idle.length) {
     const hand = idle.pop();
     clearTimeout(hand.rest);
-    const { job, bytes, fingers } = (hand.task = waiting.shift());
+    // The ground comes before what stands on it: a few large trees kept it waiting for seconds.
+    const ground = waiting.findIndex(({ job }) => job !== "model");
+    const [task] = waiting.splice(Math.max(ground, 0), 1);
+    const { job, bytes, fingers } = (hand.task = task);
     hand.postMessage({ job, bytes, fingers }, [bytes.buffer]);
   }
 }

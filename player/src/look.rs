@@ -311,9 +311,9 @@ fn material(surface: &Surface, release: &Release, server: &AssetServer, commands
         let map = |hash: &str| Some(server.load(object(hash, crate::texture::MAP)));
         return StandardMaterial {
             base_color: Color::WHITE,
-            base_color_texture: map(&swatch.basecolor),
-            normal_map_texture: map(&swatch.normal),
-            metallic_roughness_texture: map(&swatch.roughness),
+            base_color_texture: map(&swatch.maps.basecolor),
+            normal_map_texture: map(&swatch.maps.normal),
+            metallic_roughness_texture: map(&swatch.maps.roughness),
             perceptual_roughness: 1.0,
             metallic: 0.0,
             uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(1.0 / swatch.tile_m)),

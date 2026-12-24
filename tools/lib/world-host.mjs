@@ -46,6 +46,22 @@ function bakeTextures(jobs) {
     {cwd:BAKE,input:JSON.stringify(jobs),stdio:["pipe","inherit","inherit"]});
 }
 
+/** A KTX2 picture without its largest level, or the same where it is small already: a phone draws too few
+ * dots for that level and has no memory for it. The levels lie in the file from the smallest up. */
+export function forPhones(ktx2) {
+  const word = at => ktx2.readUInt32LE(at);
+  const width = word(20), levels = word(40), index = 80;
+  if (width<1024 || levels<2) return ktx2;
+  const small = Buffer.from(ktx2.subarray(0,Number(ktx2.readBigUInt64LE(index))));
+  if (small.length<=Number(ktx2.readBigUInt64LE(index+24))) throw Error("The largest level is not the last in the file");
+  small.writeUInt32LE(width/2,20);
+  small.writeUInt32LE(Math.max(1,word(24)/2),24);
+  small.writeUInt32LE(levels-1,40);
+  small.copyWithin(index,index+24,index+24*levels);
+  small.fill(0,index+24*(levels-1),index+24*levels);
+  return small;
+}
+
 // A material's textures, compressed into `textures`, and what the player needs to draw them.
 function swatches(ids,assets,textures,files,objects) {
   const jobs = [], found = {};
@@ -65,7 +81,9 @@ function swatches(ids,assets,textures,files,objects) {
   bakeTextures(jobs);
   for (const id of ids) for (const kind of MAPS) {
     const file = join(textures,id+"."+kind+".ktx2");
-    found[id][kind] = add(objects,readFileSync(file),()=>readFileSync(file));
+    const whole = readFileSync(file);
+    found[id][kind] = add(objects,whole,()=>readFileSync(file));
+    (found[id].small ??= {})[kind] = add(objects,forPhones(whole),()=>forPhones(readFileSync(file)));
   }
   return found;
 }
@@ -156,8 +174,10 @@ export async function rollback(store,id,expected) {
   requireObject(manifest.library);
   const assets = await document(manifest.assets);
   Object.values(assets.trees).forEach(requireObject);
-  for (const set of Object.values(assets.swatches))
-    for (const kind of MAPS) requireObject(set[kind]);
+  for (const [name,set] of Object.entries(assets.swatches)) {
+    if (!set.small) throw Error(`Release ${id} has no small maps of ${name}, which phones need`);
+    for (const kind of MAPS) for (const maps of [set,set.small]) requireObject(maps[kind]);
+  }
   const pages = new Set(Object.values(manifest.roots));
   for (const sha of pages) {
     const page = await document(sha);

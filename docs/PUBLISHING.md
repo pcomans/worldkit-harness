@@ -98,7 +98,10 @@ node tools/machine-lock.mjs run --name=world-publish -- \
 Publishing compresses the maps of every swatch the tiles use, with their
 smaller sizes, into KTX2 files: base colour as BC1 in sRGB, normals as BC5
 and roughness as BC1. A map whose sides are not multiples of 4 pixels stops
-the publication. The compressed files live in a temporary folder and are
+the publication. Each is stored a second time without its largest level,
+which is three quarters of the file: phones fetch only that one. A phone's
+browser refuses a release without them, so publish the world before a player
+that needs more of it. The compressed files live in a temporary folder and are
 never written to the build.
 
 Record the printed release ID and channel URL. Publication verifies the
@@ -156,7 +159,8 @@ Use the target release ID and the ID currently selected by the channel.
 The command walks the retained public graph and verifies its dependencies
 before changing the channel. It needs no source checkout of the old world
 and no rebuilt tiles. `WK_WORLD_CHANNEL` names the world, as for publishing.
-A release of an earlier version is refused.
+A release of an earlier version is refused, and so is one without the small
+maps phones need.
 
 ```sh
 node tools/world-release.mjs rollback "$STORE" "$TARGET" "$EXPECTED"
@@ -181,7 +185,8 @@ six writes when other files stay identical. A geometry change can also
 change coarser meshes. Those changed bytes get new identities too.
 
 The asset index maps tree model files to GLB hashes, and swatches to the
-metres one repeat covers and the hashes of their three maps.
+metres one repeat covers, the hashes of their three maps, and under `small`
+those of the maps for phones.
 The player fetches only the dependencies of requested tiles. Embedded
 tree textures and baked geometry stay inside their GLBs. Repeated uses
 share the same objects.

@@ -121,9 +121,13 @@ struct WorldReader {
 /// How long to stay away from a store that refuses us without saying for how long.
 const STAY_AWAY: Duration = Duration::from_secs(60);
 
-/// The same where the refusal cannot be told from a dropped connection.
+/// The same where the refusal cannot be told from a connection that stays down.
 #[cfg(target_arch = "wasm32")]
 const UNREADABLE: Duration = Duration::from_secs(30);
+
+/// A busy or unreachable store is asked again after these waits, each twice as long as the one before.
+const FIRST_WAIT: Duration = Duration::from_millis(500);
+const LAST_WAIT: Duration = Duration::from_secs(4);
 
 /// Refused for asking too much, not for asking for something that is not there.
 fn turned_away(status: u16) -> bool {
@@ -159,16 +163,29 @@ impl WorldReader {
     /// The browser's own fetch shares one HTTP/2 connection between requests.
     #[cfg(target_arch = "wasm32")]
     async fn fetch(&self, path: PathBuf) -> Result<Vec<u8>, AssetReaderError> {
-        let mut bytes = Vec::new();
-        let answer = bevy::asset::io::web::WebAssetReader::Https.read(&path).await;
-        match &answer {
-            Err(AssetReaderError::HttpError(status)) if turned_away(*status) => self.stay_away(*status, STAY_AWAY),
-            // A refusal without CORS headers reaches a page as a failed connection, its status hidden.
-            Err(AssetReaderError::Io(_)) => self.stay_away("no readable answer", UNREADABLE),
-            _ => {}
+        let mut wait = FIRST_WAIT;
+        loop {
+            let answer = async {
+                let mut bytes = Vec::new();
+                let mut reader = bevy::asset::io::web::WebAssetReader::Https.read(&path).await?;
+                reader.read_to_end(&mut bytes).await?;
+                Ok(bytes)
+            }
+            .await;
+            match &answer {
+                Err(AssetReaderError::HttpError(status)) if turned_away(*status) => self.stay_away(*status, STAY_AWAY),
+                Err(AssetReaderError::Io(_) | AssetReaderError::HttpError(500..)) if wait <= LAST_WAIT => {
+                    sleep(wait).await;
+                    wait *= 2;
+                    self.may_ask()?;
+                    continue;
+                }
+                // A refusal without CORS headers reaches a page as a failed connection, its status hidden.
+                Err(AssetReaderError::Io(_)) => self.stay_away("no readable answer", UNREADABLE),
+                _ => {}
+            }
+            return answer;
         }
-        answer?.read_to_end(&mut bytes).await?;
-        Ok(bytes)
     }
 
     /// Bevy's native reader speaks HTTP/1.1 and keeps three connections. Tiles are many and
@@ -201,7 +218,7 @@ impl WorldReader {
             )
         });
         let task = NET.0.spawn(async move {
-            let mut wait = Duration::from_millis(500);
+            let mut wait = FIRST_WAIT;
             loop {
                 let answer = async {
                     let answer = NET.1.get(&url).send().await?;
@@ -217,10 +234,10 @@ impl WorldReader {
                     answer.error_for_status()?.bytes().await.map(Ok)
                 }
                 .await;
-                // A busy or unreachable store is given time; any other answer is final.
+                // Any other answer is final.
                 let passing = |e: &reqwest::Error| !e.is_builder() && e.status().is_none_or(|s| s.is_server_error());
                 match answer {
-                    Err(e) if passing(&e) && wait <= Duration::from_secs(4) => {
+                    Err(e) if passing(&e) && wait <= LAST_WAIT => {
                         warn!("{e}; trying again in {wait:?}");
                         tokio::time::sleep(wait).await;
                         wait *= 2;
@@ -262,6 +279,17 @@ pub fn opened(channel: &str) -> std::io::Result<()> {
 #[cfg(not(target_arch = "wasm32"))]
 async fn digest(bytes: &[u8]) -> Result<String, AssetReaderError> {
     Ok(hex(&Sha256::digest(bytes)))
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn sleep(wait: Duration) {
+    let over = js_sys::Promise::new(&mut |done, _| {
+        web_sys::window()
+            .unwrap()
+            .set_timeout_with_callback_and_timeout_and_arguments_0(&done, wait.as_millis() as i32)
+            .unwrap();
+    });
+    wasm_bindgen_futures::JsFuture::from(over).await.unwrap();
 }
 
 /// The browser does this away from the one thread that also draws.
@@ -316,6 +344,11 @@ impl AssetReader for WorldReader {
                 Some(kept) => or_last_seen(answer, &kept)?,
                 None => answer?,
             }));
+        }
+        // Trees are most of what the first place needs, and one can walk there without them.
+        #[cfg(target_arch = "wasm32")]
+        if path.extension().is_some_and(|e| e == "glb") {
+            crate::pace::shown().await;
         }
         let kept = self.cache.as_ref().map(|c| c.join(name));
         if let Some(bytes) = kept.as_ref().and_then(|k| std::fs::read(k).ok())
@@ -391,9 +424,28 @@ pub struct Start {
 #[derive(Clone, Deserialize)]
 pub struct Swatch {
     pub tile_m: f32,
+    #[serde(flatten)]
+    pub maps: Maps,
+    /// The same without their largest level. A published world has them, a build's folder does not.
+    small: Option<Maps>,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct Maps {
     pub basecolor: String,
     pub normal: String,
     pub roughness: String,
+}
+
+/// Takes the small maps, which are all a phone has room for.
+fn shrink(swatches: &mut HashMap<String, Swatch>) -> Result<(), Error> {
+    for (name, swatch) in swatches {
+        swatch.maps = swatch
+            .small
+            .take()
+            .ok_or_else(|| format!("this world has no small maps of {name}, which a phone needs"))?;
+    }
+    Ok(())
 }
 
 /// One pinned release: everything needed to find a tile and dress it.
@@ -461,7 +513,11 @@ impl AssetLoader for ReleaseLoader {
         }
         let tileset: serde_json::Value =
             serde_json::from_slice(&ctx.read_asset_bytes(object(&manifest.tileset, "json")).await?)?;
-        let assets: Assets = serde_json::from_slice(&ctx.read_asset_bytes(object(&manifest.assets, "json")).await?)?;
+        let mut assets: Assets =
+            serde_json::from_slice(&ctx.read_asset_bytes(object(&manifest.assets, "json")).await?)?;
+        if crate::touch::fingers() {
+            shrink(&mut assets.swatches)?;
+        }
         let library = serde_json::from_slice(&ctx.read_asset_bytes(object(&manifest.library, "json")).await?)?;
         let world: World = serde_json::from_value(tileset["metadata"]["properties"].clone())?;
         if world.format_version != 8 {
@@ -655,6 +711,29 @@ impl AssetLoader for PageLoader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_phone_takes_the_small_maps_and_says_which_are_missing() {
+        let maps = |kind: &str| format!(r#""basecolor": "b{kind}", "normal": "n{kind}", "roughness": "r{kind}""#);
+        let read = |small: String| -> HashMap<String, Swatch> {
+            serde_json::from_str(&format!(r#"{{"brick": {{"tile_m": 2.0, {}{small}}}}}"#, maps(""))).unwrap()
+        };
+        let mut swatches = read(format!(r#", "small": {{{}}}"#, maps("-small")));
+        assert_eq!(swatches["brick"].maps.basecolor, "b");
+        shrink(&mut swatches).unwrap();
+        let Maps {
+            basecolor,
+            normal,
+            roughness,
+        } = &swatches["brick"].maps;
+        assert_eq!([basecolor, normal, roughness], ["b-small", "n-small", "r-small"]);
+        assert!(
+            shrink(&mut read(String::new()))
+                .unwrap_err()
+                .to_string()
+                .contains("brick")
+        );
+    }
 
     #[test]
     fn the_cache_forgets_what_was_used_longest_ago() {

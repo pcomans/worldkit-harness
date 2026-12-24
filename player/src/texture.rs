@@ -6,7 +6,7 @@ use bevy::{
     prelude::*,
 };
 
-use crate::{stream::RETRY_S, touch::fingers};
+use crate::stream::RETRY_S;
 
 /// The name a map ends in. It is read here and not by Bevy's own reader, which must be told what the
 /// file already says and forgets it when it loads a file again.
@@ -31,9 +31,6 @@ impl AssetLoader for Map {
             Some(ktx2::Format::BC1_RGBA_SRGB_BLOCK | ktx2::Format::R8G8B8A8_SRGB)
         );
         let mut image = ktx2_buffer_to_image(&bytes, CompressedImageFormats::BC, colour)?;
-        if crate::mips::halved(fingers(), image.width(), image.texture_descriptor.mip_level_count) {
-            leave_out_largest(&mut image);
-        }
         image.asset_usage = RenderAssetUsages::RENDER_WORLD;
         image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
             address_mode_u: ImageAddressMode::Repeat,
@@ -47,17 +44,6 @@ impl AssetLoader for Map {
     fn extensions(&self) -> &[&str] {
         &[MAP]
     }
-}
-
-fn leave_out_largest(image: &mut Image) {
-    let about = &mut image.texture_descriptor;
-    let (block, size) = (about.format.block_dimensions(), about.size);
-    let largest = size.width.div_ceil(block.0) * size.height.div_ceil(block.1);
-    let bytes = largest * about.format.block_copy_size(None).unwrap();
-    about.size.width = size.width / 2;
-    about.size.height = (size.height / 2).max(1);
-    about.mip_level_count -= 1;
-    image.data.as_mut().unwrap().drain(..bytes as usize);
 }
 
 pub fn plugin(app: &mut App) {
@@ -96,34 +82,10 @@ mod tests {
             AssetSourceBuilder, AssetSourceId,
             memory::{Dir, MemoryAssetReader},
         },
-        render::render_resource::{Extent3d, TextureDimension, TextureFormat},
+        render::render_resource::TextureFormat,
         time::{TimePlugin, TimeUpdateStrategy},
     };
     use std::time::Duration;
-
-    #[test]
-    fn without_its_largest_level_a_texture_is_the_rest() {
-        for (format, largest, next) in [
-            (TextureFormat::Rgba8Unorm, 4 * 1024 * 2, 4 * 512),
-            // Blocks of four by four texels, never less than one.
-            (TextureFormat::Bc1RgbaUnormSrgb, 8 * 256, 8 * 128),
-        ] {
-            let size = Extent3d {
-                width: 1024,
-                height: 2,
-                depth_or_array_layers: 1,
-            };
-            let mut image = Image::new_uninit(size, TextureDimension::D2, format, default());
-            image.texture_descriptor.mip_level_count = 2;
-            image.data = Some([vec![1; largest], vec![2; next]].concat());
-            leave_out_largest(&mut image);
-            assert_eq!(
-                (image.size(), image.texture_descriptor.mip_level_count),
-                (UVec2::new(512, 1), 1)
-            );
-            assert_eq!(image.data.unwrap(), vec![2; next]);
-        }
-    }
 
     #[test]
     fn a_texture_that_failed_is_asked_for_again() {
