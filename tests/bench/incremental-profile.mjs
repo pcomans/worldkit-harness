@@ -9,22 +9,24 @@ import { edgeSamples, checkEdges } from "./locality.mjs";
 import { timeline } from "./incremental-analysis.mjs";
 
 import assert from "node:assert/strict";
-import { profileCache, sources } from "./cache-overhead.mjs";
-import { partitionInputs } from "../../pipeline/lib/mesh-inputs.mjs";
+import { profileCache } from "./cache-overhead.mjs";
+import { meshInputs } from "../../pipeline/lib/mesh-inputs.mjs";
 import { captureSlice } from "./mesh-inputs.mjs";
 import { audited, cacheAccess, captureScope, scopeKey } from "./reuse-scope.mjs";
 
 const grading = process.env.WK_PROFILE_GRADING === "1";
 const finish = process.env.WK_REHEARSE === "finish";
-let finishInputs, partition, tileScope, initial;
+let finishInputs, partition, tileScope, initial, buildQuarters;
 const regional = finish && ["regional","regional-read"].includes(process.env.WK_MESH_TRIAL);
 const transfer = finish && ["transfer","regional-read"].includes(process.env.WK_MESH_TRIAL);
 export let reader;
 const shadow = process.env.WK_MESH_TRIAL === "shadow";
 const reference = process.env.WK_MESH_TRIAL === "reference";
 const originalCache = process.env.WK_MESH_TRIAL === "original";
+// The steps record each tile's seconds on its worker: none here.
+const untimed = ({onQuarter, onGroup, ...options}) => ({...options,
+  ...(onQuarter && {onQuarter: (k, built) => onQuarter(k, built, 0)}), ...(onGroup && {onGroup: (k, built) => onGroup(k, built, 0)})});
 export const fastCache = stage => !originalCache && ["window","terrain","stage","glb"].includes(stage);
-const meshInputs = partitionInputs();
 const shadowWindows = {};
 const meshKeys = {}, meshMisses = [], taskKeys = {};
 const boundaries = {};
@@ -37,7 +39,7 @@ let pendingMesh;
 const pipeline = new URL("../../pipeline/", import.meta.url).href;
 const targets = new Map(Object.entries({
   "lib/far-mesh.mjs": ["meshTile", "borderEdges", "createSurvey"],
-  "lib/ground-partition.mjs": ["packedRows"],
+  "lib/ground-partition.mjs": ["partitionBand"],
   "lib/way-fit.mjs": ["fitWays"],
   "lib/way-clip.mjs": ["drawPart"],
   ...(grading ? {
@@ -56,7 +58,7 @@ if (finish) {
   targets.set(new URL("lib/tile-sides.mjs", pipeline).href, ["refuseDifferingSides"]);
   targets.set(new URL("lib/tile-meshes.mjs", pipeline).href, ["tileStage"]);
 }
-targets.set(new URL("lib/slice.mjs", pipeline).href, ["buildQuarters"]);
+targets.set(new URL("lib/mesh-window.mjs", pipeline).href, ["buildTerrain"]);
 targets.set("node:zlib", ["brotliCompressSync", "zstdCompressSync", "zstdDecompressSync"]);
 
 function timed(name, fn) {
@@ -93,9 +95,10 @@ export function wrap(name, fn) {
   });
   // The fixture measures the uncached mesh or its own isolated trial.
   // Strip the ordinary builder's cache callback for both controls.
-  if (!finish && name === "buildQuarters") return options => fn(options);
-  if (finish && name === "buildQuarters") return options => timing.run("terrainCache", () =>
-    partition(fn, options, (parameters, compute) => {
+  // Meshed here, not on the build's workers, whose time this cannot see.
+  if (!finish && name === "buildTerrain") return async (place, {windows, workers, ...options}) => { buildQuarters(untimed(options)); };
+  if (finish && name === "buildTerrain") return async (place, {windows, workers, ...options}) => timing.run("terrainCache", () =>
+    partition(buildQuarters, untimed(options), (parameters, compute) => {
       const group = parameters.groups[0].levels[0].level;
       return cached("terrain",group,{parameters,solvers:{...keys}},compute).result;
     }));
@@ -120,11 +123,6 @@ export function wrap(name, fn) {
     return cached("glb",stage.name,{key,params,origin:projection.origin},() => timing.run(name,()=>fn(stage,opts))).result;
   };
   if (typeof fn !== "function") throw Error("Missing profile target " + name);
-  if (name === "packedRows") return (...args) => {
-    const rows = fn(...args);
-    rows.next = timed(name, rows.next);
-    return rows;
-  };
   if (name === "buildInputs") return timed(name, () => {
     const inputs = fn();
     inputs.pin = timed("pinInputs", inputs.pin);
@@ -231,7 +229,7 @@ if (import.meta.main) registerHooks({
     const result = next(specifier, context);
     if (!context.parentURL?.startsWith(pipeline)) return result;
     const url = result.url;
-    if (context.parentURL === pipeline + "build-slice.mjs" && url.startsWith(pipeline + "steps/")) {
+    if (context.parentURL === pipeline + "build-world.mjs" && url.startsWith(pipeline + "steps/")) {
       const step = url.split("/").at(-1).slice(0, -4).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
       targets.set(url, [step]);
     }
@@ -274,7 +272,6 @@ if (import.meta.main) registerHooks({
 if (import.meta.main) run();
 async function run() {
   refuseUnlessLocked();
-  using checkedSources = sources;
   const [place, out, start, ...extra] = process.argv.slice(2);
   if (place !== resolve("input/place.json") || !(out === resolve("out") || (process.env.WK_REHEARSE === "1" && out === resolve("../out"))) || !start?.startsWith("--start=") ||
       extra.length || process.env.WK_CACHE_REMOTE || !process.env.WK_CACHE_ROOT ||
@@ -294,9 +291,11 @@ async function run() {
     if (!finish) rehearsal = scopeKey(initial);
     meshCache = (await import("../../pipeline/lib/solve-cache.mjs")).stageCache;
   }
-  const {buildWorld} = await import("../../pipeline/build-slice.mjs");
+  ({buildQuarters} = await import("../../pipeline/lib/slice.mjs"));
+  // The steps themselves, not a build's copy of them: the hooks name this checkout.
+  const {buildWorld} = await import("../../pipeline/build-world.mjs");
   const startupMs = performance.now();
-  const verdict = timing.run("build", () => buildWorld([place, out, "--grade", start]));
+  const verdict = await timing.run("build", () => buildWorld([place, out, "--grade", start], {}, ["node", ...process.argv.slice(1)]));
   if (pendingMesh !== undefined) throw Error("Unwritten mesh");
   if (initial && (!rehearsal || scopeKey(initial) !== scopeKey(captureScope(flags))))
     throw Error("Fixture or producer changed during rehearsal");

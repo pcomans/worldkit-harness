@@ -1,10 +1,13 @@
-// Cross-run identity follows producer imports. Keep the separate, broader
-// checkout guard in solve-cache for edits made while a build is running.
+// Cross-run identity follows producer imports. A build runs from a copy of
+// the code (code-copy.mjs), so nothing here changes while it runs.
 import { parse } from "acorn";
-import { globSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, globSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { digest, member } from "./file-inventory.mjs";
+
+// A folder's parents inside the installation, nearest first.
+const ancestors = (dir) => (dirname(dir) === "." ? [] : [dirname(dir), ...ancestors(dirname(dir))]);
 
 const imports = new Map();
 function dependencies(name, bytes, sha) {
@@ -43,80 +46,106 @@ function dependencies(name, bytes, sha) {
   return refs;
 }
 
+/** The code a saved result of `group` is bound to: { version, files: [[name,
+ * SHA-256]] }. */
 export function solverSources(root, group) {
-  function snapshot() {
-    const files = new Map();
-    function add(name) {
-      const bytes = readFileSync(member(root, name));
-      files.set(name, digest(bytes));
-      return bytes;
-    }
-    // Include installed package bytes as well as the npm resolution.
-    // Fixture worktrees link the whole installation. Never follow links
-    // within it. Dirents avoid a stat for every ancestor of every file.
-    const installed = realpathSync(join(root, "node_modules"));
-    function packages(dir) {
-      for (const item of readdirSync(join(installed, dir), { withFileTypes: true })) {
-        if (!dir && [".bin", ".package-lock.json"].includes(item.name)) continue;
-        const path = join(dir, item.name);
-        if (item.isDirectory()) packages(path);
-        else if (item.isFile()) files.set("node_modules/" + path, digest(readFileSync(join(installed, path))));
-        else throw Error("Unexpected installed dependency " + path);
-      }
-    }
-    packages("");
-    const checked = new Set();
-    function checkResolution(dir) {
-      if (dir === "." || checked.has(dir)) return;
-      if (lstatSync(join(root, dir, "node_modules"), { throwIfNoEntry: false }))
-        throw Error("Nested dependencies can shadow the installation in " + dir);
-      checked.add(dir);
-      checkResolution(dirname(dir));
-    }
-    add("package-lock.json");
-    add("pipeline/build-slice.mjs");
-    add("assets/materials.json"); // tile-meshes reads this at module initialization.
-    const manifest = JSON.parse(add("package.json"));
-    function trace(name) {
-      if (files.has(name)) return;
-      const bytes = add(name);
-      if (name.endsWith(".json")) return;
-      checkResolution(dirname(name));
-      for (const ref of dependencies(name, bytes, files.get(name))) {
-        if (ref.checkout) { trace(ref.checkout); continue; }
-        if (isBuiltin(ref)) continue;
-        if (ref.startsWith("./") || ref.startsWith("../")) {
-          if (!/^[\w./-]+\.(mjs|json)$/u.test(ref)) throw Error(name + ": unsupported import " + ref);
-          trace(join(dirname(name), ref));
-        } else if (!Object.hasOwn(manifest.dependencies ?? {}, ref) ||
-                 !files.has("node_modules/" + ref + "/package.json"))
-          throw Error(name + ": untracked package " + ref);
-      }
-    }
-    if (group === "window") {
-      trace("pipeline/lib/mesh-window.mjs");
-    } else if (group === "walls") {
-      for (const path of globSync(["pipeline/walls/*.py", "pipeline/walls/requirements.txt",
-        "pipeline/walls/fit/*.{py,mjs}", "pipeline/walls/kernels/*.cpp",
-        "pipeline/walls/transfer/observe.py"], { cwd: root })) {
-        if (path.endsWith(".mjs")) trace(path);
-        else add(path);
-      }
-      for (const entry of ["pipeline/steps/fit-mapped-walls.mjs", "tools/lib/point-cloud-fetch.mjs",
-        "pipeline/walls/transfer/source.mjs", "pipeline/walls/transfer/survey-plan.mjs"]) trace(entry);
-    } else if (group === "grading") {
-      for (const step of ["read-site", "read-world", "map-layers", "grade-ground"])
-        trace("pipeline/steps/" + step + ".mjs");
-    } else throw Error("Unknown producer group " + group);
-    return digest(JSON.stringify([process.version, process.platform, process.arch, [...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)]));
+  const files = new Map();
+  function add(name) {
+    const bytes = readFileSync(member(root, name));
+    files.set(name, digest(bytes));
+    return bytes;
   }
-  const version = snapshot();
-  return { version, check() {
-    if (snapshot() !== version) throw Error("Solver dependencies changed during this build. Restart the builder.");
-  } };
+  // A package's own files, whatever is installed inside it, and the
+  // packages it declares, found as Node finds them. Fixture worktrees link
+  // the whole installation. Never follow links within it.
+  const installed = realpathSync(join(root, "node_modules"));
+  const held = new Set();
+  function addPackage(name) {
+    if (held.has(name)) return;
+    held.add(name);
+    const manifests = [];
+    function walk(dir) {
+      for (const item of readdirSync(join(installed, dir), { withFileTypes: true })) {
+        const path = join(dir, item.name);
+        if (item.isDirectory()) walk(path);
+        else if (item.isFile()) {
+          const bytes = readFileSync(join(installed, path));
+          files.set("node_modules/" + path, digest(bytes));
+          if (item.name === "package.json") manifests.push([dir, JSON.parse(bytes)]);
+        } else throw Error("Unexpected installed dependency " + path);
+      }
+    }
+    walk(name);
+    for (const [dir, { dependencies, optionalDependencies, peerDependencies }] of manifests) {
+      const mayLack = { ...optionalDependencies, ...peerDependencies };
+      for (const needed of Object.keys({ ...dependencies, ...mayLack })) {
+        const at = [dir, ...ancestors(dir)].map((from) => join(from, "node_modules", needed))
+          .find((path) => existsSync(join(installed, path, "package.json")));
+        if (at) continue; // Inside the package: walked with it.
+        if (existsSync(join(installed, needed, "package.json"))) addPackage(needed);
+        else if (!Object.hasOwn(mayLack, needed)) throw Error(`${dir}: its dependency ${needed} is not installed`);
+      }
+    }
+  }
+  const checked = new Set();
+  function checkResolution(dir) {
+    if (dir === "." || checked.has(dir)) return;
+    if (lstatSync(join(root, dir, "node_modules"), { throwIfNoEntry: false }))
+      throw Error("Nested dependencies can shadow the installation in " + dir);
+    checked.add(dir);
+    checkResolution(dirname(dir));
+  }
+  const { dependencies: declared = {} } = JSON.parse(readFileSync(member(root, "package.json")));
+  function trace(name) {
+    if (files.has(name)) return;
+    const bytes = add(name);
+    if (name.endsWith(".json")) return;
+    checkResolution(dirname(name));
+    for (const ref of dependencies(name, bytes, files.get(name))) {
+      if (ref.checkout) { trace(ref.checkout); continue; }
+      if (isBuiltin(ref)) {
+        // What a window's key does not hold, its mesher may not reach.
+        if (group === "window") throw Error(`${name}: the terrain mesher must not import ${ref}: a saved window is bound to its key and its code alone`);
+        continue;
+      }
+      if (ref.startsWith("./") || ref.startsWith("../")) {
+        if (!/^[\w./-]+\.(mjs|json)$/u.test(ref)) throw Error(name + ": unsupported import " + ref);
+        trace(join(dirname(name), ref));
+      } else if (!Object.hasOwn(declared, ref) || !existsSync(join(installed, ref, "package.json")))
+        throw Error(name + ": untracked package " + ref);
+      else addPackage(ref);
+    }
+  }
+  if (group === "window") {
+    // A window's key holds every value its mesher reads (mesh-inputs.mjs).
+    trace("pipeline/lib/mesh-inputs.mjs");
+  } else if (group === "walls") {
+    for (const path of globSync(["pipeline/walls/*.py", "pipeline/walls/requirements.txt",
+      "pipeline/walls/fit/*.{py,mjs}", "pipeline/walls/kernels/*.cpp",
+      "pipeline/walls/transfer/observe.py"], { cwd: root })) {
+      if (path.endsWith(".mjs")) trace(path);
+      else add(path);
+    }
+    for (const entry of ["pipeline/steps/fit-mapped-walls.mjs", "tools/lib/point-cloud-fetch.mjs",
+      "pipeline/walls/transfer/source.mjs", "pipeline/walls/transfer/survey-plan.mjs"]) trace(entry);
+  } else if (group === "grading") {
+    for (const step of ["read-site", "read-world", "map-layers", "grade-ground"])
+      trace("pipeline/steps/" + step + ".mjs");
+  } else throw Error("Unknown producer group " + group);
+  // How a saved result is written and read back.
+  add("pipeline/lib/solution-archive.mjs");
+  if (group !== "window") {
+    // Their steps read files and are handed values no key holds: the build
+    // that calls them is bound too, and the table tile-meshes.mjs reads.
+    add("pipeline/build-world.mjs");
+    add("assets/materials.json");
+  }
+  const entries = [...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  return { files: entries, version: digest(JSON.stringify([process.version, process.platform, process.arch, entries])) };
 }
 
 const root = resolve(import.meta.dirname, "../..");
-export const grading = solverSources(root, "grading");
-export const fitting = solverSources(root, "walls");
-export const meshing = solverSources(root, "window");
+
+/** The version of the code this process runs, for `group`. */
+const running = {};
+export const runningVersion = (group) => running[group] ??= solverSources(root, group).version;

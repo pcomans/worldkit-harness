@@ -1,6 +1,5 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { brotliCompressSync } from "node:zlib";
 import { readTile } from "../lib/glb-read.mjs";
 import { tileId } from "../lib/quad-grid.mjs";
 import { sliceStats } from "../lib/slice-stats.mjs";
@@ -55,7 +54,6 @@ export function meshWallTerrain({ fit, placement, walls, site, world, terrain, w
       const stats = writer.statsRows[index++];
       if (stats.name !== tileId(L, x, y)) throw Error("Different tile order on " + id);
       stats.bytes = glb.length;
-      stats.brotli_bytes = brotliCompressSync(glb).length;
       if (L >= 16) {
         const partition = fit.partition.get(id);
         const mesh = checkedSurface(stage, partition);

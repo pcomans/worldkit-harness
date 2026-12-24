@@ -34,8 +34,8 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 
 import { canonicalMultiPolygon, rectangle, ribbonParts } from "../../pipeline/lib/geometry.mjs";
-import { createSurvey, meshTile } from "../../pipeline/lib/far-mesh.mjs";
-import { OUTSIDE, partitionGround } from "../../pipeline/lib/ground-partition.mjs";
+import { OUTSIDE, createSurvey, meshTile } from "../../pipeline/lib/far-mesh.mjs";
+import { partitionGround } from "../../pipeline/lib/ground-partition.mjs";
 import { round3 } from "../../pipeline/lib/util.mjs";
 import { tiledUnionArea } from "../area-check.mjs";
 import { GROUND_KINDS, assertWithinTolerance, buildNoisy } from "../far-helpers.mjs";

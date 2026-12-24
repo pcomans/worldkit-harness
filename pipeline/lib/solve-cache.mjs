@@ -1,15 +1,12 @@
 // Regional solves and local terrain windows. Scene assembly and all
 // validation belong to the current invocation.
-import { grading, fitting, meshing } from "./solver-sources.mjs";
+import { runningVersion } from "./solver-sources.mjs";
 import { createHash } from "node:crypto";
-import { globSync, linkSync, lstatSync, mkdirSync, mkdtempDisposableSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { linkSync, lstatSync, mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { cacheRoot, restoreSolution, publishSolution } from "./shared-cache.mjs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { readArchive, writeArchive } from "./solution-archive.mjs";
-
-const hash = bytes => createHash("sha256").update(bytes).digest("hex");
-const pipeline = resolve(import.meta.dirname, "..");
 
 // V8 may encode the same coordinate as either an integer or a double.
 // Hash values in traversal order, independent of array storage or shared
@@ -41,63 +38,12 @@ export function fingerprint(inputs) {
   return code.digest("hex");
 }
 
-// The checkout is checked several times for each of a hundred thousand
-// terrain windows: a file is read again only when the file system says it
-// is another one (its device, inode, size, or a time of its change), and
-// the folders are listed again only when one of them changed.
-const seen = new Map();
-const stateOf = (path) => {
-  const s = statSync(path, { bigint: true, throwIfNoEntry: false });
-  return s && `${s.dev} ${s.ino} ${s.size} ${s.mtimeNs} ${s.ctimeNs}`;
-};
-function unlessChanged(id, state, look) {
-  if (seen.get(id)?.state !== state) seen.set(id, { state, value: look() });
-  return seen.get(id).value;
-}
-const fileHash = (path) => unlessChanged(path, stateOf(path), () => hash(readFileSync(path)));
-function sourcesIn(patterns) {
-  const folders = [...new Set(patterns.map((p) => dirname(p)))];
-  return unlessChanged(patterns.join("\n"), folders.map((f) => stateOf(join(pipeline, f))).join("\n"),
-    () => globSync(patterns, { cwd: pipeline }).sort());
-}
+const GROUPS = { roads: "grading", run: "grading", field: "grading", automatic: "grading", walls: "walls", window: "window" };
 
-// Pin the checkout when the builder loads. A long wall solve may separate
-// loading the JS solver from its first call. Never publish an old solver's
-// output under the fingerprint of a later edit.
-function installedSources(walls) {
-  const inputs = walls
-    ? ["walls/*.py", "walls/requirements.txt", "walls/fit/*.{py,mjs}", "walls/kernels/*.cpp",
-      "walls/transfer/{source.mjs,survey-plan.mjs,observe.py}", "steps/fit-mapped-walls.mjs"]
-    : ["steps/{read-site,map-layers,grade-ground}.mjs"];
-  const code = createHash("sha256").update(fingerprint([process.version, process.platform, process.arch]));
-  for (const path of sourcesIn(["lib/*.mjs", ...inputs]))
-    code.update(path).update(fileHash(join(pipeline, path)));
-  if (walls) code.update(readFileSync(join(pipeline, "../tools/lib/point-cloud-fetch.mjs")));
-  code.update(readFileSync(join(pipeline, "../package-lock.json")));
-  return code.digest("hex");
-}
-
-const gradingSources = installedSources(false);
-const wallSources = installedSources(true);
-
+/** What a saved result of `stage` is bound to: the code that makes it. */
 export function solverVersion(stage) {
-  // A road section is one of a thousand in a solve: its code is named as it
-  // was when the builder loaded, and the roads stage round them all checks
-  // that it still is.
-  if (stage === "run") return fingerprint([grading.version, stage]);
-  const walls = stage === "walls";
-  const loaded = walls ? wallSources : gradingSources;
-  if (installedSources(walls) !== loaded)
-    throw Error(`${stage} solver sources changed during this build. Restart the builder.`);
-  if (walls || ["roads", "field", "automatic"].includes(stage)) {
-    const producer = walls ? fitting : grading;
-    producer.check();
-    return fingerprint([producer.version, stage]);
-  }
-  // The partition checks the complete mesher dependency snapshot around
-  // all calls. Keep the broader mid-build edit check above on every read.
-  if (stage === "window") return fingerprint([meshing.version, stage]);
-  return fingerprint([loaded, stage]);
+  if (!Object.hasOwn(GROUPS, stage)) throw Error(`Unknown solver stage ${stage}`);
+  return fingerprint([runningVersion(GROUPS[stage]), stage]);
 }
 
 export function solveFile(place, stage, key) {
@@ -170,7 +116,6 @@ export function stageCache(place, stage, inputs) {
       staged = decode(temp, compare);
       if (!compare.equal || !orderedEqual(staged, result)) throw Error("Failed solution verification for " + file);
     }
-    solverVersion(stage);
     check();
     if (!local) {
       try {

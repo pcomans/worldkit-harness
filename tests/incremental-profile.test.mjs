@@ -54,3 +54,15 @@ test("a second input or structural edit expands a finish forecast", async () => 
   second.height = 10;
   assert.equal(classify([path], path, first, second), "regional");
 });
+
+test("a step that waits is timed until it settles, its inner steps apart", async () => {
+  let now = 0;
+  const t = timeline(() => now);
+  await t.run("build", async () => {
+    now += 1;
+    await null;
+    t.run("write", () => { now += 4; });
+    await assert.rejects(t.run("mesh", async () => { await null; now += 2; throw Error("stop"); }), /stop/);
+  });
+  assert.deepEqual(t.self, { build: 1, write: 4, mesh: 2 });
+});

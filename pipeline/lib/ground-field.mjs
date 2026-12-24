@@ -242,7 +242,7 @@ export function gradedField({ surface, gridM, fit, lines = {}, roads, clip, sea 
     for (let J = block(b0 - 2 * pad, j0, by); J <= block(b1 + 2 * pad, j0, by); J += 1) for (let I = block(a0 - 2 * pad, i0, bx); I <= block(a1 + 2 * pad, i0, bx); I += 1) kept[J * bx + I] = 1;
   }
   // Per box row and block column, the index of the row's first vertex in that block (−1: not held).
-  const rowStart = new Int32Array(ny * bx).fill(-1);
+  const rowStart = new Int32Array(new SharedArrayBuffer(ny * bx * 4)).fill(-1);
   let count = 0;
   for (let r = 0; r < ny; r += 1) {
     for (let I = 0; I < bx; I += 1) {
@@ -260,8 +260,8 @@ export function gradedField({ surface, gridM, fit, lines = {}, roads, clip, sea 
       for (let u = 0; u < Math.min(BLOCK, nx - I * BLOCK); u += 1) [vi[start + u], vj[start + u]] = [i0 + I * BLOCK + u, j0 + r];
     }
   }
-  const inBox = (i, j) => count > 0 && i >= i0 && j >= j0 && i < i0 + nx && j < j0 + ny && rowStart[(j - j0) * bx + Math.floor((i - i0) / BLOCK)] >= 0;
-  const at = (i, j) => rowStart[(j - j0) * bx + Math.floor((i - i0) / BLOCK)] + ((i - i0) % BLOCK);
+  const box = { i0, j0, nx, ny, bx, rowStart };
+  const { inBox, at } = heldVertices(box);
   const ij = (c) => [vi[c], vj[c]];
 
   // The survey at a field vertex (surveyOnGrid).
@@ -269,10 +269,50 @@ export function gradedField({ surface, gridM, fit, lines = {}, roads, clip, sea 
 
   // Cache the solved vertex arrays. Recreate every query on this build's
   // grid and run the piece, movement and shipped-surface checks as usual.
-  const grid = { g, k, slope, least, most, i0, j0, nx, ny, count, inBox, at, ij, surveyAt };
+  const grid = { box, g, k, slope, least, most, i0, j0, nx, ny, count, inBox, at, ij, surveyAt };
   const state = read(() =>
     solveField(grid, { fit, lines, roads, clip, sea, buildings, water, pieces }), count);
-  return fieldQueries(grid, state, surface, gridM, pieces);
+  // The moves in memory every thread that meshes reads (openField).
+  const moves = new Float32Array(new SharedArrayBuffer(state.D.byteLength));
+  moves.set(state.D);
+  return fieldQueries(grid, { ...state, D: moves }, surface, gridM, pieces);
+}
+
+// Whether the field holds vertex (i, j), and its index there.
+function heldVertices({ i0, j0, nx, ny, bx, rowStart }) {
+  return {
+    inBox: (i, j) => i >= i0 && j >= j0 && i < i0 + nx && j < j0 + ny && rowStart[(j - j0) * bx + Math.floor((i - i0) / BLOCK)] >= 0,
+    at: (i, j) => rowStart[(j - j0) * bx + Math.floor((i - i0) / BLOCK)] + ((i - i0) % BLOCK),
+  };
+}
+
+// The field's two grounds from the survey and its moves D: at its own
+// vertices, and for the coarse levels (gradedField's `coarse`).
+function fieldGround({ inBox, at }, D, surface, surveyAt, k) {
+  const moveOf = (i, j) => (inBox(i, j) ? D[at(i, j)] : 0);
+  return {
+    moveOf,
+    vertexElevation(i, j) {
+      const s = surveyAt(i, j);
+      return s == null ? null : s + moveOf(i, j);
+    },
+    coarseElevation(i, j) {
+      const s = surface.vertexElevation(i, j);
+      if (s == null) return null;
+      let least = Infinity;
+      for (let dj = 1 - k; dj < k; dj += 1) for (let di = 1 - k; di < k; di += 1) least = Math.min(least, moveOf(k * i + di, k * j + dj));
+      return s + least;
+    },
+  };
+}
+
+/** The ground another thread solved (a field's or its coarse levels'
+ * `shared`), on the same memory, over the same survey opened there. */
+export function openField({ kind, box, D, k, gridM }, surface) {
+  const ground = fieldGround(heldVertices(box), D, surface, surveyOnGrid(surface, k), k);
+  return kind === "coarse"
+    ? { gridM, subdivision: 1, vertexElevation: ground.coarseElevation }
+    : { gridM: gridM / k, subdivision: k, vertexElevation: ground.vertexElevation };
 }
 
 function solveField(grid, { fit, lines, roads, clip, sea, buildings, water, pieces }) {
@@ -776,12 +816,9 @@ function solveField(grid, { fit, lines, roads, clip, sea, buildings, water, piec
 
 function fieldQueries(grid, state, surface, gridM, pieces) {
   const { kind, D, inRoad, pieceOf, owner, owners, from, stats, waters, steps } = state;
-  const { g, k, slope, most, i0, j0, nx, ny, count, inBox, at, ij, surveyAt } = grid;
-  const moveOf = (i, j) => (inBox(i, j) ? D[at(i, j)] : 0);
-  const vertexElevation = (i, j) => {
-    const s = surveyAt(i, j);
-    return s == null ? null : s + moveOf(i, j);
-  };
+  const { box, g, k, slope, most, i0, j0, nx, ny, count, inBox, at, ij, surveyAt } = grid;
+  const { moveOf, vertexElevation, coarseElevation } = fieldGround(grid, D, surface, surveyAt, k);
+  const shared = (kind) => surface.shared && { kind, box, D, k, gridM, survey: surface.shared };
   const kindName = (i, j) => {
     if (!inBox(i, j)) return "survey";
     const c = at(i, j);
@@ -988,6 +1025,8 @@ function fieldQueries(grid, state, surface, gridM, pieces) {
       return inBox(i, j) ? causeOf(at(i, j)) : null;
     },
     vertexElevation,
+    // What another thread makes the same heights from (shared-surface.mjs).
+    shared: shared("field"),
     // The coarse levels' ground (levels 3 and 4, at the survey's own
     // vertices): the survey plus, at each of its vertices, the least move
     // of the field's vertices less than a survey cell from it (the 3 × 3
@@ -1000,13 +1039,7 @@ function fieldQueries(grid, state, surface, gridM, pieces) {
     // the player is always on the finer side. Read at the vertex alone (round
     // F), a cut or a raise between survey vertices left the coarse border
     // metres above or below the finer ground (a skirt of 6.69 m).
-    coarse: { gridM, subdivision: 1, vertexElevation: (i, j) => {
-      const s = surface.vertexElevation(i, j);
-      if (s == null) return null;
-      let least = Infinity;
-      for (let dj = 1 - k; dj < k; dj += 1) for (let di = 1 - k; di < k; di += 1) least = Math.min(least, moveOf(k * i + di, k * j + dj));
-      return s + least;
-    } },
+    coarse: { gridM, subdivision: 1, vertexElevation: coarseElevation, shared: shared("coarse") },
     // The nearest field vertex's kind and move (for describing a point).
     kindAt: ([x, y]) => kindName(Math.round(x / g), Math.round(y / g)),
     moveAt: ([x, y]) => moveOf(Math.round(x / g), Math.round(y / g)),

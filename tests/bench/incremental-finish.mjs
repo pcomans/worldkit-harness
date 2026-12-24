@@ -55,9 +55,9 @@ function run(edit, clean = false, trial = "", suffix = "") {
   if (calls) {
     const t=b.timing.total;
     const sum=metric=>["window","terrain","stage","glb"].reduce((n,s)=>n+(t[metric+"."+s]??0),0);
-    report[name].cost = {source:t["sources.window"],key:t["key.window"],descriptor:t.descriptor,
+    report[name].cost = {key:t["key.window"],descriptor:t.descriptor,
       load:t["load.window"],decode:t["decode.window"],overhead:windowOverhead(t),
-      allSource:sum("sources"),allKey:sum("key")};
+      allKey:sum("key")};
   }
   console.log(name,JSON.stringify(report[name]));
   return b;
@@ -87,7 +87,7 @@ assert.deepEqual(finish.keys,base.keys);
 assert.deepEqual(finish.ground,base.ground);
 assert.deepEqual(report.finish.solves,[]);
 assert.equal(report.finish.meshes,0);
-assert.equal(finish.timing.calls.packedRows ?? 0,0);
+assert.equal(finish.timing.calls.partitionBand ?? 0,0);
 assert.deepEqual(finish.computed.terrain,[]);
 for (const stage of ["stage","glb"]) assert.deepEqual(finish.computed[stage].sort(),forecast.tiles);
 const changed = compare(base.files,finish.files);
@@ -124,7 +124,6 @@ function compareCache(b) {
   assert.equal(b.timing.calls.meshTile,expected.length);
   for (const stage of ["window","stage","glb","terrain"]) {
     const count=stage==="terrain"?3:45;
-    assert.equal(b.timing.calls["sources."+stage],count*2);
     assert.equal(b.timing.calls["key."+stage],count*3);
     assert.equal(b.timing.calls["load."+stage],count);
   }

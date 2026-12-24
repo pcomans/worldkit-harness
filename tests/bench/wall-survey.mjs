@@ -11,7 +11,7 @@ import { zstdDecompressSync } from "node:zlib";
 import { refuseUnlessLocked } from "../../tools/machine-lock.mjs";
 import { buildWorld } from "../../pipeline/build-slice.mjs";
 import { createProjection } from "../../pipeline/lib/projection.mjs";
-import { fileSha256 } from "../../pipeline/lib/util.mjs";
+import { fileDigest } from "../../pipeline/lib/file-inventory.mjs";
 import { START_CELL, writeSliceSynthetic } from "../fixtures/slice-synthetic.mjs";
 import { toSource, WEB_MERCATOR, writeEpt, writeLas } from "../fixtures/point-cloud.mjs";
 import { hill } from "../fixtures/synthetic/terrain.mjs";
@@ -46,19 +46,19 @@ function surveyedPlace(dir) {
   const bytes = readFileSync(node).length, count = points.length;
   const ept_url = "https://survey.invalid/ept.json";
   const manifest = join(folder, "nodes.json");
-  save(manifest, { ept_url, nodes: [{ key, points: count, bytes, sha256: fileSha256(node) }] });
+  save(manifest, { ept_url, nodes: [{ key, points: count, bytes, sha256: fileDigest(node) }] });
   const bbox = [...projection.toLonLat([-330, -300]), ...projection.toLonLat([330, 300])];
-  const extract_sha256 = fileSha256(osm);
+  const extract_sha256 = fileDigest(osm);
   mkdirSync(join(dir, "data"));
   save(join(dir, "data/clip.geojson"), {
     type: "FeatureCollection", extract_sha256,
     features: [{ type: "Feature", geometry: { type: "Polygon", coordinates: [clip_polygon] } }],
   });
   save(join(dir, "sources.json"), {
-    osm: { extract_sha256 }, terrain: { bbox, vertical_datum: "synthetic", sha256: fileSha256(terrain) },
+    osm: { extract_sha256 }, terrain: { bbox, vertical_datum: "synthetic", sha256: fileDigest(terrain) },
     point_cloud: {
       folder: "survey", area_bbox: bbox, ept_url, bytes, nodes: 1, points: count,
-      manifest_sha256: fileSha256(manifest),
+      manifest_sha256: fileDigest(manifest),
       datum: { horizontal: "WGS 84", vertical: "synthetic", max_shift_m: 0 },
     },
   });
@@ -82,7 +82,7 @@ function roads(stage) {
   return stage.parts.filter(p => p.node === "ground" && !p.skirt && stage.palette[p.feature][0] === "road:vehicle")
     .map(p => [p.positions, p.indices]);
 }
-const result = buildWorld([place, out, "--grade", "--start=" + START_CELL], {
+const result = await buildWorld([place, out, "--grade", "--start=" + START_CELL], {
   finish(_site, _world, scene) {
     let compared = 0;
     for (const [id, after] of pavement) {
@@ -127,14 +127,14 @@ const again = join(scratch.path, "again");
 const logs = [], log = console.log;
 console.log = (...args) => logs.push(args.join(" "));
 try {
-  const replay = buildWorld([place, again, "--grade", "--start=" + START_CELL]);
+  const replay = await buildWorld([place, again, "--grade", "--start=" + START_CELL]);
   assert.deepEqual(replay.failures, result.failures);
 } finally {
   console.log = log;
 }
 for (const stage of ["roads", "field", "walls"]) assert.ok(logs.some(line => line.startsWith("Reused " + stage)), stage);
 const hashes = root => readdirSync(root, { recursive: true, withFileTypes: true })
-  .filter(f => f.isFile()).map(f => [join(f.parentPath, f.name).slice(root.length), fileSha256(join(f.parentPath, f.name))]).sort();
+  .filter(f => f.isFile()).map(f => [join(f.parentPath, f.name).slice(root.length), fileDigest(join(f.parentPath, f.name))]).sort();
 assert.deepEqual(hashes(join(again, "tiles")), hashes(join(out, "tiles")));
 for (const file of ["walls.json", "world.json"])
   assert.deepEqual(read(join(again, file)), read(join(out, file)));
@@ -154,7 +154,7 @@ save(join(world, "wall-purposes.json"), {
   decisions: [parts[0].evidence, {...parts[0].evidence,signature:"b".repeat(64)}]
     .map(evidence => ({ ...decision, evidence, span:spanId(decision.way,evidence) })),
 });
-const reviewed = buildWorld([place, labeled, "--grade", "--start=" + START_CELL, "--world=" + world]);
+const reviewed = await buildWorld([place, labeled, "--grade", "--start=" + START_CELL, "--world=" + world]);
 assert.deepEqual(reviewed.failures, []);
 const labels = read(join(labeled, "walls.json"));
 assert.deepEqual(labels.coverage.w402.purposes.map(p => p.purpose), ["screen", "unknown"]);
@@ -164,5 +164,5 @@ const node = join(scratch.path, "place/survey/ept-data/0-0-0-0.laz");
 const damaged = readFileSync(node);
 damaged[damaged.length - 3] ^= 1;
 writeFileSync(node, damaged);
-assert.throws(() => buildWorld([place, again, "--grade", "--start=" + START_CELL]), /Wall survey or fit failed|Changed survey bytes/);
+await assert.rejects(() => buildWorld([place, again, "--grade", "--start=" + START_CELL]), /Wall survey or fit failed|Changed survey bytes/);
 console.log("Verified a repeated surveyed build and refusal of changed point data", { emitted, verdict: result.failures });

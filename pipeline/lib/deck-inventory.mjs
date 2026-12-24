@@ -12,7 +12,8 @@ import { dirname, join, relative, resolve } from "node:path";
 import { structureWidth } from "./classify.mjs";
 import { CARRY_TURN_DEG } from "./decks.mjs";
 import { NBI_READER, NBI_SOURCE, readNbiDelimited, structureTypeText } from "./nbi.mjs";
-import { fileSha256, invariant, round3 } from "./util.mjs";
+import { fileDigest } from "./file-inventory.mjs";
+import { invariant, round3 } from "./util.mjs";
 
 // The readers of inventories, by name: what a place's structure_inventory
 // may name. Each reads one publisher's published format.
@@ -81,7 +82,7 @@ export function readPlaceInventory(place, placePath) {
   invariant(resolve(placeDir, pin.file) === resolve(given.file), `${sourcesPath}'s structure_inventory pins the file ${pin.file}, the place states ${relative(placeDir, given.file)}: ${fetchIt}`);
   invariant(existsSync(given.file), `the inventory file ${given.file} does not exist: ${fetchIt}`);
   const bytes = statSync(given.file).size;
-  const sha256 = fileSha256(given.file);
+  const sha256 = fileDigest(given.file);
   invariant(bytes === pin.bytes && sha256 === pin.sha256, `the inventory file ${given.file} has SHA-256 ${sha256} (${bytes} bytes), the place's sources.json pins ${pin.sha256} (${pin.bytes} bytes): not the file fetched; fetch it again (tools/fetch_place.mjs)`);
   const reader = INVENTORY_READERS[given.reader];
   const { records, unplaced } = reader.read(given.file);

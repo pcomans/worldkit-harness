@@ -2,7 +2,6 @@ import { meshSession } from "../lib/contributor-mesh.mjs";
 import { openWater } from "../lib/open-water.mjs";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { brotliCompressSync } from "node:zlib";
 import { PALETTE } from "../lib/look-file.mjs";
 import { readSwatchLibrary, tileMaterials } from "../lib/swatch-library.mjs";
 import { farLevelSettings } from "../lib/far-levels.mjs";
@@ -109,7 +108,8 @@ export function createTileWriter({
     const stats = sliceStats([mesh]);
     statsRows.push({
       name: id, level: settings.level, tag: `l${settings.level}`, triangles: stats.triangles, vertices: stats.vertices, triangles_by_key: stats.quarters[0].triangles_by_key,
-      buildings: mesh.buildings.length, bytes: glb.length, brotli_bytes: fit ? null : brotliCompressSync(glb).length, worst_tolerances: round3(mesh.worst ?? 0), objects: stage.objects?.length ?? 0,
+      buildings: mesh.buildings.length, bytes: glb.length, brotli_bytes: null, // measure-tiles.mjs
+      worst_tolerances: round3(mesh.worst ?? 0), objects: stage.objects?.length ?? 0,
       ...(mesh.openings?.length ? { openings: mesh.openings } : {}), ...extra,
     });
   }

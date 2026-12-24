@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { ABOVE_M, BELOW_M, barrierTops, topAt } from "../pipeline/lib/barrier-tops.mjs";
-import { canonicalMultiPolygon } from "../pipeline/lib/geometry.mjs";
 import { quarterBarriers } from "../pipeline/lib/slice.mjs";
+import { planBarriers } from "../pipeline/steps/plan-barriers.mjs";
 
 // Ground rising 1 in 20, with bumps of ±8 cm every 1.3 m and a 1 m dip at x 30-33.
 const ground = (x) => 10 + 0.05 * x + 0.08 * Math.sin((2 * Math.PI * x) / 1.3) - Math.max(0, Math.min(1, (x - 29.5) / 0.5, (33.5 - x) / 0.5));
@@ -40,11 +40,10 @@ test("a wall over bumpy ground: a top of few straight runs within its band, its 
 
 test("a wall crossing a quarter's side has the same top either side", () => {
   const runs = barrierTops(line, groundAt, 2);
-  const clip = canonicalMultiPolygon([[[[-10, -10], [50, -10], [50, 10], [-10, 10]]]], { round: true });
   const barrier = { barrier_class: "wall", height_m: 2, thickness_m: 0.3, lines: [line], runs };
   const quarter = (x0, x1) => ({ bounds: [x0 * 1000, -5000, x1 * 1000, 5000], vertices: [], triangles: [] });
-  const west = quarterBarriers([barrier], quarter(-10, 13.7), clip, 0.05);
-  const east = quarterBarriers([barrier], quarter(13.7, 50), clip, 0.05);
+  const west = quarterBarriers([barrier], quarter(-10, 13.7), 0.05);
+  const east = quarterBarriers([barrier], quarter(13.7, 50), 0.05);
   const at = (records, x) => records.flatMap((r) => r.lines.flatMap((l) => l.filter((p) => Math.abs(p[0] - x) < 1e-6).map((p) => +(p[1] + r.height_m).toFixed(4))));
   const [w, e] = [at(west, 13.7), at(east, 13.7)];
   assert.ok(w.length === 1 && e.length === 1 && w[0] === e[0], `${w} | ${e}`);
@@ -58,9 +57,8 @@ test("without ground all along, the barrier is refused, named and where: never d
 });
 
 test("a quarter's barrier without its even tops is refused by name (there is no drape path)", () => {
-  const clip = canonicalMultiPolygon([[[[-10, -10], [50, -10], [50, 10], [-10, 10]]]], { round: true });
   const quarter = { bounds: [-10000, -5000, 50000, 5000], vertices: [], triangles: [] };
-  assert.throws(() => quarterBarriers([{ source_key: "w9", barrier_class: "wall", height_m: 2, thickness_m: 0.3, lines: [line] }], quarter, clip), /w9: no even tops/);
+  assert.throws(() => quarterBarriers([{ source_key: "w9", barrier_class: "wall", height_m: 2, thickness_m: 0.3, lines: [line] }], quarter), /w9: no even tops/);
 });
 
 test("a fence can continue past the survey outside the place, but needs ground throughout the drawn stretch", () => {
@@ -69,4 +67,14 @@ test("a fence can continue past the survey outside the place, but needs ground t
   const runs = barrierTops(fence, x => x >= -1 && x <= 11 ? 5 : null, 2, "long", clip);
   assert.deepEqual(runs.map(r => r.line), [[[0,0,7],[10,0,7]]]);
   assert.throws(() => barrierTops(fence, x => x > 4 && x < 6 ? null : 5, 2, "long", clip), /long: no ground/u);
+});
+
+test("a mapped wall running past the place is planned only inside it: the tiles do not cut it to the place again", () => {
+  const { barrierLines } = planBarriers({
+    site: { clip: [[[[0, -1], [10, -1], [10, 1], [0, 1]]]], piers: { decks: [] } },
+    layers: { openings: [], crossers: [], replaced: { barriers: new Map() },
+      barriers: [{ feature: { source_key: "w3", line: [[-20, 0], [30, 0]] }, classified: { barrier_class: "wall", height_m: 2, thickness_m: 0.3 } }] },
+    plans: { groundHeight: () => 5, facesReplaced: { barriers: new Map() } },
+  });
+  assert.deepEqual(barrierLines[0].runs.map((r) => r.line), [[[0, 0, 7], [10, 0, 7]]]);
 });

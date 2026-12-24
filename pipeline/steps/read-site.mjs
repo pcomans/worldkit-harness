@@ -14,7 +14,9 @@ import { compareSourceKeys } from "../lib/util.mjs";
 import { readPlaceInventory } from "../lib/deck-inventory.mjs";
 import { placeLockRefusal } from "../../tools/machine-lock.mjs";
 
-export class UsageError extends Error {}
+export class UsageError extends Error {
+  name = "UsageError";
+}
 
 /** Read and validate the place, survey, map and requested grid. */
 export function readSite({ args, observer, command, inputs }) {

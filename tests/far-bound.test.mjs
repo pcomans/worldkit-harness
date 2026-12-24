@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createSurvey, meshTile } from "../pipeline/lib/far-mesh.mjs";
+import { OUTSIDE, createSurvey, meshTile } from "../pipeline/lib/far-mesh.mjs";
 import { rectangle } from "../pipeline/lib/geometry.mjs";
-import { OUTSIDE, partitionGround } from "../pipeline/lib/ground-partition.mjs";
+import { partitionGround } from "../pipeline/lib/ground-partition.mjs";
 import { assertWithinTolerance, buildNoisy } from "./far-helpers.mjs";
 
 // The far levels' vertical bound (docs/SHAPES.md, Meshing a tile) on one

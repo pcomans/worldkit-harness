@@ -1,26 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtempDisposableSync, renameSync, writeFileSync, readFileSync, unlinkSync } from "node:fs";
+import { mkdtempDisposableSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { digest } from "../pipeline/lib/file-inventory.mjs";
-import { windowOverhead, sources, SourceFiles, bufferedHash, profileCache } from "./bench/cache-overhead.mjs";
-
-test("every source check sees in-place edits, reversions, replacements, size and absence", () => {
-  using dir=mkdtempDisposableSync(join(tmpdir(),"source-check-"));
-  using files=new SourceFiles();
-  const p=join(dir.path,"lib.mjs");
-  for (const text of ["abc","abc","def","abc","ab","abcd","","abc"]) {
-    writeFileSync(p,text);
-    assert.equal(files.hash(p),digest(text));
-  }
-  writeFileSync(p+".new","xyz");
-  renameSync(p+".new",p);
-  assert.equal(files.hash(p),digest("xyz"));
-  unlinkSync(p);
-  assert.throws(()=>files.hash(p),/ENOENT/);
-});
+import { windowOverhead, bufferedHash, profileCache } from "./bench/cache-overhead.mjs";
 
 test("buffering preserves the ordered fingerprint token stream across flushes", () => {
   const original=createHash("sha256"), candidate=bufferedHash();
@@ -36,16 +20,12 @@ test("the cache profiler refuses drift in the checked implementation",()=>{
   assert.throws(()=>profileCache(source+" "),/solve-cache/);
 });
 
-test("the profiled cache refuses changed inputs, edits, damaged entries and conflicts",async t=>{
+test("the profiled cache refuses changed inputs, damaged entries and conflicts",async t=>{
   const {mkdirSync,existsSync}=await import("node:fs");
   const {pathToFileURL}=await import("node:url");
   using dir=mkdtempDisposableSync(join(tmpdir(),"source-trial-"));
-  using handles=sources;
   const lib=join(dir.path,"pipeline","lib");
   mkdirSync(lib,{recursive:true});
-  mkdirSync(join(dir.path,"tools/lib"),{recursive:true});
-  writeFileSync(join(dir.path,"tools/lib/point-cloud-fetch.mjs"),"");
-  writeFileSync(join(dir.path,"package-lock.json"),"{}");
   t.mock.property(process,"env",{...process.env,WK_CACHE_REMOTE:"",WK_CACHE_ROOT:dir.path,WK_MESH_TRIAL:""});
   const graph = new URL("../pipeline/lib/solver-sources.mjs", import.meta.url);
   writeFileSync(join(lib, "solver-sources.mjs"), `export * from ${JSON.stringify(graph.href)};`);
@@ -55,8 +35,6 @@ test("the profiled cache refuses changed inputs, edits, damaged entries and conf
   writeFileSync(join(lib,"shared-cache.mjs"),"export * from "+JSON.stringify(shared));
   const source=readFileSync(new URL("../pipeline/lib/solve-cache.mjs",import.meta.url),"utf8");
   const modulePath=join(lib,"solve-cache.mjs");
-  const producer=join(lib,"fixture.mjs");
-  writeFileSync(producer,"// original");
   writeFileSync(modulePath,profileCache(source));
   const {stageCache,solveFile}=await import(pathToFileURL(modulePath));
   const place={id:"fixture",origin:{lon:0,lat:0}};
@@ -67,10 +45,6 @@ test("the profiled cache refuses changed inputs, edits, damaged entries and conf
   assert.throws(()=>entry.read(()=>{ inputs.points[1]=0; return 1; }),/inputs changed/);
   assert.ok(!existsSync(file(entry)));
   inputs.points[1]=-0;
-  assert.throws(()=>entry.read(()=>{writeFileSync(producer,"// modified");return 1;}),/sources changed/);
-  assert.ok(!existsSync(file(entry)));
-  assert.throws(()=>task(inputs),/sources changed/);
-  writeFileSync(producer,"// original");
   const restored=task(inputs);
   assert.equal(restored.key,entry.key);
   restored.read(()=>1);

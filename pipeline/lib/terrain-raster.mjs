@@ -8,7 +8,7 @@
 // centres and returns null where any of the four neighbours is missing or
 // lies outside the raster: terrain is never invented.
 
-import { readFileSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 
 import { requireVertical } from "./datum.mjs";
 import { placeSources, terrainAreas } from "./place.mjs";
@@ -57,7 +57,8 @@ function readField(view, little, entry) {
   const start = count * size <= 4 ? entry + 8 : view.getUint32(entry + 8, little);
   invariant(start + count * size <= view.byteLength, "TIFF field points outside the file");
   if (type === 2) {
-    const bytes = new Uint8Array(view.buffer, view.byteOffset + start, count);
+    // slice: the decoder takes no shared memory.
+    const bytes = new Uint8Array(view.buffer, view.byteOffset + start, count).slice();
     return new TextDecoder().decode(bytes).replace(/\0+$/u, "");
   }
   const values = [];
@@ -81,9 +82,27 @@ function geoKey(directory, keyId) {
   return null;
 }
 
-function parse(path, fill, observe) {
-  const buffer = readFileSync(path);
-  observe?.(buffer);
+// A file's bytes in memory every thread of the build reads (tile-worker.mjs):
+// a survey of a city is too large for a copy in each.
+function sharedFile(path) {
+  const file = openSync(path, "r");
+  try {
+    const bytes = Buffer.from(new SharedArrayBuffer(fstatSync(file).size));
+    for (let at = 0; at < bytes.length;) {
+      const read = readSync(file, bytes, at, Math.min(bytes.length - at, 2 ** 30), at);
+      invariant(read > 0, `${path} ended while it was read`);
+      at += read;
+    }
+    return bytes;
+  } finally {
+    closeSync(file);
+  }
+}
+
+// bytes: the file's (sharedFile); open: openNoData's answer where another
+// thread has it already.
+function parse(path, bytes, fill, open = null) {
+  const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
   const order = buffer.toString("ascii", 0, 2);
   invariant(order === "II" || order === "MM", `${path} is not a TIFF`);
@@ -143,12 +162,13 @@ function parse(path, fill, observe) {
     if (!Number.isFinite(value) || value === noData) return null;
     return value >= PLAUSIBLE_ELEVATION_M[0] && value <= PLAUSIBLE_ELEVATION_M[1] ? value : null;
   };
-  const filled = fill == null ? null : openNoData(width, height, (column, row) => sample(column, row) == null);
+  const filled = fill == null ? null : open ?? openNoData(width, height, (column, row) => sample(column, row) == null);
 
   return {
     width,
     height,
     noData,
+    filled,
     // Pixel (column, row) covers lon [left + c*dx, left + (c+1)*dx] (PixelIsArea).
     left: tie[3] - (tie[0] + centreShift) * scale[0],
     top: tie[4] + (tie[1] + centreShift) * scale[1],
@@ -167,7 +187,7 @@ function parse(path, fill, observe) {
 // among them and stays missing, so the coverage check reports it instead
 // of the build sinking it to the water level. Uint8Array, 1 where filled.
 function openNoData(width, height, missing) {
-  const open = new Uint8Array(width * height);
+  const open = new Uint8Array(new SharedArrayBuffer(width * height));
   const queue = new Int32Array(width * height);
   let tail = 0;
   const visit = (column, row) => {
@@ -206,7 +226,7 @@ const snap = (value) => (Math.abs(value - Math.round(value)) < 1e-9 ? Math.round
 // tools that copy pixels (tools/lib/terrain-pieces.mjs); the pipeline
 // samples through loadTerrainRaster.
 export function readTerrainGrid(path) {
-  const { width, height, left, top, dx, dy, value, noData } = parse(path, null);
+  const { width, height, left, top, dx, dy, value, noData } = parse(path, sharedFile(path), null);
   return { width, height, left, top, dx, dy, value, noData };
 }
 
@@ -217,9 +237,17 @@ export function readTerrainGrid(path) {
 // waterLevelM (optional): the elevation given to missing samples that run
 // off the raster's edge (openNoData). The build checks the raster without
 // it for the land it meshes (survey-gaps.mjs).
+// shared: what another thread opens the same raster from (openTerrain).
 export function loadTerrainRaster(path, waterLevelM = null, observe) {
-  const raster = parse(path, waterLevelM, observe);
+  const bytes = sharedFile(path);
+  observe?.(bytes);
+  return rasterOf({ path, bytes, waterLevelM });
+}
+
+function rasterOf({ path, bytes, waterLevelM, open }) {
+  const raster = parse(path, bytes, waterLevelM, open);
   return {
+    shared: [{ path, bytes, waterLevelM, open: raster.filled }],
     gridAt: () => raster,
     pixelSize: [raster.dx, raster.dy],
     size: [raster.width, raster.height],
@@ -273,8 +301,7 @@ export function loadPlaceTerrain(place, waterLevelM = null, observe) {
   const areas = terrainAreas(place);
   const rasters = areas.map(a => loadTerrainRaster(a.place.terrain, waterLevelM, observe));
   if (rasters.length === 1) return rasters[0];
-  const boxes = rasters.map(({ corner: [x, y], size: [w, h], pixelSize: [dx, dy] }) =>
-    [x, y - dy * h, x + dx * w, y]);
+  const boxes = rasters.map(boxOf);
   checkSurveyBounds(boxes);
   for (const [i, region] of areas.entries()) {
     const [w, s, e, n] = boxes[i];
@@ -284,11 +311,26 @@ export function loadPlaceTerrain(place, waterLevelM = null, observe) {
         `${area.name} is outside its terrain coverage`);
     }
   }
+  return joined(rasters);
+}
+
+const boxOf = ({ corner: [x, y], size: [w, h], pixelSize: [dx, dy] }) => [x, y - dy * h, x + dx * w, y];
+
+/** The terrain another thread loaded (loadPlaceTerrain's `shared`), on the same memory. */
+export function openTerrain(shared) {
+  const rasters = shared.map(rasterOf);
+  return rasters.length === 1 ? rasters[0] : joined(rasters);
+}
+
+// Separate surveys, checked apart, read as one.
+function joined(rasters) {
+  const boxes = rasters.map(boxOf);
   const [dx, dy] = rasters[0].pixelSize;
   const west = Math.min(...boxes.map(b => b[0])), north = Math.max(...boxes.map(b => b[3]));
   const east = Math.max(...boxes.map(b => b[2])), south = Math.min(...boxes.map(b => b[1]));
   const at = (x, y) => boxes.findIndex(([w, s, e, n]) => x >= w && x <= e && y >= s && y <= n);
   return {
+    shared: rasters.flatMap((r) => r.shared),
     corner: [west, north], pixelSize: [dx, dy], size: [(east - west) / dx, (north - south) / dy],
     gridAt(x, y) {
       const raster = rasters[at(x, y)];

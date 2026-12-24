@@ -28,8 +28,6 @@ test("the local mesh binds exact heights, cuts, owner policy and shared sides",(
     assert.notDeepEqual(meshInputs(...args).key,base.key,String(edit));
   }
   const args=input();
-  args[1].shared.keep=new Set(["10,20","11,21","0,0"]);
-  assert.deepEqual(meshInputs(...args).key,base.key);
   assert.throws(()=>base.options.border.keep([3,0]),/outside/);
   assert.throws(()=>base.options.isWater(5),/owner/);
   assert.throws(()=>meshInputs({...args[0],other:1},args[1]),/Unexpected/);
@@ -67,7 +65,7 @@ test("window ranks cover cells and cut-only owners and reverse in output order",
 test("refuse slice drift and restore audit around nested cache reads",()=>{
   const source=readFileSync(new URL("../pipeline/lib/slice.mjs",import.meta.url),"utf8");
   assert.throws(()=>captureSlice(source+" "),/slice/);
-  assert.equal(captureSlice(source).match(/meshWindow\(\{/g).length,2);
+  assert.equal(captureSlice(source).match(/meshWindow\(\{/g).length,1);
   const read=()=>existsSync(import.meta.filename);
   assert.throws(()=>audited(()=>{assert.ok(cacheAccess(read)); read();}),/Undeclared/);
   assert.throws(()=>audited(()=>cacheAccess(()=>audited(read))),/Undeclared/);
@@ -75,7 +73,7 @@ test("refuse slice drift and restore audit around nested cache reads",()=>{
 });
 
 test("border lookup indexes both sets once and includes points on either side of bucket boundaries", async () => {
-  const { indexBorders } = await import("../pipeline/lib/mesh-inputs.mjs");
+  const { indexBorders } = await import("../pipeline/lib/slice.mjs");
   const shared = {keep:new Set(),wet:new Set()};
   for (const x of [-256001,-256000,-1,0,1,255999,256000,256001]) {
     for (const y of [-1,0,1,256000]) {

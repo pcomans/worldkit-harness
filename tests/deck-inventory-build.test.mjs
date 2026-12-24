@@ -17,7 +17,7 @@ import test from "node:test";
 
 import { NBI_READER } from "../pipeline/lib/nbi.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
-import { fileSha256 } from "../pipeline/lib/util.mjs";
+import { fileDigest } from "../pipeline/lib/file-inventory.mjs";
 import { writeDeckPlace } from "./fixtures/deck-place.mjs";
 import { nbiPosition, writeNbiFile } from "./fixtures/nbi/layout.mjs";
 import { ORIGIN } from "./fixtures/world-place.mjs";
@@ -47,7 +47,7 @@ test("the inventory in the build: lists only, every tile the same; a place stati
   const url = "https://www.fhwa.dot.gov/bridge/nbi/2099/delimited/XX99.txt";
   const placeJson = readJson(place);
   writeFileSync(place, JSON.stringify({ ...placeJson, structure_inventory: { reader: NBI_READER, url, file: "data/XX99.txt" } }));
-  writeFileSync(join(dir, "sources.json"), JSON.stringify({ structure_inventory: { reader: NBI_READER, url, file: "data/XX99.txt", bytes: statSync(file).size, sha256: fileSha256(file), fetched_at: "2099-01-01T00:00:00.000Z" } }));
+  writeFileSync(join(dir, "sources.json"), JSON.stringify({ structure_inventory: { reader: NBI_READER, url, file: "data/XX99.txt", bytes: statSync(file).size, sha256: fileDigest(file), fetched_at: "2099-01-01T00:00:00.000Z" } }));
   const listed = join(dir, "out-listed");
   const b1 = await run([place, listed, "--grade"]);
   assert.equal(b1.code, 1, b1.output.slice(-3000));

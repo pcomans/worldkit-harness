@@ -6,12 +6,13 @@ import { tileId, tilesUnder } from "../lib/quad-grid.mjs";
 import { round3 } from "../lib/util.mjs";
 
 /** Mesh the coarser levels on their own partitions and simplify the shared borders. */
-export function meshFar({
+export async function meshFar({
   site: { place, water, surface, terrainClip: clip, lattice, keepOffOf, gridCells },
   world: { x2Blocks, x4Blocks, near },
   layers: { structures, areas },
   terrain: { farSurface },
   decks: { quarterDecks, drawnRoads, quarterSupports },
+  workers,
   writer: { windows, L3, L4, checks, worst, judgeBound, levelSeconds, writeTile },
   shapes: { quarterRecords },
   buildings: { quarterFileSolids },
@@ -49,10 +50,10 @@ export function meshFar({
       });
       return { name: block.id, rect: lattice.rect(L, block.x, block.y), keepOff: keepOffOf(L, block.x, block.y), members, levels: [levelSettings] };
     });
-    buildTerrain(place, { windows,
+    await buildTerrain(place, { windows, workers,
       onProgress: (done, total, cuts) => process.stdout.write(`\rpartition T${settings.level} ${done} / ${total} rows, ${cuts} cut cells   `),
       quarters: units, clip, gridM: place.terrain_grid_m, surface: farSurface, water, layers, levels: [], borderVerticalM: settings.vertical_tolerance_m, groups,
-      onGroup: (k, [built]) => {
+      onGroup: (k, [built], seconds) => {
         const block = blocks[k];
         const part = built.parts.full;
         // Every block holds a cell built: no ground for it is a fault, not a tile left out.
@@ -74,7 +75,7 @@ export function meshFar({
           ...farFileSolids(names.flatMap((name) => quarterFileSolids.get(name) ?? []), settings)];
         mesh.buildings = shellsAt(names.flatMap((name) => quarterRecords.get(name) ?? []), settings);
         writeTile(block, mesh, settings, { cells: full.length });
-        tick(`T${settings.level} tiles`, k, blocks.length);
+        tick(`T${settings.level} tiles`, k, blocks.length, seconds);
       },
     });
     console.log();

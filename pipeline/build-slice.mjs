@@ -39,90 +39,30 @@
 //   walls.json            connected wall coverage, seating and terrain edits on surveyed graded builds
 //   stats.json            counts per tile and level, border vertices, sizes,
 //                         times, memory, the worst vertical error
-import { relative } from "node:path";
-import { buildInputs } from "./lib/shared-cache.mjs";
-import { prepareAssets } from "../tools/world-assets.mjs";
-import { readSite, UsageError } from "./steps/read-site.mjs";
-import { readWorld } from "./steps/read-world.mjs";
-import { mapLayers } from "./steps/map-layers.mjs";
-import { resolveBuildingFiles } from "./steps/resolve-building-files.mjs";
-import { gradeGround } from "./steps/grade-ground.mjs";
-import { fitMappedWalls } from "./steps/fit-mapped-walls.mjs";
-import { planStructures } from "./steps/plan-structures.mjs";
-import { buildDecks } from "./steps/build-decks.mjs";
-import { planBarriers } from "./steps/plan-barriers.mjs";
-import { createTileWriter } from "./steps/create-tile-writer.mjs";
-import { shapeBuildings } from "./steps/shape-buildings.mjs";
-import { buildBuildings } from "./steps/build-buildings.mjs";
-import { listBuildings } from "./steps/list-buildings.mjs";
-import { tileBuildings } from "./steps/tile-buildings.mjs";
-import { placeObjects } from "./steps/place-objects.mjs";
-import { meshNear } from "./steps/mesh-near.mjs";
-import { meshFar } from "./steps/mesh-far.mjs";
-import { placeMappedWalls } from "./steps/place-mapped-walls.mjs";
-import { meshWallTerrain } from "./steps/mesh-wall-terrain.mjs";
-import { checkRoads } from "./steps/check-roads.mjs";
-import { writeWorldTree } from "./steps/write-world-tree.mjs";
-import { findIssues } from "./steps/find-issues.mjs";
-import { reviewIssues } from "./steps/review-issues.mjs";
-import { checkDrive } from "./steps/check-drive.mjs";
-import { writeTodo } from "./steps/write-todo.mjs";
-import { writeStats } from "./steps/write-stats.mjs";
-import { buildResult } from "./steps/build-result.mjs";
+import { join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
+import { copyCode } from "./lib/code-copy.mjs";
 
-// One complete build. Steps exchange named products. Only the CLI owns the
-// exit status. An optional synchronous observer can record authoring data
-// before encoding and read the exact bytes sent to the world tree.
-export function buildWorld(args, observer = {}, command = ["node", relative(process.cwd(), import.meta.filename), ...args]) {
-  using inputs = buildInputs();
-  const site = readSite({ args, observer, command, inputs });
-  site.assets = prepareAssets(site.out);
-  const world = readWorld({ site });
-  const layers = mapLayers({ site, world });
-  const files = resolveBuildingFiles({ site, world, layers });
-  // The wall survey reads the original map and raster. Fail on invalid
-  // observations before the whole-place road solve. Seating still runs last.
-  using fit = fitMappedWalls({ site });
-  const terrain = gradeGround({ site, world, layers });
-  const plans = planStructures({ site, world, layers, terrain });
-  const walls = planBarriers({ site, layers, plans });
-  const decks = buildDecks({ site, world, layers, plans });
-  const writer = createTileWriter({ site, plans, fit, observer });
-  const shapes = shapeBuildings({ site, world, layers, files, terrain, plans });
-  const buildings = buildBuildings({ site, world, layers, files, plans, decks, shapes });
-  const buildingLists = listBuildings({ site, world, layers, decks, shapes, buildings });
-  const boxes = tileBuildings({ site, files, shapes });
-  const objects = placeObjects({ site, world, layers, decks });
-  const nearTiles = meshNear({ site, world, layers, files, terrain, plans, walls, decks, writer, shapes, buildings, boxes, objects });
-  meshFar({ site, world, layers, terrain, decks, writer, shapes, buildings, boxes, nearTiles });
-  const placement = placeMappedWalls({ fit, site, layers, plans, walls, writer });
-  const placedWalls = meshWallTerrain({ fit, placement, walls, site, world, terrain, writer, nearTiles, observer });
-  const roadChecks = checkRoads({ site, world, terrain, plans, decks, writer });
-  const treeOutput = writeWorldTree({ site, world, layers, decks, writer, nearTiles, objects });
-  const issues = findIssues({ site, world, layers, terrain, plans, walls: placedWalls, decks });
-  const review = reviewIssues({ site, world, layers, terrain, plans, decks, buildings, buildingLists, objects, issues });
-  const drive = checkDrive({ site, layers, plans, decks });
-  writeTodo({ site, world, layers, files, plans, walls: placedWalls, decks, buildings, buildingLists, objects, nearTiles, issues, review, drive });
-  const stats = writeStats({ site, world, terrain, writer, treeOutput });
-  const verdict = buildResult({ site, world, layers, terrain, decks, buildings, boxes, writer, roadChecks, issues, review, drive, stats });
-  // A completed build may report failures. An interrupted one never seals a capture.
-  observer.finish?.({
-    origin: site.place.origin, clip: site.clip, barrierLines: walls.barrierLines,
-    openings: layers.openings, materials: writer.materials,
-  }, treeOutput.output, fit?.scene);
-  return verdict;
+/** One complete build (build-world.mjs), run from a private copy of this
+ * checkout's code as it is now: an edit made while it runs changes neither
+ * the build nor what it saves. Only the CLI owns the exit status. */
+export async function buildWorld(args, observer = {}, command = ["node", relative(process.cwd(), import.meta.filename), ...args]) {
+  using code = copyCode();
+  const build = await import(pathToFileURL(join(code.path, "pipeline/build-world.mjs")).href);
+  return await build.buildWorld(args, observer, command);
 }
 
-export function buildCli(args, observer) {
+export async function buildCli(args, observer) {
   try {
     const command = ["node", relative(process.cwd(), process.argv[1]), ...process.argv.slice(2)];
-    const result = buildWorld(args, observer, command);
+    const result = await buildWorld(args, observer, command);
     if (result.failures.length) process.exitCode = 1;
   } catch (error) {
-    if (!(error instanceof UsageError)) throw error;
+    // (By name: the build threw it from its own copy of the code.)
+    if (error?.name !== "UsageError") throw error;
     console.error(error.message);
     process.exitCode = 2;
   }
 }
 
-if (import.meta.main) buildCli(process.argv.slice(2));
+if (import.meta.main) await buildCli(process.argv.slice(2));

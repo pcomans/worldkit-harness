@@ -6,7 +6,7 @@ import { digest, fileDigest, member } from "../../pipeline/lib/file-inventory.mj
 import { cacheRoot, snapshotData } from "../../pipeline/lib/shared-cache.mjs";
 import { refuseUnlessLocked } from "../machine-lock.mjs";
 
-export function capture(args, buildWorld) {
+export async function capture(args, buildWorld) {
   const [place,out,...flags]=args;
   if (!flags.includes("--grade") || flags.some(f=>f.startsWith("--cells")) ||
       process.env.WK_CACHE_REMOTE || process.env.WK_PUBLIC_BUILD_CACHE!=="off")
@@ -28,7 +28,7 @@ export function capture(args, buildWorld) {
   process.env.WK_CACHE_ROOT=work.path;
   const windows=[], seen=new Set();
   try {
-    const result=buildWorld(args,{window({name,key,source}) {
+    const result=await buildWorld(args,{window({name,key,source}) {
       if (source!=="computed" || seen.has(name) || !/^[a-f0-9]{64}$/.test(key))
         throw Error("Expected unique freshly computed terrain windows");
       seen.add(name);
@@ -56,5 +56,5 @@ export function capture(args, buildWorld) {
 if (import.meta.main) {
   refuseUnlessLocked();
   const { buildWorld }=await import("../../pipeline/build-slice.mjs");
-  capture(process.argv.slice(2),buildWorld);
+  await capture(process.argv.slice(2),buildWorld);
 }

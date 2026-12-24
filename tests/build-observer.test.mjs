@@ -16,7 +16,7 @@ test("a refused build returns control to its caller before reading inputs", () =
   const source = `
     import { buildWorld } from "${builder}";
     try {
-      buildWorld(["place.json", "out"], { begin() { throw Error("started"); } });
+      await buildWorld(["place.json", "out"], { begin() { throw Error("started"); } });
     } catch (error) {
       console.log(error.message);
     } finally {
@@ -35,7 +35,7 @@ test("a build observer receives the same tiles as the writer, with source owners
   const root = temporaryDir(), out = join(root, "world");
   const place = writeSliceSynthetic(join(root, "place"));
   const seen = new Map(), owners = new Set();
-  const result = buildWorld([place, out, `--start=${START_CELL}`], {
+  const result = await buildWorld([place, out, `--start=${START_CELL}`], {
     finish({ materials, barrierLines }, { tiles }) {
       assert.ok(materials?.wall?.colour, "the observer needs the same material table as the writer");
       assert.ok(barrierLines.some(b => b.source_key === "w402"));

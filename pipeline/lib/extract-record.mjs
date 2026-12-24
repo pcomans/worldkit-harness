@@ -6,7 +6,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-import { fileSha256, invariant } from "./util.mjs";
+import { fileDigest } from "./file-inventory.mjs";
+import { invariant } from "./util.mjs";
 
 /**
  * The record beside a place file: { path, polygons ([lon, lat] polygons)
@@ -29,7 +30,7 @@ export function readExtractRecord(placePath, osmPath) {
   } catch (error) {
     return { path, error: `the map extract's record ${path} cannot be read: ${error.message}; the fetch writes it (tools/fetch_place.mjs)` };
   }
-  const sha = fileSha256(osmPath);
+  const sha = fileDigest(osmPath);
   if (json.extract_sha256 !== sha) return { path, error: `the map extract's record ${path} is not the record of the extract ${osmPath}: it names ${json.extract_sha256 == null ? "no extract" : `the extract of SHA-256 ${json.extract_sha256}`}, this one's is ${sha}; fetch the place again (tools/fetch_place.mjs writes both)` };
   return { path, polygons };
 }

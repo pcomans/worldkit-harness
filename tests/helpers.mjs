@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { area, clipToConvex, distanceToLine } from "../pipeline/lib/geometry.mjs";
-import { CUT, OUTSIDE } from "../pipeline/lib/ground-partition.mjs";
+import { CUT, OUTSIDE } from "../pipeline/lib/far-mesh.mjs";
 import { placeBuildings } from "../pipeline/lib/derive-heights.mjs";
 import { loadPlace, placeClip } from "../pipeline/lib/place.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";

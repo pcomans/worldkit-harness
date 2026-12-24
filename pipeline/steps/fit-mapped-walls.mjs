@@ -60,7 +60,6 @@ function runFit(place, work, site) {
     throw Error(`Wall survey or fit failed for ${place}. See the error above and pipeline/walls/requirements.txt.`, { cause });
   }
   const { survey, key, reused } = JSON.parse(readFileSync(join(work, "fit.json")));
-  solverVersion("walls");
   if (survey.ways) {
     if (key !== expected || (remoteHit && !reused)) throw Error("Wall cache inputs changed during build");
     if (site.downloadId) checkSurveyNodes(place, JSON.parse(readFileSync(join(work,"nodes.json"))), site.downloadId);

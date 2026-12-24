@@ -15,7 +15,7 @@ These are study tools. Nothing in the world build reads what they write.
 
 Use a checkout with [its pinned assets installed](../../docs/WORLD_STORAGE.md#assets),
 `osmium` and `python3` with NumPy, SciPy, Pillow and Shapely 2. Set `PLACE`
-to the [fetched place](../../docs/HOMETOWN.md) directory. The painter uses
+to the [fetched place](../../docs/FETCH.md) directory. The painter uses
 its existing OSM file. Choose a fresh output folder in scratch.
 
 ```sh

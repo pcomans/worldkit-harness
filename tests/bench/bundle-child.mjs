@@ -23,5 +23,7 @@ if (!config.seed) {
     return {shortCircuit:true,format:"module",source:"export const source = "+JSON.stringify(pin)};
   }});
 }
-const {buildCli}=await import("../../pipeline/build-slice.mjs");
-buildCli(process.argv.slice(2),{window:event=>note({...event,runtime})});
+// The steps themselves, not a build's copy of them: the hook above names this file's checkout.
+const {buildWorld}=await import("../../pipeline/build-world.mjs");
+const {failures}=await buildWorld(process.argv.slice(2),{window:event=>note({...event,runtime})},["node",...process.argv.slice(1)]);
+if (failures.length) process.exitCode=1;

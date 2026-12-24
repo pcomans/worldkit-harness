@@ -319,12 +319,12 @@ test("a build error says where it occurred: the tile, and the level where it is 
   const sliver = canonicalMultiPolygon([[[[70.5, 40.5], [140000, 40.5], [140000, 41.5], [70.5, 41.5]]]]);
   const layers = levelLayers(FAR_LEVELS[0], { turning: new Set(), sea: seaOf(FAR_LEVELS[0]), roads: [], areas: [{ feature: { source_key: "w999" }, shape: sliver, size: area(sliver) }] });
   assert.throws(() => meshLevel(FAR_LEVELS[0], layers), /^Error: tile 2,1, cutting area:w999 to it: a polygon reaches more than/u);
-  // A survey that fails at one vertex (100, 50): the first tile reading it,
-  // 2,1 (32 m tiles, read with their margin).
+  // A survey that fails at one vertex (100, 50): the first tile meshed from
+  // it, 2,1 (32 m tiles, read with their margin).
   const broken = { vertexElevation: (i, j) => (i === 100 && j === 50 ? survey.undefined.height : survey(i, j)) };
   assert.throws(() => buildLevelTiles({
     level: FAR_LEVELS[0], number: 2, clip, layers: levelLayers(FAR_LEVELS[0], { turning: new Set(), sea: seaOf(FAR_LEVELS[0]), roads, areas: areaEntries }), gridM: g, chunkCells: S / g, surface: broken, water: WATER, write: () => {},
-  }), /^Error: tile 2,1, reading the survey: /u);
+  }), /^Error: tile 2,1: level 2, reading the survey: /u);
   // A mesher failure: a zigzag area's boundary over a band with no survey
   // (NaN, as a tile's heights carry it) in tile 1,1 (x and y 32 to 64 m):
   // its level and its tile named, then the mesher's own words.
@@ -336,7 +336,7 @@ test("a build error says where it occurred: the tile, and the level where it is 
   assert.throws(() => buildLevelTiles({
     level: FAR_LEVELS[0], number: 2, clip: rectangle(0, 0, 128, 128), layers: levelLayers(FAR_LEVELS[0], { turning: new Set(), sea: null, roads: [], areas: [{ feature: { source_key: "w1" }, shape: zigzag, size: area(zigzag) }] }),
     gridM: 1, chunkCells: 32, surface: band, water: null, write: () => {},
-  }), /^Error: level 2, tile 1,1: far tile: the boundary at \d+,\d+ has no survey to refine it by/u);
+  }), /^Error: tile 1,1: level 2: far tile: the boundary at \d+,\d+ has no survey to refine it by/u);
 });
 
 // The owner key of a level's ground at plan point p (metres), or null.
@@ -698,9 +698,9 @@ test("a far level's simplified building stays out of its neighbours' footprints"
 test("the mesher fails on a boundary span it cannot refine, instead of hanging", async () => {
   const source = `
     import { parentPort } from "node:worker_threads";
-    import { createSurvey, meshTile } from ${JSON.stringify(new URL("../pipeline/lib/far-mesh.mjs", import.meta.url).href)};
+    import { OUTSIDE, createSurvey, meshTile } from ${JSON.stringify(new URL("../pipeline/lib/far-mesh.mjs", import.meta.url).href)};
     import { rectangle } from ${JSON.stringify(new URL("../pipeline/lib/geometry.mjs", import.meta.url).href)};
-    import { OUTSIDE, partitionGround } from ${JSON.stringify(new URL("../pipeline/lib/ground-partition.mjs", import.meta.url).href)};
+    import { partitionGround } from ${JSON.stringify(new URL("../pipeline/lib/ground-partition.mjs", import.meta.url).href)};
     const ring = [];
     for (let k = 0; k <= 40; k += 1) ring.push([34 + k * 0.6, 40 + (k % 2) * 3]);
     for (let k = 40; k >= 0; k -= 1) ring.push([34 + k * 0.6, 55 + (k % 2) * 3]);

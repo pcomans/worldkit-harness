@@ -114,7 +114,7 @@ test("the roads' triangles are bounded by constrained edges another stage can gr
 });
 
 test("the wall is drawn in a quarter, and the statistics are reported", () => {
-  for (const quarter of quarters) quarter.barriers = quarterBarriers([wall], quarter, clip);
+  for (const quarter of quarters) quarter.barriers = quarterBarriers([wall], quarter);
   assert.ok(quarters.some((q) => q.barriers.length > 0), "the wall is drawn in a quarter");
   for (const line of quarters.flatMap((q) => q.barriers).flatMap((b) => b.lines)) for (const p of line) assert.ok(Number.isFinite(p[1]));
   const stats = sliceStats(quarters);
@@ -184,7 +184,7 @@ test("quarters of neighbouring cells, at levels 0 and 1, share their borders ver
   const files = built.map((quarter) => {
     quarter.palette = [...new Set(quarter.triangles.map((t) => t.key))].sort().map((key) => ({ key, material: key }));
     quarter.buildings = [];
-    quarter.barriers = quarterBarriers([crossing], quarter, clip);
+    quarter.barriers = quarterBarriers([crossing], quarter);
     return { ...planOfQuarter(quarter), barriers: quarter.barriers };
   });
   const { pairs, points, mismatches } = sharedBorderMismatches(files);
@@ -531,12 +531,12 @@ test("near the water on a quarter line: both quarters put a point at the water a
   // from a quarter (levels 0 and 1) and from a group (level 2 alone).
   const refusal = (where) => new RegExp(`^Error: ${where}: the shore's edge from 40,32 to [\\d.]+,[\\d.]+ m crosses the water level within a millimetre of its end at 40,32 m, on the tile's side`, "u");
   const steep = across(0.02, 60);
-  assert.throws(() => nearWaterTiles(slant, steep, water), refusal("level 0, tile q[01]"));
+  assert.throws(() => nearWaterTiles(slant, steep, water), refusal("tile q[01]: level 0"));
   const rects = [[0, 0, 40000, 64000], [40000, 0, 80000, 64000]];
   assert.throws(() => buildQuarters({
     quarters: rects.map((rect, k) => ({ name: `q${k}`, rect })), clip: canonicalMultiPolygon([[slant]], { round: true }), gridM: 1, surface: { vertexElevation: steep }, water, sea: [], roads: [], areas: [], levels: [],
     groups: rects.map((rect, unit) => ({ name: `g${unit}`, rect, levels: [{ level: 2, vertical_tolerance_m: 0.4, outline_tolerance_m: 1.5 }], members: [{ unit, label: "full" }] })),
-  }), refusal("level 2, tile g[01]"));
+  }), refusal("tile g[01]: level 2"));
 });
 
 // A shape that touches a quarter line at one point, from one side only (the
@@ -826,4 +826,30 @@ test("a fractional survey point exactly one margin from the coast still needs a 
     projection: {toLonLat:p=>p}, outlineShiftM: 0, knownSea: [rect],
   });
   assert.deepEqual(gaps.land.map(g => g.at), [[-0.1,0]]);
+});
+
+// A layer's overlapping polygons are joined as they are cut to a tile, and
+// that can move an edge by a rounding step: every band of the partition's
+// rows must cut a tile from the same polygons, or two bands place a point on
+// the row between them differently.
+test("a tile is cut from the same polygons in every band of rows, those beyond the band's rows too", () => {
+  const side = 120_000, bandLine = 1016;
+  const quarters = Array.from({ length: 10 }, (_, k) => ({ name: `strip/${k}`, rect: [0, k * side, side, (k + 1) * side] }));
+  const outline = [[[[0, 0], [120, 0], [120, 1200], [0, 1200]]]];
+  // Strips whose sides cross the band's line at half a millimetre, each with
+  // another road over its far end.
+  const strips = Array.from({ length: 10 }, (_, k) => {
+    const [x, lean] = [round3(7 + 11 * k + 0.013 * k), 0.185];
+    return [
+      [[[x, bandLine - 20], [round3(x + 4), bandLine - 20], [round3(x + 4 + lean), bandLine + 20], [round3(x + lean), bandLine + 20]]],
+      [[[round3(x - 1), bandLine + 14.4], [round3(x + 5), bandLine + 15.034], [round3(x + 5), bandLine + 35], [round3(x - 1), bandLine + 35]]],
+    ];
+  });
+  const names = [];
+  buildQuarters({
+    quarters, clip: outline, gridM: 1, surface: { vertexElevation: () => 2 }, water: null, areas: [],
+    roads: [{ road_class: "vehicle", width_m: 4, feature: { source_key: "w1" }, parts: [strips.flat()] }],
+    onQuarter: (k) => names.push(quarters[k].name),
+  });
+  assert.deepEqual(names, quarters.map((q) => q.name));
 });

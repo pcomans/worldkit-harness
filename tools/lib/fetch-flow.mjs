@@ -18,7 +18,8 @@ import { placeClip, terrainAreas } from "../../pipeline/lib/place.mjs";
 import { readOsmFeatures } from "../../pipeline/lib/osm.mjs";
 import { createProjection } from "../../pipeline/lib/projection.mjs";
 import { checkSurveyBounds, loadTerrainRaster } from "../../pipeline/lib/terrain-raster.mjs";
-import { fileSha256, invariant, prettyJson, stableJson } from "../../pipeline/lib/util.mjs";
+import { fileDigest } from "../../pipeline/lib/file-inventory.mjs";
+import { invariant, prettyJson, stableJson } from "../../pipeline/lib/util.mjs";
 import {
   GEOFABRIK_INDEX,
   attribution,
@@ -290,7 +291,7 @@ export async function fetchStructureInventory(io, { given, placeDir, pinned, lat
   const file = relative(placeDir, given.file);
   if (!latest) {
     checkInventoryPin(given, pinned, placeDir);
-    if (io.exists(given.file) && io.size(given.file) === pinned.bytes && fileSha256(given.file) === pinned.sha256) {
+    if (io.exists(given.file) && io.size(given.file) === pinned.bytes && fileDigest(given.file) === pinned.sha256) {
       io.note(`${file}: on disk at its pin (SHA-256 ${pinned.sha256}, ${pinned.bytes} bytes), not downloaded again`);
       return { staged: null, record: pinned };
     }
@@ -304,7 +305,7 @@ export async function fetchStructureInventory(io, { given, placeDir, pinned, lat
   await io.download(given.url, staged, {
     plan: bytes == null ? null : { bytes },
     check: async (part) => {
-      sha256 = fileSha256(part);
+      sha256 = fileDigest(part);
       if (pinned && !latest) invariant(io.size(part) === pinned.bytes && sha256 === pinned.sha256, `the publisher's ${given.url} has SHA-256 ${sha256}, the place's sources.json pins ${pinned.sha256}: it is not the pinned file; ${onRequest}`);
       try {
         reader.read(part);
@@ -428,7 +429,7 @@ export async function fetchPlace({ root, place, placePath, newPlace, region, lat
       assertPlaceContent(features);
       io.note(`content check: the extract${io.dryRun ? " (cut in the dry run's scratch)" : ""} has buildings or highways`);
       // The record names the extract it was cut into (the build checks it).
-      await io.write(stagedClip, stableJson(clipGeoJson(place, fileSha256(osmOut))));
+      await io.write(stagedClip, stableJson(clipGeoJson(place, fileDigest(osmOut))));
     } else {
       io.note("no regional map in hand: timestamp, extraction and content checks skipped");
       const missing = eptUrl ? "final terrain extent and lidar download bytes" : "final terrain extent";

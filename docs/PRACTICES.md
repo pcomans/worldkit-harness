@@ -31,6 +31,8 @@ for you is in [AGENTS.md](../AGENTS.md); the rest is your judgement.
   `node tools/machine-lock.mjs run --name=<who> -- <command…>`, with
   `WK_MACHINE_LOCK` set (paths.local.sh). Heavy commands refuse to run
   outside the lock and print the command to run.
+- A build meshes its tiles on every core. On a machine with other work, set
+  `WK_BUILD_WORKERS` to the number of cores it may take.
 - Some tests depend on how fast the machine runs
   (tools/lib/timed-tests.mjs). On a busy machine, `--skip-timed` leaves
   them out, by name.

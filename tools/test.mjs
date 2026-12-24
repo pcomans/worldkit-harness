@@ -38,7 +38,9 @@ function main() {
   }
   process.env.WK_INPUTS_REMOTE = ""; // no test reaches this machine's own backup
   using cache = mkdtempDisposableSync(join(tmpdir(), "worldkit-suite-"));
-  const env = { ...process.env, WK_CACHE_ROOT: cache.path, WK_CACHE_REMOTE: "", WK_WORLD_ROOT: "" };
+  const env = { ...process.env, WK_CACHE_ROOT: cache.path, WK_CACHE_REMOTE: "", WK_WORLD_ROOT: "",
+    // The test files already run side by side, one per core.
+    WK_BUILD_WORKERS: "2" };
   const r = spawnSync(process.execPath, ["--test", ...left.map((t) => `--test-skip-pattern=${exactly(t.name)}`), ...files], { env, stdio: "inherit" });
   say();
   if (r.error) {

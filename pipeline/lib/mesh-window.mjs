@@ -1,20 +1,49 @@
 // Both near and far partitions use this boundary. The partition, shared
 // sides, assembly, wall placement and checks still run on every build.
-import { buildQuarters } from "./slice.mjs";
-import { meshTile } from "./far-mesh.mjs";
-import { partitionInputs } from "./mesh-inputs.mjs";
+import { planPartition, planTiles } from "./slice.mjs";
+import { meshInputs } from "./mesh-inputs.mjs";
 import { lstatSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readArchive } from "./solution-archive.mjs";
 import { solveFile, stageCache } from "./solve-cache.mjs";
-import { meshing } from "./solver-sources.mjs";
 
-export function buildTerrain(place, { windows, ...options }) {
-  // The mesher and its npm packages are eagerly imported. Check the
-  // installation around the partition, and source bytes on each lookup.
-  meshing.check();
-  const meshInputs = partitionInputs();
-  const result = buildQuarters(options, (args, meta) => {
+// Quarters whose borders one task traces.
+const BORDER_BATCH = 16;
+
+/**
+ * The ground of every tile of a partition (slice.mjs buildQuarters' options,
+ * with onQuarter and onGroup as buildQuarters calls them and the seconds the
+ * tile took), the partition cut and the tiles meshed on the build's workers.
+ */
+export async function buildTerrain(place, { windows, workers, onQuarter, onGroup, ...options }) {
+  const ground = planPartition(options);
+  await workers.inOrder(ground.bands, (b) => ({ name: `the ground partition, band ${b + 1} of ${ground.bands}`, task: "cutBand", data: ground.job(b) }), ground.take);
+  const { quarters } = options;
+  using tiling = workers.share("partition", ground.tiling);
+  using surface = workers.share("surface", options.surface.shared);
+  const batches = Math.ceil(quarters.length / BORDER_BATCH);
+  const traced = [];
+  await workers.inOrder(batches, (b) => {
+    const [first, end] = [b * BORDER_BATCH, Math.min(quarters.length, (b + 1) * BORDER_BATCH)];
+    return { name: `the borders of tiles ${quarters[first].name} to ${quarters[end - 1].name}`, task: "traceBorders", data: { tiling, jobs: Array.from({ length: end - first }, (_, k) => ground.borderJob(first + k)) } };
+  }, (b, borders) => traced.push(...borders));
+  const plan = planTiles(options, ground, traced);
+  const { id, origin } = place;
+  await workers.inOrder(plan.tiles.length, (t) => {
+    return {
+      name: `tile ${plan.tiles[t].name}`, task: "meshTile",
+      data: { job: plan.job(t), tiling, surface, place: { id, origin }, signed: !!windows?.lookup },
+    };
+  }, (t, { built, events, seconds }) => {
+    for (const event of events) windows?.observe?.(event);
+    const { index, group } = plan.tiles[t];
+    (group ? onGroup : onQuarter)(index, built, seconds);
+  });
+}
+
+/** meshInputs' solve (far-mesh.mjs meshTile) through the machine's cache, for meshPlanned. */
+export function cachedMesher(place, windows) {
+  return (args, meta) => {
     const input = meshInputs(args, meta);
     const task = stageCache(place, "window", input.key);
     const name = input.key.name;
@@ -40,11 +69,9 @@ export function buildTerrain(place, { windows, ...options }) {
     let source = "local";
     const result = task.read(() => {
       source = "computed";
-      return meshTile(input.options);
+      return input.solve();
     });
     windows?.observe?.({name,key,source,bytes:0});
     return input.restore(result);
-  });
-  meshing.check();
-  return result;
+  };
 }

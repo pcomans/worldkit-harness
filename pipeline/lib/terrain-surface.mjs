@@ -108,5 +108,7 @@ export function createTerrainSurface({ raster, projection, gridM }) {
     return draped;
   }
 
-  return { gridM, extent, vertexElevation, elevationAt, edgeCrossings, profileAlong, drapeLine };
+  // What another thread makes the same heights from (shared-surface.mjs).
+  const shared = raster.shared && { kind: "survey", terrain: raster.shared, origin: projection.origin, gridM };
+  return { gridM, extent, shared, vertexElevation, elevationAt, edgeCrossings, profileAlong, drapeLine };
 }

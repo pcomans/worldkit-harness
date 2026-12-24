@@ -41,6 +41,6 @@ in-game views. For a new town, give reviewers a recognizable approach
 to the landmark. For a change to an existing street, show the same
 corner before and after. Share only material you can redistribute.
 
-Reviewers can [rebuild and play from disk](docs/HOMETOWN.md#open-a-local-preview).
+Reviewers can [rebuild and play from disk](docs/HOMETOWN.md#the-first-world).
 A contributor's screenshots illustrate the change. The project builds
 from accepted inputs for [publication](docs/PUBLISHING.md).

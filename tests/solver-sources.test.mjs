@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import test from "node:test";
+import { checkout } from "./fixtures/checkout.mjs";
 import { temporaryDir } from "./helpers.mjs";
 import { solverSources } from "../pipeline/lib/solver-sources.mjs";
 
@@ -12,10 +15,10 @@ test("solver dependencies follow imports, reexports, cycles and the wall subproc
     writeFileSync(join(root, name), text);
   }
   for (const name of ["assets/materials.json","package-lock.json","node_modules/pkg/index.js",
-    "pipeline/build-slice.mjs","tools/lib/point-cloud-fetch.mjs",
+    "pipeline/build-world.mjs","tools/lib/point-cloud-fetch.mjs",
     "pipeline/walls/transfer/source.mjs","pipeline/walls/transfer/survey-plan.mjs",
     "pipeline/steps/read-site.mjs","pipeline/steps/read-world.mjs","pipeline/steps/map-layers.mjs",
-    "pipeline/steps/fit-mapped-walls.mjs","pipeline/lib/classify.mjs"]) put(name);
+    "pipeline/steps/fit-mapped-walls.mjs","pipeline/lib/classify.mjs","pipeline/lib/solution-archive.mjs"]) put(name);
   put("pipeline/walls/fit/class.mjs", 'await import(process.env.R + "/pipeline/lib/classify.mjs")');
   put("pipeline/steps/grade-ground.mjs", 'export * from "../lib/roads.mjs"');
   put("pipeline/lib/roads.mjs", 'import "../steps/grade-ground.mjs"');
@@ -31,44 +34,114 @@ test("solver dependencies follow imports, reexports, cycles and the wall subproc
   assert.equal(grading().version, g.version);
   put("pipeline/lib/roads.mjs", "// changed");
   assert.notEqual(grading().version, g.version);
-  assert.throws(g.check, /changed/);
-  const edited = grading();
-  put("node_modules/pkg/index.js", "// patched dependency");
-  assert.throws(edited.check, /changed/);
-  assert.notEqual(grading().version, edited.version);
   const beforeLink = grading();
   renameSync(join(root, "node_modules"), join(root, "installed"));
   symlinkSync(join(root, "installed"), join(root, "node_modules"));
-  beforeLink.check();
+  assert.equal(grading().version, beforeLink.version);
   put("assets/materials.json", "{}");
-  assert.throws(beforeLink.check, /changed/);
+  assert.notEqual(grading().version, beforeLink.version);
   put("pipeline/lib/roads.mjs", "await import(path)");
   assert.throws(grading, /roads.mjs/);
   put("pipeline/lib/roads.mjs", 'import "pkg"');
   put("package.json", '{"dependencies":{"pkg":"1"}}');
   put("installed/pkg/package.json", "{}");
   const direct = grading();
+  put("installed/pkg/index.js", "// patched dependency");
+  assert.notEqual(grading().version, direct.version);
+  put("installed/pkg/index.js");
+  assert.equal(grading().version, direct.version);
   put("pipeline/node_modules/pkg/package.json", "{}");
-  assert.throws(direct.check, /shadow/);
+  assert.throws(grading, /shadow/);
 });
 
-test("window producers ignore facade edits and bind mesher dependencies", () => {
+const repository = join(import.meta.dirname, "..");
+
+// A checkout with what a key test does to it.
+function editable() {
+  const root = checkout();
+  const edit = (name) => {
+    const [path, bytes] = [join(root, name), readFileSync(join(root, name))];
+    writeFileSync(path, name.endsWith("package.json") ? bytes.toString().replace("{", '{"edited":1,') : `${bytes}\n// edited\n`);
+    return () => writeFileSync(path, bytes);
+  };
+  return { root, edit, version: (group) => solverSources(root, group).version };
+}
+
+// The files Node itself loads for a module, whatever the key's own reading
+// of the imports says.
+function loadedFor(root, entries) {
+  const child = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { registerHooks } from "node:module";
+    const loaded = [];
+    registerHooks({ load(url, context, next) { loaded.push(url); return next(url, context); } });
+    for (const entry of ${JSON.stringify(entries.map((name) => pathToFileURL(join(root, name)).href))}) await import(entry);
+    console.log(JSON.stringify(loaded));
+  `], { cwd: root, encoding: "utf8" });
+  assert.equal(child.status, 0, child.stderr);
+  const base = pathToFileURL(join(root, "/")).href;
+  return JSON.parse(child.stdout.trim().split("\n").at(-1)).filter((url) => url.startsWith(base)).map((url) => decodeURI(url.slice(base.length)));
+}
+
+const steps = (...names) => names.map((name) => `pipeline/steps/${name}.mjs`);
+for (const [group, entries, least] of [["window", ["pipeline/lib/mesh-inputs.mjs"], 8], ["grading", steps("read-site", "read-world", "map-layers", "grade-ground"), 60]]) {
+  test(`every file Node loads for the ${group} solver is bound by its key`, () => {
+    const loaded = loadedFor(repository, entries).filter((name) => !name.endsWith(".json"));
+    assert.ok(loaded.length >= least && loaded.some((name) => name.startsWith("node_modules/")), `${loaded.length} files`);
+    const bound = new Map(solverSources(repository, group).files);
+    assert.deepEqual(loaded.filter((name) => !bound.has(name)), []);
+  });
+}
+
+test("a saved window outlives edits to the build round it, and none to how it is meshed or stored", () => {
+  const { edit, version } = editable();
+  const before = version("window");
+  const changed = (name) => {
+    const restore = edit(name);
+    const same = version("window") === before;
+    restore();
+    return !same;
+  };
+  for (const name of ["pipeline/build-world.mjs", "pipeline/tile-worker.mjs", "pipeline/lib/mesh-window.mjs", "pipeline/lib/slice.mjs", "pipeline/lib/ground-partition.mjs", "pipeline/lib/solve-cache.mjs",
+    "pipeline/lib/place.mjs", "pipeline/lib/look-facade.mjs", "pipeline/lib/way-fit.mjs", "assets/materials.json", "package-lock.json", "package.json", "node_modules/proj4/package.json"])
+    assert.equal(changed(name), false, name);
+  for (const name of ["pipeline/lib/solution-archive.mjs", "pipeline/lib/far-mesh.mjs", "pipeline/lib/mesh-inputs.mjs", "pipeline/lib/util.mjs",
+    "node_modules/robust-predicates/esm/orient2d.js", "node_modules/robust-predicates/package.json"]) assert.equal(changed(name), true, name);
+});
+
+test("the terrain mesher may not reach past a window's key", () => {
+  const { root, edit, version } = editable();
+  const path = join(root, "pipeline/lib/util.mjs");
+  const restore = edit("pipeline/lib/util.mjs");
+  writeFileSync(path, `import { readFileSync } from "node:fs";\n${readFileSync(path)}`);
+  assert.throws(() => version("window"), /util\.mjs: the terrain mesher must not import node:fs/u);
+  restore();
+  version("window");
+});
+
+test("a dependency of a dependency is bound, wherever Node finds it, and a missing one stops", () => {
   const root = temporaryDir();
-  function put(name, text = "") {
+  const put = (name, text = "") => {
     mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), text);
+  };
+  put("package.json", '{"dependencies":{"outer":"1"}}');
+  put("pipeline/lib/mesh-inputs.mjs", 'import "outer"');
+  put("pipeline/lib/solution-archive.mjs");
+  put("node_modules/outer/package.json", '{"dependencies":{"beside":"1","within":"1"},"optionalDependencies":{"absent":"1"}}');
+  put("node_modules/outer/node_modules/within/package.json", "{}");
+  put("node_modules/beside/package.json", '{"dependencies":{"deeper":"1"}}');
+  put("node_modules/within/package.json", "{}");
+  const version = () => solverSources(root, "window").version;
+  assert.throws(version, /beside: its dependency deeper is not installed/u);
+  put("node_modules/deeper/package.json", "{}");
+  let last = version();
+  put("node_modules/within/index.js", "// not the one outer loads");
+  assert.equal(version(), last);
+  for (const name of ["outer/node_modules/within/index.js", "beside/index.js", "deeper/index.js", "absent/package.json"]) {
+    put(`node_modules/${name}`, "{}");
+    assert.notEqual(version(), last, name);
+    last = version();
   }
-  for (const file of ["package-lock.json","assets/materials.json","pipeline/build-slice.mjs",
-    "node_modules/pkg/index.js","pipeline/lib/far-mesh.mjs"]) put(file);
-  put("package.json","{}");
-  put("pipeline/lib/mesh-window.mjs",'import "./far-mesh.mjs"');
-  const version = () => solverSources(root,"window");
-  const loaded = version();
-  put("pipeline/lib/look-facade.mjs","// facade edit");
-  assert.equal(loaded.version,version().version);
-  put("pipeline/lib/far-mesh.mjs","// mesher edit");
-  assert.notEqual(loaded.version,version().version);
-  assert.throws(loaded.check,/changed/);
 });
 
 for (const field of ["version","platform","arch"]) {
@@ -78,7 +151,6 @@ for (const field of ["version","platform","arch"]) {
     t.mock.property(process,field,"synthetic-change");
     for (const [i,group] of groups.entries()) {
       assert.notEqual(solverSources(join(import.meta.dirname,".."),group).version,before[i].version);
-      assert.throws(before[i].check,/changed/);
     }
   });
 }

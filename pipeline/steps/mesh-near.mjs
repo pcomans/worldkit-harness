@@ -10,8 +10,8 @@ import { compareSourceKeys, round3 } from "../lib/util.mjs";
 import { compareIds } from "../lib/street-objects.mjs";
 
 /** Mesh levels 0 to 2 on a shared partition. Retain the actual road triangles for the gate. */
-export function meshNear({
-  site: { place, water, cellRect, cellIndex, terrainClip, clip, lattice, keepOffOf, gridCells },
+export async function meshNear({
+  site: { place, water, cellRect, cellIndex, terrainClip, lattice, keepOffOf, gridCells },
   world: { startCodes, quarters },
   layers: { areas },
   files: { fileBuildings },
@@ -19,6 +19,7 @@ export function meshNear({
   plans: { tubeOpenings, entrances },
   walls: { barrierLines },
   decks: { quarterDecks, drawnRoads, cornerParts },
+  workers,
   writer: { windows, fitting, L2, ALL_LEVELS, checks, worst, judgeBound, meshSeconds, levelSeconds, writeTile, openGround },
   shapes: { quarterRecords },
   buildings: { quarterPieces, quarterFileSolids, quarterLookSolids },
@@ -28,11 +29,8 @@ export function meshNear({
   // Levels 0, 1 and 2: one exact partition of the full cells' quarters, each
   // quarter at levels 0 and 1, each cell at level 2, on the same borders.
   const startQuarters = new Map(startCodes.map((code) => [code, []]));
-  let lastTile = performance.now();
-  const tick = (label, k, n) => {
-    const now = performance.now();
-    meshSeconds.push(round3((now - lastTile) / 1000));
-    lastTile = now;
+  const tick = (label, k, n, seconds) => {
+    meshSeconds.push(seconds);
     process.stdout.write(`\r${label} ${k + 1} / ${n}   `);
   };
   // Levels 0, 1 and 2 on the halving grid: one exact partition of the grid
@@ -52,7 +50,7 @@ export function meshNear({
   ];
   const rectsMeet = ([a0, b0, a1, b1], [c0, d0, c1, d1]) => a0 < c1 && c0 < a1 && b0 < d1 && d0 < b1;
   const t0 = performance.now();
-  buildTerrain(place, { windows,
+  await buildTerrain(place, { windows, workers,
     onProgress: (done, total, cuts) => process.stdout.write(`\rpartition T0–T2 ${done} / ${total} rows, ${cuts} cut cells   `),
     quarters, clip: terrainClip, gridM: place.terrain_grid_m, surface: nearSurface, water, sea, roads: [...drawnRoads, { road_class: "vehicle", parts: cornerParts }], areas, tolerances,
     // Partition the apron after the cut and before the draped surfaces.
@@ -63,9 +61,8 @@ export function meshNear({
       name: tileId(t.L, t.x, t.y), rect: lattice.rect(t.L, t.x, t.y), keepOff: keepOffOf(t.L, t.x, t.y), levels: [t.settings],
       members: unitsOf(t.L, t.x, t.y).map((name) => ({ unit: unitIndex.get(name), label: "full" })),
     })),
-    onQuarter: (k, [mesh]) => {
+    onQuarter: (k, [mesh], seconds) => {
       const unit = quarters[k];
-      const meshedIn = round3((performance.now() - lastTile) / 1000);
       worst[0] = Math.max(worst[0], mesh.worst);
       judgeBound(mesh);
       // A wall fit changes the partition and the shipped triangles. In
@@ -81,19 +78,19 @@ export function meshNear({
         : nearBoxes(record, LEVELS[0].vertical_tolerance_m));
       // Barriers' feet are lowered by level 1's tolerance at both levels, so a
       // barrier's end on a tile's side has one height at either (slice.mjs).
-      mesh.barriers = quarterBarriers(barrierLines, mesh, clip, LEVELS[1].vertical_tolerance_m);
+      mesh.barriers = quarterBarriers(barrierLines, mesh, LEVELS[1].vertical_tolerance_m);
       // A building file's near form at T0 (docs/BUILDINGS.md), a hero's or a look's.
       mesh.pieces = [...seatCrossings(quarterPieces.get(unit.name) ?? [], mesh), ...(quarterFileSolids.get(unit.name) ?? []).map((f) => f.near), ...(quarterLookSolids.get(unit.name) ?? []).map((f) => f.near)];
       mesh.decks = quarterDecks.get(unit.name) ?? [];
       mesh.objects = quarterObjects(unit.name, mesh, 0);
       writeTile(unit, mesh, { level: 0, skirt_m: ALL_LEVELS[0].skirt_m }, {
-        border_vertices: onBorder(mesh, unit.rect), border_vertices_simplified: simplifiedBorder(mesh, unit.rect, LEVELS[0].vertical_tolerance_m), quarter_seconds: meshedIn,
+        border_vertices: onBorder(mesh, unit.rect), border_vertices_simplified: simplifiedBorder(mesh, unit.rect, LEVELS[0].vertical_tolerance_m), quarter_seconds: seconds,
       });
       // The start's ground: the T0 tiles meeting its T2 cell.
       for (const code of startCodes) if (rectsMeet(unit.rect, cellRect(...cellIndex(code)))) startQuarters.get(code).push(mesh);
-      tick("sixteenths (T0)", k, quarters.length);
+      tick("sixteenths (T0)", k, quarters.length, seconds);
     },
-    onGroup: (k, [built]) => {
+    onGroup: (k, [built], seconds) => {
       const t = groupTiles[k];
       const id = tileId(t.L, t.x, t.y);
       const rect = lattice.rect(t.L, t.x, t.y);
@@ -108,13 +105,13 @@ export function meshNear({
       const records = names.flatMap((name) => quarterRecords.get(name) ?? []);
       if (level === 1) {
         mesh.buildings = records.flatMap((record) => nearBoxes(record, LEVELS[1].vertical_tolerance_m));
-        mesh.barriers = quarterBarriers(barrierLines, mesh, clip, LEVELS[1].vertical_tolerance_m);
+        mesh.barriers = quarterBarriers(barrierLines, mesh, LEVELS[1].vertical_tolerance_m);
         // At T1 a hero's far form, the stand-in T2 to T4 draw (the cheap T1 form, docs/BUILDINGS.md); a look's building is its record's boxes.
         mesh.pieces = names.flatMap((name) => [...(quarterPieces.get(name) ?? []).filter(p => (p.through ?? 4) >= 1), ...(quarterFileSolids.get(name) ?? []).map((f) => f.far)]);
         mesh.objects = names.flatMap((name) => quarterObjects(name, mesh, 1));
       } else {
         mesh.buildings = shellsAt(records, L2);
-        mesh.barriers = quarterBarriers(barrierLines, mesh, clip, LEVELS[1].vertical_tolerance_m).map((b) => farBarrier(b, L2)).filter(Boolean);
+        mesh.barriers = quarterBarriers(barrierLines, mesh, LEVELS[1].vertical_tolerance_m).map((b) => farBarrier(b, L2)).filter(Boolean);
         mesh.pieces = [...names.flatMap((name) => quarterPieces.get(name) ?? []).filter(p => (p.through ?? 4) >= 2), ...farFileSolids(names.flatMap((name) => quarterFileSolids.get(name) ?? []), L2)];
         mesh.objects = []; // street objects: levels 0 and 1 only (docs/CHUNK_FORMAT.md, Street objects)
       }
@@ -122,7 +119,7 @@ export function meshNear({
       writeTile(t, mesh, { level, skirt_m: ALL_LEVELS[level].skirt_m }, {
         border_vertices: onBorder(mesh, rect), border_vertices_simplified: simplifiedBorder(mesh, rect, t.settings.vertical_tolerance_m),
       });
-      tick("quarters and cells (T1, T2)", k, groupTiles.length);
+      tick("quarters and cells (T1, T2)", k, groupTiles.length, seconds);
     },
   });
   console.log();

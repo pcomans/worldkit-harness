@@ -35,11 +35,69 @@ both warm and empty caches. The warm run reused both fields, roads and
 45 meshes. [Ownership tests](../tests/quarter-owner.test.mjs) compare
 against a scan on overlaps, sparse selections and boundary points.
 
+## Tiles on every core
+
+The ground of each level is made by the
+[build's workers](../pipeline/lib/worker-pool.mjs), threads that run the
+tasks in [tile-worker.mjs](../pipeline/tile-worker.mjs). There is one per
+core. `WK_BUILD_WORKERS=<n>` sets another number, for a machine that has
+other work. One worker is the same path. Tests of one
+place's ground call the same steps in turn (`buildQuarters`). In order:
+
+1. **The partition**, in bands of 256 grid rows
+   ([slice.mjs](../pipeline/lib/slice.mjs), `planPartition`, `cutBand`). A
+   band also cuts and tiles the rows its own are checked against, so the
+   joins between bands are checked like any other.
+2. **Each quarter's borders** (`traceBorders`). The build then simplifies
+   the lines quarters share, on its own thread.
+3. **Each tile's mesh** (`meshPlanned`).
+
+- **Same bytes for any number of workers.** A task gets plain data and reads
+  nothing that changes while it runs. The build takes the results in the
+  order it asked for them, one at a time. Checks, counts, log lines and the
+  first failure reported therefore do not depend on which worker finishes
+  first.
+- **One copy of the ground.** The survey raster, the graded field and the
+  finished partition lie in shared memory. Workers read heights through the
+  same functions as the build
+  ([shared-surface.mjs](../pipeline/lib/shared-surface.mjs)).
+- **A failure stops the build.** An error in a tile, a worker that exits and
+  one that runs out of memory all end the build and name the tile or the
+  band.
+- **Compressed sizes last.** `brotli_bytes` in `stats.json` is measured on
+  the workers after the last step that changes a tile
+  ([measure-tiles.mjs](../pipeline/steps/measure-tiles.mjs)).
+
+[The tests](../tests/worker-pool.test.mjs) build a made-up place with one
+worker and with four, each from an empty cache, and compare every file.
+
+## A build's own copy of the code
+
+Every build, however small, first copies the checkout's code to a private
+folder and runs from there ([code-copy.mjs](../pipeline/lib/code-copy.mjs)).
+The copy holds `pipeline/`, `tools/`, the installed npm packages and
+`assets/materials.json`, with whatever is not committed. Its code files are
+read-only. An edit to the checkout changes the next build, never the one
+running.
+
+- The version of each [solver source group](#solver-source-identity) is
+  worked out from the copy, once on each thread that needs it.
+- The installed models and textures are linked, not copied. They are data,
+  pinned by `assets.lock.json`. Do not install other assets during a build.
+- The copy is made in `WK_SCRATCH`, or the system's temporary folder, and is
+  removed when the build ends. A build stopped by a signal leaves its
+  `worldkit-code-…` folder behind.
+
+[The test](../tests/code-copy.test.mjs) overwrites every pipeline file while
+a build runs, then compares its tiles and saved results with those of an
+undisturbed build.
+
 ## Local terrain windows
 
 Ordinary builds [mesh near and far terrain](../pipeline/lib/mesh-window.mjs)
-through the machine cache. A window is the square of survey and partition
-data used to triangulate one tile at one level, including its margin.
+through the machine cache, each worker reading and saving its own windows.
+A window is the square of survey and partition data used to triangulate one
+tile at one level, including its margin.
 The partition and shared borders are calculated first. For each window,
 the builder hashes the [resolved inputs](../pipeline/lib/mesh-inputs.mjs),
 then verifies a matching local archive or computes and verifies the mesh.
@@ -71,12 +129,11 @@ the first twelve characters of the digest. The complete digest names the file.
   private remote synchronization to avoid a remote operation per tile.
   There is no public cache service. Whole-partition, assembly and encoded
   tile reuse below are experiments.
-- **Keep conservative code checks.** A window binds the mesher
-  dependency snapshot and installed packages. Recheck the installed
-  dependencies around each partition. The existing library check and
-  input comparisons run for every window; the library check reads a file
-  again only when its identity, size or times changed. Small meshes can cost more to
-  restore than compute. The larger replay below motivated local reuse.
+- **Bind the mesher's code, once per build.** A window binds the code that
+  turns its key into a mesh ([Solver source identity](#solver-source-identity)).
+  The build runs from [its own copy](#a-builds-own-copy-of-the-code), so the
+  code is not read again for each window. Input comparisons run for every
+  window. Small meshes can cost more to restore than compute. The larger replay below motivated local reuse.
 - **Index shared points once per partition.** Fixed 256 m buckets select
   candidates. Test exact millimetre coordinates against the closed window
   bounds. A point on an edge counts for both neighbors. Bucket size has
@@ -167,14 +224,29 @@ The ordinary builder checks three groups of [producer dependencies](../pipeline/
 Roads, the graded field and its automatic comparison share one source
 group. Wall fitting and terrain meshing each have their own. Each stage
 still hashes its own inputs.
+
+A terrain window's key holds every value its mesher reads, so a saved
+window is bound to little code: [mesh-inputs.mjs](../pipeline/lib/mesh-inputs.mjs),
+what it imports, the archive format and the npm packages among those
+imports. The lookup stops if that code imports a Node module, since a file
+or a clock is not in the key. Changing how a build reports a fault, cuts the
+partition or writes a tile keeps every saved window.
+
+The roads, the field and the walls get heights through functions of the
+steps that call them. Their keys do not hold those heights, so they stay
+bound to the whole of those steps.
+
 A change to a footprint can invalidate terrain even when the code is identical.
 
-| Source edit between invocations | Grading group | Wall fit |
-| --- | --- | --- |
-| Façade generation in `look-facade.mjs` | Reuse | Reuse |
-| Road fit in `way-fit.mjs` | Recompute | Reuse |
-| Wall subprocess in `walls/fit/class.mjs` | Reuse | Recompute |
-| Shared rules in `classify.mjs` | Recompute | Recompute |
+| Source edit between invocations | Grading group | Wall fit | Windows |
+| --- | --- | --- | --- |
+| Façade generation in `look-facade.mjs` | Reuse | Reuse | Reuse |
+| Road fit in `way-fit.mjs` | Recompute | Reuse | Reuse |
+| Wall subprocess in `walls/fit/class.mjs` | Reuse | Recompute | Reuse |
+| Shared rules in `classify.mjs` | Recompute | Recompute | Reuse |
+| Tile planning in `slice.mjs` | Recompute | Reuse | Reuse |
+| Mesher in `far-mesh.mjs` | Recompute | Reuse | Recompute |
+| An npm package none of them imports | Reuse | Reuse | Reuse |
 
 The table assumes identical input values, runtime and installed dependencies.
 It describes key eligibility. A missing or damaged object cannot supply a hit.
@@ -185,12 +257,13 @@ Tile assembly, placement and validation still run.
 - **Separate cross-build reuse from changes during execution.** Trace static
   imports, reexports, JSON and literal package loads from the producer steps.
   Include the wall fitter’s copied scripts, native kernels, Python sources
-  and the JavaScript helpers it loads from the checkout. Keep the broader
-  library check during execution. Restart if the loaded sources change.
-- **Keep uncertain dependencies together.** All three groups include the build
-  entry point, material table, package manifest, lockfile, installed package
-  contents, Node version, platform and architecture. This can invalidate
-  more than necessary. Nested installations that could shadow a package
+  and the JavaScript helpers it loads from the checkout. For changes during
+  execution, run from [a copy](#a-builds-own-copy-of-the-code).
+- **Keep uncertain dependencies together.** All three groups include the Node
+  version, platform, architecture, the archive format and the installed files
+  of each package they import, with the packages those declare. Grading and
+  walls include the build entry point and the material table too. This can
+  invalidate more than necessary. Nested installations that could shadow a package
   and unsupported dynamic imports stop lookup. When adding a subprocess,
   a non-imported data file or a new producer step, register its inputs
   explicitly and test invalidation. The parser cannot infer arbitrary I/O.
@@ -231,7 +304,7 @@ the ordinary CLI's refusal before a solution directory exists.
   inventory at entry. Compare against a fresh unprojected inventory at exit.
   A paint change during the build still invalidates the run. The two checks
   cannot detect transient edits reverted between observations. Per-task
-  source and input checks still run.
+  input checks still run.
 - **Isolate the experiment.** The runner operates on disposable, trusted
   fixtures. It cannot establish independence for arbitrary building edits.
   It always performs current tile assembly, encoding and validation in this
@@ -364,7 +437,7 @@ edit mix or platform eligibility.
 ### Regional results only
 
 Append `--regional` to the offline command to test a smaller inventory.
-The producer and reader use the same current source checks. Cache the
+The producer and reader bind the same sources. Cache the
 roads, graded field, automatic field and three terrain partitions only.
 Always assemble and encode all 45 tiles. A partition miss runs every mesh
 in that partition. The following timings predate the [resolved paint
@@ -495,7 +568,6 @@ The [benchmark](../tests/bench/incremental-finish.mjs) compares three versions o
 
 ### Decision log
 
-- **Preserve the frequency of checks.** Fable flagged that a source edit followed by a revert could escape checks at batch boundaries. Keep directory enumeration and verification before and after each task. As before, a change entirely between observations can escape detection.
 - **Reuse file handles and verified digests.** The CPU profile pointed to repeated file reads and hashing. Hold one descriptor and one byte snapshot per scanned producer file in the child. Check the current path against the open file's device and inode. Compare every byte again with an extra byte of read capacity to detect growth. Reopen and rehash on any difference. The complete producer digest must still match the loaded code. This costs memory and open files proportional to the source tree. Dispose of the handles when the child finishes.
 - **Buffer fingerprint tokens.** Each ordered input fingerprint runs at creation, before lookup and before accepting a result. Those repeated passes detect input mutation. Feed whole tokens to SHA-256 in chunks instead of making one call per token. Preserve traversal order, signed zero and string encoding.
 - **Verify the benchmark itself.** Pin the original cache module digest before adding timers or substituting the two optimizations in memory. Compare all 138 task keys and the executed tasks against the shadow run. Require 276 producer checks and 414 input fingerprints on every survey trial with window reuse. Retain the independent empty-cache output comparison and the original conflict, corruption and publication checks.

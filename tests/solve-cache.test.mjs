@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { stageCache, solveFile } from "../pipeline/lib/solve-cache.mjs";
 import { fitWays } from "../pipeline/lib/way-fit.mjs";
@@ -76,33 +75,6 @@ test("numeric cache keys survive a fresh heap with the same coordinates", () => 
   assert.notEqual(passage(2), passage(3));
 });
 
-test("a running builder never labels loaded code with a later edit", async t => {
-  const root = temporaryDir(), lib = join(root, "pipeline/lib");
-  t.mock.property(process, "env", { ...process.env, WK_CACHE_REMOTE: "", WK_CACHE_ROOT: root });
-  mkdirSync(lib, { recursive: true });
-  mkdirSync(join(root, "tools/lib"), { recursive: true });
-  writeFileSync(join(root, "package-lock.json"), "{}");
-  writeFileSync(join(root, "tools/lib/point-cloud-fetch.mjs"), "");
-  const graph = new URL("../pipeline/lib/solver-sources.mjs", import.meta.url);
-  writeFileSync(join(lib, "solver-sources.mjs"), `export * from ${JSON.stringify(graph.href)};`);
-  const copy = join(lib, "solve-cache.mjs");
-  for (const name of ["solve-cache","solution-archive","shared-cache","file-inventory"]) copyFileSync(new URL(`../pipeline/lib/${name}.mjs`, import.meta.url), join(lib, name + ".mjs"));
-  // Keep the real recipe loader outside the isolated solver source tree.
-  const loader = new URL("../pipeline/lib/place.mjs", import.meta.url);
-  writeFileSync(join(lib, "place.mjs"), `export { loadPlace } from ${JSON.stringify(loader.href)};`);
-  const solver = join(lib, "way-fit.mjs");
-  writeFileSync(solver, "// original");
-  const cache = await import(pathToFileURL(copy));
-  const roads = cache.stageCache(place, "roads", {});
-  assert.throws(() => roads.read(() => {
-    writeFileSync(solver, "// edited");
-    return 1;
-  }), /solver.*changed/i);
-  assert.equal(existsSync(cache.solveFile(place, "roads", roads.key)), false);
-  assert.throws(() => cache.stageCache(place, "field", {}), /solver.*changed/i);
-  assert.throws(() => cache.solverVersion("walls"), /solver.*changed/i);
-});
-
 test("a solver cannot read or promote under a stale input fingerprint", t => {
   const root = temporaryDir();
   t.mock.property(process, "env", { ...process.env, WK_CACHE_REMOTE: "", WK_CACHE_ROOT: root });
@@ -169,30 +141,4 @@ test("mesh windows are shared locally and never consult the private solver remot
   const file = solveFile(place, "window", task().key);
   writeFileSync(file, "truncated");
   assert.throws(() => task().read(() => assert.fail("unexpected recompute")), /Corrupt window/);
-});
-
-test("a window refuses a source edited while the build runs, though its size and time are the old ones, and one added", async t => {
-  const root = temporaryDir();
-  t.mock.property(process, "env", { ...process.env, WK_CACHE_REMOTE: "", WK_CACHE_ROOT: root });
-  const lib = join(root, "pipeline", "lib");
-  mkdirSync(lib, { recursive: true });
-  mkdirSync(join(root, "tools", "lib"), { recursive: true });
-  writeFileSync(join(root, "tools", "lib", "point-cloud-fetch.mjs"), "");
-  writeFileSync(join(root, "package-lock.json"), "{}");
-  for (const name of ["solver-sources", "solution-archive", "shared-cache"])
-    writeFileSync(join(lib, name + ".mjs"), `export * from ${JSON.stringify(new URL(`../pipeline/lib/${name}.mjs`, import.meta.url).href)};`);
-  copyFileSync(new URL("../pipeline/lib/solve-cache.mjs", import.meta.url), join(lib, "solve-cache.mjs"));
-  const source = join(lib, "made-up.mjs");
-  writeFileSync(source, "// one");
-  const { stageCache: cache } = await import(pathToFileURL(join(lib, "solve-cache.mjs")));
-  const task = () => cache(place, "window", { tile: "a" });
-  assert.equal(task().read(() => 1), 1);
-  const { atime, mtime } = statSync(source);
-  writeFileSync(source, "// two");
-  utimesSync(source, atime, mtime);
-  assert.throws(task, /sources changed/u);
-  writeFileSync(source, "// one");
-  assert.equal(task().read(unexpected), 1);
-  writeFileSync(join(lib, "added.mjs"), "");
-  assert.throws(task, /sources changed/u);
 });

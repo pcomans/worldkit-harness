@@ -4,7 +4,8 @@ import { Worker } from "node:worker_threads";
 
 import { ClipType, UNITS_PER_METRE, clipPaths, frameOf, intersect, toPaths } from "../pipeline/lib/booleans.mjs";
 import { area, rectangle } from "../pipeline/lib/geometry.mjs";
-import { partitionGround } from "../pipeline/lib/ground-partition.mjs";
+import { CUT } from "../pipeline/lib/far-mesh.mjs";
+import { cutTriangles, partitionBand, partitionGround } from "../pipeline/lib/ground-partition.mjs";
 import { tiledUnionArea, unionArea } from "./area-check.mjs";
 import { assertTiles, inConvex, outlineLength, partitionChunkTriangles, partitionTriangles, shownAreas } from "./helpers.mjs";
 
@@ -192,4 +193,32 @@ test("unionArea measures overlapping polygons, holes and crossings without a pol
   // Many slivers fanned around a point, against the tiled measure.
   const fan = Array.from({ length: 30 }, (_, k) => [[[[0, 0], [5 * Math.cos(k / 10), 5 * Math.sin(k / 10)], [5 * Math.cos(k / 10 + 0.3), 5 * Math.sin(k / 10 + 0.3)]]]]);
   assert.ok(Math.abs(unionArea(fan) - tiledUnionArea(fan)) < 1e-9);
+});
+
+test("a partition cut in bands of rows is the whole one, cell for cell, wherever the bands meet", () => {
+  // Shapes crossing many rows at every slope, some off the millimetre grid's
+  // easy lines, so that cells either side of a band's edge share cut sides.
+  const star = (cx, cy, r, points, turn) => [[Array.from({ length: points }, (_, k) => {
+    const [reach, at] = [k % 2 ? r : r * 0.55, turn + (k / points) * 2 * Math.PI];
+    return [Math.round((cx + reach * Math.cos(at)) * 1000) / 1000, Math.round((cy + reach * Math.sin(at)) * 1000) / 1000];
+  })]];
+  const layers = [star(22, 25, 17, 10, 0.2), star(38, 31, 21, 14, 0.7), star(12, 44, 11, 6, 1.1), star(47, 9, 12, 8, 0.4)]
+    .map((polygons, k) => ({ id: `area:${k}`, owner: 10 + 3 * k, parts: [polygons] }));
+  // One layer of overlapping polygons that start on different rows.
+  layers.push({ id: "road:vehicle", owner: 40, parts: [star(30, 40, 24, 9, 0.1), star(33, 22, 20, 7, 0.9), star(26, 30, 26, 11, 0.5), star(35, 14, 13, 5, 0.3)] });
+  const [columns, rows, gridM] = [16, 16, 4];
+  const cut = (size) => {
+    const cells = [];
+    for (let first = 0; first < rows; first += size) {
+      const end = Math.min(rows, first + size);
+      const owner = new Int32Array((end - first) * columns);
+      const { words } = partitionBand({ clip: rectangle(1, 1, 61, 62), layers, terrain: 99, gridM, columns, rows: [first, end], owner });
+      cells.push(...Array.from(owner, (code) => (code <= CUT ? cutTriangles(words, code) : code)));
+    }
+    return cells;
+  };
+  const whole = cut(rows);
+  assert.ok(whole.filter((cell) => typeof cell === "object").length > 60, "the place has cut cells");
+  assert.deepEqual([...new Set(whole.flatMap((cell) => (typeof cell === "object" ? cell.map((t) => t.owner) : cell)))].sort((a, b) => a - b), [-1, 10, 13, 16, 19, 40, 99].filter((o) => o >= 0 || whole.includes(o)));
+  for (const size of [1, 3, 7]) assert.deepEqual(cut(size), whole, `bands of ${size} rows`);
 });

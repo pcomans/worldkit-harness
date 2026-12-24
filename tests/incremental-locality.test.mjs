@@ -60,7 +60,7 @@ test("a height-only edit is visible even at unchanged coordinates", () => {
 test("a stale assembly key ignoring heights would reuse different geometry", async () => {
   const {stageCache} = await import("../pipeline/lib/solve-cache.mjs");
   const fixture = {id:"made-up",origin:{lon:3,lat:9}};
-  const task = (height, lon=3) => stageCache({...fixture,origin:{lon,lat:9}}, "stage",
+  const task = (height, lon=3) => stageCache({...fixture,origin:{lon,lat:9}}, "window",
     {mesh:{vertices:[{point:[0,0],height}]},opts:{name:"16/1/1"}}).key;
   assert.notEqual(task(0),task(1));
   assert.notEqual(task(1),task(1,4));

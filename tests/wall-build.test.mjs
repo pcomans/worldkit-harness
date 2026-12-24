@@ -12,11 +12,11 @@ import { writeRoofPlace } from "./fixtures/roof-place.mjs";
 import { START_CELL, writeSliceSynthetic } from "./fixtures/slice-synthetic.mjs";
 import { temporaryDir } from "./helpers.mjs";
 
-test("a declared, broken point survey stops a graded build before grading", () => {
+test("a declared, broken point survey stops a graded build before grading", async () => {
   const dir = temporaryDir(), out = join(dir, "out");
   const place = writeSliceSynthetic(dir);
   writeFileSync(join(dir, "sources.json"), JSON.stringify({ point_cloud: {} }));
-  assert.throws(
+  await assert.rejects(
     () => buildWorld([place, out, "--grade", `--start=${START_CELL}`]),
     /sources\.json.*point_cloud\.folder/,
   );

@@ -1,3 +1,8 @@
+import { meshTile } from "./far-mesh.mjs";
+
+// A terrain window: its key and how it is meshed from what the key holds.
+// The saved result is bound to this file and what it imports
+// (solver-sources.mjs), so nothing outside may change a window's mesh.
 // Bind each window to the exact survey samples, partition, owner answers
 // and border membership the mesher can observe. Use the same answers on
 // misses. Raw height bytes preserve signed zero and missing samples.
@@ -6,48 +11,7 @@ function bytes(value, type, length) {
   return Buffer.from(value.buffer,value.byteOffset,value.byteLength).toString("base64");
 }
 
-// The two point sets are complete before meshing begins. Bucket in plan
-// millimetres once per partition. A bucket only selects candidates, and
-// both adjoining windows include points exactly on their common edge.
-export function indexBorders(shared) {
-  const bucket = n => Math.floor(n / 256000);
-  const tables = {};
-  for (const kind of ["keep", "wet"]) {
-    const cells = tables[kind] = new Map();
-    for (const id of shared[kind]) {
-      const [x, y] = id.split(",").map(Number);
-      if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) || id !== x + "," + y)
-        throw Error("Unexpected shared point " + id);
-      const cell = bucket(x) + "," + bucket(y);
-      if (!cells.has(cell)) cells.set(cell, []);
-      cells.get(cell).push({ x, y, id });
-    }
-  }
-  return (kind, ox, oy, width) => {
-    const local = new Set();
-    for (let i = bucket(ox); i <= bucket(ox + width); i++) {
-      for (let j = bucket(oy); j <= bucket(oy + width); j++) {
-        for (const { x, y, id } of tables[kind].get(i + "," + j) ?? []) {
-          if (x >= ox && x <= ox + width && y >= oy && y <= oy + width) local.add(id);
-        }
-      }
-    }
-    return local;
-  };
-}
-
-export function partitionInputs() {
-  let previous, lookup;
-  return (options, meta) => {
-    if (previous !== meta.shared) {
-      previous = meta.shared;
-      lookup = indexBorders(previous);
-    }
-    return meshInputs(options, meta, lookup);
-  };
-}
-
-export function meshInputs(options,{name,level,ox,oy,shared,heights},lookup = indexBorders(shared)) {
+export function meshInputs(options,{name,level,ox,oy,shared,heights}) {
   const {tile:partition,cells,G,survey,border,outlineMm,verticalM,wetSlack,waterM,
     isGround,isWater,isFlat,isDropped,keepsShape,verticalOf,...unknown} = options;
   const {owner,cuts,...tileExtra} = partition;
@@ -84,10 +48,10 @@ export function meshInputs(options,{name,level,ox,oy,shared,heights},lookup = in
       return answers.get(code);
     };
   }
-  // These are membership predicates only. Include the whole partition
-  // window (including its margin), and refuse any wider observation.
+  // These are membership predicates only. The points given are those of the
+  // whole window with its margin. Refuse any wider observation.
   for (const kind of ["keep","wet"]) {
-    const local = lookup(kind, ox, oy, W);
+    const local=shared[kind];
     key[kind]=[...local].sort();
     resolved.border[kind]=([x,y])=>{
       if (!(x>=0 && x<=W && y>=0 && y<=W)) throw Error("Border read outside mesh window");
@@ -105,5 +69,5 @@ export function meshInputs(options,{name,level,ox,oy,shared,heights},lookup = in
     mesh.worstOf=worstOf;
     return mesh;
   }
-  return {key,options:resolved,restore};
+  return {key,options:resolved,solve:()=>meshTile(resolved),restore};
 }

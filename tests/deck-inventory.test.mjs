@@ -18,7 +18,7 @@ import { AMBIGUITY_MARGIN_M, INVENTORY_NEAR_M, WIDTH_TOLERANCE_SHARE, deckRuns, 
 import { CARRY_TURN_DEG } from "../pipeline/lib/decks.mjs";
 import { NBI_READER } from "../pipeline/lib/nbi.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
-import { fileSha256 } from "../pipeline/lib/util.mjs";
+import { fileDigest } from "../pipeline/lib/file-inventory.mjs";
 import { nbiPosition, writeNbiFile } from "./fixtures/nbi/layout.mjs";
 import { temporaryDir } from "./helpers.mjs";
 
@@ -112,14 +112,14 @@ test("the pin: the inventory file read only at its pinned size and SHA-256; anot
   const placePath = join(dir, "place.json");
   const url = "https://www.fhwa.dot.gov/bridge/nbi/2099/delimited/XX99.txt";
   const place = { structure_inventory: { reader: NBI_READER, url, file } };
-  const pin = { reader: NBI_READER, url, file: "data/inventory.txt", bytes: statSync(file).size, sha256: fileSha256(file) };
+  const pin = { reader: NBI_READER, url, file: "data/inventory.txt", bytes: statSync(file).size, sha256: fileDigest(file) };
   const writeSources = (entry) => writeFileSync(join(dir, "sources.json"), JSON.stringify({ structure_inventory: entry }));
   writeSources(pin);
   const read = readPlaceInventory(place, placePath);
   assert.deepEqual([read.records.length, read.pin.sha256], [1, pin.sha256]);
   // Another file under the pinned name: refused, naming the file and both hashes.
   writeFileSync(file, readFileSync(file, "latin1").replace(",50,", ",51,"), "latin1");
-  assert.throws(() => readPlaceInventory(place, placePath), new RegExp(`inventory\\.txt has SHA-256 ${fileSha256(file)} \\(${statSync(file).size} bytes\\), the place's sources\\.json pins ${pin.sha256} \\(${pin.bytes} bytes\\)`, "u"));
+  assert.throws(() => readPlaceInventory(place, placePath), new RegExp(`inventory\\.txt has SHA-256 ${fileDigest(file)} \\(${statSync(file).size} bytes\\), the place's sources\\.json pins ${pin.sha256} \\(${pin.bytes} bytes\\)`, "u"));
   // No pin, or a pin of another URL or reader.
   writeFileSync(join(dir, "sources.json"), JSON.stringify({ osm: {} }));
   assert.throws(() => readPlaceInventory(place, placePath), /sources\.json pins no structure_inventory: fetch it .*--latest-inventory/u);
@@ -173,6 +173,6 @@ test("the pin's file is the place's: a pin of another file is refused, naming bo
   mkdirSync(join(dir, "data"));
   const file = writeNbiFile(join(dir, "data", "inventory.txt"), [{ STATE_CODE_001: "99", STRUCTURE_NUMBER_008: "1", ...nbiPosition(projection.toLonLat([10, 10])), STRUCTURE_LEN_MT_049: "50", DECK_WIDTH_MT_052: "9" }]);
   const url = "https://www.fhwa.dot.gov/bridge/nbi/2099/delimited/XX99.txt";
-  writeFileSync(join(dir, "sources.json"), JSON.stringify({ structure_inventory: { reader: NBI_READER, url, file: "data/other.txt", bytes: statSync(file).size, sha256: fileSha256(file) } }));
+  writeFileSync(join(dir, "sources.json"), JSON.stringify({ structure_inventory: { reader: NBI_READER, url, file: "data/other.txt", bytes: statSync(file).size, sha256: fileDigest(file) } }));
   assert.throws(() => readPlaceInventory({ structure_inventory: { reader: NBI_READER, url, file } }, join(dir, "place.json")), /pins the file data\/other\.txt, the place states data\/inventory\.txt/u);
 });

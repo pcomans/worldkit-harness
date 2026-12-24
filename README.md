@@ -22,7 +22,7 @@ the game. The trees nearest the camera are left out of the last picture to
 keep the view open. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 Elevation: USGS 3D Elevation Program.*
 
-**[Model your hometown](docs/HOMETOWN.md)** ·
+**[Build your hometown](docs/HOMETOWN.md)** ·
 [See more pictures](https://worldkit.build) ·
 [Tell us where you got stuck](https://github.com/pcomans/worldkit-harness/issues)
 
@@ -50,12 +50,13 @@ npm ci
 
 Then open the folder in your coding agent and ask:
 
-> Read docs/HOMETOWN.md. Build [neighborhood] in [town] with WorldKit.
+> Read [docs/HOMETOWN.md](docs/HOMETOWN.md). Build [neighborhood] in [town] with WorldKit.
 > The landmarks that matter most are [two or three places]. Keep the work
 > local and give me a command to reopen it.
 
-[Model your hometown](docs/HOMETOWN.md) covers the remaining setup, the
-commands behind that prompt, and how to refine a street or a landmark.
+Your agent finds the setup and commands in [that page](docs/HOMETOWN.md).
+Walk the first world, then ask for what is missing: a street you recognize,
+the houses that repeat, a landmark, painted streets.
 
 Repeat builds automatically [reuse matching terrain meshes and solver
 results](docs/REFINING.md#repeating-a-graded-build) across worktrees on
@@ -100,7 +101,7 @@ finish the build.
 | --- | --- |
 | **worldkit-harness** (this one) | The tools, solvers and the Bevy player |
 | [worldkit-places](https://github.com/pcomans/worldkit-places) | The data behind the shared world, starting with the San Francisco Bay Area |
-| [worldkit-assets](https://github.com/pcomans/worldkit-assets) | Tree models and building materials. The harness [installs them from a clone](docs/HOMETOWN.md#open-a-local-preview), and you can reuse them |
+| [worldkit-assets](https://github.com/pcomans/worldkit-assets) | Tree models and building materials. The harness [installs them from a clone](docs/WORLD_STORAGE.md#assets), and you can reuse them |
 
 ## Working on WorldKit itself
 

@@ -10,9 +10,7 @@ export function timeline(clock = () => performance.now()) {
     const frame = { children: 0 }, outer = parent;
     parent = frame;
     const start = clock();
-    try {
-      return fn();
-    } finally {
+    function done() {
       const elapsed = clock() - start;
       parent = outer;
       if (outer) outer.children += elapsed;
@@ -20,6 +18,17 @@ export function timeline(clock = () => performance.now()) {
       total[name] = (total[name] ?? 0) + elapsed;
       calls[name] = (calls[name] ?? 0) + 1;
     }
+    let result;
+    try {
+      result = fn();
+    } catch (error) {
+      done();
+      throw error;
+    }
+    // A step that waits (one at a time, never two side by side) ends when it settles.
+    if (result instanceof Promise) return result.finally(done);
+    done();
+    return result;
   }
   return { self, total, calls, run };
 }

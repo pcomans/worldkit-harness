@@ -29,6 +29,7 @@
 import earcut from "earcut";
 
 import { ClipType, UNITS_PER_METRE, clipPaths, intersect, toPaths } from "./booleans.mjs";
+import { CUT, OUTSIDE } from "./far-mesh.mjs";
 import { bounds, distanceToLine, orient, rectangle } from "./geometry.mjs";
 import { invariant, round3 } from "./util.mjs";
 
@@ -355,20 +356,23 @@ function joinCrossings(paths) {
 
 // A multipolygon cut into grid rows j in [from, to) (row j spans north
 // j·g to (j+1)·g), by halving: each level cuts every vertex once, so a long
-// road costs log(rows) cuts, not one per row. Adds row -> piece to `out`.
-function cutRows(multiPolygon, g, from, to, out) {
+// road costs log(rows) cuts, not one per row. Adds row -> piece to `out`,
+// of the rows in `wanted` [first, end) only: the others' halves are not cut,
+// and each wanted row's piece is what cutting them all gives.
+function cutRows(multiPolygon, g, from, to, out, wanted = [from, to]) {
   if (multiPolygon.length === 0) return out;
   const box = bounds(multiPolygon);
   const low = Math.max(from, Math.floor(box.min_y / g));
   const high = Math.min(to, Math.ceil(box.max_y / g));
+  if (high <= wanted[0] || low >= wanted[1]) return out;
   if (high - low <= 1) {
     if (high > low) out.set(low, multiPolygon);
     return out;
   }
   const middle = Math.floor((low + high) / 2);
   const band = (j0, j1) => intersect(multiPolygon, rectangle(box.min_x - g, j0 * g, box.max_x + g, j1 * g));
-  cutRows(band(low, middle), g, low, middle, out);
-  cutRows(band(middle, high), g, middle, high, out);
+  if (middle > wanted[0]) cutRows(band(low, middle), g, low, middle, out, wanted);
+  if (middle < wanted[1]) cutRows(band(middle, high), g, middle, high, out, wanted);
   return out;
 }
 
@@ -472,21 +476,13 @@ function cellTiles(visual, uncut) {
   return outlineV.length === outlineC.size && outlineV.every(([key]) => outlineC.has(key));
 }
 
-// Owner codes of a cell besides an index into the owners list.
-export const OUTSIDE = -1;
-export const CUT = -2;
-
 /**
  * clip: the place's plan multipolygon, its vertices on millimetres (as
  * util.round3 leaves them; the pipeline rounds the clip polygon so): each
  * is then the centre of its own hot pixel, so the ground's outline keeps
  * the clip polygon's corners. layers: [{ id, parts: [multipolygon] }] in
  * precedence order (first wins), not cut to the clip polygon: each region
- * is cut from the clip polygon's own piece of the terrain triangle. A
- * layer may instead be { id, bands }: an iterable of { to, parts } from
- * south to north, each band's parts lying between the previous band's
- * `to` and its own, taken as the work reaches them, so the layer is never
- * held whole. gridM:
+ * is cut from the clip polygon's own piece of the terrain triangle. gridM:
  * the terrain grid spacing, whole millimetres. chunkCells: grid cells per
  * chunk side; grid cell (i, j) lies in chunk x = floor(i / chunkCells),
  * z = −floor(j / chunkCells) − 1 (CHUNK_FORMAT.md, Chunk grid).
@@ -532,41 +528,52 @@ export function partitionGround({ onChunkRow, ...options }) {
 // partitionGround as a generator: yields [z, chunks] for each finished chunk
 // row, south to north, so a caller can interleave it with other work; it
 // returns { owners, cutCells }.
-export function* partitionRows(options) {
-  const rows = packedRows(options);
-  for (;;) {
-    const { value, done } = rows.next();
-    if (done) return value;
-    const [z, chunks] = value;
-    for (const [key, chunk] of chunks) {
-      const { x, owners, owner } = chunk;
-      const cuts = [];
-      for (let cell = 0; cell < owner.length; cell++) {
-        if (owner[cell] > CUT) continue;
-        cuts.push({ cell, triangles: chunk.triangles(cell) });
-        owner[cell] = CUT;
-      }
-      chunks.set(key, { x, z, owners, owner, cuts });
+export function* partitionRows({ clip, layers, gridM: g, chunkCells }) {
+  const owners = [...layers.map((layer) => layer.id), "terrain"];
+  const chunks = new Map();
+  const chunkZ = (j) => -Math.floor(j / chunkCells) - 1;
+  const chunkOf = (x, z) => {
+    const key = `${x},${z}`;
+    if (!chunks.has(key)) chunks.set(key, { x, z, owners, owner: new Int32Array(chunkCells * chunkCells).fill(OUTSIDE), cuts: [] });
+    return chunks.get(key);
+  };
+  // Cell (i, j)'s place in its chunk: rows north to south, columns west to east.
+  const cellIn = (i, j) => (i - Math.floor(i / chunkCells) * chunkCells) + (Math.floor(j / chunkCells) * chunkCells + chunkCells - 1 - j) * chunkCells;
+  const endRow = Math.ceil(bounds(clip).max_y / g);
+  let cut = 0;
+  for (const { settled, cutCells } of tiledRows({ clip, layers, gridM: g, onCell(i, j, whole, triangles, x0, y0) {
+    const chunk = chunkOf(Math.floor(i / chunkCells), chunkZ(j));
+    const cell = cellIn(i, j);
+    chunk.owner[cell] = whole ?? CUT;
+    if (whole == null) chunk.cuts.push({ cell, triangles: triangles.map(({ owner, corners }) => ({ owner, corners: corners.map(([x, y]) => [x - x0, y - y0]) })) });
+  } })) {
+    cut = cutCells;
+    // A chunk row is done once its last grid row is settled.
+    const z = chunkZ(settled);
+    if (settled !== endRow - 1 && chunkZ(settled + 1) === z) continue;
+    const done = new Map([...chunks].filter(([, chunk]) => chunk.z === z));
+    for (const [key, chunk] of done) {
+      chunk.cuts.sort((a, b) => a.cell - b.cell);
+      chunks.delete(key);
     }
-    yield [z, chunks];
+    yield [z, done];
   }
+  return { owners, cutCells: cut };
 }
 
-// The near mesh reads overlapping windows of a single large chunk. Store a
-// cut at its cell directly: CUT minus the word offset, distinct from OUTSIDE
+// The near mesh reads overlapping windows of the whole place. Store a cut
+// at its cell directly: CUT minus the word offset, distinct from OUTSIDE
 // and every whole owner. Each record is a count then seven words per triangle
 // (owner and three integer millimetre pairs). Append in the tiler's order.
 // No sort, second spatial index or world-sized graph of corner arrays.
 const PAGE_WORDS = 65536;
-class PackedChunk {
+class PackedCells {
   pages = [];
   length = 0;
 
-  constructor(x, z, owners, cells) {
-    this.x = x;
-    this.z = z;
-    this.owners = owners;
-    this.owner = new Int32Array(cells * cells).fill(OUTSIDE);
+  // owner: a word per cell, to be filled.
+  constructor(owner) {
+    this.owner = owner.fill(OUTSIDE);
   }
 
   append(value) {
@@ -583,12 +590,13 @@ class PackedChunk {
     this.pages[page][index] = value;
   }
 
-  addCut(cell, visual, ownerIndex, x0, y0) {
+  // visual: triangles, each with its owner's index.
+  addCut(cell, visual, x0, y0) {
     invariant(CUT - this.length >= -2147483648, "partition cut offset exceeds signed 32-bit range");
     this.owner[cell] = CUT - this.length;
     this.append(visual.length);
-    for (const { id, corners } of visual) {
-      this.append(ownerIndex.get(id));
+    for (const { owner, corners } of visual) {
+      this.append(owner);
       for (const [x, y] of corners) {
         this.append(x - x0);
         this.append(y - y0);
@@ -596,25 +604,67 @@ class PackedChunk {
     }
   }
 
-  triangles(cell) {
-    let at = CUT - this.owner[cell];
-    const read = () => this.pages[Math.floor(at / PAGE_WORDS)][at++ % PAGE_WORDS];
-    const count = read();
-    const triangles = [];
-    for (let i = 0; i < count; i++) {
-      triangles.push({ owner: read(), corners: [[read(), read()], [read(), read()], [read(), read()]] });
-    }
-    return triangles;
+  // The words, in memory other threads read (cutTriangles).
+  words() {
+    const all = new Uint32Array(new SharedArrayBuffer(this.length * 4));
+    this.pages.forEach((page, k) => all.set(page.subarray(0, Math.min(page.length, this.length - k * PAGE_WORDS)), k * PAGE_WORDS));
+    return all;
   }
 }
 
-// Internal representation for slice.mjs. Public partitionRows expands the
-// same checked data into ordinary chunks in row-major order.
-export function* packedRows({ clip, layers, gridM: g, chunkCells, onProgress }) {
+/** The triangles of a cut cell whose code is `code` (PackedCells), from its words. */
+export function cutTriangles(words, code) {
+  let at = CUT - code;
+  const count = words[at++];
+  const triangles = [];
+  for (let i = 0; i < count; i++) {
+    triangles.push({ owner: words[at], corners: [[words[at + 1], words[at + 2]], [words[at + 3], words[at + 4]], [words[at + 5], words[at + 6]]] });
+    at += 7;
+  }
+  return triangles;
+}
+
+/**
+ * Rows [first, end) of a place's partition, `columns` cells each from 0:
+ * written to `owner` (a word per cell, row by row from the south: a whole
+ * cell's owner, OUTSIDE or a cut's code), returning { words (cutTriangles),
+ * cutCells }. layers: as partitionGround's, each with its `owner`, the
+ * index the cells name it by; terrain: the index of the ground no layer
+ * covers. A band is the same whichever bands it is cut with, and a fault is
+ * the one the whole place's tiling would meet first in it.
+ */
+export function partitionBand({ clip, layers, terrain, gridM, columns, rows: [first, end], owner }) {
+  const cells = new PackedCells(owner);
+  const ownerOf = [...layers.map((layer) => layer.owner), terrain];
+  let cutCells = 0;
+  for (const _ of tiledRows({ clip, layers, gridM, rows: [first, end], onCell(i, j, whole, triangles, x0, y0) {
+    invariant(i >= 0 && i < columns, `cell ${i}, ${j} lies outside the band's columns`);
+    const at = (j - first) * columns + i;
+    if (whole != null) owner[at] = ownerOf[whole];
+    else {
+      cutCells += 1;
+      cells.addCut(at, triangles.map((t) => ({ owner: ownerOf[t.owner], corners: t.corners })), x0, y0);
+    }
+  } }));
+  return { words: cells.words(), cutCells };
+}
+
+// A partition's grid rows tiled and checked, from the south. rows: [first,
+// end), those wanted (every row by default); a row on either side is tiled
+// too, for the edges it shares. onCell(i, j, whole, triangles, x0, y0): each
+// cell with ground in a wanted row: whole, the index of the layer it lies in
+// (layers.length: none, the terrain), or null and its triangles, { owner
+// (such an index), corners (plan mm) }, x0, y0 its south-west corner.
+// Yields { settled, cutCells } once row `settled` is done: its joins checked.
+function* tiledRows({ clip, layers, gridM: g, rows: wanted, onCell }) {
   invariant(clip.flat(3).every((value) => round3(value) === value), "the clip polygon's vertices must lie on millimetres");
   const box = bounds(clip);
   const [firstRow, endRow] = [Math.floor(box.min_y / g), Math.ceil(box.max_y / g)];
-  const clipRows = cutRows(clip, g, firstRow, endRow, new Map());
+  const [wantFirst, wantEnd] = [Math.max(firstRow, wanted?.[0] ?? firstRow), Math.min(endRow, wanted?.[1] ?? endRow)];
+  // A wanted row's joins need the rows beside it tiled, and those the rows
+  // beside them cut.
+  const reach = [Math.max(firstRow, wantFirst - 2), Math.min(endRow, wantEnd + 2)];
+  const clipRows = cutRows(clip, g, firstRow, endRow, new Map(), reach);
   // Each polygon of each part is cut into rows on its own, when the work
   // reaches its first row, so only the polygons the rows in flight reach
   // are held cut: a row holds, for each layer present in it, a list of
@@ -623,33 +673,16 @@ export function* packedRows({ clip, layers, gridM: g, chunkCells, onProgress }) 
   // in precedence order, by index).
   const layerRows = new Map();
   const starting = new Map(); // first row -> [layer index, polygon]
-  const start = (index, polygon) => {
-    const first = Math.max(firstRow, Math.floor(bounds([polygon]).min_y / g));
-    if (!starting.has(first)) starting.set(first, []);
-    starting.get(first).push([index, polygon]);
-  };
-  // A layer given a band at a time (`bands`): its next band is taken when
-  // the work reaches the band's south line.
-  const feeds = [];
   for (const [index, layer] of layers.entries()) {
-    if (layer.bands) feeds.push({ index, bands: layer.bands[Symbol.iterator](), to: -Infinity });
-    else for (const polygon of layer.parts.flat()) start(index, polygon);
+    for (const polygon of layer.parts.flat()) {
+      const first = Math.max(firstRow, Math.floor(bounds([polygon]).min_y / g));
+      if (!starting.has(first)) starting.set(first, []);
+      starting.get(first).push([index, polygon]);
+    }
   }
   const cutStarting = (j) => {
-    for (const feed of feeds) {
-      while (feed.to < (j + 1) * g) {
-        const next = feed.bands.next();
-        if (next.done) {
-          feed.to = Infinity;
-          break;
-        }
-        invariant(next.value.to > feed.to, "a layer's bands must come from south to north");
-        feed.to = next.value.to;
-        for (const polygon of next.value.parts.flat()) start(feed.index, polygon);
-      }
-    }
     for (const [index, polygon] of starting.get(j) ?? []) {
-      for (const [row, piece] of cutRows([polygon], g, firstRow, endRow, new Map())) {
+      for (const [row, piece] of cutRows([polygon], g, firstRow, endRow, new Map(), reach)) {
         if (!layerRows.has(row)) layerRows.set(row, new Map());
         const pieces = layerRows.get(row);
         if (!pieces.has(index)) pieces.set(index, []);
@@ -659,6 +692,7 @@ export function* packedRows({ clip, layers, gridM: g, chunkCells, onProgress }) 
     starting.delete(j);
   };
   const owners = [...layers.map((layer) => layer.id), "terrain"];
+  const ownerIndex = new Map(owners.map((id, index) => [id, index]));
 
   // The rows in flight, by j: { first, n, owner, cut }. owner[i − first] is
   // the index in `owners` of the region whole cell i lies in, OUTSIDE or
@@ -704,7 +738,7 @@ export function* packedRows({ clip, layers, gridM: g, chunkCells, onProgress }) 
       if (!regions) continue;
       owner[i - first] = CUT;
       cut.set(i, { layers: reaching, regions });
-      cutCells += 1;
+      if (j >= wantFirst && j < wantEnd) cutCells += 1;
     }
     rows.set(j, { first, n, owner, cut });
   };
@@ -747,17 +781,6 @@ export function* packedRows({ clip, layers, gridM: g, chunkCells, onProgress }) 
   };
   const wholeTriangles = (i, j, ownerId) => cellTriangles(i, j, g).map((triangle) => ({ id: ownerId, corners: triangle.corners }));
 
-  const chunkZ = (j) => -Math.floor(j / chunkCells) - 1;
-  const ownerIndex = new Map(owners.map((id, index) => [id, index]));
-  const chunks = new Map();
-  const chunkOf = (x, z) => {
-    const key = `${x},${z}`;
-    if (!chunks.has(key)) chunks.set(key, new PackedChunk(x, z, owners, chunkCells));
-    return chunks.get(key);
-  };
-  // Cell (i, j)'s place in its chunk: rows north to south, columns west to east.
-  const cellIn = (i, j) => (i - Math.floor(i / chunkCells) * chunkCells) + (Math.floor(j / chunkCells) * chunkCells + chunkCells - 1 - j) * chunkCells;
-
   // Row j tiled, checked and emitted: a cell that fails its tiling check
   // stops the build. Its edges wait in `join` for its neighbours'.
   const join = joinCheck(clip, g, (cell, layerIds, crack) => {
@@ -769,42 +792,29 @@ export function* packedRows({ clip, layers, gridM: g, chunkCells, onProgress }) 
       const ids = cell ? cell.layers.map((layer) => layer.id) : ownerId === "terrain" ? [] : [ownerId];
       if (tiled?.ok === false) throw failure([i, j], ids, new Error("its regions do not tile the cell"));
       const visual = tiled?.visual ?? wholeTriangles(i, j, ownerId);
-      const chunk = chunkOf(Math.floor(i / chunkCells), chunkZ(j));
-      const at = cellIn(i, j);
-      if (tiled == null) chunk.owner[at] = ownerIndex.get(ownerId);
-      else if (visual.length > 0) {
+      if (j >= wantFirst && j < wantEnd) {
         const [x0, y0] = cellCorners(i, j, g)[0];
-        chunk.addCut(at, visual, ownerIndex, x0, y0);
+        if (tiled == null) onCell(i, j, ownerIndex.get(ownerId), null, x0, y0);
+        else if (visual.length > 0) onCell(i, j, null, visual.map(({ id, corners }) => ({ owner: ownerIndex.get(id), corners })), x0, y0);
       }
       join.add([i, j], ids, j, visual);
     });
   };
 
-  // A chunk row is done once its last grid row is settled.
-  const finishChunkRow = (z) => {
-    const done = new Map();
-    for (const [key, chunk] of chunks) {
-      if (chunk.z !== z) continue;
-      done.set(key, chunk);
-      chunks.delete(key);
-    }
-    return [z, done];
-  };
-
+  // The polygons that start south of the first row cut, in the order the
+  // whole place's tiling takes them.
+  for (const j of [...starting.keys()].filter((row) => row < reach[0]).sort((a, b) => a - b)) cutStarting(j);
   // Row j's tiling needs rows j − 1 to j + 1 cut; its edges are settled once
   // row j + 1 is tiled.
-  for (let j = firstRow; j < endRow + 2; j += 1) {
+  for (let j = reach[0]; j < wantEnd + 2; j += 1) {
     if (j < endRow) computeRow(j);
-    if (rows.has(j - 1)) tileRow(j - 1);
+    if (rows.has(j - 1) && j - 1 >= wantFirst - 1) tileRow(j - 1);
     const settled = j - 2;
-    join.settle(settled);
+    if (settled < wantFirst) join.forget(settled);
+    else join.settle(settled);
     rows.delete(settled);
-    const finished = settled + 1 - firstRow;
-    if (onProgress && finished > 0 && (finished % 128 === 0 || settled === endRow - 1))
-      onProgress(finished, endRow - firstRow, cutCells);
-    if (settled >= firstRow && (settled === endRow - 1 || chunkZ(settled + 1) !== chunkZ(settled))) yield finishChunkRow(chunkZ(settled));
+    if (settled >= wantFirst) yield { settled, cutCells };
   }
-  return { owners, cutCells };
 }
 
 // A cell's regions (cellRegions) snapped to `pixels` and tiled: { visual,
@@ -870,6 +880,10 @@ function joinCheck(clip, g, onCrack) {
           else waiting.set(`${keyOf(a)}>${keyOf(b)}`, { a, b, cell, layerIds, row });
         }
       }
+    },
+    // Drops those of rows up to `row`, checked with the band they are in.
+    forget(row) {
+      for (const [key, { row: at }] of waiting) if (at <= row) waiting.delete(key);
     },
     // Checks the waiting edges of rows up to `row`.
     settle(row) {

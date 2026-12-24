@@ -11,8 +11,11 @@
 import Constrainautor from "@kninnug/constrainautor";
 import Delaunator from "delaunator";
 
-import { CUT, OUTSIDE } from "./ground-partition.mjs";
 import { invariant } from "./util.mjs";
+
+// Owner codes of a cell besides an index into the owners list.
+export const OUTSIDE = -1;
+export const CUT = -2;
 
 // The owner of no ground: outside the place.
 export const NONE = -1;

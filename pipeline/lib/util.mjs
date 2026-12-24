@@ -1,16 +1,10 @@
 // Small shared helpers: assertions, millimetre rounding and deterministic JSON.
 
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-
 export const ROUNDING_M = 0.001;
 
 export function invariant(condition, message) {
   if (!condition) throw new Error(message);
 }
-
-// A file's SHA-256, hex.
-export const fileSha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 // Rounds to the millimetre grid every emitted coordinate uses; never returns -0.
 export function round3(value) {
