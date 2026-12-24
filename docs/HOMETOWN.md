@@ -15,8 +15,8 @@ wrong.
 ## What must stay true
 
 - **It stays theirs and local.** The place and its output live outside the
-  harness, with `WK_WORLD_ROOT` and `WK_CACHE_REMOTE` unset. Publishing,
-  forks, accounts and paid services are their choice.
+  harness, with `WK_WORLD_ROOT`, `WK_CACHE_REMOTE` and `WK_INPUTS_REMOTE`
+  unset. Publishing, forks, accounts and paid services are their choice.
 - **Photos are reference only.** Work from dated views, and copy none into
   the world.
 - **Gaps stay visible.** Report the build verdict even when the player
@@ -24,11 +24,16 @@ wrong.
 
 ## What is easy to miss
 
-- The player needs a GPU, for screenshots too. Check before the downloads.
+- They play in WorldKit's own [Bevy player](../player/README.md), a native
+  window. It needs a GPU, for screenshots too. Check before the downloads.
 - [Setup](PRACTICES.md#setup) includes `WK_ASSETS`,
   `WK_MACHINE_LOCK` and `node tools/world-assets.mjs install`.
-- The fetcher gets elevation from 3DEP, so the United States. Elsewhere the
-  place needs a [local raster](PLACE.md). Check coverage first.
+- The fetcher works only where 3DEP has elevation, so the United States.
+  Elsewhere you prepare the place by hand: write [place.json](PLACE.md), cut
+  the map with `osmium extract --strategy smart --set-bounds`, and turn open
+  elevation data into the raster that page describes, with the margin it
+  asks for. Lidar measurements accept only the US height datum (NAVD88), so
+  leave them out there.
 - A small place can still need a large regional map. The
   [dry run](FETCH.md) tells you the size.
 - Measured roofs need lidar: `--ept` in the fetch, `"world": "world"` in
@@ -51,9 +56,13 @@ Turn the neighborhood into an outline and plan the fetch with
 With absolute paths in `PLACE` and `OUT`, from the repository root:
 
 ```sh
-node tools/machine-lock.mjs run --name=hometown -- npm run build -- "$PLACE/place.json" "$OUT" &&
+node tools/machine-lock.mjs run --name=hometown -- npm run build -- "$PLACE/place.json" "$OUT" --grade
 (cd player && cargo run --release -- --world "$OUT")
 ```
+
+`--grade` fits the roads and the ground beside them. Without it they follow
+the raw survey. With lidar and mapped walls it also fits the walls, which
+needs the [solver setup](MAPPED_WALLS.md#running-a-surveyed-build).
 
 The first run also compiles the player. The second line alone reopens the
 world. `--at` and `--shot` take
@@ -69,6 +78,9 @@ use the same ones before and after each change.
 | Many similar houses at once | [Family discovery](../.claude/skills/family-discovery/SKILL.md), then [families](FAMILIES.md) |
 | A landmark | [Detailed content](../.claude/skills/detailed-content/SKILL.md) |
 | Lane markings, parked cars, street furniture | [Street paint](../tools/street-study/README.md#standalone-place) |
+
+The landmark guide stops for the owner's review before each stage. That is
+for the shared world. Here, keep going and show them the result.
 
 Look places up with whatever browser or search you have. Only the automatic
 photo capture for looks needs Browserbase, a paid service.
