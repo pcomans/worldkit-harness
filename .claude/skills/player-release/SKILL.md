@@ -1,0 +1,68 @@
+---
+name: player-release
+description: Release a new version of the WorldKit player, in the browser or as the Mac app, for the world that is already live. Use when asked to ship, publish or deploy the player, the web build or the app.
+---
+
+# Player release
+
+You have the player. The world is built and published by someone else.
+The two meet at the public channel, which names the world release that every
+player opens. A player release takes that world as it finds it: it builds,
+publishes and rolls back no world. When you seem to need one of those, you
+have a finding for whoever has the world, not a next step.
+
+They are apart because they move at different speeds. A player builds in
+minutes, a world in hours and often on another machine. Neither should wait
+for the other, and a fault in one should not be patched in the other.
+
+## Does it open the live world?
+
+This decides everything else, so find it out first: open the public channel
+with the player you mean to release. The native player answers soonest. Only a
+phone refuses a world for lacking small maps.
+
+**It refuses the world.** Main can hold a player that needs something the live
+world does not have yet. Released, it would stop the game for everyone. Hold it
+until such a world is live, or release your fix alone on top of the player that
+is live now. Tell whoever has the world what is missing, by name.
+
+**It opens, and then crashes or crawls.** Find out which side it is before
+changing anything. If the live player fails in the live world too, look at the
+world before the player. If it is the world, hand over the measurement: which
+tiles, how heavy, and what fills them. An iPhone once crashed because of street
+curbs drawn in tiles kilometres away. No change to the player would have been
+the right fix.
+
+## A release is done when
+
+- [ ] The code is reviewed and on main, or the branch it came from is named.
+- [ ] The build that goes out opened the live world and was played: in a desktop
+      browser, and on an iPhone over several fresh loads with the Demo from the
+      Debug menu. Peak memory on the phone and frame times are compared with the
+      player it replaces. For the Mac app, the same on a Mac.
+- [ ] The published files hold no path of the machine that built them.
+- [ ] The public address serves the new player, and the rest of the site is as
+      it was.
+- [ ] The report names the commit, the world release it was tested with, how to
+      go back, and what was not tested.
+
+If a phone or a permission is missing, say which box stays open.
+
+## Good to know
+
+- [The player's README](../../../player/README.md) has the build and its
+  settings, [SAFARI.md](../../../docs/SAFARI.md) how to measure and debug on an
+  iPhone, and [PUBLISHING.md](../../../docs/PUBLISHING.md) the Mac app's release
+  and what the channel holds.
+- The Mac app is released by the workflow in the public repository once main is
+  mirrored there. It costs everyone a download, so ship it for what the app
+  itself needs. The rest of this list is about the browser player.
+- The website is not deployed from Git, and several people publish to it. A
+  deployment replaces the whole site, so start from the files and the settings
+  file of the one that is live at that moment and change only the player's.
+- `/play` needs the header `Cross-Origin-Opener-Policy: same-origin`. Without it
+  an iPhone can count two pages' memory as one.
+- Check a preview deployment first. Uploading a file through a raw API call has
+  corrupted the program before; a preview deployment of the same files did not.
+- Going back is an older deployment of the site. Check that it opens the world
+  that is live now.

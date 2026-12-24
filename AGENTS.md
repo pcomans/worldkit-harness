@@ -63,7 +63,10 @@ Above every other rule here:
 4. **The harness is the product, the world is the evidence.**
 5. **Avoid new app downloads and Apple notarization for world updates.**
    Reuse the signed player by default. If the world needs a new player
-   capability, release the updated player and world together. What belongs
+   capability, verify the two together first. Then the world goes live and the
+   player follows at once: in between, the live player refuses the world. The
+   two are separate tracks: whoever has the player neither builds nor publishes
+   the world, and whoever has the world does not release the player. What belongs
    to a place comes from the asset store: pinned from `worldkit-assets`,
    published with the world and streamed. The player carries only what every
    world shares, or its download grows with each place we add. See the

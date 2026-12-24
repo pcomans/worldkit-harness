@@ -14,7 +14,12 @@ session keeps the same release.
 | --- | --- |
 | Geography, building geometry, trees, painted streets or texture maps using supported formats | Publish the verified world. Reuse the installed player. |
 | Game logic, UI or performance fixes compatible with the same content | Release the player. Keep the world channel. |
-| A format, material or kind of street object the released player does not have | Prepare and verify a compatible player and world together, and release both. Players from before then refuse the world by its version. |
+| A format, material or kind of street object the released player does not have | Agree on the change between the two tracks. Verify the new player with the new world, publish the world, then the player at once. Players from before then refuse the world by its version, so the game is down for everyone in between. |
+
+The player and the world are separate tracks that meet at the channel, and
+usually different agents have them. The [player release skill](../.claude/skills/player-release/SKILL.md)
+is for the first. The rest of this page is mostly for the second. A finding
+about the other track is handed over with its evidence.
 
 GitHub Releases carries the player archive and checksum. Keep generated
 tiles, world models and world texture maps out of the download.
@@ -50,6 +55,12 @@ flowchart TD
 Use the [joined build and local release requirements](WORLD_STORAGE.md#local-releases).
 A normal publication requires a successful `complete.json`, pinned
 assets and an acquisition receipt. Keep the release store outside the build.
+
+Before publishing, play the packed world in the player that will open it, on
+an iPhone too, and compare the weight of its tiles with the live release. The
+coarse tiles count most: every session loads them, wherever it starts. Curbs
+drawn in them once made a world four times as heavy there, and iPhones ended
+the page. [SAFARI.md](SAFARI.md) has the limit and how to measure.
 
 ### Early previews
 
