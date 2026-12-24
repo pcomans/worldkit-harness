@@ -71,10 +71,19 @@ Above every other rule here:
    published with the world and streamed. The player carries only what every
    world shares, or its download grows with each place we add. See the
    [publishing design](docs/PUBLISHING.md).
-6. **Time is precious.** Before a run, know the question it answers, and
-   take the smallest run that gives the same signal. A full build or a whole
-   city is for what nothing smaller can show. Run the tests that relate to
-   the change. Stop a run once its answer no longer matters.
+6. **Time is precious.** Before a task or a run, set an ambitious but
+   achievable goal: the question it answers, what done looks like and how
+   long it should take, in proportion to the change. Take the smallest run
+   that gives the same signal, and the tests that relate to the change. A
+   full build or a whole city is for what nothing smaller can show.
+   - Checking a tiny change with a five-hour run is a red flag before it
+     starts. So is a quick check that turns into one.
+   - Agents judge elapsed time badly, so put the budget on a real clock
+     that goes off while the run is still going.
+   - When it goes off, the run is over budget. Look at why, then shrink it,
+     change the approach or stop it. To go on, set a new budget and say why.
+   - A budget is there to make us rethink. It never lowers the bar for done
+     or excuses a skipped check.
 
 ## Done is in the built world
 
