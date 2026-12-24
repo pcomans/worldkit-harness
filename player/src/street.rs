@@ -1,17 +1,15 @@
-//! [Study] Worn, marked and furnished streets, from the folder `--streets` names.
+//! [Study] Worn, marked and furnished streets (tools/street-study).
 //!
-//! The folder (tools/street-study) holds a small plan of paint and wear for each near tile, four
-//! ground textures, models, and a list of what stands where. The build's meshes keep every edge
-//! and kerb: this gives their surfaces a material, and stands things on them.
+//! The player brings what all streets are made of: ground textures, waves and models. The world
+//! brings what is drawn from its own map: a small plan of paint and wear for each near tile, and
+//! the lists of what stands where. The build's meshes keep every edge and kerb: this gives their
+//! surfaces a material, and stands things on them.
 
-use std::{
-    f32::consts::{FRAC_PI_2, TAU},
-    path::Path,
-};
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 use bevy::{
     asset::{
-        RenderAssetUsages, embedded_asset,
+        AssetLoader, AssetPath, LoadContext, RenderAssetUsages, embedded_asset,
         io::{AssetReaderError, AssetSource, AssetSourceBuilder, Reader},
     },
     camera::{
@@ -20,10 +18,7 @@ use bevy::{
     },
     ecs::system::SystemParam,
     gltf::{Gltf, GltfLoaderSettings, GltfMesh},
-    image::{
-        CompressedImageFormats, ImageAddressMode, ImageFormat, ImageFormatSetting, ImageLoaderSettings, ImageSampler,
-        ImageSamplerDescriptor, ktx2_buffer_to_image,
-    },
+    image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ktx2_buffer_to_image},
     light::NotShadowCaster,
     math::DVec2,
     pbr::{ExtendedMaterial, MaterialExtension},
@@ -33,17 +28,18 @@ use bevy::{
         AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
     },
     shader::ShaderRef,
-    tasks::{AsyncComputeTaskPool, Task, block_on, poll_once},
+    tasks::{AsyncComputeTaskPool, Task, block_on},
 };
 use bevy_rapier3d::prelude::Collider;
 use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::{
     geo::{FINEST, TileId},
-    mips::Prepared,
+    mips::{self, Prepared},
     props::Props,
-    release::Error,
+    release::{Error, Release, StreetLists, StreetMap, object},
     rocks::{Heap, Rocks, Stone, heap},
+    stream::{RETRY_S, World_},
     tile::{INFERRED_CONCRETE, INFERRED_WALK, Surface, Tile},
     verge::{Cover, Lawn, Triangle, Verge, grow, stakes, well_edge, well_soil},
     water::Water,
@@ -69,12 +65,6 @@ const CAR_COLOURS: [(u32, [f32; 3]); 8] = [
     (3, [0.03, 0.07, 0.05]),
     (3, [0.24, 0.19, 0.12]),
 ];
-
-/// Is this picture a tile's map of paint and wear? Those are named by the tile's numbers.
-pub fn is_map(path: &Path) -> bool {
-    path.to_str()
-        .is_some_and(|name| name.starts_with(|c: char| c.is_ascii_digit()))
-}
 
 pub type Ground = ExtendedMaterial<StandardMaterial, Street>;
 
@@ -206,7 +196,6 @@ struct Model {
 
 /// The ground's materials, and the street maps on their way to them.
 struct Maps {
-    names: HashSet<String>,
     colours: Handle<Image>,
     relief: Handle<Image>,
     /// Ground with a street map has its own material; all other ground of a kind shares one.
@@ -220,7 +209,8 @@ struct Coming {
     tile: TileId,
     /// Both pictures were here a frame ago, so that the renderer has them.
     here: bool,
-    name: String,
+    /// One could not be fetched: its tile is shown without paint while it is asked for again.
+    failed: bool,
     paint: Handle<Image>,
     direction: Handle<Image>,
 }
@@ -232,12 +222,12 @@ impl Maps {
         grounds: &mut Assets<Ground>,
         server: &AssetServer,
         id: TileId,
+        map: Option<&StreetMap>,
         surface: &str,
     ) -> Option<Handle<Ground>> {
         let (layer, tint, kind) = made_of(surface)?;
-        let name = format!("{}_{}_{}", id.level, id.x, id.y);
-        let mapped = matches!(kind, 1 | 2) && self.names.contains(&name);
-        let key = (mapped.then_some(id), surface.to_owned());
+        let map = map.filter(|_| matches!(kind, 1 | 2));
+        let key = (map.map(|_| id), surface.to_owned());
         if let Some(kept) = self.known.get(&key).and_then(|id| grounds.get_strong_handle(*id)) {
             return Some(kept);
         }
@@ -261,31 +251,14 @@ impl Maps {
             },
         });
         self.known.insert(key, made.id());
-        if mapped {
-            let map = |path: String, smooth: bool| {
-                server
-                    .load_builder()
-                    .with_settings(move |s: &mut ImageLoaderSettings| {
-                        s.is_srgb = false;
-                        s.asset_usage = RenderAssetUsages::RENDER_WORLD;
-                        if smooth {
-                            s.format = ImageFormatSetting::Format(ImageFormat::Ktx2);
-                            // Streets are seen almost edge on.
-                            s.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                                anisotropy_clamp: 8,
-                                ..ImageSamplerDescriptor::linear()
-                            });
-                        }
-                    })
-                    .load::<Image>(path)
-            };
+        if let Some(map) = map {
             self.coming.push(Coming {
                 ground: made.id(),
                 tile: id,
                 here: false,
-                paint: map(format!("streets://{name}.webp"), true),
-                direction: map(format!("streets://{name}.dir.png"), false),
-                name,
+                failed: false,
+                paint: server.load(object(&map.paint, PAINT)),
+                direction: server.load(object(&map.direction, DIRECTION)),
             });
         }
         Some(made)
@@ -298,13 +271,14 @@ impl Maps {
                 return false;
             }
             let states = [&c.paint, &c.direction].map(|h| server.load_state(h));
-            if states.iter().any(|s| s.is_failed()) {
+            let failed = states.iter().any(|s| s.is_failed());
+            if failed && !c.failed {
                 error!(
-                    "the street map {} cannot be read: its ground is drawn without paint",
-                    c.name
+                    "the street map of {:?} could not be loaded; asking again in {RETRY_S} s",
+                    c.tile
                 );
-                return false;
             }
+            c.failed = failed;
             if !std::mem::replace(&mut c.here, states.iter().all(|s| s.is_loaded())) {
                 return true;
             }
@@ -349,15 +323,65 @@ impl Study {
     }
 }
 
-/// Registers `streets://` for the study's folder. Add before `DefaultPlugins`.
+/// What the pictures of a street map are called when they are asked for. They are read here and not by
+/// Bevy's own reader, which would forget how when it loads one again (texture.rs asks for it).
+pub const PAINT: &str = "paint";
+pub const DIRECTION: &str = "direction";
+
+#[derive(TypePath)]
+struct Painted;
+
+impl AssetLoader for Painted {
+    type Asset = Image;
+    type Settings = ();
+    type Error = Error;
+
+    async fn load(&self, file: &mut dyn Reader, _: &(), ctx: &mut LoadContext<'_>) -> Result<Image, Error> {
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).await?;
+        let usage = RenderAssetUsages::RENDER_WORLD;
+        if ctx.path().get_full_extension().as_deref() == Some(DIRECTION) {
+            return Ok(Image::from_dynamic(image::load_from_memory(&bytes)?, false, usage));
+        }
+        let made = crate::work::run::<mips::StreetMap>(bytes).await?;
+        let mut paint = ktx2_buffer_to_image(&made.0, CompressedImageFormats::BC, false)?;
+        paint.asset_usage = usage;
+        // Streets are seen almost edge on.
+        paint.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            anisotropy_clamp: 8,
+            ..ImageSamplerDescriptor::linear()
+        });
+        Ok(paint)
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &[PAINT, DIRECTION]
+    }
+}
+
+/// Registers `streets://` for the files the player brings. Add before `DefaultPlugins`.
 pub struct StreetSourcePlugin {
-    pub folder: Option<String>,
+    pub streets: bool,
+}
+
+/// Inside the Mac app, or where this checkout's pinned assets are installed (tools/world-assets.mjs),
+/// or beside the page.
+fn own_files() -> String {
+    if cfg!(target_arch = "wasm32") {
+        return "assets/streets".into();
+    }
+    let program = std::env::current_exe().unwrap_or_default();
+    if program.to_string_lossy().contains(".app/Contents/MacOS/") {
+        let inside = program.with_file_name("../Resources/streets");
+        return inside.to_string_lossy().into_owned();
+    }
+    concat!(env!("CARGO_MANIFEST_DIR"), "/streets").into()
 }
 
 impl Plugin for StreetSourcePlugin {
     fn build(&self, app: &mut App) {
-        if let Some(folder) = &self.folder {
-            let mut files = AssetSource::get_default_reader(folder.clone());
+        if self.streets {
+            let mut files = AssetSource::get_default_reader(own_files());
             app.register_asset_source(
                 "streets",
                 AssetSourceBuilder::new(move || Box::new(Prepared::models_and_pictures(files()))),
@@ -369,6 +393,7 @@ impl Plugin for StreetSourcePlugin {
 pub fn plugin(app: &mut App) {
     embedded_asset!(app, "street.wesl");
     app.init_resource::<Taken>()
+        .register_asset_loader(Painted)
         .add_plugins(MaterialPlugin::<Ground>::default())
         .add_systems(Startup, open)
         .add_systems(
@@ -389,45 +414,65 @@ pub fn plugin(app: &mut App) {
 
 /// The street files on their way. No tile is laid before they are here.
 #[derive(Resource)]
-pub struct Opening(Task<Result<Files, Error>>);
+pub struct Opening {
+    files: Task<Result<Files, Error>>,
+    /// Asked for once the world has opened.
+    lists: Option<Task<Result<Lists, Error>>>,
+}
 
-/// What the street files hold, but for the maps and models, which come when they are needed.
-struct Files {
+/// What stands on the world's streets.
+struct Lists {
     things: Vec<Thing>,
-    /// None where there is no list of them.
-    stones: Option<Vec<Stone>>,
-    names: HashSet<String>,
+    stones: Vec<Stone>,
+}
+
+/// What the player's own street files hold, but for the models, which come when they are needed.
+struct Files {
     colours: Image,
     relief: Image,
     waves: Vec<u8>,
 }
 
 fn open(mut commands: Commands, options: Res<crate::options::Options>, server: Res<AssetServer>) {
-    if options.streets.is_some() {
-        let server = server.clone();
-        commands.insert_resource(Opening(AsyncComputeTaskPool::get().spawn(read(server))));
+    if options.streets {
+        commands.insert_resource(Opening {
+            files: AsyncComputeTaskPool::get().spawn(read(server.clone())),
+            lists: None,
+        });
     }
 }
 
 async fn file(server: &AssetServer, name: &str) -> Result<Vec<u8>, AssetReaderError> {
+    let path = AssetPath::parse(name);
     let source = server
-        .get_source("streets")
+        .get_source(path.source())
         .map_err(|e| crate::release::failed(e.to_string()))?;
     let mut bytes = Vec::new();
-    let mut file = source.reader().read(Path::new(name)).await?;
+    let mut file = source.reader().read(path.path()).await?;
     file.read_to_end(&mut bytes).await?;
     Ok(bytes)
 }
 
-async fn list<T: DeserializeOwned>(server: &AssetServer, name: &str) -> Result<T, Error> {
-    let bytes = file(server, name).await.map_err(|e| format!("{name}: {e}"))?;
+/// One of the world's lists, empty where it has none.
+async fn list<T: DeserializeOwned>(server: &AssetServer, name: Option<String>) -> Result<Vec<T>, Error> {
+    let Some(name) = name else { return Ok(vec![]) };
+    let name = object(&name, "json");
+    let bytes = file(server, &name).await.map_err(|e| format!("{name}: {e}"))?;
     Ok(serde_json::from_slice(&bytes).map_err(|e| format!("{name}: {e}"))?)
+}
+
+async fn read_lists(server: AssetServer, streets: StreetLists) -> Result<Lists, Error> {
+    Ok(Lists {
+        things: list(&server, streets.objects).await?,
+        stones: list(&server, streets.rocks).await?,
+    })
 }
 
 /// A picture's texels with its smaller copies, already on their way when this returns.
 fn picture(server: &AssetServer, name: String) -> Task<Result<Image, Error>> {
     let server = server.clone();
     AsyncComputeTaskPool::get().spawn(async move {
+        let name = format!("streets://{name}");
         let bytes = file(&server, &name).await.map_err(|e| format!("{name}: {e}"))?;
         Ok(ktx2_buffer_to_image(&bytes, CompressedImageFormats::NONE, false).map_err(|e| format!("{name}: {e}"))?)
     })
@@ -441,18 +486,7 @@ async fn read(server: AssetServer) -> Result<Files, Error> {
     };
     let (colours, relief) = (all("color"), all("relief"));
     let waves = picture(&server, crate::water::SHEET.into());
-    let stones = match file(&server, "rocks.json").await {
-        Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(|e| format!("rocks.json: {e}"))?),
-        Err(AssetReaderError::NotFound(_)) => {
-            warn!("the street files have no rocks.json: mapped rock armour is drawn without its stones");
-            None
-        }
-        Err(e) => return Err(format!("rocks.json: {e}").into()),
-    };
     Ok(Files {
-        things: list(&server, "objects.json").await?,
-        stones,
-        names: list(&server, "index.json").await?,
         colours: layers(colours, TextureFormat::Rgba8UnormSrgb).await?,
         relief: layers(relief, TextureFormat::Rgba8Unorm).await?,
         waves: crate::water::read(waves.await?.data.ok_or("waves.webp is empty")?).await?,
@@ -505,6 +539,8 @@ async fn layers(pictures: Vec<Task<Result<Image, Error>>>, format: TextureFormat
 fn opened(
     mut commands: Commands,
     mut opening: ResMut<Opening>,
+    world: Option<Res<World_>>,
+    releases: Res<Assets<Release>>,
     server: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -513,15 +549,23 @@ fn opened(
     mut waters: ResMut<Assets<Water>>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let Some(files) = block_on(poll_once(&mut opening.0)) else {
+    let Some(release) = world.and_then(|w| releases.get(&w.0)) else {
         return;
     };
+    let Opening { files, lists } = &mut *opening;
+    let lists = lists
+        .get_or_insert_with(|| AsyncComputeTaskPool::get().spawn(read_lists(server.clone(), release.streets.clone())));
+    if !files.is_finished() || !lists.is_finished() {
+        return;
+    }
+    let (files, lists) = (block_on(files), block_on(lists));
     commands.remove_resource::<Opening>();
-    match files {
-        Ok(mut files) => {
+    match files.and_then(|files| Ok((files, lists?))) {
+        Ok((mut files, lists)) => {
             let sea = crate::water::make(std::mem::take(&mut files.waves), &mut images, &mut waters);
             let study = Study::new(
                 files,
+                lists,
                 sea.0.clone(),
                 &server,
                 &mut images,
@@ -530,9 +574,9 @@ fn opened(
                 &mut grounds,
             );
             info!(
-                "street study: {} maps, {} kinds of thing",
-                study.maps.names.len(),
-                study.models.len()
+                "street study: {} models, {} tiles with things on them",
+                study.models.len(),
+                study.things.len()
             );
             commands.insert_resource(sea);
             commands.insert_resource(study);
@@ -548,6 +592,7 @@ fn opened(
 impl Study {
     fn new(
         files: Files,
+        lists: Lists,
         water: Handle<Water>,
         server: &AssetServer,
         images: &mut Assets<Image>,
@@ -557,7 +602,7 @@ impl Study {
     ) -> Self {
         let mut things: HashMap<TileId, Vec<Thing>> = default();
         let mut models: HashMap<String, Model> = default();
-        for (id, mut thing) in files.things.into_iter().enumerate() {
+        for (id, mut thing) in lists.things.into_iter().enumerate() {
             thing.id = id;
             let names = if thing.kind.starts_with("car-") {
                 ["", "-far", "-body", "-wheel"]
@@ -617,11 +662,10 @@ impl Study {
             stakes: (meshes.add(stakes()), plain(0.17, 0.10, 0.055)),
         };
         Self {
-            rocks: files.stones.map(|list| Rocks::new(list, server, materials)),
+            rocks: (!lists.stones.is_empty()).then(|| Rocks::new(lists.stones, server, materials)),
             wells,
             water,
             maps: Maps {
-                names: files.names,
                 colours,
                 relief,
                 known: default(),
@@ -661,7 +705,8 @@ fn dress(
     heaps: Query<&ChildOf, With<Heap>>,
 ) {
     for (visual, Undressed(id)) in &tiles {
-        if !study.maps.coming.iter().any(|c| c.tile == *id) && !heaps.iter().any(|h| h.parent() == visual) {
+        if !study.maps.coming.iter().any(|c| c.tile == *id && !c.failed) && !heaps.iter().any(|h| h.parent() == visual)
+        {
             commands.entity(visual).remove::<Undressed>();
         }
     }
@@ -833,6 +878,7 @@ impl Streets<'_> {
         bounds: Aabb,
         surface: &Surface,
         id: TileId,
+        map: Option<&StreetMap>,
         server: &AssetServer,
     ) -> bool {
         let Some(study) = &mut self.study else { return false };
@@ -846,7 +892,7 @@ impl Streets<'_> {
             ));
             return true;
         }
-        let Some(material) = study.maps.ground(&mut self.grounds, server, id, &surface.name) else {
+        let Some(material) = study.maps.ground(&mut self.grounds, server, id, map, &surface.name) else {
             return false;
         };
         commands.spawn((
@@ -997,7 +1043,9 @@ mod tests {
         ecs::system::RunSystemOnce,
         image::{CompressedImageFormatSupport, CompressedImageFormats},
         render::{RenderPlugin, settings::WgpuSettings},
+        time::TimeUpdateStrategy,
     };
+    use std::time::Duration;
 
     const HERE: TileId = TileId {
         level: FINEST,
@@ -1005,20 +1053,17 @@ mod tests {
         y: 6,
     };
 
-    /// An app that draws nothing, with these street files, and the ground of one mapped tile.
-    fn mapped(files: &[(&str, Vec<u8>)]) -> (App, Maps, Handle<Ground>) {
+    /// An app that draws nothing, with a world of these files, and the ground of one mapped tile.
+    fn mapped(files: &[(&str, Vec<u8>)]) -> (App, Dir, Maps, Handle<Ground>) {
         let dir = Dir::default();
+        let world = dir.clone();
         for (name, bytes) in files {
             dir.insert_asset(name.as_ref(), bytes.clone());
         }
         let mut app = App::new();
         app.register_asset_source(
-            "streets",
-            AssetSourceBuilder::new(move || {
-                Box::new(Prepared::models_and_pictures(Box::new(MemoryAssetReader {
-                    root: dir.clone(),
-                })))
-            }),
+            "world",
+            AssetSourceBuilder::new(move || Box::new(MemoryAssetReader { root: world.clone() })),
         )
         .add_plugins(
             DefaultPlugins
@@ -1034,11 +1079,13 @@ mod tests {
                 .disable::<bevy::log::LogPlugin>(),
         )
         .insert_resource(CompressedImageFormatSupport(CompressedImageFormats::BC))
-        .init_asset::<Ground>();
+        .init_asset::<Ground>()
+        .register_asset_loader(Painted)
+        .add_plugins(crate::texture::plugin)
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs(1)));
         app.finish();
         app.cleanup();
         let mut maps = Maps {
-            names: [format!("{}_{}_{}", HERE.level, HERE.x, HERE.y)].into(),
             colours: default(),
             relief: default(),
             known: default(),
@@ -1046,19 +1093,25 @@ mod tests {
         };
         let server = app.world().resource::<AssetServer>().clone();
         let mut grounds = app.world_mut().resource_mut::<Assets<Ground>>();
-        let ground = maps.ground(&mut grounds, &server, HERE, "road_vehicle").unwrap();
-        (app, maps, ground)
+        let map = StreetMap {
+            paint: "a".into(),
+            direction: "b".into(),
+        };
+        let ground = maps
+            .ground(&mut grounds, &server, HERE, Some(&map), "road_vehicle")
+            .unwrap();
+        (app, dir, maps, ground)
     }
 
-    fn settle(app: &mut App, maps: &mut Maps) {
+    fn settle(app: &mut App, maps: &mut Maps, until: impl Fn(&Maps) -> bool) {
         let server = app.world().resource::<AssetServer>().clone();
         for _ in 0..500 {
             app.update();
             maps.lay(&mut app.world_mut().resource_mut::<Assets<Ground>>(), &server);
-            if maps.coming.is_empty() {
+            if until(maps) {
                 return;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
         }
         panic!("the maps never settled");
     }
@@ -1086,9 +1139,9 @@ mod tests {
             picture(image::ColorType::Rgba8, image::ImageFormat::WebP),
             picture(image::ColorType::L8, image::ImageFormat::Png),
         );
-        let (mut app, mut maps, ground) = mapped(&[("18_5_6.webp", paint), ("18_5_6.dir.png", direction)]);
+        let (mut app, _, mut maps, ground) = mapped(&[("a.paint", paint), ("b.direction", direction)]);
         assert_eq!(drawn(&app, &ground), (false, false), "without paint, and at once");
-        settle(&mut app, &mut maps);
+        settle(&mut app, &mut maps, |m| m.coming.is_empty());
         assert_eq!(drawn(&app, &ground), (false, true));
         let before = app.world().resource::<Assets<Image>>().len();
         drop(ground);
@@ -1103,18 +1156,30 @@ mod tests {
     }
 
     #[test]
-    fn ground_whose_map_is_broken_or_missing_stays_without_paint() {
+    fn a_map_that_failed_holds_nothing_up_and_is_laid_once_it_comes() {
         let paint = picture(image::ColorType::Rgba8, image::ImageFormat::WebP);
+        let direction = picture(image::ColorType::L8, image::ImageFormat::Png);
         for files in [
-            vec![
-                ("18_5_6.webp", b"no picture".to_vec()),
-                ("18_5_6.dir.png", picture(image::ColorType::L8, image::ImageFormat::Png)),
-            ],
-            vec![("18_5_6.webp", paint)],
+            vec![("a.paint", b"no picture".to_vec()), ("b.direction", direction.clone())],
+            vec![("a.paint", paint.clone())],
         ] {
-            let (mut app, mut maps, ground) = mapped(&files);
-            settle(&mut app, &mut maps);
+            let (mut app, dir, mut maps, ground) = mapped(&files);
+            settle(&mut app, &mut maps, |m| m.coming[0].failed);
             assert_eq!(drawn(&app, &ground), (false, false));
+            dir.insert_asset("a.paint".as_ref(), paint.clone());
+            dir.insert_asset("b.direction".as_ref(), direction.clone());
+            settle(&mut app, &mut maps, |m| m.coming.is_empty());
+            assert_eq!(drawn(&app, &ground), (false, true));
+            let street = &app.world().resource::<Assets<Ground>>().get(&ground).unwrap().extension;
+            let paint = app
+                .world()
+                .resource::<Assets<Image>>()
+                .get(street.paint.as_ref().unwrap());
+            let about = &paint.unwrap().texture_descriptor;
+            assert_eq!(
+                (about.format, about.array_layer_count(), about.mip_level_count),
+                (TextureFormat::Bc5RgUnorm, 2, 3)
+            );
         }
     }
 

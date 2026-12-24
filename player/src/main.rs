@@ -68,7 +68,7 @@ fn main() -> AppExit {
             return AppExit::from_code(2);
         }
     };
-    let streets = options.streets.is_some();
+    let streets = options.streets;
     let mut app = App::new();
     let mut own = AssetSource::get_default_reader(own_files());
     app.register_asset_source(
@@ -126,9 +126,7 @@ fn main() -> AppExit {
         release::WorldSourcePlugin {
             world: options.world.clone(),
         },
-        street::StreetSourcePlugin {
-            folder: options.streets.clone(),
-        },
+        street::StreetSourcePlugin { streets },
         plugins,
         RapierPhysicsPlugin::<NoUserData>::default(),
     ))

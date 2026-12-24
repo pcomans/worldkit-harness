@@ -5,12 +5,13 @@
 //
 // A pin (assets.lock.json) is { commit, files }: the asset repository's full
 // commit and the SHA-256 of every file it holds under trees/, textures/ and
-// streets/. The street files are the player's: no world ships them.
+// streets/. Under streets/, what is drawn from a place's map ships with the
+// world that pins it; what every world's streets share is the player's.
 // The files are read from the repository's history at that commit, so one
 // checkout serves every pin whatever it has checked out.
 // A world pins what it ships. This checkout pins what its tests, tools and
 // unpinned builds use; `install` copies those from $WK_ASSETS into assets/
-// and player/streets/, where Git ignores them.
+// and player/streets/, where Git ignores them. It leaves a place's streets out.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,8 +28,12 @@ export const INSTALL_DIRS = Object.freeze([...ASSET_DIRS.map(dir => "assets/" + 
 const HELD = ["trees", "textures", STREETS];
 
 const streets = name => name.startsWith(STREETS + "/");
-/** The pinned files a world ships: all but the streets. */
-export const shipped = pin => Object.fromEntries(Object.entries(pin.files).filter(([name]) => !streets(name)));
+/** Drawn from one place's map: the painted tiles, and the lists of what stands on them. */
+const ofPlace = name => /^streets\/(\d+_\d+_\d+\.|(index|objects|rocks)\.json$)/u.test(name);
+/** The pinned files a world ships: all but those the player brings. */
+export const shipped = pin => Object.fromEntries(Object.entries(pin.files).filter(([name]) => !streets(name) || ofPlace(name)));
+/** The pinned files a checkout installs: all but one place's. */
+const installable = pin => Object.keys(pin.files).filter(name => !ofPlace(name));
 const installed = name => (streets(name) ? "player/" : "assets/") + name;
 const pinnable = name => [...ASSET_DIRS, STREETS].some(dir => name.startsWith(dir + "/")) && !/(^|\/)\.git/u.test(name);
 const git = (repo, ...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 64 << 20 });
@@ -42,14 +47,16 @@ function committed(repo, commit) {
   });
 }
 
-/** Writes the asset files of `commit` under `dest`, from the repository's
+/** Writes the files `names` of `commit` under `dest`, from the repository's
  * history: what is checked out there, edited or not, plays no part. */
 function extract(repo, commit, names, dest) {
   mkdirSync(dest, { recursive: true });
   using work = mkdtempDisposableSync(join(dirname(dest), ".archive-"));
   const tar = join(work.path, "assets.tar");
+  const list = join(work.path, "names");
+  writeFileSync(list, names.join("\n") + "\n");
   git(repo, "archive", "--format=tar", `--output=${tar}`, commit, "--", ...new Set(names.map(name => name.split("/")[0])));
-  execFileSync("tar", ["-xf", tar, "-C", dest]);
+  execFileSync("tar", ["-xf", tar, "-C", dest, "-T", list]);
 }
 
 /** Refuses a commit `repo` does not hold and a pin that is not whole. */
@@ -71,13 +78,13 @@ function checkSource(repo, { commit, files }) {
   for (const name of held) if (!Object.hasOwn(files, name)) throw Error(`The pin leaves out ${name}: write it again (node tools/world-assets.mjs pin)`);
 }
 
-/** Puts the pinned files but the streets into the new folder `dest`, or checks that they are there. */
+/** Puts the pinned files a world ships into the new folder `dest`, or checks that they are there. */
 export function stageAssets(repo, dest, pin) {
   checkSource(repo, pin);
   const files = shipped(pin);
   const names = Object.keys(files);
   if (existsSync(dest)) {
-    for (const dir of ASSET_DIRS) {
+    for (const dir of [...ASSET_DIRS, STREETS]) {
       const root = join(dest, dir);
       for (const name of existsSync(root) ? Object.keys(inventory(root)) : [])
         if (!Object.hasOwn(pin.files, dir + "/" + name)) throw Error(`Unpinned asset: ${dir}/${name}`);
@@ -120,7 +127,7 @@ const conflictFix = "keep any work of your own, move the affected folder aside a
 export function installAssets(root, repo) {
   const pin = readPin(root), problem = installedWrong(root, pin);
   if (problem) throw Error(`${problem}: ${conflictFix}`);
-  const missing = missingAssets(root, Object.keys(pin.files));
+  const missing = missingAssets(root, installable(pin));
   if (!missing.length) return pin.commit;
   checkSource(needRepo(repo), pin);
   mkdirSync(join(root, "assets"), { recursive: true });
@@ -140,18 +147,18 @@ export function installAssets(root, repo) {
 export function checkInstalled(root) {
   const pin = readPin(root), problem = installedWrong(root, pin);
   if (problem) return { problem, fix: conflictFix };
-  const [missing] = missingAssets(root, Object.keys(pin.files));
+  const [missing] = missingAssets(root, installable(pin));
   return { problem: missing ? `${installed(missing)} is not installed` : "" };
 }
 
 export const installProblem = root => checkInstalled(root).problem;
 
 /** The first installed file that the pin does not name, or names with other content, or "". */
-function installedWrong(root, { files }) {
-  const pinned = new Map(Object.entries(files).map(([name, sha]) => [installed(name), sha]));
+function installedWrong(root, pin) {
+  const pinned = new Map(installable(pin).map(name => [installed(name), pin.files[name]]));
   for (const dir of INSTALL_DIRS)
     for (const [name, sha] of existsSync(join(root, dir)) ? Object.entries(inventory(join(root, dir))) : []) {
-      if (!pinned.has(`${dir}/${name}`)) return `${dir}/${name} is not in ${PIN}`;
+      if (!pinned.has(`${dir}/${name}`)) return `${dir}/${name} is not installed from ${PIN}`;
       if (pinned.get(`${dir}/${name}`) !== sha) return `${dir}/${name} is not the one ${PIN} names`;
     }
   return "";
@@ -178,7 +185,7 @@ export function pinOf(repo) {
  */
 export function prepareAssets(out, checkout = ROOT) {
   if (!process.env.WK_WORLD_ROOT) {
-    const [missing] = missingAssets(checkout, Object.keys(shipped(readPin(checkout))));
+    const [missing] = missingAssets(checkout, installable(readPin(checkout)).filter(name => !streets(name)));
     if (missing) throw Error(`${installed(missing)} is not installed: run node tools/world-assets.mjs install`);
     return undefined;
   }

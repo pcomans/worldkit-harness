@@ -1,13 +1,17 @@
-# The player's street files
+# Street files
 
-The Bevy player draws lived-in streets from a folder: `player/streets`,
-`Resources/streets` inside the Mac app, or `assets/streets` beside the web page
-(`player/mac-app.sh` and `player/web/build.sh` copy it in).
-`node tools/world-assets.mjs install` puts the pinned files there.
-Without it the player stops and says so; `--streets off` plays without it. The
-folder is about 40 MB and is kept in
-[worldkit-assets](https://github.com/pcomans/worldkit-assets/tree/main/streets). To
-change a file, commit it there and write the pin again.
+Lived-in streets have two halves, both kept in
+[worldkit-assets](https://github.com/pcomans/worldkit-assets/tree/main/streets):
+
+- **What every world shares:** ground textures, waves, and the models of cars
+  and street furniture. The player carries these, from `player/streets`.
+- **What is drawn from one place's map:** the painted tiles, `index.json`,
+  `objects.json` and `rocks.json`. The world that pins them stages them in its
+  build's `assets/streets`, publishes them and streams them, so painting
+  another area is a world update and not a new app.
+
+To change a file, commit it there and write the pin again, in the world's
+repository for a place's streets.
 
 These are study tools. Nothing in the world build reads what they write.
 
@@ -15,22 +19,19 @@ These are study tools. Nothing in the world build reads what they write.
 
 Use a checkout with [its pinned assets installed](../../docs/WORLD_STORAGE.md#assets),
 `osmium` and `python3` with NumPy, SciPy, Pillow and Shapely 2. Set `PLACE`
-to the [fetched place](../../docs/FETCH.md) directory. The painter uses
-its existing OSM file. Choose a fresh output folder in scratch.
+to the [fetched place](../../docs/FETCH.md) directory, whose OSM file the
+painter uses, and `OUT` to the folder its build wrote.
 
 ```sh
 node tools/machine-lock.mjs run --name=streets -- \
-  node tools/paint-streets.mjs "$PLACE/place.json" "$WK_SCRATCH/streets"
+  node tools/paint-streets.mjs "$PLACE/place.json" "$OUT"
 ```
 
-Append the printed `--streets` argument to the [player](../../player/README.md)
-command. The tool verifies the installed models and textures it copies, runs
-`roads.mjs` and `paint.py` over the place bounds, then checks the paint and
-direction maps at levels 16–18 and the models for every object, including
-car parts. It leaves the installed folder alone. The optional `rocks.json`
-belongs to its original shore and stays there. The player warns and draws
-no rock armour stones without it. A street cut short in the OSM extract
-can also end abruptly at the edge of the paint.
+It runs `roads.mjs` and `paint.py` over the place bounds, checks the paint and
+direction maps at levels 16–18 and that the player has a model for every
+object, and puts them in `$OUT/assets/streets`. The
+[player](../../player/README.md) draws them when it opens that build. A street
+cut short in the OSM extract can also end abruptly at the edge of the paint.
 
 ## What is in it
 
@@ -69,8 +70,7 @@ cwebp -exact -sharp_yuv -q 80 -alpha_q 80 "$ORIGINALS/boulder.png" -o "$OUT/boul
 Extract about 500 m more than you paint, so that streets at the edge are whole.
 Painting another area into the same folder keeps the first. `rocks.py` writes one
 list and stops where the map has no rock armour: give it an extract that covers
-every shore you want. The player needs all of these files except `rocks.json`,
-without which it warns and draws no stones.
+every shore you want.
 
 Where each file comes from and its terms: [LICENSE-ASSETS.md](../../LICENSE-ASSETS.md).
 

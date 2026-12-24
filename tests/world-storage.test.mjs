@@ -43,11 +43,11 @@ test("a link in the asset repository is refused", () => {
   symlinkSync("/etc/hosts", join(repo, "trees/hosts"));
   assert.throws(() => assetRepo(repo, {}), /Expected a regular file: trees\/hosts/);
 });
-const TREE = "trees/pine/0.glb", MAP = "textures/swatches/s.0/normal.png", STREET = "streets/index.json";
+const TREE = "trees/pine/0.glb", MAP = "textures/swatches/s.0/normal.png", KIT = "streets/waves.webp";
 
 test("a standalone build needs this checkout's trees and swatches, independently of the player's streets", () => {
   const checkout = temporaryDir(), out = join(checkout, "out");
-  put(checkout, "assets.lock.json", JSON.stringify({ files: { [STREET]: digest("[]"), [TREE]: digest("tree"), [MAP]: digest("map") } }));
+  put(checkout, "assets.lock.json", JSON.stringify({ files: { [KIT]: digest("waves"), [TREE]: digest("tree"), [MAP]: digest("map") } }));
   put(checkout, "assets/" + TREE, "tree");
   assert.throws(() => prepareAssets(out, checkout), /swatches.*normal\.png.*node tools\/world-assets\.mjs install/);
   put(checkout, "assets/" + MAP, "map");
@@ -69,8 +69,8 @@ test("a new asset pin keeps conflicting content available for review and install
 
 test("a pin names every file under trees/, textures/ and streets/, and nothing else of the repository", () => {
   const repo = join(temporaryDir(), "assets");
-  const pin = assetRepo(repo, { [TREE]: "tree", [MAP]: "map", "trees/README.md": "", [STREET]: "[]", "README.md": "read" });
-  assert.deepEqual(pin.files, { [STREET]: digest("[]"), [MAP]: digest("map"), "trees/README.md": digest(""), [TREE]: digest("tree") });
+  const pin = assetRepo(repo, { [TREE]: "tree", [MAP]: "map", "trees/README.md": "", [KIT]: "waves", "README.md": "read" });
+  assert.deepEqual(pin.files, { [KIT]: digest("waves"), [MAP]: digest("map"), "trees/README.md": digest(""), [TREE]: digest("tree") });
   put(repo, TREE, "edit");
   assert.throws(() => pinOf(repo), /Commit the assets first/);
 });
@@ -120,18 +120,23 @@ test("install puts the checkout's own pin in its assets, again without a change,
   assert.equal(readFileSync(join(checkout, "assets", TREE), "utf8"), "my own work");
 });
 
-test("street files are installed for the player and never staged into a world", () => {
+test("a world ships the streets drawn from its map, and the player what all streets share", () => {
   const root = temporaryDir(), repo = join(root, "assets"), checkout = join(root, "checkout"), world = join(root, "world");
-  const pin = assetRepo(repo, { [TREE]: "tree", [STREET]: "[]" });
+  const place = ["18_5_6.dir.png", "18_5_6.webp", "index.json", "objects.json", "rocks.json"], shared = ["ground_0_color.webp", "models/car-test.glb", "waves.webp"];
+  const pin = assetRepo(repo, { [TREE]: "tree", ...Object.fromEntries([...place, ...shared].map(name => ["streets/" + name, name])) });
   stageAssets(repo, world, pin);
   stageAssets(repo, world, pin);
-  assert.deepEqual(readdirSync(world), ["trees"]);
+  assert.deepEqual(Object.keys(inventory(join(world, "streets"))).sort(), place);
+  put(world, "streets/18_9_9.webp", "stale");
+  assert.throws(() => stageAssets(repo, world, pin), /Unpinned asset: streets\/18_9_9\.webp/);
   put(checkout, "assets.lock.json", JSON.stringify(pin));
   installAssets(checkout, repo);
-  assert.equal(readFileSync(join(checkout, "player", STREET), "utf8"), "[]");
+  assert.equal(installProblem(checkout), "");
+  assert.deepEqual(Object.keys(inventory(join(checkout, "player/streets"))).sort(), shared);
   assert.deepEqual(readdirSync(join(checkout, "assets")), ["trees"]);
-  put(checkout, "player/streets/mine.png", "my own work");
-  assert.match(installProblem(checkout), /player\/streets\/mine\.png is not in assets\.lock\.json/);
+  // Left over from when the player carried them: they would be packed into the app.
+  put(checkout, "player/streets/18_5_6.webp", "18_5_6.webp");
+  assert.match(installProblem(checkout), /player\/streets\/18_5_6\.webp is not installed from assets\.lock\.json/);
 });
 
 test("install adds what a newer pin asks for and leaves the rest where it is", () => {
@@ -139,7 +144,7 @@ test("install adds what a newer pin asks for and leaves the rest where it is", (
   put(checkout, "assets.lock.json", JSON.stringify(assetRepo(repo, { [TREE]: "tree" })));
   installAssets(checkout, repo);
   const before = statSync(join(checkout, "assets", TREE)).ino;
-  put(checkout, "assets.lock.json", JSON.stringify(assetRepo(repo, { "trees/pine/1.glb": "another", [STREET]: "[]" })));
+  put(checkout, "assets.lock.json", JSON.stringify(assetRepo(repo, { "trees/pine/1.glb": "another", [KIT]: "waves" })));
   assert.match(installProblem(checkout), /is not installed/);
   installAssets(checkout, repo);
   assert.equal(installProblem(checkout), "");

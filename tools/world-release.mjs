@@ -103,6 +103,14 @@ function completed(directory) {
   return receipt;
 }
 
+/** The pin of the assets a joined build was made with. A build that lacks a file it ships is refused. */
+function shippedPin(directory, files) {
+  const pin = json(member(directory,"places/assets.lock.json"));
+  const [wrong] = Object.entries(shipped(pin)).find(([name,sha]) => files.assets[name] !== sha) ?? [];
+  if (wrong) throw Error("The build does not hold the pinned asset "+wrong+". Build the world again");
+  return pin;
+}
+
 // A completed geometry verdict is reviewable. A crash, partial selection,
 // missing input pin or changed asset is never an early preview.
 function previewCandidate(directory,receipt) {
@@ -119,11 +127,10 @@ function previewCandidate(directory,receipt) {
   if (!lines.length || lines.length !== data.files || digest(lines.join("\n")) !== data.sha256 ||
       Object.keys(pin.files).length !== lines.length || Object.keys(acquired).some(path=>pin.files[path]!==acquired[path]))
     throw Error("Changed preview acquisition");
-  const asset = json(member(directory,"places/assets.lock.json"));
   const files = {assets:inventory(member(directory,"out/assets")),tiles:inventory(member(directory,"out/tiles"))};
-  const needsPin = name => /^(trees|textures)\/.+\.(glb|png)$/u.test(name);
-  if (!Object.keys(asset.files).length || Object.entries(shipped(asset)).some(([name,sha])=>files.assets[name]!==sha) ||
-      Object.keys(files.assets).some(name => needsPin(name) && !Object.hasOwn(asset.files,name)))
+  const asset = shippedPin(directory,files);
+  const needsPin = name => /^((trees|textures)\/.+\.(glb|png)$|streets\/)/u.test(name);
+  if (!Object.keys(asset.files).length || Object.keys(files.assets).some(name => needsPin(name) && !Object.hasOwn(asset.files,name)))
     throw Error("Changed preview asset");
   const release = {assets:asset.commit,downloads:digest(JSON.stringify(pin)),files};
   if (receipt.previewInputs && JSON.stringify(receipt.previewInputs) !== JSON.stringify(release))
@@ -143,6 +150,7 @@ export function pack(directory, store, option) {
     ({release,preview} = previewCandidate(directory,receipt));
     if (option !== "--preview="+preview.id) throw Error("Wrong or changed preview");
   } else if (receipt.verdict !== "" || !release?.files) throw Error("Expected a successful pinned joined build");
+  else shippedPin(directory,release.files);
   const {harness,places:world,data,toolchain,flags} = receipt;
   const {assets,files,downloads} = release;
   if (!downloads) throw Error("Missing acquisition receipt");

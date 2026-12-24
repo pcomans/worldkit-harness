@@ -12,14 +12,16 @@ session keeps the same release.
 
 | Change | Action |
 | --- | --- |
-| Geography, building geometry, trees or texture maps using supported formats | Publish the verified world. Reuse the installed player. |
+| Geography, building geometry, trees, painted streets or texture maps using supported formats | Publish the verified world. Reuse the installed player. |
 | Game logic, UI or performance fixes compatible with the same content | Release the player. Keep the world channel. |
-| A format or material the released player cannot read | Prepare and verify a compatible player and world together, and release both. Players from before then refuse the world by its version. |
+| A format, material or kind of street object the released player does not have | Prepare and verify a compatible player and world together, and release both. Players from before then refuse the world by its version. |
 
 GitHub Releases carries the player archive and checksum. Keep generated
 tiles, world models and world texture maps out of the download.
 The playable character ships with the executable: its rig, animations and
-shirt artwork are in `player/assets/`.
+shirt artwork are in `player/assets/`. So do the textures and models all
+streets share. Street paint, and the lists of parked cars, street furniture
+and boulders, are drawn from one place's map and ship with its world.
 Change the character through a player release. World asset pins cannot
 override the avatar. Source art stays
 in the asset repository at the revision selected by the world. Private B2 storage
@@ -178,15 +180,18 @@ Keep the existing session open to confirm it remains on its original ID.
 | `objects/<sha256>` | Immutable JSON, subtree page, GLB or compressed texture |
 
 Each sparse page contains its subtree availability bytes, child page
-hashes and tile entries keyed by [grid address](WORLD.md). Each tile names
-its own dependencies. Changing a single level-18 tile changes that object
+hashes, and tile and street map entries keyed by [grid address](WORLD.md).
+Each tile names its own dependencies. Changing a single level-18 tile changes that object
 and its three index pages. The new manifest and channel bring the total to
 six writes when other files stay identical. A geometry change can also
 change coarser meshes. Those changed bytes get new identities too.
 
 The asset index maps tree model files to GLB hashes, and swatches to the
 metres one repeat covers, the hashes of their three maps, and under `small`
-those of the maps for phones.
+those of the maps for phones. Its `streets` names the lists of what stands on
+the streets. It is empty for a world whose streets nobody painted, and missing
+in releases from before worlds brought their streets: the player and the
+rollback command refuse those.
 The player fetches only the dependencies of requested tiles. Embedded
 tree textures and baked geometry stay inside their GLBs. Repeated uses
 share the same objects.

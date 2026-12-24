@@ -20,9 +20,8 @@ pub struct Options {
     pub size: Option<UVec2>,
     /// What the debug menu shows from the first frame on.
     pub debug: Debug,
-    /// A folder of street maps, ground textures and what stands on the street (tools/street-study).
-    /// None draws the world without them: `--streets off`.
-    pub streets: Option<String>,
+    /// Whether to draw street paint and what stands on the streets. `--streets off` does not.
+    pub streets: bool,
     /// A folder for the pictures of a scripted, timed run.
     pub tour: Option<String>,
     pub film: Option<String>,
@@ -92,21 +91,6 @@ fn named(text: &str) -> Result<Vec<(String, Place)>, String> {
         .collect()
 }
 
-/// Where the street files are: inside the Mac app, or where this checkout's pinned assets are installed
-/// (tools/world-assets.mjs), or beside the page.
-fn own_streets() -> Option<String> {
-    if cfg!(target_arch = "wasm32") {
-        return Some("assets/streets".into());
-    }
-    let program = std::env::current_exe().unwrap_or_default();
-    let folder = if program.to_string_lossy().contains(".app/Contents/MacOS/") {
-        program.with_file_name("../Resources/streets")
-    } else {
-        concat!(env!("CARGO_MANIFEST_DIR"), "/streets").into()
-    };
-    Some(folder.to_string_lossy().into_owned())
-}
-
 /// What was asked for: the command line, or on the web the page's address, where
 /// `?at=1.5,2.5,ground` stands for `--at 1.5,2.5,ground`.
 #[cfg(not(target_arch = "wasm32"))]
@@ -148,7 +132,7 @@ impl Options {
     pub fn read(mut args: impl Iterator<Item = String>) -> Result<Self, String> {
         let mut o = Self {
             shot_timeout_s: 90.0,
-            streets: own_streets(),
+            streets: true,
             ..default()
         };
         o.world = std::env::var("WK_WORLD_CHANNEL")
@@ -174,7 +158,10 @@ impl Options {
                 }
                 "--shot" => o.shot = Some(value()?),
                 "--debug" => o.debug = Debug::parse(&value()?).map_err(|e| format!("--debug: {e}"))?,
-                "--streets" => o.streets = Some(value()?).filter(|folder| folder != "off"),
+                "--streets" => match value()?.as_str() {
+                    "off" => o.streets = false,
+                    other => return Err(format!("--streets: {other:?} is not off")),
+                },
                 "--tour" => o.tour = Some(value()?),
                 #[cfg(not(target_arch = "wasm32"))]
                 "--film" => o.film = Some(value()?),
@@ -222,7 +209,7 @@ impl Options {
                 }
                 _ => {
                     return Err(format!(
-                        "unknown option {arg}: --world <channel url|build folder>, --at <lat,lon[,height|ground[,heading[,pitch]]]>, --graphics <percent>,<off|low|medium|high>, --shot <png>, --size <width>x<height>, --streets <folder|off>, --tour <folder>, --film <route.json> [--fps <rate>] [--film-detail-m <metres>] --output <movie.mp4>, --debug <text,camera,tiles,holes,unknown,reflections>"
+                        "unknown option {arg}: --world <channel url|build folder>, --at <lat,lon[,height|ground[,heading[,pitch]]]>, --graphics <percent>,<off|low|medium|high>, --shot <png>, --size <width>x<height>, --streets off, --tour <folder>, --film <route.json> [--fps <rate>] [--film-detail-m <metres>] --output <movie.mp4>, --debug <text,camera,tiles,holes,unknown,reflections>"
                     ));
                 }
             }
@@ -329,12 +316,12 @@ mod tests {
     #[test]
     fn streets_are_drawn_unless_turned_off() {
         let streets = |args: &[&str]| {
-            let args = ["--world", "https://example.test/channels/v1.json"].iter().chain(args);
-            Options::read(args.map(|a| a.to_string())).unwrap().streets
+            let args = ["--world", "https://made.up/channels/v1.json"].iter().chain(args);
+            Options::read(args.map(|a| a.to_string())).map(|o| o.streets)
         };
-        assert!(streets(&[]).unwrap().ends_with("streets"));
-        assert_eq!(streets(&["--streets", "off"]), None);
-        assert_eq!(streets(&["--streets", "/mine"]).unwrap(), "/mine");
+        assert_eq!(streets(&[]), Ok(true));
+        assert_eq!(streets(&["--streets", "off"]), Ok(false));
+        assert!(streets(&["--streets", "/mine"]).unwrap_err().contains("/mine"));
     }
 }
 

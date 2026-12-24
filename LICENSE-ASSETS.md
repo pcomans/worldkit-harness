@@ -10,6 +10,8 @@ them for any purpose, including commercially, if you give credit:
 changes.
 
 - `studies/*/*.jpg`: renders of our street-tree models.
+- `player/icon/`: the WorldKit icon. Its letter comes from the typeface
+  Erica One, © 2011 LatinoType (SIL Open Font License 1.1).
 - `docs/terrain/images/`: our renders of terrain experiments. The San
   Francisco renders show map data © OpenStreetMap contributors (ODbL,
   <https://www.openstreetmap.org/copyright>) and elevation from the USGS
@@ -17,9 +19,10 @@ changes.
   City of Helsinki's 2021 elevation model and 2017 reality mesh (City of
   Helsinki, CC BY 4.0). Keep those credits with the images.
 
-## The Bevy player's street files
+## The street files
 
-`player/mac-app.sh` packs these into the app. They are kept in
+`player/mac-app.sh` packs these into the app, but for those drawn from map
+data, which are published with their world. They are kept in
 [worldkit-assets](https://github.com/pcomans/worldkit-assets/tree/main/streets);
 [how they are made](tools/street-study/README.md).
 

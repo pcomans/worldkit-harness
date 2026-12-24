@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { digest } from "../pipeline/lib/file-inventory.mjs";
-import { forPhones, planWorld, rollback, upload, switchChannel, worldFolder } from "../tools/lib/world-host.mjs";
+import { temporaryDir } from "./helpers.mjs";
+import { forPhones, hostedPlan, planWorld, rollback, upload, switchChannel, worldFolder } from "../tools/lib/world-host.mjs";
 
 function memory() {
   const data = new Map(), writes = [];
@@ -15,7 +18,7 @@ function memory() {
   }};
 }
 
-function build(change,swatches=()=>({})) {
+function build(change, swatches = () => ({}), streets = { streets: {} }) {
   const objects = new Map();
   const add = bytes => {
     const id = digest(bytes);
@@ -25,11 +28,11 @@ function build(change,swatches=()=>({})) {
   const pages = new Map();
   for (const side of ["w","e"]) {
     for (const level of [0,7,14]) pages.set(side+"/s/"+level+"/0/0.subtree",
-      {bytes:Buffer.from("availability"), tiles:{}});
+      {bytes:Buffer.from("availability"), tiles:{}, streets:{}});
     pages.get(side+"/s/14/0/0.subtree").tiles[side+"/t/14/0/0.glb"] =
       add(side === "e" ? change : "unchanged");
   }
-  return planWorld(objects,pages,{tileset:add("tileset"),library:add("library"),assets:add(JSON.stringify({trees:{},swatches:swatches(add)}))});
+  return planWorld(objects,pages,{tileset:add("tileset"),library:add("library"),assets:add(JSON.stringify({trees:{},swatches:swatches(add),...streets}))});
 }
 
 test("a changed tile writes only its branch, release and channel. Rollback reuses all bytes", async()=>{
@@ -91,7 +94,6 @@ test("a concurrent winner keeps the channel",async()=>{
 });
 
 test("rollback by immutable release ID rechecks dependencies without a local project",async()=>{
-  const {rollback}=await import("../tools/lib/world-host.mjs");
   const store=memory(),a=build("a"),b=build("b");
   await upload(store,a,"new");
   await upload(store,b,a.id);
@@ -120,6 +122,51 @@ test("a world is published to the folder its public address names", () => {
   assert.equal(worldFolder("https://store.test/a/b2/channels/v1.json"), "a/b2/");
   for (const wrong of [undefined, "", "http://store.test/channels/v1.json", "https://store.test/a/", "https://store.test/a/channels/v1.json?x"])
     assert.throws(() => worldFolder(wrong), /WK_WORLD_CHANNEL/);
+});
+
+test("no rollback to a world from before worlds brought their streets", async () => {
+  const store = memory(), old = build("old", undefined, {}), next = build("next");
+  await upload(store, old, "new");
+  await upload(store, next, old.id);
+  await assert.rejects(rollback(store, old.id, next.id), /before worlds brought their streets/);
+});
+
+test("a world is published with its streets, each map on the page of its tile, and rolls back only with all of them", async () => {
+  const root = temporaryDir(), files = { assets: {}, tiles: {} };
+  const put = (group, name, bytes = name) => {
+    const path = join(root, group, name);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, bytes);
+    files[group][name] = digest(bytes);
+  };
+  put("assets", "materials.json", '{"materials":{}}');
+  // East tile 18/5/6 is column 2^18 + 5 of the grid. The other map's tile is not in this world.
+  const map = "streets/18_262149_6";
+  for (const name of [map + ".webp", map + ".dir.png", "streets/18_1_1.webp", "streets/objects.json"]) put("assets", name);
+  const tiles = ["e/t/18/5/6.glb", "e/t/18/5/7.glb"];
+  for (const name of ["tileset.json", "library.json", ...tiles]) put("tiles", name);
+  writeFileSync(join(root, "release.json"), JSON.stringify({ files }));
+  const plan = hostedPlan(root, temporaryDir(), (_root, _files, observer) => {
+    for (const side of ["w", "e"]) for (const level of [0, 7, 14]) observer.page(`${side}/s/${level}/0/0.subtree`, Buffer.from(side + level));
+    for (const tile of tiles) observer.tile("e/s/14/0/0.subtree", tile, { asset: {} }, new Map());
+  });
+  const read = id => JSON.parse(plan.objects.get(id)());
+  const manifest = JSON.parse(plan.bytes);
+  const down = id => { const page = read(id); return Object.values(page.children).length ? down(Object.values(page.children)[0]) : page; };
+  const sha = name => files.assets[name];
+  assert.deepEqual(down(manifest.roots["e/s/0/0/0.subtree"]).streets, { [tiles[0]]: { paint: sha(map + ".webp"), direction: sha(map + ".dir.png") } });
+  assert.deepEqual(read(manifest.assets).streets, { objects: sha("streets/objects.json") });
+  assert.ok(!plan.objects.has(sha("streets/18_1_1.webp")));
+  const store = memory(), next = build("next");
+  await upload(store, plan, "new");
+  await upload(store, next, plan.id);
+  for (const name of [map + ".dir.png", "streets/objects.json"]) {
+    const key = "objects/" + sha(name), bytes = store.data.get(key);
+    store.data.delete(key);
+    await assert.rejects(rollback(store, plan.id, next.id), /missing/, name);
+    store.data.set(key, bytes);
+  }
+  await rollback(store, plan.id, next.id);
 });
 
 test("a phone's picture is the same file without its largest level", () => {

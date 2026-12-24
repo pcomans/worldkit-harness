@@ -29,13 +29,15 @@ The world root owns `assets.lock.json`. Its `commit` is the full Git
 revision of the asset repository. Its `files` object maps relative paths
 under `trees/`, `textures/` and `streets/` to lowercase SHA-256 digests: every
 file that revision holds there, the models and textures with their metadata
-and the player's street files. Custom hero art needs a consuming model definition
+and the street files. Custom hero art needs a consuming model definition
 before it can ship. The player character stays in the harness.
 
 The harness has an `assets.lock.json` of its own in the same form. Its
 tests, its tools and builds of a place without a world pin use those
 assets. Git ignores them in `assets/trees/`, `assets/textures/swatches/` and
-`player/streets/`:
+`player/streets/`. Of the street files it installs only what every world
+shares. The painted maps and the lists of what stands on the streets belong to
+a place, so they are staged with the world that pins them:
 
 ```sh
 git clone https://github.com/pcomans/worldkit-assets.git "$WK_ASSETS"

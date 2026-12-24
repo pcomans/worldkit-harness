@@ -761,9 +761,17 @@ test("pack a build with its models, check every byte, and refuse what is damaged
   cpSync(build,join(joined,"out"),{recursive:true});
   const save = () => writeFileSync(join(joined,"complete.json"),JSON.stringify(receipt));
   save();
+  const assetFile = join(joined,"places/assets.lock.json");
+  const assetPin = {commit:meta.assets,files:{[model]:digest("A")}};
+  mkdirSync(join(joined,"places"));
+  writeFileSync(assetFile,JSON.stringify(assetPin));
   assert.throws(() => pack(joined,store),/acquisition/);
   receipt.release.downloads = meta.downloads;
   save();
+  // Built before its pin's streets were staged: published, its streets would be bare.
+  writeFileSync(assetFile,JSON.stringify({...assetPin,files:{...assetPin.files,"streets/18_5_6.webp":digest("map")}}));
+  assert.throws(() => pack(joined,store),/does not hold the pinned asset streets\/18_5_6\.webp/);
+  writeFileSync(assetFile,JSON.stringify(assetPin));
   const packed = pack(joined,store);
   assert.equal(JSON.parse(readFileSync(join(packed,"release.json"))).downloads,meta.downloads);
   const {previewId} = await import("../tools/world-release.mjs");
@@ -773,8 +781,7 @@ test("pack a build with its models, check every byte, and refuse what is damaged
   writeFileSync(join(place,"sources.json"),"{}");
   const pin = {sources:digest("{}"),files:{input:digest("source")}};
   writeFileSync(join(place,"downloads.lock.json"),JSON.stringify(pin));
-  const assetFile = join(joined,"places/assets.lock.json");
-  const assetPin = {commit:meta.assets,files:{[model]:digest("A"),"textures/test.png":digest("test")}};
+  assetPin.files["textures/test.png"] = digest("test");
   mkdirSync(join(joined,"out/assets/textures"));
   writeFileSync(join(joined,"out/assets/textures/test.png"),"test");
   writeFileSync(assetFile,JSON.stringify(assetPin));
@@ -800,6 +807,8 @@ test("pack a build with its models, check every byte, and refuse what is damaged
   rmSync(join(joined,"out/assets/textures"),{recursive:true});
   receipt.release = originalReceipt;
   save();
+  delete assetPin.files["textures/test.png"];
+  writeFileSync(assetFile,JSON.stringify(assetPin));
   writeFileSync(join(joined,"out/assets",model),"unexpected");
   assert.throws(() => pack(joined,store),/Changed file/);
   const library = JSON.parse(readFileSync(join(tiles,"library.json")));

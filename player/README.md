@@ -38,10 +38,11 @@ HTTPS address ending in `/channels/v1.json`. Either can be set as
 `WK_WORLD_CHANNEL` instead. Downloaded files are checked and kept in the
 system's cache folder, 4 GB at most.
 
-The street files (ground textures, parked cars, street furniture and street
-maps) come from the `streets/` folder of worldkit-assets at the commit
-`assets.lock.json` pins. `node tools/world-assets.mjs install` puts them in
-`player/streets/`, and `--streets off` plays without them.
+What all streets are made of (ground textures, models of cars and street
+furniture) comes with the player: `node tools/world-assets.mjs install` puts
+it in `player/streets/`. What is painted on them and stands on them comes with
+the world, from `assets/streets/` of a build. `--streets off` plays without
+either.
 
 | Option | What it does |
 | --- | --- |
@@ -116,7 +117,7 @@ cargo run --release -- --world "$CHANNEL" --streets off \
   --film route.json --size 3840x2160 --fps 60 --output flight.mp4
 ```
 
-Omit `--streets off` if you have the street assets. For a quick preview,
+Omit `--streets off` to draw the streets. For a quick preview,
 use `--size 640x360 --fps 15` and a different output name. Defaults are
 1920×1080 and 30 fps. Both dimensions must be even. Use `--graphics 100,high`
 for high shadows. The camera always renders at the requested pixel size.

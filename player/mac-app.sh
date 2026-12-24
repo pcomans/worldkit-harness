@@ -19,6 +19,7 @@ mkdir -p "$out/Contents/MacOS" "$out/Contents/Resources/player"
 cp "$target/release/worldkit-player" "$out/Contents/MacOS/"
 cp assets/avatar.glb "$out/Contents/Resources/player/"
 cp -R streets "$out/Contents/Resources/streets"
+cp icon/WorldKit.icns "$out/Contents/Resources/"
 cp ../LICENSE ../LICENSE-ASSETS.md "$out/Contents/Resources/"
 python3 -I licences.py > "$out/Contents/Resources/LICENSES-LIBRARIES.txt"
 cat > "$out/Contents/Info.plist" <<PLIST
@@ -26,6 +27,7 @@ cat > "$out/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>worldkit-player</string>
+<key>CFBundleIconFile</key><string>WorldKit</string>
 <key>CFBundleIdentifier</key><string>build.worldkit.player</string>
 <key>CFBundleName</key><string>WorldKit</string>
 <key>CFBundlePackageType</key><string>APPL</string>

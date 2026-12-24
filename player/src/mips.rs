@@ -51,8 +51,6 @@ impl AssetReader for Prepared {
         file.read_to_end(&mut bytes).await?;
         let made = if path.ends_with(crate::water::SHEET) {
             crate::work::run::<Sheet>(bytes).await
-        } else if kind == Some("webp") && crate::street::is_map(path) {
-            crate::work::run::<StreetMap>(bytes).await
         } else if kind == Some("webp") {
             crate::work::run::<Picture>(bytes).await
         } else {

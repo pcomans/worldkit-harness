@@ -423,6 +423,7 @@ fn stream(
         // Asked only once all of a tile's neighbours are known.
         Some(None) | None => false,
     };
+    let street_map = |id: TileId| (*blocks.get(&id.ancestor(COARSEST))?)?.streets.get(&id);
 
     // Move each wanted tile one step along, the most needed first.
     wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -508,7 +509,16 @@ fn stream(
                             if props.4 {
                                 crate::tile::mark(&mut surface);
                             }
-                            if !streets.spawn(&mut commands, visual, mesh, *bounds, &surface, id, &server) {
+                            if !streets.spawn(
+                                &mut commands,
+                                visual,
+                                mesh,
+                                *bounds,
+                                &surface,
+                                id,
+                                street_map(id),
+                                &server,
+                            ) {
                                 surfaces.spawn(&mut commands, visual, mesh, *bounds, &surface, release, &server);
                             }
                         }

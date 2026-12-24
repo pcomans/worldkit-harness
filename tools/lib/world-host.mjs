@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { digest, member } from "../../pipeline/lib/file-inventory.mjs";
+import { gridX } from "../../pipeline/lib/quad-grid.mjs";
 
 const channel = "channels/v1.json";
 const VERSION = 2; // of the channel and the release. player/src/release.rs reads no other.
@@ -16,15 +17,15 @@ function add(objects, bytes, read = () => bytes) {
   return id;
 }
 
-// Each immutable page owns its native availability bytes, its tile inventory
-// and just the hashes of its direct descendants. Write children first.
+// Each immutable page owns its native availability bytes, its tile inventory with
+// their street maps, and just the hashes of its direct descendants. Write children first.
 export function planWorld(objects,pages,manifest) {
   const roots = {};
   for (const level of [14,7,0]) {
     for (const [path,page] of pages) {
       const [side,,l,x,y] = path.slice(0,-8).split("/");
       if (Number(l) !== level) continue;
-      const id = add(objects,encode({subtree:page.bytes.toString("base64"),tiles:page.tiles,children:page.children ?? {}}));
+      const id = add(objects,encode({subtree:page.bytes.toString("base64"),tiles:page.tiles,streets:page.streets,children:page.children ?? {}}));
       if (!level) roots[path] = id;
       else {
         const parent = pages.get(`${side}/s/${level-7}/${x>>7}/${y>>7}.subtree`);
@@ -102,7 +103,7 @@ export function hostedPlan(root,textures,validate) {
   };
   const {materials} = JSON.parse(readFileSync(member(join(root,"assets"),"materials.json")));
   validate(root,packed.files,{
-    page(path,bytes) { pages.set(path,{bytes,tiles:{}}); },
+    page(path,bytes) { pages.set(path,{bytes,tiles:{},streets:{}}); },
     tile(page,path,tile,kinds) {
       for (const mesh of tile.meshes ?? []) for (const prim of mesh.primitives) {
         if (prim.material === undefined) continue; // collision-only primitives
@@ -115,9 +116,16 @@ export function hostedPlan(root,textures,validate) {
         if (model) trees[model.file] = file("assets","trees/"+model.file);
       }
       pages.get(page).tiles[path] = file("tiles",path);
+      const [side,,level,x,y] = path.slice(0,-4).split("/");
+      const map = `streets/${level}_${gridX(side,+level,+x)}_${y}`;
+      if (packed.files.assets[map+".webp"])
+        pages.get(page).streets[path] = {paint:file("assets",map+".webp"),direction:file("assets",map+".dir.png")};
     }
   });
-  const assets = {trees,swatches:swatches([...used].sort(),join(root,"assets"),textures,packed.files.assets,objects)};
+  // What stands on the streets. A world whose streets nobody painted has no lists.
+  const streets = Object.fromEntries(["objects","rocks"].filter(list => packed.files.assets[`streets/${list}.json`])
+    .map(list => [list,file("assets",`streets/${list}.json`)]));
+  const assets = {trees,streets,swatches:swatches([...used].sort(),join(root,"assets"),textures,packed.files.assets,objects)};
   return planWorld(objects,pages,{
     tileset:file("tiles","tileset.json"),library:file("tiles","library.json"),assets:add(objects,encode(assets)),
     harness:packed.harness,world:packed.world,assetRevision:packed.assets,preview:packed.preview
@@ -173,7 +181,9 @@ export async function rollback(store,id,expected) {
   requireObject(manifest.tileset);
   requireObject(manifest.library);
   const assets = await document(manifest.assets);
+  if (!assets.streets) throw Error("Release "+id+" is from before worlds brought their streets. Players refuse it.");
   Object.values(assets.trees).forEach(requireObject);
+  Object.values(assets.streets).forEach(requireObject);
   for (const [name,set] of Object.entries(assets.swatches)) {
     if (!set.small) throw Error(`Release ${id} has no small maps of ${name}, which phones need`);
     for (const kind of MAPS) for (const maps of [set,set.small]) requireObject(maps[kind]);
@@ -183,6 +193,7 @@ export async function rollback(store,id,expected) {
     const page = await document(sha);
     for (const child of Object.values(page.children)) pages.add(child);
     Object.values(page.tiles).forEach(requireObject);
+    for (const map of Object.values(page.streets)) Object.values(map).forEach(requireObject);
   }
   return switchChannel(store,{id,objects,bytes},expected);
 }

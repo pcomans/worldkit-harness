@@ -458,6 +458,29 @@ pub struct Release {
     pub swatches: HashMap<String, Swatch>,
     pub tree_hashes: HashMap<String, String>,
     pub library: serde_json::Value,
+    pub streets: StreetLists,
+}
+
+/// The models, materials and street lists a release names.
+#[derive(Deserialize)]
+struct Assets {
+    trees: HashMap<String, String>,
+    swatches: HashMap<String, Swatch>,
+    streets: StreetLists,
+}
+
+/// What stands on the world's streets: the files that list it, where there are any.
+#[derive(Clone, Default, Deserialize)]
+pub struct StreetLists {
+    pub objects: Option<String>,
+    pub rocks: Option<String>,
+}
+
+/// The two pictures of what is painted on one tile's streets.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct StreetMap {
+    pub paint: String,
+    pub direction: String,
 }
 
 #[derive(Default, TypePath)]
@@ -481,11 +504,6 @@ impl AssetLoader for ReleaseLoader {
             library: String,
             assets: String,
             roots: HashMap<String, String>,
-        }
-        #[derive(Deserialize)]
-        struct Assets {
-            trees: HashMap<String, String>,
-            swatches: HashMap<String, Swatch>,
         }
         #[derive(Deserialize)]
         struct World {
@@ -545,6 +563,7 @@ impl AssetLoader for ReleaseLoader {
             swatches: assets.swatches,
             tree_hashes: assets.trees,
             library,
+            streets: assets.streets,
         })
     }
 
@@ -581,6 +600,7 @@ pub enum Content {
 pub struct Page {
     pub children: HashMap<TileId, String>,
     pub tiles: HashMap<TileId, Content>,
+    pub streets: HashMap<TileId, StreetMap>,
 }
 
 impl Page {
@@ -592,6 +612,7 @@ impl Page {
             tiles: HashMap<String, String>,
             #[serde(default)]
             children: HashMap<String, String>,
+            streets: HashMap<String, StreetMap>,
         }
         let raw: Raw = serde_json::from_slice(bytes)?;
         let mut tiles: HashMap<_, _> = addressed(raw.tiles)?
@@ -607,6 +628,7 @@ impl Page {
         Ok(Self {
             children: addressed(raw.children)?,
             tiles,
+            streets: addressed(raw.streets)?,
         })
     }
 }
@@ -841,6 +863,7 @@ mod tests {
         let page = serde_json::json!({
             "subtree": base64::engine::general_purpose::STANDARD.encode(subtree(&bits)),
             "tiles": { "w/t/14/10/20.glb": "abc" },
+            "streets": {},
         });
         let page = Page::parse(root, page.to_string().as_bytes()).unwrap();
         assert_eq!(page.tiles.get(&root), Some(&Content::Glb("abc".into())));
@@ -853,5 +876,16 @@ mod tests {
             Some(&Content::OpenWater)
         );
         assert_eq!(page.tiles.len(), 2);
+    }
+
+    #[test]
+    fn a_world_from_before_worlds_brought_their_streets_is_refused() {
+        let root = TileId { level: 21, x: 0, y: 0 };
+        let page = Page::parse(root, br#"{ "subtree": "", "tiles": {} }"#).err().unwrap();
+        assert!(page.to_string().contains("streets"), "{page}");
+        let assets = serde_json::from_str::<Assets>(r#"{ "trees": {}, "swatches": {} }"#)
+            .err()
+            .unwrap();
+        assert!(assets.to_string().contains("streets"), "{assets}");
     }
 }

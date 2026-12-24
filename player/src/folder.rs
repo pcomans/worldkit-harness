@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     geo::{COARSEST, FINEST, TileId},
     release::{Error, SUBTREE_LEVELS, failed, hex, marked},
+    street::{DIRECTION, PAINT},
 };
 
 pub struct FolderReader {
@@ -21,6 +22,8 @@ pub struct FolderReader {
     tiles: PathBuf,
     /// Where the build's tree models and material textures are.
     assets: PathBuf,
+    /// Where its painted streets are, if it has any (tools/paint-streets.mjs).
+    streets: PathBuf,
 }
 
 impl FolderReader {
@@ -29,7 +32,12 @@ impl FolderReader {
         let own = build.join("assets");
         Self {
             tiles: build.join("tiles"),
-            assets: if own.is_dir() { own } else { installed.into() },
+            streets: own.join("streets"),
+            assets: if own.join("textures").is_dir() {
+                own
+            } else {
+                installed.into()
+            },
         }
     }
 
@@ -68,6 +76,9 @@ impl FolderReader {
                 )
                 .map_err(|e| format!("{}: {e}", png.display()).into())
             }
+            (_, Some(("streets", at))) if kind == PAINT => read(&self.streets.join(format!("{at}.webp"))),
+            (_, Some(("streets", at))) if kind == DIRECTION => read(&self.streets.join(format!("{at}.dir.png"))),
+            (_, Some(("streets", at))) if kind == "json" => read(&self.streets.join(format!("{at}.json"))),
             (_, Some(("assets", at))) => read(&self.assets.join(format!("{at}.{kind}"))),
             _ => Err(format!("a world has no {path}").into()),
         }
@@ -114,7 +125,13 @@ impl FolderReader {
                 .ok_or("library.json: a tree model is a .glb")?;
             trees.insert(file.into(), json!(format!("assets/trees/{name}")));
         }
-        Ok(json!({ "swatches": swatches, "trees": trees }))
+        let mut streets = Map::new();
+        for list in ["objects", "rocks"] {
+            if self.streets.join(format!("{list}.json")).exists() {
+                streets.insert(list.into(), format!("streets/{list}").into());
+            }
+        }
+        Ok(json!({ "swatches": swatches, "trees": trees, "streets": streets }))
     }
 
     fn missing(&self, path: &Path, e: std::io::Error) -> String {
@@ -128,7 +145,7 @@ impl FolderReader {
     fn page(&self, at: &str) -> Result<Value, Error> {
         let bytes = read(&self.tiles.join(at).with_extension("subtree"))?;
         let root = TileId::from_uri(&format!("{at}.subtree")).ok_or_else(|| format!("{at}: not an index address"))?;
-        let (mut tiles, mut children) = (Map::new(), Map::new());
+        let (mut tiles, mut children, mut streets) = (Map::new(), Map::new(), Map::new());
         if root.level < COARSEST {
             for id in marked(
                 root,
@@ -143,10 +160,15 @@ impl FolderReader {
             for id in marked(root, &bytes, "contentAvailability", 0..=FINEST - root.level)? {
                 let at = id.uri('t');
                 tiles.insert(format!("{at}.glb"), format!("tiles/{at}").into());
+                let map = format!("{}_{}_{}", id.level, id.x, id.y);
+                if self.streets.join(format!("{map}.webp")).exists() {
+                    let map = format!("streets/{map}");
+                    streets.insert(format!("{at}.glb"), json!({ "paint": map, "direction": map }));
+                }
             }
         }
         let subtree = base64::engine::general_purpose::STANDARD.encode(bytes);
-        Ok(json!({ "subtree": subtree, "tiles": tiles, "children": children }))
+        Ok(json!({ "subtree": subtree, "tiles": tiles, "children": children, "streets": streets }))
     }
 }
 
@@ -275,6 +297,14 @@ mod tests {
             subtree(&[(0, 0), (1, 1), (1, 2)], &[(0, 0), (1, 1)], &[]),
         );
         build.put("tiles/e/t/15/779/23052.glb", "a tile");
+        for file in [
+            "15_33547_23052.webp",
+            "15_33547_23052.dir.png",
+            "15_1_1.webp",
+            "objects.json",
+        ] {
+            build.put(&format!("assets/streets/{file}"), file);
+        }
         let reader = build.reader();
 
         let release = json_of(&reader, "releases/folder.json");
@@ -294,6 +324,12 @@ mod tests {
             panic!("the tile has a file");
         };
         assert_eq!(reader.answer(&format!("{file}.tile")).unwrap(), b"a tile");
+        assert_eq!(page.streets.len(), 1);
+        let map = &page.streets[&south_east];
+        for (name, kind, file) in [(&map.paint, PAINT, "webp"), (&map.direction, DIRECTION, "dir.png")] {
+            let bytes = reader.answer(&format!("{name}.{kind}")).unwrap();
+            assert_eq!(bytes, format!("15_33547_23052.{file}").as_bytes());
+        }
     }
 
     #[test]
@@ -334,8 +370,13 @@ mod tests {
                 .to_string()
         };
         build.put("tiles/library.json", library(&hex(&Sha256::digest("a tree"))));
+        // Painted streets beside a build do not make it one that brought its own models.
+        build.put("assets/streets/objects.json", "[]");
         let problem = build.reader().answer("assets.json").unwrap_err().to_string();
-        assert!(problem.contains("world-assets.mjs install"), "{problem}");
+        assert!(
+            problem.contains("installed") && problem.contains("world-assets.mjs install"),
+            "{problem}"
+        );
 
         for (home, shade) in [("installed", 10u8), ("assets", 20)] {
             build.put(&format!("{home}/trees/made_up/0.glb"), "a tree");
@@ -357,6 +398,8 @@ mod tests {
             let assets = json_of(&reader, "assets.json");
             let slate = &assets["swatches"]["slate.0"];
             assert_eq!(slate["tile_m"], 1.5);
+            assert_eq!(assets["streets"], json!({ "objects": "streets/objects" }));
+            assert_eq!(reader.answer("streets/objects.json").unwrap(), b"[]");
             let file = |name: &Value, kind| reader.answer(&format!("{}.{kind}", name.as_str().unwrap())).unwrap();
             for (kind, colour) in [("basecolor", true), ("normal", false), ("roughness", false)] {
                 let formats = bevy::image::CompressedImageFormats::BC;
