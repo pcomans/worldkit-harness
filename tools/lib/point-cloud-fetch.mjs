@@ -58,7 +58,7 @@ export function pointCloudArea(place, terrainBoxes) {
   };
   const buildingPoints = placeBuildings(place, projection, clip).flatMap((b) => b.footprint.flat(2));
   // The map as the build reads it (passages.mjs readAsDrawn).
-  const features = readAsDrawn([...readOsmFeatures(place.osm, projection)], clip).features;
+  const features = readAsDrawn([...readOsmFeatures(place.osm, projection, place.road_surveys)], clip).features;
   const deckPoints = [];
   for (const d of deckWays(features, findStructures(features))) {
     const grow = d.width_m / 2 + SEEN_MARGIN_M + STATION_M / 2;

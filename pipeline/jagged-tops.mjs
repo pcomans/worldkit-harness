@@ -76,7 +76,7 @@ const groundAt = (e, n) => {
 
 // The map's barrier ways, named as the build names them.
 const ways = [];
-for (const feature of readOsmFeatures(place.osm, projection)) {
+for (const feature of readOsmFeatures(place.osm, projection, place.road_surveys)) {
   const c = feature.line ? classify(feature) : null;
   if (c?.kind === "barrier") ways.push({ key: feature.source_key, barrier_class: c.barrier_class, line: feature.line, height_m: c.height_m, height_rule: c.height_rule });
 }

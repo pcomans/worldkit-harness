@@ -41,7 +41,7 @@ function convert(placePath, dest) {
   const source = read("sources.json");
   const place = JSON.parse(fs.readFileSync(placePath));
   const proj = createProjection(place.origin);
-  const features = readOsmFeatures(resolve(base, place.osm), proj);
+  const features = readOsmFeatures(resolve(base, place.osm), proj, place.road_surveys);
   const s = findStructures(features);
   const raisedTypes = {}, wallKeys = [];
   const buildings = [],

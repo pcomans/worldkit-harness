@@ -65,6 +65,7 @@ export const STRUCTURE_WIDTHS_M = Object.freeze({
 });
 // Exclusive upper bound on mapped and lane-derived road widths.
 export const MAX_ROAD_WIDTH_M = 50;
+export const SURVEY_WIDTH = Symbol("measured road width");
 export const STEPS_WIDTH_M = 2;
 
 // Highway values on a line deliberately drawn as nothing, each with why
@@ -359,6 +360,7 @@ function classifyPoint({ tags }) {
 export function roadWidth(tags) {
   const roadClass = Object.keys(ROAD_CLASSES).find((c) => ROAD_CLASSES[c][tags.highway] != null);
   if (!roadClass) return null;
+  if (tags[SURVEY_WIDTH] != null) return { road_class: roadClass, width_m: tags[SURVEY_WIDTH], from: "local road survey", not_read: [] };
   const notRead = [];
   if (tags.width != null) {
     const tagged = parseMetres(tags.width);
@@ -385,13 +387,13 @@ export function roadWidth(tags) {
 const round3 = (v) => Math.round(v * 1000) / 1000;
 
 // A structure way's width until PHP-141 (STRUCTURE_WIDTHS_M, the second
-// path): the map's width as roadWidth reads it, else its class's; its
+// path): a survey's or the map's width as roadWidth reads it, else its class's; its
 // lanes, parking and bike lanes are not read. { road_class, width_m, from,
 // not_read } or null for a highway value with no class.
 export function structureWidth(tags) {
   const ground = roadWidth(tags);
   if (!ground) return null;
-  if (ground.road_class === "pedestrian" || ground.from.startsWith("the map's width=")) return ground;
+  if (ground.road_class === "pedestrian" || tags[SURVEY_WIDTH] != null || ground.from.startsWith("the map's width=")) return ground;
   const notRead = tags.width != null ? [`width=${tags.width}`] : [];
   return { road_class: "vehicle", width_m: STRUCTURE_WIDTHS_M[tags.highway], from: `the class's width (highway=${tags.highway}; a structure way: STRUCTURE_WIDTHS_M until PHP-141, lanes not read)${notRead.length ? `; ${notRead.join(", ")} not read` : ""}`, not_read: notRead };
 }
@@ -445,8 +447,8 @@ function untaggedLanes(tags) {
 }
 
 // The parking on the carriageway, both sides together (m), in the map's
-// three forms (OSM wiki Key:parking): parking:<side|both>=lane|half_on_kerb
-// with :orientation (parallel when none); the older
+// forms (OSM wiki Key:parking): a direct orientation on each side, or
+// parking:<side|both>=lane|half_on_kerb with :orientation; the older
 // parking:lane:<side|both>=parallel|diagonal|perpendicular|marked with its
 // position parking:lane:<side>:<orientation>; and the misspelt
 // parking:lanes:* read as the older. The current form wins on a side, a
@@ -465,7 +467,8 @@ function parkingSides(tags, notRead) {
         const orientation = orientationKey ? tags[orientationKey] : "parallel";
         if (PARKING_M[orientation] != null) sum += PARKING_M[orientation];
         else if (!notRead.includes(`${orientationKey}=${orientation}`)) notRead.push(`${orientationKey}=${orientation}`);
-      } else if (v === "half_on_kerb") sum += HALF_ON_KERB_M;
+      } else if (Object.hasOwn(PARKING_M, v)) sum += PARKING_M[v];
+      else if (v === "half_on_kerb") sum += HALF_ON_KERB_M;
       else if (!OFF_CARRIAGEWAY.includes(v) && !notRead.includes(`${key}=${v}`)) notRead.push(`${key}=${v}`);
       continue;
     }

@@ -54,3 +54,25 @@ test("a step with clearance keeps its prescribed offsets", () => {
 test("a crossing beyond the local inset allowance still refuses and names the tier", () => {
   assert.throws(() => draw(step(0.06), "vertical"), /w900300: base-0.*core.*frame.*e[0-9]+/u);
 });
+
+test("a recessed pier turns onto the solid bevel at a party wall without folding back", () => {
+  const outline = [[0, 0], [8.4, 0], [9, 0.02], [9.18, 0.11], [9.48, 0.41], [9.48, 14], [0, 14]];
+  const neighbours = [{ id: "w2", outline: [outline[4], [20, 1], [20, 14], [9.48, 14]], top_m: 30 }];
+  const overrides = {
+    relief: { pick: ["horizontal"] }, ground_frontage: { pick: ["ordinary_windows"] },
+    window_panes: { pick: ["cannot_tell"] }, roofline: { pick: ["plain_parapet"] },
+  };
+  const input = readLook(look({ fit: fitRecord(outline), overrides }), "made-up/look.json");
+  const out = lookFacade(input, massing({ outline, height: 12, levels: 3, neighbours }));
+  assert.deepEqual(checkGenerated(out), out.report.checked);
+  assert.ok(out.report.listed.some(entry => entry.what === "relief" && entry.reason.includes("outer mitre")));
+  assert.ok(out.report.openings.some(o => o.edge === "e0"));
+});
+
+test("an eave crossing a narrow mouth preserves the open well behind it", () => {
+  const outline = [[0,0],[7,0],[7,1],[6,2],[6,5],[10,5],[10,2],[8,1],[8,0],[15,0],[15,12],[0,12]];
+  const input = readLook(look({ fit: fitRecord(outline), overrides: { roofline: { pick: ["overhanging_eave"] } } }), "made-up/look.json");
+  const out = lookFacade(input, massing({ outline, streets: [{ id:"s1", line:[[-12,-5],[30,-5]] }] }));
+  assert.deepEqual(checkGenerated(out), out.report.checked);
+  assert.ok(out.report.listed.some(entry => entry.what === "roofline" && entry.reason.includes("well")));
+});

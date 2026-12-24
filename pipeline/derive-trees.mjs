@@ -42,7 +42,7 @@ using inputs = buildInputs();
 const { placePath, place, input } = inputs.recipe(recipe);
 const root = measurementRoot({ recipe, placePath, place, world: option("world") });
 const projection = createProjection(place.origin);
-const features = [...readOsmFeatures(place.osm, projection)];
+const features = [...readOsmFeatures(place.osm, projection, place.road_surveys)];
 const { land: clip, piers } = placeLand(place, projection, features, placePath);
 const placeCells = cellsTouched(projection, { rings: [...placeOutlines(place).map((ring) => ring.map((p) => projection.toPlan(p))), ...piers.land.flatMap((pier) => pier.area.flat())] });
 const tree = measurementTree(root, { origin: place.origin, placeId: place.id, placeCells });

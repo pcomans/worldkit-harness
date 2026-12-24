@@ -13,3 +13,15 @@ Not checked: this entry was moved from AGENTS.md as it stood. The section
 it cited (docs/LEARNINGS.md, The grid and the anchor) does not exist, and
 the figures have not been measured again. `pipeline/lib/projection.mjs`
 relies on the 84 km figure for its error bound.
+
+## Buildings that are nearly round
+
+A building's record finds its first wall by the outline's lengths and turns.
+On a nearly round outline of short walls, rounding to the millimetre can move
+the corners as much as the shape itself varies. A record made in one place's
+frame and read in another's can then find the wrong first wall, or be refused
+as stale, though the map has not changed. In a simulation of 10,000 made-up
+outlines of this kind, 67 took a wrong first wall. Three other families of
+outline, 30,000 in all, had none. See
+[the fit check](BUILDINGS.md), `outlineMatches` in
+`pipeline/lib/building-file.mjs`.

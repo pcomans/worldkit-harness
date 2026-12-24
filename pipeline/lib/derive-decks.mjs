@@ -17,7 +17,7 @@ import { readAsDrawn } from "./passages.mjs";
 import { findStructures } from "./structures.mjs";
 import { squareOfPoints } from "./world-tree.mjs";
 
-export const DECK_METHOD_TEXT = `Every mapped structure way (structures.mjs: a bridge, a deck, an approach; not a tunnel) read at stations every ${STATION_M} m along its line in the place, each over ±${STATION_M / 2} m along and its drawn half width across: the deck class's (${DECK_CLASSES.join(", ")}) returns, their median and 10th and 90th percentiles, and the ground's (${DECK_GROUND_CLASSES.join(", ")}), their median. And the 1 m cells within its half width and ${SEEN_MARGIN_M} m more of its line with no ground return at all, as runs [j, i0, i1] of plan cells. And beyond each of its ends, along the ground road running on from it (decks.mjs carryPath: the one drawn road meeting it there, within ${CARRY_TURN_DEG}° of its direction, on through way splits, stopping at a junction, a structure, the road's end and the place's edge, at most ${CARRY_REACH_M} m), the same readings at stations every ${STATION_M} m from the end over the road's drawn half width (beyond). And every ground road between two decks (decks.mjs stretchesBetween: from a drawn deck way's end, the road it runs on into, without the reach, ending, whole ways, at another drawn deck way's end, where other roads may end too), each read as a structure way is, with no reading beyond it. Withheld returns and noise are not read.`;
+export const DECK_METHOD_TEXT = `Every mapped structure way (structures.mjs: a bridge, a deck, an approach; not a tunnel) read at stations every ${STATION_M} m along its line in the place, each over ±${STATION_M / 2} m along and its drawn half width across: the deck class's (${DECK_CLASSES.join(", ")}) returns, their median and 10th and 90th percentiles, and the ground's (${DECK_GROUND_CLASSES.join(", ")}), their median. Where tagged footbridges have no classified deck, a continuous elevated walking surface (surface_class 1) may be measured at ±0.25 m along and ±0.75 m across from the unclassified points. And the 1 m cells within its half width and ${SEEN_MARGIN_M} m more of its line with no ground return at all, as runs [j, i0, i1] of plan cells. And beyond each of its ends, along the ground road running on from it (decks.mjs carryPath: the one drawn road meeting it there, within ${CARRY_TURN_DEG}° of its direction, on through way splits, stopping at a junction, a structure, the road's end and the place's edge, at most ${CARRY_REACH_M} m), the same readings at stations every ${STATION_M} m from the end over the road's drawn half width (beyond). And every ground road between two decks (decks.mjs stretchesBetween: from a drawn deck way's end, the road it runs on into, without the reach, ending, whole ways, at another drawn deck way's end, where other roads may end too), each read as a structure way is, with no reading beyond it. Withheld returns and noise are not read.`;
 
 /**
  * Derives the place's decks from the point-cloud sources. Returns { files
@@ -28,7 +28,7 @@ export const DECK_METHOD_TEXT = `Every mapped structure way (structures.mjs: a b
 export async function deriveDecks({ place, projection, surface, clip, inPlace, sources, survey, crs = null, eptDatum = null, log = () => {} }) {
   if (typeof inPlace !== "function") throw new Error("deriveDecks: no inPlace given: where a deck is in the place (place-cells.mjs placeGridCells deckInPlace, the build's own)");
   // The map as the build reads it (passages.mjs readAsDrawn).
-  const features = readAsDrawn([...readOsmFeatures(place.osm, projection)], clip).features;
+  const features = readAsDrawn([...readOsmFeatures(place.osm, projection, place.road_surveys)], clip).features;
   const structures = findStructures(features);
   // A deck is read where the build plans it (place-cells.mjs deckInPlace:
   // the place's grid cells, land or sea); its square is the smallest
@@ -37,7 +37,7 @@ export async function deriveDecks({ place, projection, surface, clip, inPlace, s
   const ways = deckWays(features, structures);
   // And the ground roads between two decks (stretchesBetween), read as a deck way is.
   const between = [...new Map(stretchesBetween(features, structures, { inPlace }).flatMap((st) => st.ways).map((w) => [w.key, w])).values()];
-  const decks = [...ways, ...between].map((d) => ({ key: d.key, line: d.feature.line, width_m: d.width_m, inPlace }));
+  const decks = [...ways, ...between].map((d) => ({ key: d.key, line: d.feature.line, width_m: d.width_m, inPlace, walkway: d.feature.tags.highway === "footway" && d.reason === "bridge" }));
   // The road each drawn deck way's end runs on into, read too (no corridor).
   const network = roadNetwork(features, structures);
   const beyond = [];

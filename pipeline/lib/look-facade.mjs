@@ -1766,6 +1766,16 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
           listed.push({ what: "relief", reason: `${id}: pier set-back ${CLOSED_INSET_M} m on e${k} at a crossing of the strip back` });
           break;
         }
+        // A recessed pier meeting a flush return can put two successive
+        // mitres in reverse order along a short bevel. Meet the two
+        // offset faces at their actual crossing, retaining both jambs.
+        for (let a = 0; a + 3 < outer.length; a += 1) {
+          const cut = crossing(outer[a], outer[a + 1], outer[a + 2], outer[a + 3]);
+          if (!cut || !pointInRing(cut, P)) continue;
+          if (outer.slice(a + 1, a + 3).some((p) => Math.hypot(...sub(p, cut)) > d)) continue;
+          outer.splice(a + 1, 2, cut);
+          listed.push({ what: "relief", reason: `${id}: trimmed a reversed outer mitre between e${ei} and e${ej}` });
+        }
         poly = polygon();
       }
       checkRing(poly, `${id}'s strip from e${ei} at ${r3(si)} m`);
@@ -1902,7 +1912,10 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
     // millimetre of their neighbours' line a boolean leaves dropped.
     const band = cleaned(loop((k) => (sibRun[runOf[k]] ? SET_BACK_M : 0)), P.map(() => 0)).points;
     const united = combine(ClipType.Union, [[band]], strips).sort((a, b) => Math.abs(signedRingArea(b[0])) - Math.abs(signedRingArea(a[0])));
-    if (!united.length || united[0].length !== 1) fail(`the ${ledge.name} round the outline ${united.length ? "has a hole" : "is empty"}: not drawn by this generator`);
+    if (!united.length) fail(`the ${ledge.name} round the outline is empty: not drawn by this generator`);
+    // Where projecting returns meet across a narrow mouth, their union
+    // can enclose an air shaft. Keep it open through both ledge caps.
+    const wells = united[0].slice(1).map(ccwRing);
     if (united.length > 1) listed.push({ what: "roofline", reason: `${united.length - 1} scrap(s) of the ${ledge.name} cut off by a sibling are left out` });
     let ring = ccwRing(united[0][0]);
     for (let changed = true; changed && ring.length > 3;) {
@@ -1920,7 +1933,15 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
     checkRing(ring, `the ${ledge.name}`);
     const builder = meshBuilder(along);
     if (courts.some(court => !insideShell(ring, court))) fail("the roof ledge crosses a courtyard");
-    builder.prism(ring, courts, H - ledge.h, H, () => wall, flatFinish, wall);
+    const holes = [...courts, ...wells];
+    if (wells.length) {
+      for (const well of wells) {
+        checkRing(well, ledge.name + " well");
+        if (!insideShell(ring, well)) fail("the roof ledge crosses its well");
+      }
+      listed.push({ what: "roofline", reason: `the ${ledge.name} leaves ${wells.length} open well(s) behind projecting returns` });
+    }
+    builder.prism(ring, holes, H - ledge.h, H, () => wall, flatFinish, wall);
     const done = builder.done();
     roofSurface = done;
     solids.push({ id: ledge.name, zone, tier: tiers.length, ...done, far_swatch_mix: [{ swatch: wall, area_m2: r3(perimeter * ledge.h) }] });
@@ -2130,17 +2151,17 @@ function partsFacade(look, massing, palette, groundAt) {
   // rounded to the millimetre). The build refuses a building file whose
   // outline rule b cuts, that has holes, or that a passage crosses, so for
   // every building it accepts this is the outline it draws.
-  const asRead = (ring, what) => {
+  const asRead = (ring, what, courts = []) => {
     try {
-      return canonicalMultiPolygon([[ring]], { label: what, round: true, validate: true });
+      return canonicalMultiPolygon([[ring, ...courts]], { label: what, round: true, validate: true });
     } catch (error) {
       fail(`${what}: ${error.message}`);
     }
   };
   const drawn = asRead(ccwRing(massing.outline), "the map's ring");
-  for (const m of members) m.ring = ccwRing(asRead(m.ring, `the member ${m.id}`)[0][0]);
+  for (const m of members) m.plan = asRead(m.ring, `the member ${m.id}`, m.courtyards);
   for (const m of members) {
-    const outside = combine(ClipType.Difference, [[m.ring]], drawn);
+    const outside = combine(ClipType.Difference, m.plan, drawn);
     // How deep it reaches: its farthest vertex from the outline's edges. Two
     // rings rounded apart differ by about a millimetre along their shared
     // edges, whatever the area; past CLEAN_M (the build's 1 cm) it is the member's own.
@@ -2151,22 +2172,22 @@ function partsFacade(look, massing, palette, groundAt) {
   members.forEach((a, x) => members.slice(x + 1).forEach((b) => {
     const [lo, hi] = [Math.max(a.lo_m, b.lo_m), Math.min(a.hi_m, b.hi_m)];
     if (hi <= lo) return;
-    const common = areaOf(intersect([[a.ring]], [[b.ring]]));
+    const common = areaOf(intersect(a.plan, b.plan));
     if (common > CLIP_PIECE_MIN_M2) listed.push({ what: "parts", reason: `the members ${a.id} and ${b.id} overlap ${Math.round(common)} m² from ${lo} to ${hi} m: ${a.id}'s look is drawn there (the first in member order)` });
   }));
   for (const m of members.filter((x) => x.lo_m > 0)) {
     let below = [];
-    for (const o of members) if (o !== m && o.lo_m < m.lo_m && o.hi_m >= m.lo_m) below = combine(ClipType.Union, below, [[o.ring]]);
-    const open = areaOf(combine(ClipType.Difference, intersect([[m.ring]], drawn), below));
+    for (const o of members) if (o !== m && o.lo_m < m.lo_m && o.hi_m >= m.lo_m) below = combine(ClipType.Union, below, o.plan);
+    const open = areaOf(combine(ClipType.Difference, intersect(m.plan, drawn), below));
     if (open > CLIP_PIECE_MIN_M2) listed.push({ what: "parts", reason: `under ${m.id} from 0 to ${m.lo_m} m, ${Math.round(open)} m² is open air: no member stands below it (the build's rule leaves it so; a podium member in the map would fill it)` });
   }
 
   // The bands and the pieces.
-  const rest = outlineRest(drawn, members.map((m) => [[m.ring]]));
+  const rest = outlineRest(drawn, members.map((m) => m.plan));
   if (!rest.ok) fail(`the outline less its members (${[...ids].join(", ")}) does not clean into simple polygons once rounded to the millimetre (the build refuses it too)`);
   if (rest.slivers_m2 > 0) listed.push({ what: "parts", reason: `slivers of the outline less its members, ${rest.slivers_m2} m², are not drawn (as the build leaves them out)` });
   const outlineMember = { id: "outline", plan: rest.polygons, lo_m: 0, hi_m: H, levels: massing.levels, ev: massing.height.ev };
-  const all = [...members.map((m) => ({ ...m, plan: [[m.ring]] })), outlineMember];
+  const all = [...members, outlineMember];
   let bands;
   try {
     bands = stackBands(all.map((m) => ({ key: m.id, plan: m.plan, lo_m: m.lo_m, hi_m: m.hi_m })), drawn);

@@ -27,7 +27,7 @@ function loaded(placePath) {
   const place = loadPlace(placePath);
   validatePlace(place, { path: placePath });
   const projection = createProjection(place.origin);
-  const mapFeatures = [...readOsmFeatures(place.osm, projection)];
+  const mapFeatures = [...readOsmFeatures(place.osm, projection, place.road_surveys)];
   // The place's land: its outline and accepted pier coverage
   // (piers.mjs placeLand), as the build reads it.
   const { land: clip } = placeLand(place, projection, mapFeatures, placePath);

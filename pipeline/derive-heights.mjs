@@ -61,7 +61,7 @@ const root = measurementRoot({ recipe, placePath, place, world: option("world") 
 const projection = createProjection(place.origin);
 // The place's land: its outline and accepted pier coverage
 // (piers.mjs placeLand), as the build reads it.
-const { land: clip, piers } = placeLand(place, projection, readOsmFeatures(place.osm, projection), placePath);
+const { land: clip, piers } = placeLand(place, projection, readOsmFeatures(place.osm, projection, place.road_surveys), placePath);
 const survey = validateSurvey(JSON.parse(readFileSync(input(option("survey")), "utf8")), option("survey"));
 // The place's cells: those its outline and piers touch (the squares a heights
 // file of this place may lie in, and those a run clears of old ones).

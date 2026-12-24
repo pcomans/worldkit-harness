@@ -153,7 +153,7 @@ is drawn, read and judged at its class's width as before the lane rule
 (`classify.mjs` `structureWidth`, `STRUCTURE_WIDTHS_M`: motorway 12;
 trunk, primary 10; secondary 9; tertiary 8; links, busway, unclassified,
 residential, road 6; living_street 5; service 4; track 3; a mapped `width`
-wins), and so is the ground road a deck is read along beyond its end or
+or a width from the place's `road_surveys` wins), and so is the ground road a deck is read along beyond its end or
 between two decks (decks.mjs `roadNetwork`): a deck's width is another
 quantity with better sources (docs/DECKS.md), and the lane rule on a deck
 widened its survey strip onto the decks beside it. It goes when PHP-141

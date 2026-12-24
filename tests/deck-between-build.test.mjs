@@ -48,7 +48,7 @@ test("between two decks end to end: derived, drawn as a measured deck, listed, i
   const d = await run("derive-decks.mjs", [place, points, `--survey=${survey}`]);
   assert.equal(d.code, 0, d.output);
   const body = readGenerated(join(squareDir(join(root,"selections/world-test"), EAST_CELL), "decks.json"));
-  assert.equal(body.method.version, 6);
+  assert.equal(body.method.version, 7);
   const w92 = body.decks.find((e) => e.source_key === "w92");
   assert.ok(w92, "w92, the ground road between w91 and w93, is read");
   assert.deepEqual(w92.beyond, []);

@@ -232,17 +232,27 @@ contents, and would be read as current) added those; method version 5
 from method 4's sphere frame; method version 6 (2026-12-10, bridge step S4)
 reads every deck in the place's grid cells, land and sea, as the build plans
 it (pipeline/lib/place-cells.mjs), where version 5 read the outline only and
-so measured nothing of a deck over a sea area's cells. Version 6 is the only one read (decided by the lead, 2026-11-28: one way, no
-quiet fallback; the bump to 6 by the lead, 2026-12-10: a file read under the
-old clip must be refused, not read quietly). A build given a decks file of any other method stops at
+so measured nothing of a deck over a sea area's cells. Method 7
+distinguishes a narrow footbridge from the terrain under it. On a mapped
+footway bridge with no class 17 points, every station must show a dense
+sheet of unclassified points on both sides of the centre line. The reader
+samples within 0.25 m along and 0.75 m across. At least 70% must fall
+within 0.25 m of the median. Ground returns must be at least 2.5 m lower,
+with full ground density at two or more stations. At least three stations
+must agree, with a connecting grade no greater than 0.75. This also
+covers stepped walkways. The original density and spread checks still
+apply. The entry records `surface_class: 1` for that measurement and keeps
+the separate ground observations.
+
+Only version 7 is read. A build given a decks file of any other method stops at
 once, before drawing anything, naming each such file, its method, the
 method needed and the command that derives the decks again ("a decks file
 of another method stops the build: <file>: decks of method version 2;
-this harness reads method version 6 only: derive the decks again (node
+this harness reads method version 7 only: derive the decks again (node
 pipeline/derive-decks.mjs ...)"); it never carries on drawing fewer decks
 from it. Earlier, files of methods 1 and 2 were still read, drawing no
 reading beyond a deck's end or no road between decks from them, said
-only on the console. Every place derived before method 5 must derive its
+only on the console. Every place derived before method 7 must derive its
 decks again before it builds.
 
 A survey without a deck class (decks in the unclassified class) is not

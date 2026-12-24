@@ -196,3 +196,10 @@ test("half-metre paths use their mapped width throughout the pedestrian class", 
   }
   assert.deepEqual(roadWidth({ highway: "service", width: "0.5" }).not_read, ["width=0.5"]);
 });
+
+test("parking orientation given directly on both sides contributes to width", () => {
+  const tags = { highway: "tertiary", lanes: "2", "parking:both": "parallel" };
+  assert.equal(width(tags), 12.4);
+  assert.deepEqual(roadWidth(tags).not_read, []);
+  assert.equal(width({ ...tags, "parking:left": "no" }), 10.2);
+});

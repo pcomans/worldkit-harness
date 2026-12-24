@@ -378,3 +378,14 @@ test("end to end: a building in parts drawn as its parts in bands at every level
   assert.deepEqual(files(outs[1]), files(outs[0]));
   for (const f of files(outs[0])) if (statSync(join(outs[0], f)).isFile()) assert.ok(readFileSync(join(outs[0], f)).equals(readFileSync(join(outs[1], f))), `${f} differs between two builds`);
 });
+test("a part exposes lower ground at an interior return without shifting the roof or upper bands", () => {
+  const bands = [
+    { lo_m: 0, hi_m: 4, plan: box(0, 0, 8, 9), ground_m: 2.71 },
+    { lo_m: 4, hi_m: 7, plan: box(4, 2, 7, 8) },
+  ];
+  const [bottom, upper] = bandBoxes(bands, 3, 0.1);
+  assert.ok(bottom.base_elevation_m <= 2.61);
+  assert.equal(bottom.base_elevation_m + bottom.height_m, upper.base_elevation_m);
+  assert.equal(upper.base_elevation_m, 7);
+  assert.equal(upper.height_m, 3);
+});

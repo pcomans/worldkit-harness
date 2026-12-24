@@ -91,7 +91,7 @@ test("a member of an unknown family stops the build, naming the file and the fam
   const { place } = placeWith(join(dir, "unknown"), W300({ name: "terrace", version: 1 }));
   const built = await run([place, join(dir, "unknown", "out"), "--grade", `--start=${EAST_CELL}`]);
   assert.notEqual(built.code, 0);
-  assert.match(built.output, /16\/54614\/47331\/buildings\/w300\/member\.json: family\.name: "terrace" is not a family of this harness \(housing, garage-court, screened-row, stair-slab\)/u);
+  assert.match(built.output, /16\/54614\/47331\/buildings\/w300\/member\.json: family\.name: "terrace" is not a family of this harness \(housing, garage-court, screened-row, stair-slab, canted-bays\)/u);
 });
 
 test("detached parking ships roof solids and a partitioned parking surface in the member build", { timeout: 600000 }, async () => {

@@ -763,3 +763,24 @@ test("slabEdgesAcross: the drawn edges where a line crosses the slab, from its r
   const e = slabEdgesAcross(bent, [10, 0], m);
   assert.ok(near(e, [-4.5 / Math.SQRT1_2, 4.5 / Math.SQRT1_2]), JSON.stringify(e));
 });
+
+test("a dense elevated walking surface is distinct from the terrain below a footbridge", () => {
+  function scan(gap, walkway) {
+    const acc = createDeckAccumulator([{ key:"w5", line:[[0,0],[8,0]], width_m:2, inPlace:()=>true, walkway }]);
+    for (let x=0;x<=8;x+=2) {
+      for (let k=0;k<60;k++) {
+        const y=(k-30)/50;
+        if (x!==gap) acc.add(x,y,12-0.05*x,1);
+        acc.add(x,y,3,2);
+      }
+    }
+    return acc.measure()[0];
+  }
+  const raised = scan(null, true);
+  assert.deepEqual(judgeStations(raised).map(r=>r.z),[12,11.9,11.8,11.7,11.6]);
+  assert.equal(raised.surface_class, 1);
+  assert.ok(raised.stations.every(s=>s[6]===3));
+  for(const other of [scan(4,true),scan(null,false)]) {
+    assert.ok(judgeStations(other).every(r=>r.status==="ground"));
+  }
+});

@@ -59,7 +59,7 @@ export const DATUM_MIN_SAMPLES = 20;
  * by key.
  */
 export function placeBuildings(place, projection, land) {
-  const features = [...readOsmFeatures(place.osm, projection)];
+  const features = [...readOsmFeatures(place.osm, projection, place.road_surveys)];
   const structures = findStructures(features);
   const out = [];
   for (const feature of features) {

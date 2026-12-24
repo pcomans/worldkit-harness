@@ -44,7 +44,7 @@ const refused = (file, pattern) => assert.throws(() => readMemberFile(file, "mad
 const NOW = { map_id: "w900200", snapshot: "unknown", outline: RING, members: [], stands_on: "ground" };
 
 test("the family index holds the housing family, by its name and version", () => {
-  assert.deepEqual([...FAMILIES.keys()], ["housing", "garage-court", "screened-row", "stair-slab"]);
+  assert.deepEqual([...FAMILIES.keys()], ["housing", "garage-court", "screened-row", "stair-slab", "canted-bays"]);
   assert.equal(FAMILIES.get("housing").version, 2);
 });
 
@@ -142,7 +142,7 @@ test("what the member leaves out takes the family's default and is listed: swatc
 
 test("refused, naming the file and the path: another format version, an unknown family or version, an unknown field, attachments, a base, a bad config", () => {
   refused(with_((m) => { m.version = 2; }), /version: 2 is not read: this harness reads member files of version 1 only/u);
-  refused(with_((m) => { m.family.name = "terrace"; }), /family\.name: "terrace" is not a family of this harness \(housing, garage-court, screened-row, stair-slab\)/u);
+  refused(with_((m) => { m.family.name = "terrace"; }), /family\.name: "terrace" is not a family of this harness \(housing, garage-court, screened-row, stair-slab, canted-bays\)/u);
   refused(with_((m) => { m.family.version = 1; }), /family\.version: 1 is not read: the housing family reads version 2 only/u);
   refused(with_((m) => { m.extra = []; }), /extra: unknown field/u);
   refused(with_((m) => { m.attachments = []; }), /attachments: expected a nonempty list/u);

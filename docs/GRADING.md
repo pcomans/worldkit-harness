@@ -1315,7 +1315,22 @@ D at each field vertex:
 
 An unbuilt stretch (a turning loop tighter than its width) therefore keeps
 surveyed ground in its middle and passes continuously into the fitted
-surface either side.
+surface either side. At a crossing, a built travel line still needs the
+corners beneath it even if an unbuilt stretch touches the same cell.
+
+**The fit on the field grid.** Two fitted road edges can each have a steady
+grade while the ground between them pulls a dip into one line. Before
+the bank blend, each travel line is split at every side and diagonal of
+the field triangles. Each change of grade is then a linear combination
+of the supporting anchor heights. Project excessive changes back towards
+0.15, making the smallest squared change to those anchors for each
+constraint. Each affected 12 m square solves from the original heights with
+an 8 m margin. Up to 20 passes share corrections where paths meet.
+Only the interior is kept. The scope calculation includes this window
+and the longest grade chord. The
+field report records affected paths, vertices and maximum displacement
+under `travel_grid`. Final measurements use the emitted mesh as usual.
+A missing anchor supplies no height to this correction.
 
 **No room for the slope.** Where an anchor is a grid neighbour of a mask
 (a road against a building or the water's edge), or a raise and a

@@ -62,7 +62,7 @@ if (import.meta.main) {
   const dir = join(work.path, "streets"), map = join(work.path, "map.geojsonl"), roads = join(work.path, "roads.json");
   copyStreetAssets(resolve(import.meta.dirname, ".."), dir);
   execFileSync("osmium", ["export", place.osm, "-f", "geojsonseq", "-u", "type_id", "-o", map], { stdio: "inherit" });
-  execFileSync(process.execPath, [join(study, "roads.mjs"), map, roads], { stdio: "inherit" });
+  execFileSync(process.execPath, [join(study, "roads.mjs"), map, roads, placePath], { stdio: "inherit" });
   for (const ring of placeOutlines(place)) {
     const { min_x, min_y, max_x, max_y } = bounds([[ring]]);
     execFileSync("python3", [join(study, "paint.py"), roads, dir, min_x, min_y, max_x, max_y].map(String), { stdio: "inherit" });

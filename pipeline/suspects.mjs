@@ -78,7 +78,7 @@ validatePlace(place, { path: placePath });
 const projection = createProjection(place.origin);
 // The place's land: its outline and accepted pier coverage
 // (piers.mjs placeLand), as the build reads it.
-const mapFeatures = [...readOsmFeatures(place.osm, projection)];
+const mapFeatures = [...readOsmFeatures(place.osm, projection, place.road_surveys)];
 const { land: clip } = placeLand(place, projection, mapFeatures, placePath);
 const G = place.terrain_grid_m;
 const surface = createTerrainSurface({ raster: loadPlaceTerrain(place, surveyWater(place)), projection, gridM: G });

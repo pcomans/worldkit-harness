@@ -55,7 +55,7 @@ const projection = createProjection(place.origin);
 // The place's land: its outline and accepted pier coverage
 // (piers.mjs placeLand), as the build reads it.
 const seaRecord = readSeaRecord(place, placePath, projection);
-const mapFeatures = [...readOsmFeatures(place.osm, projection)];
+const mapFeatures = [...readOsmFeatures(place.osm, projection, place.road_surveys)];
 const { land: clip, piers } = placeLand(place, projection, mapFeatures, placePath);
 // Where a deck is in the place: the build's own (place-cells.mjs), so a deck
 // is read wherever it is drawn, over a sea cell too.

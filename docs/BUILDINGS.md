@@ -241,7 +241,11 @@ The fit check (`fitCheck`, a pure function of the file and what the map holds
 now: the outline's ring in plan metres, the members, what it stands on)
 compares geometry, never the map object's version (measured: 7 of 10 real
 geometry changes kept their version). Tolerances: 0.05 m on an edge's length,
-0.5° on a turn. Among the starts and directions whose edges and turns
+0.5° on a turn. Outlines are rounded to the millimetre in the place's frame,
+which alone can turn a wall of a few centimetres by more than that between two
+origins. So where no start matches, each turn beside a short wall (one under
+about 0.3 m, or two in a row under about 0.65 m) may differ by what that
+rounding can turn it, 2.9° beside a wall of 5.7 cm. Among the starts and directions whose edges and turns
 match, the one whose e0 runs within 20° of the recorded bearing is taken: so
 a rectangle or square whose map ring starts at another corner is drawn the
 right way round, never turned by a symmetry. The bearing's tolerance must

@@ -251,7 +251,11 @@ export function bandBoxes(bands, foot_m, tolerance) {
   const grid = (z) => bottom + DM * Math.round((mm(foot_m + z) - bottom) / DM);
   const out = [];
   bands.forEach((band, k) => {
-    const base = k === 0 ? bottom : grid(band.lo_m);
+    // Keep the original height grid. Extend only the grounded walls,
+    // in whole tile height steps, to reach any lower exposed returns.
+    const extra = k === 0 && band.lo_m === 0 && band.ground_m != null
+      ? Math.max(0, Math.ceil((bottom - mm(band.ground_m - tolerance)) / DM)) * DM : 0;
+    const base = k === 0 ? bottom - extra : grid(band.lo_m);
     const top = grid(band.hi_m);
     if (top - base < DM) return;
     for (const polygon of band.plan) out.push({ band: k, footprint: [polygon], base_elevation_m: base / 1000, height_m: (top - base) / 1000 });
@@ -363,6 +367,13 @@ export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, b
       if (!error.notSimple) throw error;
       refuse(error.message);
       continue;
+    }
+    // Cutting the lowest band to the drawn parts can expose edges
+    // inside the mapped outline, below every point of its perimeter.
+    // The outline remains the datum for all mapped heights.
+    if (bands[0]?.lo_m === 0 && !pierUnder(b.footprint, decks)) {
+      const ground = groundProfile(bands[0].plan, surfaceOf(key)).base_elevation_m;
+      if (ground < foot) bands[0].ground_m = ground;
     }
     bandsOf.set(key, { foot_m: foot, bands });
     const abs = (z) => (z == null ? null : round3(foot + z));

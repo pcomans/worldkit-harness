@@ -258,6 +258,55 @@ test("fit: no start with e0 at the recorded bearing is stale; two starts within 
   refused(onRing(box, 360), /fit\.outline\.e0_bearing_deg: 360° is not a bearing/);
 });
 
+// A 6 x 5 m building with a 6 cm jog in its front wall, as two places of
+// different origins read it: the same corners a fraction of a millimetre
+// apart, each rounded to the plan's millimetre.
+const JOG = [[0, 0], [3, 0], [3, 0.06], [6, 0.06], [6, 5], [0, 5]];
+const inPlace = (ring, [x, y]) => placed(ring, 20, [x, y]).map((p) => p.map((c) => Math.round(c * 1000) / 1000));
+const turnAt = (ring, k) => {
+  const at = (i) => ring[(i + ring.length) % ring.length];
+  const heading = (i) => Math.atan2(at(i + 1)[1] - at(i)[1], at(i + 1)[0] - at(i)[0]);
+  return ((heading(k) - heading(k - 1)) * 180) / Math.PI;
+};
+
+test("fit: a wall of a few centimetres, turned only by the plan's rounding between two origins, fits", () => {
+  const [here, there] = [inPlace(JOG, [500.0009, -299.9995]), inPlace(JOG, [500.0004, -299.9996])];
+  assert.ok(Math.abs(turnAt(here, 2) - turnAt(there, 2)) > 0.5, "the two origins round the jog to turns over 0.5° apart");
+  assert.deepEqual(fit(ringNow(there), onRing(here, 70)).failures, []);
+});
+
+test("fit: a wall of a few centimetres turned by more than the rounding is stale, and a longer wall keeps the 0.5° bound", () => {
+  const here = inPlace(JOG, [500, -300]);
+  const tilted = JOG.map((p) => [...p]);
+  tilted[2][0] += 0.01; // the 6 cm jog, 9° off square
+  assert.match(fit(ringNow(inPlace(tilted, [500, -300])), onRing(here, 70)).failures[0], /the turn at the start of e1 is .*the turn at the start of e2 is/);
+  const leaning = JOG.map((p) => [...p]);
+  leaning[3][1] += 0.04; // a 3 m wall, 0.76° off
+  assert.match(fit(ringNow(inPlace(leaning, [500, -300])), onRing(here, 70)).failures[0], /the turn at the start of e3 is .* \(tolerance 0\.5°\)/);
+});
+
+test("fit: a wall of a few centimetres that grew and leaned is stale: rounding cannot turn the longer wall that far", () => {
+  const grown = JOG.map((p) => [...p]);
+  grown[2] = [3 + 0.105 * Math.sin((2.7 * Math.PI) / 180), 0.105 * Math.cos((2.7 * Math.PI) / 180)]; // the jog 10.5 cm, 2.7° off square
+  grown[3][1] = grown[2][1];
+  const result = fit(ringNow(placed(grown, 20, [500, -300])), onRing(placed(JOG, 20, [500, -300]), 70));
+  assert.equal(result.fits, false);
+  assert.match(result.failures[0], /the turn at the start of e1 is/);
+});
+
+test("fit: a nearly round outline of short edges, unchanged, still fits: the rounding allowance gives it no second start", () => {
+  const n = 20;
+  let heading = 0;
+  let at = [0, 0];
+  const round = [];
+  for (let k = 0; k < n; k += 1) {
+    round.push(at);
+    at = [at[0] + 0.187 * Math.cos((heading * Math.PI) / 180), at[1] + 0.187 * Math.sin((heading * Math.PI) / 180)];
+    heading += 18 + (k % 2 ? 0.85 : -0.85);
+  }
+  assert.deepEqual(fit(ringNow(round), onRing(round, 90)).failures, []);
+});
+
 test("fit: a map ring given with its closing point repeated is refused as malformed, not matched", () => {
   const now = blockNow();
   now.outline.push([...now.outline[0]]);

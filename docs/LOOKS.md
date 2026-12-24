@@ -357,8 +357,10 @@ gives way to a sibling beside it: X m of N faces without it, S stubs under
 2.4 m dropped". The strips are then kept clear of the sibling by its
 clearance (its ring grown by the reach) as before. Every kept strip starts
 at its own wall, so a sibling's clearance cannot leave open air between a
-strip and the wall (n08's thin wing beside its tower); any gap inside a
-ledge (strips closing a court's mouth) is refused.
+strip and the wall (n08's thin wing beside its tower). Where projecting
+strips meet across a narrow mouth, the generator keeps the well behind
+them open through both ledge caps and lists it under roofline. The well
+must have a valid ring entirely inside the ledge.
 
 The cornice (roofline projecting_cornice, where the top storey has a street face) is
 the top 0.85 m of the building as one more plain tier and one solid,
@@ -1049,8 +1051,8 @@ refuse, or split, where the build would not):
 - `outline`: the map's own ring, as the build's fit check reads it
   (build-slice.mjs, the building-file loop);
 - `members`: the parts the build hosts in the building, in its order,
-  each `outline` its `partShapes.get(key).footprint` ring (one ring: a
-  member with a hole is refused) and `lo_m` / `hi_m` its span over the
+  each `outline` its `partShapes.get(key).footprint` outer ring, with
+  `courtyards` holding its inner rings (one polygon per member) and `lo_m` / `hi_m` its span over the
   building's foot as `building-parts.mjs` `buildingsInParts` takes it
   (`partSpan`, with the never-buried lift of `boxOnSlope`), only the
   drawable ones;

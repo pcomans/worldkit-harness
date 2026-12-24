@@ -30,6 +30,12 @@ export const MARKS = Object.freeze(["measured", "seen", "inferred", "plain", "gu
 // how far a vertex inserted on an edge may lie off that edge's line.
 export const FIT_LENGTH_M = 0.05;
 export const FIT_TURN_DEG = 0.5;
+// The build rounds an outline to the millimetre in its place's frame. Each end
+// of a wall is then up to half a millimetre off along each axis, in the file's
+// frame and in the map's now: this is how far one end can shift against the
+// other between the two. On a wall of a few centimetres that alone is a turn
+// over FIT_TURN_DEG.
+const ROUNDING_M = 2 * Math.SQRT2 * 0.001;
 // e0's recorded bearing picks the start among a symmetric outline's
 // matches: the map's e0 must run within this of it (wide: the bearing only
 // tells a symmetric shape's starts apart, and a build's plan frame may lie a
@@ -418,6 +424,16 @@ function ringShape(ring) {
 
 const turnDifference = (a, b) => Math.abs(((((a - b) % 360) + 540) % 360) - 180);
 
+// The turn tolerance at the start of edge i, where rounding explains the
+// difference: FIT_TURN_DEG, or what the rounding alone can turn the two edges
+// that meet there, where that is more. The longer of an edge's recorded and
+// present lengths counts: rounding cannot turn a wall that grew as far.
+function roundedTurnTolerance(recorded, lengths, i) {
+  const n = lengths.length;
+  const rounded = (k) => (Math.asin(Math.min(1, ROUNDING_M / Math.max(recorded[k], lengths[k]))) * 180) / Math.PI;
+  return Math.max(FIT_TURN_DEG, rounded((i + n - 1) % n) + rounded(i));
+}
+
 function toSegment(p, a, b) {
   const d = [b[0] - a[0], b[1] - a[1]];
   const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / (d[0] ** 2 + d[1] ** 2)));
@@ -428,8 +444,14 @@ function toSegment(p, a, b) {
 // and from each start, walk the record's edges, each the chord from one
 // kept vertex to a later one, the vertices between (inserted ones) within
 // FIT_LENGTH_M of it; every chord's length and every turn between chords
-// within tolerance.
+// within tolerance. Only where none matches so is what rounding can turn a
+// short edge allowed for: it must not give a matching outline a second start.
 function outlineMatches(record, ring) {
+  const exact = matchesWithin(record, ring, () => FIT_TURN_DEG);
+  return exact.length > 0 ? exact : matchesWithin(record, ring, roundedTurnTolerance);
+}
+
+function matchesWithin(record, ring, tolerance) {
   const [n, m] = [record.lengths_m.length, ring.length];
   const matches = [];
   for (const reversed of [false, true]) {
@@ -456,8 +478,8 @@ function outlineMatches(record, ring) {
         }
       }
       if (!ok || kept.length !== n) continue;
-      const { turns } = ringShape(kept.map((k) => ring[k]));
-      if (turns.every((t, i) => turnDifference(t, record.turns_deg[i]) <= FIT_TURN_DEG)) matches.push({ reversed, start, kept, inserted });
+      const { lengths, turns } = ringShape(kept.map((k) => ring[k]));
+      if (turns.every((t, i) => turnDifference(t, record.turns_deg[i]) <= tolerance(record.lengths_m, lengths, i))) matches.push({ reversed, start, kept, inserted });
     }
   }
   return matches;
@@ -513,7 +535,8 @@ export function fitCheck(building, now) {
         if (Math.abs(l - record.lengths_m[i]) > FIT_LENGTH_M) found.push(`e${i} is ${round3(l)} m, the file says ${record.lengths_m[i]} m (tolerance ${FIT_LENGTH_M} m)`);
       });
       turns.forEach((t, i) => {
-        if (turnDifference(t, record.turns_deg[i]) > FIT_TURN_DEG) found.push(`the turn at the start of e${i} is ${round3(t)}°, the file says ${record.turns_deg[i]}° (tolerance ${FIT_TURN_DEG}°)`);
+        const tolerance = roundedTurnTolerance(record.lengths_m, lengths, i);
+        if (turnDifference(t, record.turns_deg[i]) > tolerance) found.push(`the turn at the start of e${i} is ${round3(t)}°, the file says ${record.turns_deg[i]}° (tolerance ${round3(tolerance)}°)`);
       });
       failures.push(`${name} is stale: ${found.join("; ")} (edges compared in the map's own start and direction; no other start or direction matches)`);
     }

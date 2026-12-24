@@ -482,17 +482,17 @@ test("the decks file: only the current method (DECK_METHOD_VERSION) read; an old
   const line = [[0, 0], [4, 0]];
   const body = (version, decks) => ({ format: "world-harness/decks", version: 1, place: "p", square: "", survey: { id: "s", flown: "2024-01-01", vertical_datum: "NAVD88", credit: "c" }, method: { version, text: "t" }, station_fields: ["s", "deck_returns", "deck_m", "deck_p10_m", "deck_p90_m", "ground_returns", "ground_m"], checks: {}, decks });
   const e = entryOf("w1", line, [row(0, { deck: 1, n: 50 }), row(2, { deck: 1, n: 50 })]);
-  assert.equal(DECK_METHOD_VERSION, 6);
-  assert.doesNotThrow(() => validateDecks(body(6, [{ ...e, beyond: [] }]), "v6"));
-  assert.throws(() => validateDecks(body(6, [e]), "v6"), /needs exactly .*beyond/u);
+  assert.equal(DECK_METHOD_VERSION, 7);
+  assert.doesNotThrow(() => validateDecks(body(7, [{ ...e, beyond: [] }]), "v7"));
+  assert.throws(() => validateDecks(body(7, [e]), "v7"), /needs exactly .*beyond/u);
   // 3 too: an unmerged branch's files carry it with other contents; 4: stations and digests in the
   // sphere's plan frame (before projection.mjs moved to the ellipsoid's two radii); 5: read on the
   // outline only (before place-cells.mjs: a deck over a sea area's cells has no stations there).
-  for (const old of [1, 2, 3, 4, 5, 7]) {
-    assert.throws(() => validateDecks(body(old, [{ ...e, beyond: [] }]), "849V/QJ/decks.json"), new RegExp(`^Error: 849V/QJ/decks\\.json: decks of method version ${old}; this harness reads method version 6 only: derive the decks again \\(node pipeline/derive-decks\\.mjs <place\\.json> <point-cloud-folder> --survey=<survey\\.json>\\)$`, "u"));
+  for (const old of [1, 2, 3, 4, 5, 6, 8]) {
+    assert.throws(() => validateDecks(body(old, [{ ...e, beyond: [] }]), "849V/QJ/decks.json"), new RegExp(`^Error: 849V/QJ/decks\\.json: decks of method version ${old}; this harness reads method version 7 only: derive the decks again \\(node pipeline/derive-decks\\.mjs <place\\.json> <point-cloud-folder> --survey=<survey\\.json>\\)$`, "u"));
   }
-  assert.throws(() => validateDecks(body(6, [{ ...e, beyond: beyondOf([row(0)], { end: "middle" }) }]), "v6"), /"start" or "end"/u);
-  assert.throws(() => validateDecks(body(6, [{ ...e, beyond: [...beyondOf([row(0)]), ...beyondOf([row(0)])] }]), "v6"), /one reading beyond each end/u);
+  assert.throws(() => validateDecks(body(7, [{ ...e, beyond: beyondOf([row(0)], { end: "middle" }) }]), "v7"), /"start" or "end"/u);
+  assert.throws(() => validateDecks(body(7, [{ ...e, beyond: [...beyondOf([row(0)]), ...beyondOf([row(0)])] }]), "v7"), /one reading beyond each end/u);
 });
 
 test("the finder: one entry per deck end carried or not joined; not joined on a measured deck ranked, the rest flags", () => {

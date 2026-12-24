@@ -50,7 +50,7 @@ test("deck ends end to end: measured running on, an abutment, an older method re
   assert.equal(d.code, 0, d.output);
   const file = join(squareDir(join(root,"selections/world-test"), EAST_CELL), "decks.json");
   const body = readGenerated(file);
-  assert.equal(body.method.version, 6);
+  assert.equal(body.method.version, 7);
   const read = body.decks.find((e) => e.source_key === "w71").beyond;
   assert.deepEqual(read.map((b) => [b.end, b.roads]), [["start", ["w70"]], ["end", ["w73"]]]);
   // Read every STATION_M from the end, w73's 20 m to its end.
@@ -102,7 +102,7 @@ test("deck ends end to end: measured running on, an abutment, an older method re
   const out2 = join(dir, "out2");
   const b2 = await run("build-slice.mjs", [place, out2, "--grade"]);
   assert.notEqual(b2.code, 0, b2.output.slice(-4000));
-  assert.match(b2.output, /a decks file of another method stops the build: [^\n]*decks\.json: decks of method version 2; this harness reads method version 6 only: derive the decks again \(node pipeline\/derive-decks\.mjs <place\.json> <point-cloud-folder> --survey=<survey\.json>\)/u);
+  assert.match(b2.output, /a decks file of another method stops the build: [^\n]*decks\.json: decks of method version 2; this harness reads method version 7 only: derive the decks again \(node pipeline\/derive-decks\.mjs <place\.json> <point-cloud-folder> --survey=<survey\.json>\)/u);
   assert.ok(!existsSync(join(out2, "todo.json")), "nothing written");
 
   // Map only: no decks file: every deck a guess, its ends at the roads they meet: joined, nothing carried.

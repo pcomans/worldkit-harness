@@ -46,10 +46,11 @@ export const DECKS_FORMAT = "world-harness/decks";
 // measured in its method's frame), version 6 read in the place's grid cells,
 // land and sea, as the build plans a deck (place-cells.mjs; version 5 read the
 // outline only, so a deck over a sea area's cells has no stations there and
-// would be drawn as a guess). Only this version is read: a file of any other
+// would be drawn as a guess). Version 7 also separates a dense upper
+// walking surface from lower ground on mapped footbridges. Only this version is read: a file of any other
 // stops the build, named, with the command that derives the decks again
 // (decksMethodRefused; docs/DECKS.md, The derive step).
-export const DECK_METHOD_VERSION = 6;
+export const DECK_METHOD_VERSION = 7;
 const DERIVE_DECKS_COMMAND = "node pipeline/derive-decks.mjs <place.json> <point-cloud-folder> --survey=<survey.json>";
 
 /** Why a decks file of another method than DECK_METHOD_VERSION is refused (naming it by label), or null. */
@@ -318,7 +319,8 @@ export function deckWays(features, structures) {
     const reason = structures.ways.get(f.source_key);
     if (!reason || reason === "tunnel" || !(f.line?.length >= 2)) continue;
     // A tube's way is its road, drawn on the tube's level (its tunnel tag read as the tube).
-    const c = classify(reason === "tube" ? { ...f, tags: Object.fromEntries(Object.entries(f.tags).filter(([k]) => k !== "tunnel")) } : f);
+    const { tunnel: _, ...open } = f.tags;
+    const c = classify(reason === "tube" ? { ...f, tags: open } : f);
     const drawn = c?.kind === "road";
     out.push({ feature: f, key: f.source_key, reason, width_m: drawn ? structureWidth(f.tags).width_m : 6, drawn, road_class: drawn ? c.road_class : null });
   }
@@ -529,6 +531,37 @@ const quantile = (sorted, p) => {
 // What a station holds in the file, in this order.
 export const STATION_FIELDS = Object.freeze(["s", "deck_returns", "deck_m", "deck_p10_m", "deck_p90_m", "ground_returns", "ground_m"]);
 
+// Some narrow footbridges are entirely unclassified in the survey.
+// Require a continuous sheet above a distinct ground level, sampled on
+// both sides of the centre at every station. Never replace class 17.
+// The area and interdecile tests still use the full deck strip.
+function walkingSurface(state, width) {
+  if (!state.walk || state.stations.length < 3 || state.deck.some(row => row.length)) return null;
+  const layers = state.walk.map(points => {
+    if (!points.length) return [];
+    const centre = median(points.map(p => p.z).sort((a, b) => a - b));
+    const sheet = points.filter(p => Math.abs(p.z - centre) <= 0.25);
+    if (sheet.length < points.length * 0.7 || sheet.length < MIN_DECK_DENSITY * STATION_M * width) return [];
+    const side = Math.min(width / 4, 0.4);
+    if (![1, -1].every(sign => sheet.filter(p => sign * p.across > side).length >= 4)) return [];
+    return sheet.map(p => p.z).sort((a, b) => a - b);
+  });
+  if (layers.some(row => !row.length)) return null;
+  const heights = layers.map(row => median(row));
+  let separated = 0;
+  for (const [i, z] of heights.entries()) {
+    const ground = state.ground[i];
+    if (ground.length) {
+      const gap = z - median(ground.slice().sort((a,b) => a-b));
+      if (gap < 2.5) return null;
+      if (ground.length >= MIN_GROUND_DENSITY * STATION_M * width) separated++;
+    }
+    // A stair may descend steeply, but isolated returns cannot make a step.
+    if (i && Math.abs(z - heights[i-1]) > 0.75 * (state.stations[i].s - state.stations[i-1].s)) return null;
+  }
+  return separated >= 2 ? layers : null;
+}
+
 /**
  * decks: [{ key, line, width_m, inPlace(p), corridor (default true: false
  * for a road read beyond a deck's end) }]. Returns { add(east, north,
@@ -560,7 +593,7 @@ export function createDeckAccumulator(decks, sourceCount = 1) {
       if (!corridor.has(key)) corridor.set(key, []);
       corridor.get(key).push([n, k]);
     });
-    return { stations, half, cells, seen: new Uint8Array(cells.length), deck: stations.map(() => []), ground: stations.map(() => []), sources: new Uint8Array(sourceCount) };
+    return { stations, half, cells, walk: d.walkway ? stations.map(() => []) : null, seen: new Uint8Array(cells.length), deck: stations.map(() => []), ground: stations.map(() => []), sources: new Uint8Array(sourceCount) };
   });
   const isDeck = new Uint8Array(256);
   for (const c of DECK_CLASSES) isDeck[c] = 1;
@@ -568,7 +601,7 @@ export function createDeckAccumulator(decks, sourceCount = 1) {
   for (const c of DECK_GROUND_CLASSES) isGround[c] = 1;
   return {
     add(east, north, z, cls, source = 0) {
-      if (!isDeck[cls] && !isGround[cls]) return;
+      if (cls !== 1 && !isDeck[cls] && !isGround[cls]) return;
       if (isGround[cls]) {
         const owners = corridor.get(`${Math.floor(east)},${Math.floor(north)}`);
         if (owners) for (const [n, k] of owners) {
@@ -583,7 +616,12 @@ export function createDeckAccumulator(decks, sourceCount = 1) {
         const st = d.stations[k];
         const [dx, dy] = [east - st.p[0], north - st.p[1]];
         if (Math.abs(dx * st.dir[0] + dy * st.dir[1]) > STATION_M / 2 || Math.abs(dx * st.dir[1] - dy * st.dir[0]) > d.half) continue;
-        (isDeck[cls] ? d.deck : d.ground)[k].push(z);
+        if (cls === 1) {
+          if (!d.walk || Math.abs(dx * st.dir[0] + dy * st.dir[1]) > 0.25) continue;
+          const across = dx * st.dir[1] - dy * st.dir[0];
+          if (Math.abs(across) > 0.75) continue;
+          d.walk[k].push({ across, z });
+        } else (isDeck[cls] ? d.deck : d.ground)[k].push(z);
         d.sources[source] = 1;
       }
     },
@@ -591,8 +629,9 @@ export function createDeckAccumulator(decks, sourceCount = 1) {
     measure({ unchecked = [] } = {}) {
       return decks.map((d, n) => {
         const s = state[n];
+        const walk = walkingSurface(s, d.width_m);
         const stations = s.stations.map((st, k) => {
-          const deck = s.deck[k].sort((a, b) => a - b);
+          const deck = walk ? walk[k] : s.deck[k].sort((a, b) => a - b);
           const ground = s.ground[k].sort((a, b) => a - b);
           return [st.s, deck.length, deck.length ? round3(median(deck)) : null, deck.length ? round3(quantile(deck, 10)) : null, deck.length ? round3(quantile(deck, 90)) : null, ground.length, ground.length ? round3(median(ground)) : null];
         });
@@ -606,7 +645,7 @@ export function createDeckAccumulator(decks, sourceCount = 1) {
         });
         return {
           source_key: d.key, line_digest: lineDigest(d.line), width_m: d.width_m, corridor_m: round3(s.half + SEEN_MARGIN_M),
-          stations, unseen, unchecked_sources: unchecked.filter((u) => s.sources[u.index]).map((u) => u.name),
+          stations, unseen, ...(walk ? { surface_class: 1 } : {}), unchecked_sources: unchecked.filter((u) => s.sources[u.index]).map((u) => u.name),
         };
       }).filter((entry) => entry.stations.length > 0);
     },
@@ -649,7 +688,8 @@ export function validateDecks(body, label) {
   const sourcesOk = (list, at) => invariant(Array.isArray(list) && list.every((n) => typeof n === "string" && n !== ""), `${at}.unchecked_sources: the names of the sources whose ground could not be checked`);
   body.decks.forEach((d, k) => {
     const at = `${label} decks[${k}]`;
-    invariant(d != null && typeof d === "object" && Object.keys(d).sort().join() === [...fields].sort().join(), `${at}: needs exactly ${fields.join(", ")}`);
+    const allowed = d?.surface_class === 1 ? [...fields, "surface_class"] : fields;
+    invariant(d != null && typeof d === "object" && Object.keys(d).sort().join() === [...allowed].sort().join(), `${at}: needs exactly ${fields.join(", ")}`);
     invariant(typeof d.source_key === "string" && /^w\d+$/u.test(d.source_key), `${at}.source_key: a way's map key (w123)`);
     invariant(typeof d.line_digest === "string" && /^sha256:[0-9a-f]{32}$/u.test(d.line_digest), `${at}.line_digest`);
     invariant(num(d.width_m) && d.width_m > 0 && num(d.corridor_m) && d.corridor_m > 0, `${at}: width_m and corridor_m are positive numbers`);
@@ -795,7 +835,7 @@ export function readMeasurement(d, entry, { newer = () => null, flown = null } =
   const under = [...new Set(hiddenRows.map((r) => r.under))].sort();
   const hidden = !unread && hiddenRows.length && deckStations.length === 0 && groundStations.length === 0
     ? `hidden: not measured: at ${hiddenRows.length} of its ${judged.length} stations in the place it lies under the deck${under.length === 1 ? "" : "s"} ${under.join(", ")} on a higher layer (${[...new Set(hiddenRows.map((r) => entry.hidden.get(Math.round(r.s * 1000)).layers).map(([low, high]) => `layer ${high} over ${low}`))].join(", ")}) and reads that deck's surface (within STACKED_M, ${STACKED_M} m)${unreadOver(hiddenRows, entry)}${outOfReach(hiddenRows, entry)}, and no station of its own is measured: the survey sees only the top` : null;
-  const measurement = { read: !unread, unread, ...(unused && !hidden ? { unused } : {}), stations: entry.stations.length, deck: deckStations.length, ground: groundStations.length, failures, ...(under.length ? { hidden_under: under } : {}), flown };
+  const measurement = { read: !unread, unread, ...(entry.surface_class === 1 ? { surface_class: 1 } : {}), ...(unused && !hidden ? { unused } : {}), stations: entry.stations.length, deck: deckStations.length, ground: groundStations.length, failures, ...(under.length ? { hidden_under: under } : {}), flown };
   return { measurement, judged, deckStations: unread ? [] : deckStations, onGround, hidden };
 }
 
@@ -2405,7 +2445,7 @@ export function deckText(plan) {
   const how = m?.source === "profile"
     ? `${plan.status === "measured" ? "measured" : "a guess"} from the hand profile ${m.profile.folder} (${m.profile.stations} stations: ${m.profile.measured} measured, ${m.profile.seen} seen, ${m.profile.guess} guessed), replacing the derived reading (${r ? `${r.read ? `${r.deck} of its ${r.stations} stations a trusted deck${Object.keys(r.failures).length ? `; not trusted: ${Object.entries(r.failures).map(([why, n]) => `${n} ${why}`).join(", ")}` : ""}` : `not read: ${r.unread}`}` : "none: the derive step did not measure it"}): ${shares}`
     : plan.status === "measured"
-    ? `measured (the survey's bridge-deck returns, flown ${m.flown}): ${round3(l.shares.measured * 100)} % of its stations its deck measured${l.shares.on_ground ? `, ${round3(l.shares.on_ground * 100)} % measured on the ground (no deck there: drawn at the ground)` : ""}, ${round3(l.shares.joined * 100)} % joined straight between measured stations, ${round3(l.shares.road_end * 100)} % at a road's end, ${round3(l.shares.guess * 100)} % a guess`
+    ? `measured (the survey's ${m.surface_class === 1 ? 'unclassified elevated walkway' : 'bridge-deck'} returns, flown ${m.flown}): ${round3(l.shares.measured * 100)} % of its stations its deck measured${l.shares.on_ground ? `, ${round3(l.shares.on_ground * 100)} % measured on the ground (no deck there: drawn at the ground)` : ""}, ${round3(l.shares.joined * 100)} % joined straight between measured stations, ${round3(l.shares.road_end * 100)} % at a road's end, ${round3(l.shares.guess * 100)} % a guess`
     : `a guess (${m ? `its measurement not used: ${m.unread ?? m.unused ?? "no station of a deck"}` : "no measurement"}): its ends at the ground road they meet, straight between${l.raised ? ", raised to clear the ways under it" : ""}`;
   const failures = m && Object.keys(m.failures).length ? `; stations not trusted: ${Object.entries(m.failures).map(([why, n]) => `${n} ${why}`).join(", ")}` : "";
   const design = l.supports ? `; ${supportText(l)}` : l.needs_design === "landmark" ? `; a landmark, needs design (${l.landmark.folder}: ${l.landmark.reason})` : l.needs_design === "unsupported" ? `; unsupported, needs design: it stands up to ${l.above_ground_m} m over the ground (drawn as a plain slab, ${slabThickness(plan)} m thick, no supports)` : "";

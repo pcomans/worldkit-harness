@@ -11,6 +11,7 @@
 // pipeline with no area view and is not listed in the manifest's `skipped`.
 // Run `osmium export --show-errors` on the input to see them.
 
+import { applyRoadSurveys } from "./road-surveys.mjs";
 import { spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, readSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -82,12 +83,13 @@ function projectArea(geometry, projection) {
   return polygons.map((polygon) => polygon.map((ring) => ring.map((point) => projection.toPlan(point))));
 }
 
-export function readOsmFeatures(osmPath, projection) {
-  return readOsmExport(exportGeoJsonSeq(osmPath), projection);
+export function readOsmFeatures(osmPath, projection, surveys) {
+  return readOsmExport(exportGeoJsonSeq(osmPath), projection, surveys);
 }
 
 // The looks batch already holds osmium's export of the joined map.
-export function readOsmExport(lines, projection) {
+export function readOsmExport(lines, projection, surveys = []) {
+  const roads = [];
   const sources = new Map();
   for (const rawLine of lines) {
     const line = rawLine.replace(/^\u001e/u, "").trim();
@@ -100,9 +102,14 @@ export function readOsmExport(lines, projection) {
     const entry = sources.get(sourceKey) ?? { source_key: sourceKey, tags: sortedTags(properties), point: null, line: null, area: null };
     const geometry = feature.geometry;
     if (geometry?.type === "Point") entry.point = projection.toPlan(geometry.coordinates);
-    else if (geometry?.type === "LineString") entry.line = projectLine(geometry.coordinates, projection);
+    else if (geometry?.type === "LineString") {
+      if (surveys.length && entry.tags.highway) roads.push({ id: sourceKey, tags: entry.tags, line: geometry.coordinates });
+      else entry.line = projectLine(geometry.coordinates, projection);
+    }
     else if (geometry?.type === "Polygon" || geometry?.type === "MultiPolygon") entry.area = projectArea(geometry, projection);
     sources.set(sourceKey, entry);
   }
+  applyRoadSurveys(roads, surveys);
+  for (const { id, tags, line } of roads) Object.assign(sources.get(id), { tags, line: projectLine(line, projection) });
   return [...sources.values()].sort((a, b) => compareSourceKeys(a.source_key, b.source_key));
 }

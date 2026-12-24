@@ -13,7 +13,7 @@ import { OBJECT_KINDS } from "./street-objects.mjs";
 import { canonicalMultiPolygon } from "./geometry.mjs";
 import { invariant } from "./util.mjs";
 
-const FIELDS = ["id", "display_name", "origin", "clip_polygon", "areas", "osm", "terrain", "terrain_grid_m", "chunk_size_m", "terrain_survey", "survey_heights", "water_level_m", "survey_water_level_m", "sea_area", "far_levels", "graded_road_classes", "grading", "world", "road_limits", "structure_inventory", "object_palette"];
+const FIELDS = ["id", "display_name", "origin", "clip_polygon", "areas", "osm", "terrain", "terrain_grid_m", "chunk_size_m", "terrain_survey", "survey_heights", "water_level_m", "survey_water_level_m", "sea_area", "far_levels", "graded_road_classes", "grading", "world", "road_limits", "road_surveys", "structure_inventory", "object_palette"];
 // The grading settings a place may set (docs/PLACE.md, grading), each a
 // positive number: the check's change-of-grade and cross-fall limits
 // (pavement-ways.mjs, DEFAULT_LIMITS), the farthest grading may move a

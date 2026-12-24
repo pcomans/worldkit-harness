@@ -1568,9 +1568,18 @@ test("L1: the thin wing's eave gives way along the face where the tower is withi
   }
 });
 
-test("L2: a gap of open air inside a ledge is refused, whatever made it (a court whose mouth the strips close)", () => {
+test("L2: both caps of a projecting eave span a narrow mouth and leave the court open", () => {
   const court = [[0, 0], [30, 0], [30, 30], [16, 30], [16, 20], [20, 20], [20, 10], [10, 10], [10, 20], [14, 20], [14, 30], [0, 30]];
-  assert.throws(() => generateParts({ outline: SHIFT(court), height: 20, members: [], parts: [], whole: EAVE, streets: [{ id: "loop", line: SHIFT([[-8, -8], [38, -8], [38, 38], [-8, 38], [-8, -8]]) }] }), /the eave round the outline has a hole: not drawn by this generator/u);
+  const { out } = generateParts({ outline: SHIFT(court), height: 20, members: [], parts: [], whole: EAVE, streets: [{ id: "loop", line: SHIFT([[-8, -8], [38, -8], [38, 38], [-8, 38], [-8, -8]]) }] });
+  const eave = out.solids.find((s) => s.id === "eave");
+  assert.ok(eave);
+  const underside = { ...eave, vertices: eave.vertices.map(([x, y, z]) => [x, y, -z]) };
+  for (const cap of [eave, underside]) {
+    assert.equal(underTop(out, cap, [15, 26]), true, "the returns meet across the mouth");
+    assert.equal(underTop(out, cap, [15, 15]), false, "the cap leaves the court open");
+    assert.equal(underTop(out, cap, [10.6, 15]), true, "the strip continues along the court");
+  }
+  assert.ok(out.report.listed.some((l) => l.what === "roofline" && /leaves 1 open well/u.test(l.reason)));
 });
 
 test("L3: the cornice gives way by the same rule at its own reach (0.61 m): the wing's face keeps it, the stub and the west face's end do not", () => {
@@ -2051,4 +2060,12 @@ test("the build keeps the checked mesh and reports map members missing from the 
   assert.deepEqual(prepared.solids.near, drawn.near);
   assert.deepEqual(prepared.generated.report.checked, out.report.checked);
   assert.ok(prepared.fit.reports.some((r) => r.includes("w900399")));
+});
+
+test("an upper member with its own courtyard retains the opening over the podium", () => {
+  const top = { ...mem("r51", rect(6, 4, 34, 20), 12, 24, 3), courtyards: [turn23(rect(10, 8, 30, 16)).reverse()] };
+  const members = [mem("w50", P40, 0, 12, 3), top];
+  const { out } = turned({ members, parts: [] });
+  assert.ok(out.report.listed.some(l => /piece of r51 .*has a hole \(a courtyard\)/.test(l.reason)));
+  assert.equal(out.report.parts.filter(p => p.z[0] === 12).length, 2);
 });

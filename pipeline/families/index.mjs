@@ -7,5 +7,6 @@ import * as housing from "./housing.mjs";
 import * as garage from "./garage-court.mjs";
 import * as screened from "./screened-row.mjs";
 import * as slab from "./stair-slab.mjs";
+import * as canted from "./canted-bays.mjs";
 
-export const FAMILIES = new Map([housing, garage, screened, slab].map((family) => [family.name, family]));
+export const FAMILIES = new Map([housing, garage, screened, slab, canted].map((family) => [family.name, family]));

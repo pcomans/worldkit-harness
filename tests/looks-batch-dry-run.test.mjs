@@ -264,7 +264,7 @@ test("the checker uses joined parts and the selected survey, even with a mapped 
   const { generated } = previewLook(inputs, "w1000", raw);
   assert.equal(generated.massing.neighbours[0].top_m, 33);
   const member = {
-    id: "w1234", outline: part.slice(0, -1).map(p => project.toPlan(p).map(n => +n.toFixed(3))), lo_m: 0, hi_m: 21,
+    id: "w1234", outline: part.slice(0, -1).map(p => project.toPlan(p).map(n => +n.toFixed(3))), courtyards: [], lo_m: 0, hi_m: 21,
     levels: null, ev: "measured: the map's height tag",
   };
   const expected = prepareLook(readLook(raw, "w1000"), {

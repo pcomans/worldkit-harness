@@ -345,8 +345,8 @@ export function shapeBuildings({
           for (const p of inParts.parts.filter((x) => !x.drawn)) listed.push({ what: "parts", reason: `the member ${p.key} is not drawn by the build (${p.note ?? "no span"}): no piece of the look stands for it` });
           members = inParts.parts.filter((p) => p.drawn).map((p) => {
             const footprint = partShapes.get(p.key).footprint;
-            if (footprint.length !== 1 || footprint[0].length !== 1) throw new Error(`${f.key}: its member ${p.key} is ${footprint.length} polygons with ${footprint.reduce((n, q) => n + q.length - 1, 0)} holes: a look's part is fitted to one ring`);
-            return { id: p.key, outline: openRing(footprint[0][0]), lo_m: p.lo_m, hi_m: p.hi_m, levels: levelsOf(partShapes.get(p.key).feature.tags), ev: heightEv(p.by, Boolean(p.lift)) };
+            if (footprint.length !== 1) throw new Error(`${f.key}: its member ${p.key} is ${footprint.length} polygons with ${footprint.reduce((n, q) => n + q.length - 1, 0)} holes: a look's part is fitted to one polygon`);
+            return { id: p.key, outline: openRing(footprint[0][0]), courtyards: footprint[0].slice(1).map(openRing), lo_m: p.lo_m, hi_m: p.hi_m, levels: levelsOf(partShapes.get(p.key).feature.tags), ev: heightEv(p.by, Boolean(p.lift)) };
           });
           base = { elevation_m: inParts.foot_m, ev: base.ev };
           height = { m: inParts.outline.hi_m, ev: heightEv(inParts.outline.by, false) };

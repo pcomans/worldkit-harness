@@ -410,7 +410,12 @@ export function readAsDrawn(mapFeatures, land) {
  * the structures and the fit take it as a road on the ground.
  */
 export function asDrawn(features, drawn) {
-  return features.map((f) => (drawn.has(f.source_key) ? { ...f, tags: Object.fromEntries(Object.entries(f.tags).filter(([k]) => k !== "tunnel")), passage: f.tags.tunnel } : f));
+  return features.map((f) => {
+    if (!drawn.has(f.source_key)) return f;
+    // Rest keeps the measured width, which a symbol names (classify.mjs SURVEY_WIDTH).
+    const { tunnel, ...tags } = f.tags;
+    return { ...f, tags, passage: tunnel };
+  });
 }
 
 // A line run on straight past an end by `by` metres.

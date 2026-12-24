@@ -101,7 +101,7 @@ export function readSite({ args, observer, command, inputs }) {
   // The map, read once (after the record says it is the one cut to take the
   // sea area in): the place's piers and the sea area's cells are found on
   // it, and every shape the build draws comes from it.
-  const mapFeatures = [...readOsmFeatures(place.osm, projection)];
+  const mapFeatures = [...readOsmFeatures(place.osm, projection, place.road_surveys)];
   // Coverage selects features and cells. Terrain excludes structural decks.
   const { land: clip, terrainClip, piers } = placeLand(place, projection, mapFeatures, placePath);
   if (water != null) console.log(`piers: ${piers.decks.length} decks, ${piers.refused.length} unresolved outside or without geometry (todo.json piers)`);

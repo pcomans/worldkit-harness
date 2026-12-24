@@ -214,3 +214,15 @@ test("a ribbon draws no sector for a bend whose arc is under a millimetre", () =
   for (const turn of [1e-9, 1e-7, 1e-5, -1e-5, 0.0003]) assert.equal(parts(turn), plain, `${turn}`);
   for (const turn of [0.001, -0.001, 0.01]) assert.equal(parts(turn), plain + 1, `${turn}`);
 });
+
+test("a walkway alone does not carry a vehicle ribbon past the kerb", () => {
+  const street = way("w80", { highway: "residential" }, [[1, 0], [11, 0]]);
+  const walk = way("w81", { highway: "footway" }, [[1, 0], [-3, 0]]);
+  const steps = way("w82", { highway: "steps" }, [[11, 0], [13, 0]]);
+  const cross = way("w83", { highway: "footway" }, [[1, 0], [1, 4]]);
+  const { capsOf } = findStructures([street, walk, steps, cross]);
+  assert.deepEqual(capsOf(street), [false, false]);
+  assert.deepEqual(capsOf(walk), [true, false]);
+  const lane = way("w84", { highway: "service" }, [[11, 0], [11, 3]]);
+  assert.deepEqual(findStructures([street, walk, steps, cross, lane]).capsOf(street), [false, true]);
+});

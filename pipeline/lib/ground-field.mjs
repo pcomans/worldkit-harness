@@ -26,7 +26,8 @@
 // the fit bends inside a cell (its strips' creases, a plane carried past
 // its side) the road lies off the fit by up to a few centimetres
 // (docs/GRADING.md, Heights only). A corner
-// within that reach of a stretch the fit lists unbuilt takes no extension:
+// within reach of an unbuilt stretch takes no extension unless a built
+// travel line needs that same corner. Elsewhere on the unbuilt stretch
 // there the road keeps the survey and is brushed in from the fit either side.
 //
 // Masks: a vertex under a building (its footprint, or a cell its outline
@@ -63,6 +64,8 @@
 // triangles. The field is continuous everywhere, so the ground has no hole
 // and no step.
 
+import { outerSections } from "./way-check.mjs";
+import { GRID_REACH, settleRoadGrid } from "./road-grid.mjs";
 import { pointInRing } from "./geometry.mjs";
 import { JOIN_SLOPE, MOVE_TOLERANCE_M, SOLID_ABOVE_M, SOLID_BELOW_M, STEP_SLOPE, hides, patchHeight } from "./pieces.mjs";
 
@@ -100,7 +103,7 @@ export const FIELD_DEFAULTS = Object.freeze({
 export function fieldReach(gridM, widest) {
   const { subdivision, most_reach_m: most } = FIELD_DEFAULTS;
   const g = gridM / subdivision;
-  return 2 * (most + g) + widest / 2 + g * Math.SQRT2 + CARRY_BASE_M + gridM;
+  return GRID_REACH + 2 * (most + g) + widest / 2 + g * Math.SQRT2 + CARRY_BASE_M + gridM;
 }
 
 const orient = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
@@ -427,6 +430,14 @@ function solveField(grid, { fit, lines, roads, clip, sea, buildings, water, piec
     // The fit's heights at the road's corners: its first-drawn triangle
     // over each.
     const mesh = fit.mesh();
+    // An unbuilt side road can overlap a through road. Its unbuilt
+    // stretch must not take a corner away from a built travel line.
+    const travelCorner = new Uint8Array(count);
+    for (const { points, cyclic } of mesh.travel ?? []) {
+      for (let i = 0; i < points.length - (cyclic ? 0 : 1); i++) {
+        cellsAlong(points[i], points[(i + 1) % points.length], mark(travelCorner));
+      }
+    }
     const T = mesh.triangles;
     const corner = (t, m) => [mesh.x[T[3 * t + m]], mesh.y[T[3 * t + m]], mesh.z[T[3 * t + m]]];
     const fitted = new Uint8Array(count);
@@ -502,7 +513,7 @@ function solveField(grid, { fit, lines, roads, clip, sea, buildings, water, piec
         const [i, j] = ij(c);
         if (!roadCorner[c] || fitted[c]) continue;
         const p = [i * g, j * g];
-        if (nearUnbuilt(p)) {
+        if (!travelCorner[c] && nearUnbuilt(p)) {
           stats.road_unbuilt += 1;
           continue;
         }
@@ -569,6 +580,10 @@ function solveField(grid, { fit, lines, roads, clip, sea, buildings, water, piec
         stats.anchors_extended += 1;
       }
     }
+    const outer = mesh.sections && outerSections(mesh, {
+      lines, widths: Object.fromEntries(widthOf), unbuilt: fit.unbuilt,
+    }, g);
+    stats.travel_grid = settleRoadGrid({ g, at, inBox }, mesh.travel ?? [], height, fitted, outer);
     for (let c = 0; c < count; c += 1) {
       if (!fitted[c]) continue;
       const [i, j] = ij(c);

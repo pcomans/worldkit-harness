@@ -10,7 +10,7 @@ fitted in sections ([GRADING.md](GRADING.md), Spans and joints); each
 section reads its own drawing, the survey under it and the fitted ground
 of the roads it gives way to. The field round the roads reads what lies
 within a fixed distance (`fieldReach`, ground-field.mjs: twice the brush's
-20 m reach, and half the widest road). Nothing reads the rest of the
+20 m reach, half the widest road and the travel grid window). Nothing reads the rest of the
 place. So:
 
 - **An edit stops at a known line.** Outside the cells named before the

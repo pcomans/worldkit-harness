@@ -328,6 +328,22 @@ notes are free notes in the place, not a format.
   Its paired windows and doors follow the available bay width.
 - `stair-slab` v1 recesses open stairs into the named front. Stations
   run in metres along that edge. A landing joins each half flight.
+- `canted-bays` v3 builds two or three projecting window stacks over
+  a straight base. Name the first edge of the elevation in `front` and
+  the edge that begins after it in `end`. Use one mapped edge or three
+  per bay with one recessed edge between bays. Set `bays`, the number
+  of floors below the bays in `lower` (1 or 2) and the projecting floors
+  in `upper` (1 to 3). Give the two street heights above the building base
+  in `left_m` and `right_m`, in the order of the fitted points. Choose
+  swatches for `wall`, `plinth` and `trim`, a `garage` position (left,
+  wide-left, right, middle, both or none), a `finish` (plain, brackets, diamonds, panels,
+  escape or stepped) and evidence in `ev`. Stepped pairs have two upper
+  floors with the second bay projecting only on the top floor. For these,
+  supply the measured tall roof above the base as `upper_roof_m`, with
+  the measurement source in `ev`. Other finishes take the box height.
+  Use `garage_style`, `entry`, `portal`, `centre` and `lower_panes` to
+  describe garage doors, entry position and style, stair lights and
+  the number of panes on the lower floor.
 - A housing v2 member can name a mapped shelter in its top-level
   `attachments` array. For example,
   `{"kind":"carport","edge":"e4","roof":"gable","ev":"inferred: p1"}`
