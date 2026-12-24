@@ -12,9 +12,11 @@ git -C "$WK_ASSETS" fetch -q --depth 1 https://github.com/pcomans/worldkit-asset
 node tools/world-assets.mjs install
 git clone -q --depth 1 https://github.com/pcomans/worldkit-places.git "$scratch/places"
 WK_PLACES=$(cat "$scratch/places/teleports.txt")
-export WK_PLACES
+export WK_PLACES WK_PICTURE="$scratch/opening.jpg"
+git -C "$WK_ASSETS" show FETCH_HEAD:opening.jpg > "$WK_PICTURE"
 player/mac-app.sh "$scratch"
 app="$scratch/WorldKit.app"
+test -s "$app/Contents/Resources/player/opening.jpg"
 lipo "$app/Contents/MacOS/worldkit-player" -verify_arch arm64
 # A signing run can test against the public fixture before launch.
 # An automatic release always has to open its embedded production channel.

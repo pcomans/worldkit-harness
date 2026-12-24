@@ -43,7 +43,7 @@ fn spawn(mut commands: Commands) {
         .spawn((
             Toast,
             Visibility::Hidden,
-            GlobalZIndex(1),
+            GlobalZIndex(2),
             Node {
                 position_type: PositionType::Absolute,
                 top: px(12),

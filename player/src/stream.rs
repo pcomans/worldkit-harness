@@ -33,10 +33,9 @@ const IN_FLIGHT: usize = 96;
 /// what has arrived, and what the program once took it keeps. At the start little has arrived yet.
 const IN_FLIGHT_PHONE: usize = 8;
 const FIRST_IN_FLIGHT_PHONE: usize = 16;
-/// At the start a page asks for nothing farther off before what is nearby stands. Side by side on a phone's
+/// At the start nothing farther off is asked for before what is this near stands. Side by side on a phone's
 /// connection, the files of the whole city kept those of the street ahead waiting for half a minute.
-const FIRST_THINGS_FIRST: bool = cfg!(target_arch = "wasm32");
-/// What nearby means there. Beyond it, coarser tiles do until the finer ones come.
+/// Beyond it, coarser tiles do until the finer ones come.
 const NEARBY: f32 = 100.0;
 const SPAWNS_PER_FRAME: usize = 6;
 /// A tile outlives its last use by this long, so turning back is free.
@@ -115,6 +114,8 @@ pub struct Streaming {
     missing: usize,
     /// Whether all that the first place needs at once has stood, with its paint and stones.
     around: bool,
+    /// How many of those tiles stand, of how many, once the index says which they are.
+    near: Option<(usize, usize)>,
     pages_pending: bool,
     drawn: usize,
     pub finest_drawn: usize,
@@ -133,9 +134,12 @@ impl Streaming {
     }
 
     /// Whether the player can look and walk around while the rest arrives.
-    #[cfg(target_arch = "wasm32")]
     pub fn around(&self) -> bool {
         self.around
+    }
+
+    pub fn near(&self) -> Option<(usize, usize)> {
+        self.near
     }
 
     pub fn missing(&self) -> usize {
@@ -290,11 +294,13 @@ fn refines_at(level: u8, viewer: &Viewer) -> f32 {
         .max(viewer.detail_m)
 }
 
-/// Whether each of these tiles that is in use now can be shown, or failed: its parent is drawn instead.
-fn all_stand(nodes: &HashMap<TileId, Node>, now: f32, these: impl Fn(TileId) -> bool) -> bool {
-    nodes
-        .iter()
-        .all(|(id, n)| n.used < now || n.complete() || matches!(n.state, State::Failed { .. }) || !these(*id))
+/// How many of these tiles that are in use now can be shown, or failed: their parent is drawn instead. Of how many.
+fn standing(nodes: &HashMap<TileId, Node>, now: f32, these: impl Fn(TileId) -> bool) -> (usize, usize) {
+    let these = nodes.iter().filter(|(id, n)| n.used >= now && these(**id));
+    these.fold((0, 0), |(stand, all), (_, n)| {
+        let stands = n.complete() || matches!(n.state, State::Failed { .. });
+        (stand + stands as usize, all + 1)
+    })
 }
 
 struct Cut<'a> {
@@ -430,7 +436,11 @@ fn stream(
     streaming.missing = wanted.len();
     // A tile is drawn once the four of its square are there, so what is nearby needs those beside it.
     let first = |id: TileId| distance(id.ancestor((id.level - 1).max(COARSEST)), &frame, &viewer) < NEARBY;
-    streaming.around = streaming.around || !streaming.pages_pending && all_stand(&streaming.nodes, now, first);
+    if !streaming.around && !streaming.pages_pending {
+        let (stand, all) = standing(&streaming.nodes, now, first);
+        streaming.near = Some((stand, all));
+        streaming.around = stand == all;
+    }
     // What a teleport left behind does not hold up the new place.
     let mut in_flight = streaming
         .nodes
@@ -478,9 +488,7 @@ fn stream(
                     edged: false,
                 }
             }
-            (State::Wanted, Content::Glb(hash))
-                if in_flight < most && (!FIRST_THINGS_FIRST || streaming.around || first(id)) =>
-            {
+            (State::Wanted, Content::Glb(hash)) if in_flight < most && (streaming.around || first(id)) => {
                 in_flight += 1;
                 State::Loading(server.load(object(hash, "tile")))
             }
@@ -691,16 +699,20 @@ mod tests {
         let mut nodes: HashMap<_, _> = [(tile(0), used(ready(false))), (tile(5), used(default()))]
             .into_iter()
             .collect();
-        assert!(all_stand(&nodes, 1.0, near));
+        assert_eq!(standing(&nodes, 1.0, near), (1, 1));
         nodes.insert(tile(1), used(ready(true)));
-        assert!(!all_stand(&nodes, 1.0, near), "its paint is still on its way");
-        assert!(all_stand(&nodes, 2.0, near), "left behind");
+        assert_eq!(standing(&nodes, 1.0, near), (1, 2), "its paint is still on its way");
+        assert_eq!(standing(&nodes, 2.0, near), (0, 0), "left behind");
         let failed = Node {
             state: State::Failed { at: 0.0 },
             ..default()
         };
         nodes.insert(tile(1), used(failed));
-        assert!(all_stand(&nodes, 1.0, near), "one that failed keeps nobody waiting");
+        assert_eq!(
+            standing(&nodes, 1.0, near),
+            (2, 2),
+            "one that failed keeps nobody waiting"
+        );
     }
 }
 

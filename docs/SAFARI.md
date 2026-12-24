@@ -91,10 +91,12 @@ local server through a tunnel (2026-12-24):
 - **What is far must not share the line with what is near.** All files were
   asked for at once, and HTTP/2 gave each a little: the street map under the
   player's feet came after 42 s, between surfaces for the other end of the
-  city. Now, at the start, a page asks for nothing beyond 100 m until what is
+  city. Now, at the start, the player asks for nothing beyond 100 m until what is
   nearer stands, and for no tree until the cover lifts ([stream.rs](../player/src/stream.rs)).
 - **The cover waits for the near only.** It used to wait for every tile to the
-  horizon.
+  horizon. Since 2026-12-24 [opening.rs](../player/src/opening.rs) says when it
+  lifts, on every platform: it also waits for ground under the player's feet.
+  The table is from before that.
 - **The ground goes before the trees** in the workers' queue too. A few large
   trees held it up for 3 s.
 - **Ask the page what it waits for.** Several plausible causes were not it:

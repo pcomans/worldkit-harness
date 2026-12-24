@@ -46,7 +46,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, sky)
         .add_systems(PreUpdate, reflections)
         .add_systems(Update, (keep_sky_light, fade_fixtures));
-    let drawn = SkyDrawn::default();
+    let drawn = Programs::default();
     app.insert_resource(drawn.clone());
     app.sub_app_mut(RenderApp)
         .insert_resource(drawn)
@@ -344,13 +344,26 @@ fn material(surface: &Surface, release: &Release, server: &AssetServer, commands
     }
 }
 
-/// Frames drawn with every program built that was asked for, the sky's among them from the start.
+/// Frames drawn with every program built that was asked for, the sky's among them from the start:
+/// in all, and since one was last waited for.
 #[derive(Resource, Clone, Default)]
-struct SkyDrawn(Arc<AtomicU32>);
+pub struct Programs {
+    drawn: Arc<AtomicU32>,
+    steady: Arc<AtomicU32>,
+}
 
-fn count_ready(programs: Res<PipelineCache>, drawn: Res<SkyDrawn>) {
+impl Programs {
+    pub fn steady(&self) -> u32 {
+        self.steady.load(Relaxed)
+    }
+}
+
+fn count_ready(programs: Res<PipelineCache>, drawn: Res<Programs>) {
     if programs.waiting_pipelines().next().is_none() {
-        drawn.0.fetch_add(1, Relaxed);
+        drawn.drawn.fetch_add(1, Relaxed);
+        drawn.steady.fetch_add(1, Relaxed);
+    } else {
+        drawn.steady.store(0, Relaxed);
     }
 }
 
@@ -358,10 +371,10 @@ fn count_ready(programs: Res<PipelineCache>, drawn: Res<SkyDrawn>) {
 /// still, so once is enough, when its programs are built. That takes long on a first launch.
 fn keep_sky_light(
     mut commands: Commands,
-    drawn: Res<SkyDrawn>,
+    drawn: Res<Programs>,
     skies: Query<(Entity, &EnvironmentMapLight), With<AtmosphereEnvironmentMapLight>>,
 ) {
-    if drawn.0.load(Relaxed) > 30 {
+    if drawn.drawn.load(Relaxed) > 30 {
         for (sky, light) in &skies {
             commands
                 .entity(sky)
@@ -450,7 +463,7 @@ mod tests {
     #[test]
     fn the_sky_is_worked_out_until_its_programs_are_built() {
         let mut app = App::new();
-        app.init_resource::<SkyDrawn>().add_systems(Update, keep_sky_light);
+        app.init_resource::<Programs>().add_systems(Update, keep_sky_light);
         let light = EnvironmentMapLight {
             diffuse_map: default(),
             specular_map: default(),
@@ -464,7 +477,7 @@ mod tests {
             .id();
         app.update();
         assert!(app.world().entity(sky).contains::<AtmosphereEnvironmentMapLight>());
-        app.world().resource::<SkyDrawn>().0.store(31, Relaxed);
+        app.world().resource::<Programs>().drawn.store(31, Relaxed);
         app.update();
         assert!(!app.world().entity(sky).contains::<AtmosphereEnvironmentMapLight>());
         assert!(app.world().entity(sky).contains::<EnvironmentMapLight>());

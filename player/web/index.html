@@ -16,6 +16,20 @@
   #word { position: fixed; inset: 0; display: grid; place-content: center; max-width: 32rem; margin: auto; padding: 1rem; text-align: center; }
   #word:empty { display: none; }
   #word.over { max-width: none; background: #0b1016; }
+  /* What stands before the world until there is ground to stand on. player/src/opening.rs says when. */
+  #opening { position: fixed; z-index: 2; inset: 0; overflow: hidden; background: #0b1016; cursor: progress; transition: opacity 0.6s; }
+  #opening.over { opacity: 0; pointer-events: none; }
+  #opening .picture { position: absolute; width: 100%; height: 100%; object-fit: cover; }
+  #opening .wordmark { position: absolute; top: 12%; left: 50%; translate: -50%; width: min(72%, 720px); }
+  #opening div { position: absolute; inset: auto 0 0; display: grid; gap: 10px; background: #0b1016b8; font-size: 18px;
+    padding: 18px max(28px, env(safe-area-inset-right)) max(22px, env(safe-area-inset-bottom)) max(28px, env(safe-area-inset-left)); }
+  #opening p { margin: 0; }
+  #opening .keys { min-height: 1.3em; white-space: pre-wrap; font-size: 15px; color: #c5ced6; }
+  #opening .bar { height: 4px; background: #fff4; overflow: hidden; }
+  #opening .bar i { display: block; height: 100%; background: #fff; transform-origin: left; transform: scaleX(0); transition: transform 0.4s; }
+  /* Until the player runs, nobody knows how much there is to come. */
+  #opening .bar.waiting i { width: 30%; transform: none; animation: along 1.4s infinite ease-in-out alternate; }
+  @keyframes along { to { transform: translateX(233%); } }
   #clear { position: fixed; inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); visibility: hidden; }
   #refused { position: fixed; top: 1.5rem; left: 50%; translate: -50%; padding: 0.75rem 1.25rem; border-radius: 6px; background: #2a6f97; color: #fff; }
   /* Fingers have their controls there, and the menu has the same link. */
@@ -29,11 +43,28 @@
 <!-- Where nothing of the phone covers the picture: the player reads its place. -->
 <div id="clear"></div>
 <a id="site" href="https://worldkit.build" target="_blank">Built with <b>WorldKit</b> ↗</a>
-<p id="word" role="status">Loading the player…</p>
+<section id="opening" aria-label="Loading WorldKit">
+  <img class="picture" src="opening.jpg" alt="">
+  <img class="wordmark" src="wordmark.png" alt="worldkit">
+  <div>
+    <p role="status">Loading the world</p>
+    <p class="keys"></p>
+    <span class="bar waiting"><i></i></span>
+  </div>
+</section>
+<p id="word" role="alert"></p>
 <script type="module">
   const word = document.getElementById("word");
+  const cover = document.getElementById("opening");
+  const said = cover.querySelector("p"), hint = cover.querySelector(".keys"), bar = cover.querySelector(".bar");
+  // The picture shows the world the player was built for, not one the address names.
+  if (new URLSearchParams(location.search).has("world")) cover.querySelector(".picture").remove();
   // A click on the link leaves the keys with the world.
   document.getElementById("site").addEventListener("mousedown", (e) => e.preventDefault());
+  // The game takes no keys it cannot be seen to obey, nor opens its menu out of sight.
+  addEventListener("keydown", (e) => {
+    if (cover.isConnected && !cover.classList.contains("over")) e.stopImmediatePropagation();
+  }, true);
   let stopped = false, lost = false;
   const stop = (why) => {
     // What follows from lost graphics says less than the loss itself.
@@ -41,6 +72,7 @@
     stopped = true;
     word.className = "over";
     word.textContent = why;
+    cover.remove();
   };
   // Rust reports a panic to the console and then traps; keep what it said.
   const { error } = console;
@@ -87,8 +119,8 @@
       const done = made.then(
         (made) => { standIn.made = made; },
         (e) => { error(e); stop(`This browser refused to draw: ${e.message}`); },
-      );
-      building = done.then(() => new Promise(requestAnimationFrame));
+      ).then(() => new Promise(requestAnimationFrame));
+      building = Promise.all([building, done]);
       return standIn;
     };
     pass.setPipeline = function ({ made }) {
@@ -158,20 +190,20 @@
       }
     };
   }
-  // Safari stands still for a second or two for each large program it has not built before: keep the
-  // first view covered until all it needs is there. The player says when the world around has arrived.
-  const around = new Promise((done) => { globalThis.arrived = done; });
-  const show = async () => {
-    if (stopped) return;
-    if (safari) {
-      word.className = "over";
-      word.textContent = "Getting the world ready. The first time, this can take a minute.";
-      await Promise.race([around, new Promise((done) => setTimeout(done, 90_000))]);
-      for (let last; last !== building; ) await (last = building);
-      if (stopped) return;
-      word.className = "";
-    }
-    word.textContent = "";
+  // The player says how much of the first view is there, from 0 to 1, and whether that will do. Until
+  // the programs it asked for are built too, some of the view would be missing. Those that are asked for
+  // meanwhile are for places farther off, but Safari stands still for each.
+  globalThis.opening = async (part, over, keys) => {
+    bar.classList.toggle("waiting", part === 0);
+    bar.firstElementChild.style.transform = part ? `scaleX(${part})` : "";
+    hint.textContent = keys;
+    if (!over) return;
+    const slow = setTimeout(() => { said.textContent = "Almost there. The first time, this can take a minute."; }, 1500);
+    let last;
+    do await (last = building); while (safari && last !== building);
+    clearTimeout(slow);
+    cover.classList.add("over");
+    cover.addEventListener("transitionend", (e) => { if (e.target === cover) cover.remove(); });
   };
   const card = await navigator.gpu?.requestAdapter();
   if (!card) {
@@ -183,11 +215,12 @@
       // By its full address: Safari looks for "./player.js" beside the page's own address, not the base.
       const { default: start } = await import(new URL("player.js", document.baseURI));
       await start();
-      await show();
     } catch (e) {
       // winit leaves its entry point by throwing this; it is not a failure.
-      if (String(e).includes("Using exceptions for control flow")) await show();
-      else { error(e); if (word.textContent.startsWith("Loading")) stop(`The player could not start: ${e}`); }
+      if (!String(e).includes("Using exceptions for control flow")) {
+        error(e);
+        if (!stopped) stop(`The player could not start: ${e}`);
+      }
     }
   }
 </script>

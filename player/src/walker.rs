@@ -16,6 +16,7 @@ use crate::{
     jetpack::{self, Flight},
     look,
     menu::Screen,
+    opening::Opening,
     options::{Options, Place},
     release::{Page, Release},
     stream::{Carried, Ground, StreamSet, Streaming, Viewer, World_},
@@ -183,10 +184,11 @@ fn turn(
     buttons: Res<ButtonInput<MouseButton>>,
     mut cursor: Single<&mut CursorOptions>,
     mut look: ResMut<Look>,
+    opening: Res<Opening>,
     time: Res<Time>,
 ) {
     look.idle_s += time.delta_secs();
-    if buttons.just_pressed(MouseButton::Left) {
+    if opening.over && buttons.just_pressed(MouseButton::Left) {
         cursor.grab_mode = CursorGrabMode::Locked;
         cursor.visible = false;
     }

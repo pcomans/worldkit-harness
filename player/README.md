@@ -58,11 +58,17 @@ either.
 `WK_PLACES` lists where play begins, on its first line, and where the Teleport menu can go, one
 `name: lat,lon[,height|ground[,heading[,pitch]]]` on each line. The shared
 world's list is kept in worldkit-places, so that every build of the player gets
-the same one; the Mac app and the browser version are not built without a list:
+the same one; the Mac app and the browser version are not built without a list. They also
+need `WK_PICTURE`, the picture the player opens with until there is ground to stand on:
 
 ```sh
 export WK_PLACES="$(cat path/to/worldkit-places/teleports.txt)"
+export WK_PICTURE=/full/path/to/worldkit-assets/opening.jpg
 ```
+
+Choose a view from above or afar. One that looks like play makes people try the keys too soon. The
+window's shape decides what is cut off, so keep what matters near the middle, below the wordmark.
+A run from this folder opens without a picture.
 
 Run the tests with `cargo test`. [`mac-app.sh`](mac-app.sh) builds a Mac app
 for this computer only, and [`web/build.sh`](web/build.sh) the browser

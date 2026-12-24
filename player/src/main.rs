@@ -14,6 +14,7 @@ mod jetpack;
 mod look;
 mod menu;
 mod mips;
+mod opening;
 mod options;
 #[cfg(target_arch = "wasm32")]
 mod pace;
@@ -174,7 +175,7 @@ fn main() -> AppExit {
         }
     } else {
         app.add_plugins((walker::plugin, car::plugin, menu::plugin, debug::plugin, touch::plugin))
-            .add_plugins(toast::plugin)
+            .add_plugins((toast::plugin, opening::plugin))
             .add_systems(Startup, notice)
             .init_resource::<tour::Demo>()
             .add_systems(
@@ -217,7 +218,7 @@ fn own_files() -> String {
 struct IncompleteScene;
 
 #[derive(Resource)]
-struct Opening(Handle<Release>);
+struct Channel(Handle<Release>);
 
 /// Physics runs at its own pace, and what moves is drawn in between.
 const STEP: TimestepMode = TimestepMode::Interpolated {
@@ -227,13 +228,13 @@ const STEP: TimestepMode = TimestepMode::Interpolated {
 };
 
 fn open(mut commands: Commands, server: Res<AssetServer>) {
-    commands.insert_resource(Opening(server.load("world://channels/v1.json")));
+    commands.insert_resource(Channel(server.load("world://channels/v1.json")));
 }
 
 /// Starts streaming once the release is known.
 fn opened(
     mut commands: Commands,
-    opening: Option<Res<Opening>>,
+    channel: Option<Res<Channel>>,
     releases: Res<Assets<Release>>,
     server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -241,20 +242,20 @@ fn opened(
     options: Res<options::Options>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let Some(opening) = opening else { return };
-    if let LoadState::Failed(e) = server.load_state(&opening.0) {
+    let Some(channel) = channel else { return };
+    if let LoadState::Failed(e) = server.load_state(&channel.0) {
         error!("the world cannot be opened: {e}");
         exit.write(AppExit::error());
-        commands.remove_resource::<Opening>();
+        commands.remove_resource::<Channel>();
     }
-    let Some(release) = releases.get(&opening.0) else {
+    let Some(release) = releases.get(&channel.0) else {
         return;
     };
     info!("release {}", release.id);
     match props::Props::read(release, &mut meshes, &mut materials, options.debug.unknown) {
         Ok(props) => {
             commands.insert_resource(props);
-            commands.insert_resource(World_(opening.0.clone()));
+            commands.insert_resource(World_(channel.0.clone()));
             if let Err(e) = release::opened(&options.world) {
                 warn!("this world will not open without the store: {e}");
             }
@@ -264,7 +265,7 @@ fn opened(
             exit.write(AppExit::error());
         }
     }
-    commands.remove_resource::<Opening>();
+    commands.remove_resource::<Channel>();
 }
 
 #[derive(Component)]
@@ -293,15 +294,28 @@ fn notice(mut commands: Commands) {
     ));
 }
 
+/// Which keys do what at the start.
+fn on_foot() -> &'static str {
+    if fingers() {
+        "Drag to look around"
+    } else {
+        "W A S D  walk     Shift  run     Space / C  fly up / down     F  car     Esc  menu"
+    }
+}
+
 /// Says why the player is being held, or for a while which keys do what.
 fn say(
     mut notice: Single<&mut Text, With<Notice>>,
     walker: Single<&walker::Walker>,
     options: Res<options::Options>,
     demo: Res<tour::Demo>,
+    opening: Res<opening::Opening>,
     time: Res<Time>,
     mut shown: Local<(bool, bool, f32)>,
 ) {
+    if !opening.over {
+        return;
+    }
     let now = (walker.driving, demo.0.is_some());
     if (shown.0, shown.1) != now {
         *shown = (now.0, now.1, 0.0);
@@ -316,9 +330,8 @@ fn say(
             match shown.0 {
                 _ if shown.2 > 15.0 => "",
                 _ if shown.1 => "Touch the screen or a key to take over",
-                _ if fingers() => "Drag to look around",
-                true => "W A S D  drive     Space  handbrake     F  get out     Esc  menu",
-                false => "W A S D  walk     Shift  run     Space / C  fly up / down     F  car     Esc  menu",
+                true if !fingers() => "W A S D  drive     Space  handbrake     F  get out     Esc  menu",
+                _ => on_foot(),
             }
         }
     };
