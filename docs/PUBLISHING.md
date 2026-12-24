@@ -130,8 +130,10 @@ it:
 ```
 
 The [Mac release workflow](../.github/workflows/mac-release.yml) makes the
-download. It runs on pushes to main that change the player's code, the
-workflow, the asset pin or the licences. It builds `WorldKit.app` with
+download, in `worldkit-harness` only: it is switched off in the development
+repository, so a new download comes with a snapshot. It runs on pushes to
+main that change the player's code, the workflow, the asset pin or the
+licences, and by hand from the Actions page. It builds `WorldKit.app` with
 [`mac-app.sh`](../player/mac-app.sh) and the public repository variable
 `WK_WORLD_CHANNEL` as the world it opens. It then starts the app and requires
 one opened release, ground under the player, every tree and texture loaded,

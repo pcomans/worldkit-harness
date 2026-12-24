@@ -27,7 +27,12 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 75
+    outputs:
+      number: ${{ steps.number.outputs.number }}
     steps:
+      # Goes on from build 22, the last one released before worldkit-harness made them.
+      - id: number
+        run: echo "number=$((GITHUB_RUN_NUMBER + 21))" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -38,6 +43,7 @@ jobs:
       - run: node --test tests/mac-launch.test.mjs
       - name: Build and launch the player
         env:
+          WK_BUILD: ${{ steps.number.outputs.number }}
           WK_WORLD_CHANNEL: ${{ vars.WK_WORLD_CHANNEL }}
           WK_SMOKE_CHANNEL: ${{ vars.WK_SMOKE_CHANNEL }}
         run: |
@@ -86,8 +92,8 @@ jobs:
           overwrite: true
 
   release:
-    needs: sign
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.WK_SMOKE_CHANNEL == ''
+    needs: [build, sign]
+    if: github.ref == 'refs/heads/main' && vars.WK_SMOKE_CHANNEL == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -99,14 +105,15 @@ jobs:
       - name: Publish the verified ZIP and checksum
         env:
           GH_TOKEN: ${{ github.token }}
+          WK_BUILD: ${{ needs.build.outputs.number }}
         run: |
           zip="worldkit-macos-arm64-$GITHUB_SHA.zip"
           sha256sum --check "$zip.sha256"
-          tag="mac-$GITHUB_RUN_NUMBER-${GITHUB_SHA:0:12}"
+          tag="mac-$WK_BUILD-${GITHUB_SHA:0:12}"
           cat > notes.md <<'NOTES'
           Signed and notarized for Apple Silicon. Extract the ZIP and open WorldKit.app.
           The player streams terrain, models and textures on demand. Internet access is required.
           NOTES
           gh release create "$tag" "$zip" "$zip.sha256" --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "WorldKit for Apple Silicon · build $GITHUB_RUN_NUMBER" \
+            --target "$GITHUB_SHA" --title "WorldKit for Apple Silicon · build $WK_BUILD" \
             --notes-file notes.md

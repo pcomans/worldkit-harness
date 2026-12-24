@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs in a disposable Apple Silicon checkout under the machine lock.
 set -euo pipefail
-: "${RUNNER_TEMP:?}" "${GITHUB_RUN_NUMBER:?}" "${GITHUB_ACTIONS:?}" "${WK_WORLD_CHANNEL:?}"
+: "${RUNNER_TEMP:?}" "${WK_BUILD:?}" "${GITHUB_ACTIONS:?}" "${WK_WORLD_CHANNEL:?}"
 [[ $(uname -m) == arm64 ]]
 scratch=$(mktemp -d "$RUNNER_TEMP/mac.XXXXXX")
 # The pinned commit alone: the street models and textures the app carries.
@@ -13,7 +13,7 @@ node tools/world-assets.mjs install
 git clone -q --depth 1 https://github.com/pcomans/worldkit-places.git "$scratch/places"
 WK_PLACES=$(cat "$scratch/places/teleports.txt")
 export WK_PLACES
-WK_BUILD=$GITHUB_RUN_NUMBER player/mac-app.sh "$scratch"
+player/mac-app.sh "$scratch"
 app="$scratch/WorldKit.app"
 lipo "$app/Contents/MacOS/worldkit-player" -verify_arch arm64
 # A signing run can test against the public fixture before launch.
