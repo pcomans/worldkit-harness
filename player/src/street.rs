@@ -70,6 +70,12 @@ const CAR_COLOURS: [(u32, [f32; 3]); 8] = [
     (3, [0.24, 0.19, 0.12]),
 ];
 
+/// Is this picture a tile's map of paint and wear? Those are named by the tile's numbers.
+pub fn is_map(path: &Path) -> bool {
+    path.to_str()
+        .is_some_and(|name| name.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 pub type Ground = ExtendedMaterial<StandardMaterial, Street>;
 
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
@@ -81,7 +87,7 @@ pub struct Street {
     colours: Handle<Image>,
     #[texture(103, dimension = "2d_array")]
     relief: Handle<Image>,
-    #[texture(104)]
+    #[texture(104, dimension = "2d_array")]
     #[sampler(105)]
     paint: Option<Handle<Image>>,
     #[texture(106)]
@@ -989,6 +995,7 @@ mod tests {
     use bevy::{
         asset::io::memory::{Dir, MemoryAssetReader},
         ecs::system::RunSystemOnce,
+        image::{CompressedImageFormatSupport, CompressedImageFormats},
         render::{RenderPlugin, settings::WgpuSettings},
     };
 
@@ -1026,6 +1033,7 @@ mod tests {
                 .disable::<bevy::winit::WinitPlugin>()
                 .disable::<bevy::log::LogPlugin>(),
         )
+        .insert_resource(CompressedImageFormatSupport(CompressedImageFormats::BC))
         .init_asset::<Ground>();
         app.finish();
         app.cleanup();

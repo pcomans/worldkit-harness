@@ -159,7 +159,7 @@ mod tests {
         image::RgbImage::new(4, 4)
             .write_to(&mut png, image::ImageFormat::Png)
             .unwrap();
-        let file = crate::mips::picture(png.get_ref(), false).unwrap();
+        let file = crate::mips::picture(png.get_ref(), crate::mips::Form::Plain).unwrap();
         dir.insert_asset("wall.map".as_ref(), file);
         assert!(wait(&|| server.load_state(&wall).is_loaded()));
         let image = app.world().resource::<Assets<Image>>().get(&wall).unwrap();

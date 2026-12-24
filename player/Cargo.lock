@@ -1396,7 +1396,7 @@ checksum = "bff34eb29ff4b8a8688bc7299f14fb6b597461ca80fec03ed7d22939ab33e48f"
 [[package]]
 name = "bevy_pbr"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=4d6c0fb3bdd45a8ed98c5296fcfef43235e2fd02#4d6c0fb3bdd45a8ed98c5296fcfef43235e2fd02"
+source = "git+https://github.com/pcomans/bevy?rev=154463f591bf8fe85213f036c1823645e98b54bb#154463f591bf8fe85213f036c1823645e98b54bb"
 dependencies = [
  "arrayvec",
  "bevy_app",
@@ -1577,8 +1577,7 @@ dependencies = [
 [[package]]
 name = "bevy_render"
 version = "0.20.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c74591faf8ff1b84beb59e93f05b233a03c62d1cbc446874bd2231b72dde184"
+source = "git+https://github.com/pcomans/bevy?rev=154463f591bf8fe85213f036c1823645e98b54bb#154463f591bf8fe85213f036c1823645e98b54bb"
 dependencies = [
  "async-channel",
  "bevy_app",
@@ -6072,6 +6071,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "texpresso"
+version = "2.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8550677e2259d675a7841cb1403db35f330cc9e58674c8c5caa12dd12c51dc71"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "thiserror"
 version = "1.0.69"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7490,6 +7498,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "texpresso",
  "tokio",
  "wasm-bindgen",
  "wasm-bindgen-futures",

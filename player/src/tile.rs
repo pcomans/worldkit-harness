@@ -5,13 +5,16 @@ use std::sync::Arc;
 use bevy::{
     asset::{AssetLoader, LoadContext, RenderAssetUsages, io::Reader},
     camera::primitives::Aabb,
-    mesh::{AttributeQuantization, Indices, MeshAttributeCompressionFlags, MeshCompressionArgs, PrimitiveTopology},
+    mesh::{
+        AttributeQuantization, Indices, MeshAttributeCompressionFlags, MeshCompressionArgs, MeshVertexAttribute,
+        PrimitiveTopology, VertexAttributeValues,
+    },
     platform::collections::{HashMap, HashSet},
     prelude::*,
 };
 use bevy_3d_tiles_prepare::meshopt::decode_buffer_view;
 use bevy_rapier3d::prelude::Collider;
-use rapier3d::geometry::SharedShape;
+use rapier3d::geometry::{SharedShape, TriMeshFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -116,45 +119,41 @@ impl AssetLoader for TileLoader {
     async fn load(&self, reader: &mut dyn Reader, _: &(), ctx: &mut LoadContext<'_>) -> Result<Tile, Error> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
-        let tile = crate::work::run::<Unpack>(bytes).await?;
-        let (id, mut parts) = (tile.id, tile.parts);
-        let (mut ground, mut shore, mut grass, mut wells) = <(Vec<_>, Vec<_>, _, _)>::default();
-        if self.streets {
-            // First, so that all that stands and grows does so on the rock.
-            cliffs(&mut parts, id);
-            ground = open_ground(parts.iter().map(|(s, p)| (s, p)));
-            shore = parts
+        let tile = if self.streets {
+            crate::work::run::<Unpack<true>>(bytes).await?
+        } else {
+            crate::work::run::<Unpack<false>>(bytes).await?
+        };
+        let (id, parts) = (tile.id, tile.parts);
+        let ground: Vec<Triangle> = tile.ground.into_iter().zip(tile.covers).collect();
+        let (mut grass, mut wells) = default();
+        if self.streets && id.level == FINEST {
+            grass = crate::verge::patches(&ground, crate::street::offset(id));
+            let size = id.size_m().as_vec2();
+            wells = tile
+                .objects
                 .iter()
-                .filter(|(s, _)| s.name == SHORE)
-                .flat_map(|(_, p)| {
-                    let corners = p.indices.as_chunks::<3>().0.iter();
-                    corners.map(|t| t.map(|i| p.positions[i as usize]))
-                })
+                .map(|o| crate::street::well_at(&ground, Vec2::new(o.at[0], o.at[2]) * size))
                 .collect();
-            if id.level == FINEST {
-                grass = crate::verge::patches(&ground, crate::street::offset(id));
-                let size = id.size_m().as_vec2();
-                wells = tile
-                    .objects
-                    .iter()
-                    .map(|o| crate::street::well_at(&ground, Vec2::new(o.at[0], o.at[2]) * size))
-                    .collect();
-            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         let inspection = self.inspect_camera.then(|| {
-            crate::film::Geometry::new(
-                parts
-                    .iter()
-                    .map(|(s, p)| (s, p.positions.as_slice(), p.indices.as_slice())),
-            )
+            crate::film::Geometry::new(parts.iter().map(|p| {
+                let near = p.mesh.near.iter().map(|i| u32::from(*i));
+                (
+                    &p.surface,
+                    bytemuck::cast_slice(&p.mesh.positions),
+                    near.chain(p.mesh.far.iter().copied()).collect(),
+                )
+            }))
         });
         let parts: Vec<_> = parts
             .into_iter()
             .enumerate()
-            .map(|(i, (surface, part))| {
-                let bounds = Aabb::enclosing(&part.positions).unwrap_or_default();
-                (ctx.add_labeled_asset(format!("part{i}"), part.mesh()), bounds, surface)
+            .map(|(i, Drawn { surface, bounds, mesh })| {
+                let bounds = Aabb::from_min_max(bounds[0], bounds[1]);
+                let mesh = mesh.mesh();
+                (ctx.add_labeled_asset(format!("part{i}"), mesh), bounds, surface)
             })
             .collect();
         let floor = parts.iter().map(|(_, bounds, _)| bounds.min().y).reduce(f32::min);
@@ -163,7 +162,7 @@ impl AssetLoader for TileLoader {
             #[cfg(not(target_arch = "wasm32"))]
             inspection,
             ground: ground.into(),
-            shore: shore.into(),
+            shore: tile.shore.into(),
             grass,
             wells,
             floor: floor.unwrap_or_default(),
@@ -183,22 +182,36 @@ impl AssetLoader for TileLoader {
 #[derive(Serialize, Deserialize)]
 pub struct Unpacked {
     id: TileId,
-    parts: Vec<(Surface, Part)>,
+    parts: Vec<Drawn>,
+    /// The open ground, and the kind of each triangle.
+    #[serde(with = "plain")]
+    ground: Vec<[Vec3; 3]>,
+    covers: Vec<Cover>,
+    #[serde(with = "plain")]
+    shore: Vec<[Vec3; 3]>,
     colliders: Vec<SharedShape>,
     fixtures: Vec<Fixture>,
     objects: Vec<StreetObject>,
 }
 
-pub struct Unpack;
+/// One surface, as it goes to the graphics card.
+#[derive(Serialize, Deserialize)]
+struct Drawn {
+    surface: Surface,
+    bounds: [Vec3; 2],
+    mesh: Packed,
+}
 
-impl Job for Unpack {
-    const NAME: &str = "tile";
+/// `STREETS`: things will stand and grow on the ground, and tall steep banks get rock faces.
+pub struct Unpack<const STREETS: bool>;
+
+impl<const STREETS: bool> Job for Unpack<STREETS> {
+    const NAME: &str = if STREETS { "tile" } else { "tile without streets" };
     type Made = Unpacked;
 
     fn run(bytes: &[u8]) -> Result<Unpacked, Error> {
         let glb = Glb::open(bytes)?;
         let mut parts: HashMap<Surface, Part> = default();
-        let mut colliders = Vec::new();
         for node in glb.list("nodes") {
             if node["name"].as_str().is_some_and(|n| n.ends_with("_0")) {
                 for primitive in glb.item("meshes", &node["mesh"])?["primitives"]
@@ -208,10 +221,6 @@ impl Job for Unpack {
                 {
                     glb.draw(node, primitive, &mut parts)?;
                 }
-            }
-            let geometry = &node["extensions"]["KHR_physics_rigid_bodies"]["collider"]["geometry"];
-            if !geometry.is_null() {
-                colliders.extend(glb.collider(glb.item("nodes", &geometry["node"])?, geometry["convexHull"] == true)?);
             }
         }
         let extras = &glb.json["asset"]["extras"];
@@ -229,9 +238,6 @@ impl Job for Unpack {
             x,
             y,
         };
-        if id.level != FINEST {
-            colliders.clear();
-        }
         let ground = open_ground(&parts);
         inferred(&mut parts, &ground);
         // Ground textures carry on from tile to tile, so all ground of a kind can share one material.
@@ -239,9 +245,47 @@ impl Job for Unpack {
         for (_, part) in parts.iter_mut().filter(|(s, _)| crate::street::is_ground(&s.name)) {
             part.lay(shift);
         }
+        let mut parts: Vec<_> = parts.into_iter().collect();
+        let (mut ground, mut shore) = (vec![], vec![]);
+        if STREETS {
+            // First, so that all that stands and grows does so on the rock.
+            cliffs(&mut parts, id);
+            ground = open_ground(parts.iter().map(|(s, p)| (s, p)));
+            shore = parts
+                .iter()
+                .filter(|(s, _)| s.name == SHORE)
+                .flat_map(|(_, p)| {
+                    let corners = p.indices.as_chunks::<3>().0.iter();
+                    corners.map(|t| t.map(|i| p.positions[i as usize]))
+                })
+                .collect();
+        }
+        let (ground, covers) = ground.into_iter().unzip();
+        // Each lets go of its corners as it is packed, before the solids take their room.
+        let parts = parts
+            .into_iter()
+            .map(|(surface, part)| {
+                let bounds = Aabb::enclosing(&part.positions).unwrap_or_default();
+                Drawn {
+                    surface,
+                    bounds: [bounds.min().into(), bounds.max().into()],
+                    mesh: Packed::of(part.mesh()),
+                }
+            })
+            .collect();
+        let mut colliders = Vec::new();
+        for node in glb.list("nodes").filter(|_| id.level == FINEST) {
+            let geometry = &node["extensions"]["KHR_physics_rigid_bodies"]["collider"]["geometry"];
+            if !geometry.is_null() {
+                colliders.extend(glb.collider(glb.item("nodes", &geometry["node"])?, geometry["convexHull"] == true)?);
+            }
+        }
         Ok(Unpacked {
             id,
-            parts: parts.into_iter().collect(),
+            parts,
+            ground,
+            covers,
+            shore,
             colliders,
             fixtures: fixtures(extras, id)?,
             objects: if extras["objects"].is_null() {
@@ -401,19 +445,13 @@ fn open_ground<'a>(parts: impl IntoIterator<Item = (&'a Surface, &'a Part)>) -> 
 }
 
 /// The triangles of one surface, gathered over the tile so it is one draw.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default)]
 struct Part {
-    #[serde(with = "plain")]
     positions: Vec<Vec3>,
-    #[serde(with = "plain")]
     normals: Vec<Vec3>,
-    #[serde(with = "plain")]
     uvs: Vec<Vec2>,
-    #[serde(with = "plain")]
     tangents: Vec<Vec4>,
-    #[serde(with = "plain")]
     colours: Vec<[f32; 4]>,
-    #[serde(with = "plain")]
     indices: Vec<u32>,
 }
 
@@ -452,6 +490,78 @@ pub fn pack(mut mesh: Mesh) -> Mesh {
     mesh.compress_mesh(&small)
         .expect("a mesh has the numbers it was made with");
     mesh
+}
+
+/// The numbers of a mesh that `pack` made, on their way from a worker.
+#[derive(Default, Serialize, Deserialize)]
+struct Packed {
+    #[serde(with = "plain")]
+    positions: Vec<[f32; 3]>,
+    #[serde(with = "plain")]
+    normals: Vec<[i16; 2]>,
+    #[serde(with = "plain")]
+    uvs: Vec<[f32; 2]>,
+    #[serde(with = "plain")]
+    tangents: Vec<[i16; 2]>,
+    #[serde(with = "plain")]
+    colours: Vec<[u16; 4]>,
+    /// One of these is empty.
+    #[serde(with = "plain")]
+    near: Vec<u16>,
+    #[serde(with = "plain")]
+    far: Vec<u32>,
+}
+
+impl Packed {
+    fn of(mut mesh: Mesh) -> Self {
+        use VertexAttributeValues::*;
+        let mut packed = Self::default();
+        match mesh.remove_indices() {
+            Some(Indices::U16(i)) => packed.near = i,
+            Some(Indices::U32(i)) => packed.far = i,
+            None => unreachable!("a tile's mesh has indices"),
+        }
+        let mut take = |a: MeshVertexAttribute| mesh.remove_attribute(a);
+        if let Some(Float32x3(v)) = take(Mesh::ATTRIBUTE_POSITION) {
+            packed.positions = v;
+        }
+        if let Some(Snorm16x2(v)) = take(Mesh::ATTRIBUTE_NORMAL) {
+            packed.normals = v;
+        }
+        if let Some(Float32x2(v)) = take(Mesh::ATTRIBUTE_UV_0) {
+            packed.uvs = v;
+        }
+        if let Some(Snorm16x2(v)) = take(Mesh::ATTRIBUTE_TANGENT) {
+            packed.tangents = v;
+        }
+        if let Some(Unorm16x4(v)) = take(Mesh::ATTRIBUTE_COLOR) {
+            packed.colours = v;
+        }
+        packed
+    }
+
+    fn mesh(self) -> Mesh {
+        use VertexAttributeValues::*;
+        // Bevy marks a mesh as packed only where it packs one, so an empty one is.
+        let mut mesh = Part::default().mesh();
+        let mut put = |attribute, values: VertexAttributeValues| {
+            let format = (&values).into();
+            mesh.insert_attribute(MeshVertexAttribute { format, ..attribute }, values);
+        };
+        put(Mesh::ATTRIBUTE_POSITION, Float32x3(self.positions));
+        put(Mesh::ATTRIBUTE_NORMAL, Snorm16x2(self.normals));
+        put(Mesh::ATTRIBUTE_UV_0, Float32x2(self.uvs));
+        put(Mesh::ATTRIBUTE_TANGENT, Snorm16x2(self.tangents));
+        if !self.colours.is_empty() {
+            put(Mesh::ATTRIBUTE_COLOR, Unorm16x4(self.colours));
+        }
+        mesh.insert_indices(if self.far.is_empty() {
+            Indices::U16(self.near)
+        } else {
+            Indices::U32(self.far)
+        });
+        mesh
+    }
 }
 
 /// Texture coordinates in metres and their tangent: along a wall, or over the plan of a level surface.
@@ -639,10 +749,14 @@ impl<'a> Glb<'a> {
         if triangles.is_empty() {
             return Ok(None);
         }
-        Ok(Some(
-            SharedShape::trimesh(points, triangles).map_err(|e| format!("collision mesh: {e:?}"))?,
-        ))
+        Ok(Some(solid(points, triangles)?))
     }
+}
+
+/// A corner is drawn once for each face that meets there. A solid needs it once.
+fn solid(points: Vec<Vec3>, triangles: Vec<[u32; 3]>) -> Result<SharedShape, Error> {
+    SharedShape::trimesh_with_flags(points, triangles, TriMeshFlags::MERGE_DUPLICATE_VERTICES)
+        .map_err(|e| format!("collision mesh: {e:?}").into())
 }
 
 fn u16_of(b: &[u8]) -> u16 {
@@ -769,6 +883,14 @@ mod tests {
     }
 
     #[test]
+    fn a_solid_has_each_corner_once() {
+        let square = [Vec3::ZERO, Vec3::X, Vec3::Z, Vec3::Z, Vec3::X, Vec3::X + Vec3::Z];
+        let solid = solid(square.to_vec(), vec![[0, 2, 1], [3, 5, 4]]).unwrap();
+        assert_eq!(solid.as_trimesh().unwrap().vertices().len(), 4);
+        assert_eq!(solid.as_trimesh().unwrap().indices().len(), 2);
+    }
+
+    #[test]
     fn a_tile_comes_back_from_a_worker_as_it_left() {
         let points = vec![Vec3::ZERO, Vec3::X, Vec3::Z, Vec3::new(1.0, 0.5, 1.0)];
         let id = TileId {
@@ -780,27 +902,35 @@ mod tests {
             {"at":[-0.1, 3.0, 1.2], "rgb":[230, 200, 125], "energy":2, "range_m":4},
             {"at":[0.5, 1.0, 0.4], "rgb":[220, 150, 100], "energy":1.5, "range_m":6, "cone_deg":35}
         ]});
+        let part = || Part {
+            positions: points.clone(),
+            normals: vec![Vec3::Y; 4],
+            uvs: vec![Vec2::X; 4],
+            tangents: vec![Vec4::X; 4],
+            colours: vec![[0.25, 0.5, 0.75, 1.0]; 4],
+            indices: vec![0, 2, 1],
+        };
         let tile = Unpacked {
             id,
             fixtures: fixtures(&extras, id).unwrap(),
-            parts: vec![(
-                Surface {
+            parts: vec![Drawn {
+                surface: Surface {
                     name: "slate".into(),
                     values: [1, 2, 3, 4, 5],
                 },
-                Part {
-                    positions: points.clone(),
-                    colours: vec![[0.25, 0.5, 0.75, 1.0]],
-                    indices: vec![0, 2, 1, 70_000],
-                    ..default()
-                },
-            )],
-            colliders: vec![SharedShape::trimesh(points, vec![[0, 2, 1], [1, 2, 3]]).unwrap()],
+                bounds: [Vec3::ZERO, Vec3::ONE],
+                mesh: Packed::of(part().mesh()),
+            }],
+            ground: vec![[Vec3::ZERO, Vec3::Z, Vec3::X]],
+            covers: vec![Cover::Lawn],
+            shore: vec![],
+            colliders: vec![SharedShape::trimesh(points.clone(), vec![[0, 2, 1], [1, 2, 3]]).unwrap()],
             objects: vec![],
         };
-        let back: Unpacked = postcard::from_bytes(&postcard::to_stdvec(&tile).unwrap()).unwrap();
-        let ((surface, part), (was, sent)) = (&back.parts[0], &tile.parts[0]);
-        assert_eq!((back.id, surface), (tile.id, was));
+        let mut back = crate::work::tests::sent(&tile);
+        let drawn = back.parts.remove(0);
+        assert_eq!((back.id, &drawn.surface), (tile.id, &tile.parts[0].surface));
+        assert_eq!((&back.ground, &back.covers), (&tile.ground, &tile.covers));
         assert_eq!(back.fixtures[0].at, [-0.1, 3.0, 1.2]);
         assert_eq!(back.fixtures[0].cone_deg, None);
         assert_eq!(back.fixtures[1].cone_deg, Some(35.0));
@@ -816,8 +946,8 @@ mod tests {
         );
         extras["lights"][1]["cone_deg"] = 90.into();
         assert!(fixtures(&extras, id).is_err());
-        assert_eq!(part.positions, sent.positions);
-        assert_eq!((&part.colours, &part.indices), (&sent.colours, &sent.indices));
+        let (mesh, was) = (drawn.mesh.mesh(), part().mesh());
+        assert!(mesh == was, "it is drawn as it would have been without a worker");
         let (a, b) = (
             back.colliders[0].as_trimesh().unwrap(),
             tile.colliders[0].as_trimesh().unwrap(),

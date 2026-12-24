@@ -39,9 +39,9 @@ otherwise it was **measured** on an iPhone 17 Pro with iOS 27.2, with Bevy
 - **Growing the program's memory needs it twice.** Where Safari checks each
   access itself, `Memory::grow` makes a new block, copies everything, then
   lets go of the old one [read in WebKit's source]. With 320 MB in use one
-  late growth showed as a peak of 1,729 MB. The player takes 448 MB in one
-  piece first ([work.rs](../player/src/work.rs)). Of five loads each, three
-  passed 1,600 MB before and one after. WebAssembly never gives memory back.
+  late growth showed as a peak of 1,729 MB. The player takes 896 MB in one
+  piece first ([work.rs](../player/src/work.rs)). It took 448 MB until one
+  tile outgrew that late in every load. WebAssembly never gives memory back.
 - **A page can start with the memory of the one before it.** Safari opens a
   page in the process of the last one of the same site. A new player began
   with 1,363 MB of the old one and was ended 20 s later. `pagehide` frees the
@@ -58,7 +58,10 @@ otherwise it was **measured** on an iPhone 17 Pro with iOS 27.2, with Bevy
 |---|---|---|
 | Five light cluster buffers made anew for every frame, 15 MB a second | 2,300 buffers without a name grew to 4,900 in 70 s; `createBuffer` counted by call stack | `bevy_pbr` pinned to 0.20.1 with bevyengine/bevy#25869: buffers stay at 355 MB |
 | Mesh blocks outgrown and left behind, more than were in use | blocks counted by label | one larger block size ([graphics.rs](../player/src/graphics.rs)) |
-| 68 blocks of 4 MB: 285 MB of Bevy's books, half of the program's memory, about 4 MB a block whatever its size | `heap` on the native player | fewer, larger blocks |
+| 4 MB of Bevy's books for every block of meshes, whatever its size: 285 MB for 68 blocks | `heap` on the native player | `bevy_render` pinned with books for 8,192 meshes a block, so that blocks can be small: 304 MB of meshes where it was 387 |
+| One landmark tile of 1.2 million corners: a worker grew to 431 MB, sent 119 MB, and the player unpacked that again | each job's time and memory reported by the worker; the same load without that tile peaked 250 to 370 MB lower | packed in the worker, handed over in pieces of 1 MB that are freed as they are read ([work.rs](../player/src/work.rs)), each corner of a solid once ([tile.rs](../player/src/tile.rs)) |
+| Street maps and tree pictures, uncompressed | counted by format | BC1, BC3, and BC5 in two layers ([mips.rs](../player/src/mips.rs)): 256 MB of textures where it was 370 |
+| Idle workers, each with the memory it once needed | number of workers alive | let go after 2 s |
 | 400 MB of buffers that page and workers had both finished with | `heap` on a page stopped at its peak | `buffer.transfer(0)` frees one at once |
 | One shore of rock armour, 450 MB | every mesh over 4 MB named as it is made | shared corners, packed numbers, a coarser ball by touch |
 | Large textures | counted by format and size | largest level left out by touch ([mips.rs](../player/src/mips.rs)) |
@@ -67,6 +70,12 @@ otherwise it was **measured** on an iPhone 17 Pro with iOS 27.2, with Bevy
 Bevy does not return the memory of a place that is left, so the largest
 place visited decides, not the sum or the average. Most of this helped the
 desktop too: about 350 MB less at the stone shore.
+
+With all of this, on 2026-12-24: 1,257 to 1,321 MB at most over four first
+loads, 1,406 MB over eight places, and 1,529 MB over six reloads in one tab,
+sampled every 3 s. iOS itself noted 1,657 MB for a moment in five minutes of
+walking, driving and flying: samples miss the short peaks.
+The player before it peaked between 1,600 and 1,976 MB on the same phone.
 
 ## Drawing programs
 
@@ -202,6 +211,9 @@ beside the new one.
 - **Guessing by size.** Cliffs, trees, grass and textures were each blamed for
   deaths that came from buffers made every frame and from the stones of one
   shore. Name who makes the memory before changing anything.
+- **The world's size.** After the first fixes the page settled at 1,600 MB
+  and died now and then. A limit on tiles looked like the answer. Tiles in use
+  never took more than 166 MB: the rest was made while handling them.
 - **One good load.** The same page ended at 1,427 MB once and was killed an
   hour later. Load five times before and after, and compare the peaks.
 - **Two tests at once.** They fight over the phone and both results are

@@ -58,8 +58,15 @@ impl FolderReader {
             // Published maps are compressed for the graphics card. A build has the pictures they are made from.
             (_, Some(("assets", at))) if kind == crate::texture::MAP => {
                 let png = self.assets.join(format!("{at}.png"));
-                crate::mips::picture(&read(&png)?, at.ends_with("/basecolor"))
-                    .map_err(|e| format!("{}: {e}", png.display()).into())
+                crate::mips::picture(
+                    &read(&png)?,
+                    if at.ends_with("/basecolor") {
+                        crate::mips::Form::Colour
+                    } else {
+                        crate::mips::Form::Plain
+                    },
+                )
+                .map_err(|e| format!("{}: {e}", png.display()).into())
             }
             (_, Some(("assets", at))) => read(&self.assets.join(format!("{at}.{kind}"))),
             _ => Err(format!("a world has no {path}").into()),
@@ -352,12 +359,18 @@ mod tests {
             assert_eq!(slate["tile_m"], 1.5);
             let file = |name: &Value, kind| reader.answer(&format!("{}.{kind}", name.as_str().unwrap())).unwrap();
             for (kind, colour) in [("basecolor", true), ("normal", false), ("roughness", false)] {
-                let formats = bevy::image::CompressedImageFormats::NONE;
+                let formats = bevy::image::CompressedImageFormats::BC;
                 let map = bevy::image::ktx2_buffer_to_image(&file(&slate[kind], crate::texture::MAP), formats, colour)
                     .unwrap();
                 assert_eq!(map.texture_descriptor.format.is_srgb(), colour, "{kind}");
                 assert_eq!(map.texture_descriptor.mip_level_count, 3);
-                assert_eq!(map.data.unwrap(), [shade, shade, shade, 255].repeat(16 + 4 + 1));
+                let data = map.data.unwrap();
+                let first = if colour {
+                    texpresso::Format::Bc1.decompress_block(&data[..8])[0][1]
+                } else {
+                    data[0]
+                };
+                assert!(first.abs_diff(shade) <= 4, "{kind}: {first}, not {shade}");
             }
             assert_eq!(file(&assets["trees"]["made_up/0.glb"], "glb"), b"a tree");
         }

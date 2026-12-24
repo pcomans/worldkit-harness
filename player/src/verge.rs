@@ -16,6 +16,8 @@ use bevy::{
     prelude::*,
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::stream::Viewer;
 
 /// Blades one by one to here, then fewer and wider ones, then the texture alone.
@@ -25,7 +27,7 @@ const VARIANTS: usize = 4;
 const GROWN_PER_FRAME: usize = 500;
 
 /// The kinds of open ground that matter to what stands on them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Cover {
     Road,
     Paved,

@@ -17,7 +17,7 @@ onmessage = async ({ data: program }) => {
       if (e instanceof WebAssembly.RuntimeError) throw e;
       return postMessage({ why: String(e), full: memory.buffer.byteLength > FULL });
     }
-    postMessage({ made, full: memory.buffer.byteLength > FULL }, [made.buffer]);
+    postMessage({ made, full: memory.buffer.byteLength > FULL }, made.map((piece) => piece.buffer));
   };
   postMessage({});
 };

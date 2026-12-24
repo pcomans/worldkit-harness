@@ -1,10 +1,14 @@
 //! Models as the player wants them: with smaller copies of their textures, which glTF files carry
 //! none of. Without them a distant leaf reads the whole image: slow, and it shimmers.
 
-use bevy::asset::io::{AssetReader, AssetReaderError, ErasedAssetReader, PathStream, Reader, VecReader};
+use bevy::{
+    asset::io::{AssetReader, AssetReaderError, ErasedAssetReader, PathStream, Reader, VecReader},
+    utils::default,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
+use texpresso::{Algorithm, Format, Params};
 
 use crate::{
     release::{Error, failed},
@@ -47,6 +51,8 @@ impl AssetReader for Prepared {
         file.read_to_end(&mut bytes).await?;
         let made = if path.ends_with(crate::water::SHEET) {
             crate::work::run::<Sheet>(bytes).await
+        } else if kind == Some("webp") && crate::street::is_map(path) {
+            crate::work::run::<StreetMap>(bytes).await
         } else if kind == Some("webp") {
             crate::work::run::<Picture>(bytes).await
         } else {
@@ -107,8 +113,13 @@ impl Job for Prepare {
                 .ok_or("an image leaves the file")?;
             let image = image::load_from_memory(packed)?.into_rgba8();
             let (width, height) = image.dimensions();
-            let (texels, levels) = chain(&image, width as usize, height as usize);
-            let file = ktx2(&texels, width, height, levels, colours.contains(&i), fingers());
+            let (texels, levels) = chain(image.into_raw(), width as usize, height as usize);
+            let form = if colours.contains(&i) {
+                Form::Colour
+            } else {
+                Form::Plain
+            };
+            let file = ktx2(&texels, width, height, levels, form, fingers())?;
             bin.resize(bin.len().next_multiple_of(16), 0);
             let views = json["bufferViews"].as_array_mut().ok_or("no buffer views")?;
             views.push(json!({ "buffer": 0, "byteOffset": bin.len(), "byteLength": file.len() }));
@@ -154,35 +165,92 @@ pub fn glb(mut json: Value, mut bin: Vec<u8>) -> Result<Vec<u8>, Error> {
     .concat())
 }
 
-/// A plain RGBA image and its smaller copies in a KTX2 file.
-fn ktx2(mut texels: &[u8], mut width: u32, mut height: u32, mut levels: u32, colour: bool, fingers: bool) -> Vec<u8> {
+/// How the graphics card holds a picture.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Form {
+    /// As it is, four bytes a texel.
+    Plain,
+    /// Compressed to a half or one byte a texel, bent to the eye.
+    Colour,
+    /// Compressed to two bytes a texel, in two layers of two channels that keep out of each other's way.
+    Pairs,
+}
+
+/// An RGBA image and its smaller copies in a KTX2 file.
+fn ktx2(
+    mut texels: &[u8],
+    mut width: u32,
+    mut height: u32,
+    mut levels: u32,
+    form: Form,
+    fingers: bool,
+) -> Result<Vec<u8>, Error> {
     if halved(fingers, width, levels) {
         texels = &texels[(width * height * 4) as usize..];
         (width, height, levels) = (width / 2, (height / 2).max(1), levels - 1);
     }
-    // The Vulkan names of RGBA8, bent to the eye and not.
-    let format = if colour { 43 } else { 37 };
+    if form != Form::Plain && (!width.is_multiple_of(4) || !height.is_multiple_of(4)) {
+        return Err(format!("{width} by {height}: a compressed picture's sides are multiples of 4").into());
+    }
+    let opaque = || texels.as_chunks::<4>().0.iter().all(|t| t[3] == 255);
+    // The numbers Vulkan gives RGBA8, BC1, BC3 and BC5, the middle two bent to the eye.
+    let (format, layers, block) = match form {
+        Form::Plain => (37, 0, None),
+        Form::Colour if opaque() => (134, 0, Some(Format::Bc1)),
+        Form::Colour => (138, 0, Some(Format::Bc3)),
+        Form::Pairs => (141, 2, Some(Format::Bc5)),
+    };
     let described = 80 + 24 * levels;
     let mut out = b"\xABKTX 20\xBB\r\n\x1A\n".to_vec();
-    // One flat image, not compressed; its description is empty but for its own length.
+    // One flat image; its description is empty but for its own length.
     for word in [
-        format, 1, width, height, 0, 0, 1, levels, 0, described, 4, 0, 0, 0, 0, 0, 0,
+        format, 1, width, height, 0, layers, 1, levels, 0, described, 4, 0, 0, 0, 0, 0, 0,
     ] {
         out.extend(word.to_le_bytes());
     }
-    let mut from = described as u64 + 16 - described as u64 % 16;
-    let first = from as usize;
-    for level in 0..levels {
-        let length = (width >> level).max(1) as u64 * (height >> level).max(1) as u64 * 4;
-        for word in [from, length, length] {
-            out.extend(word.to_le_bytes());
+    let sizes = (0..levels).map(|l| [width, height].map(|side| (side >> l).max(1) as usize));
+    let length = |[w, h]: [usize; 2]| match block {
+        None => w * h * 4,
+        Some(block) => block.compressed_size(w, h) * layers.max(1) as usize,
+    };
+    let mut from = described as usize + 16 - described as usize % 16;
+    let first = from;
+    for size in sizes.clone() {
+        for word in [from, length(size), length(size)] {
+            out.extend((word as u64).to_le_bytes());
         }
-        from += length;
+        from += length(size);
     }
     out.extend(4u32.to_le_bytes());
     out.resize(first, 0);
-    out.extend(texels);
-    out
+    let Some(block) = block else {
+        out.extend(texels);
+        return Ok(out);
+    };
+    let how = Params {
+        algorithm: Algorithm::RangeFit,
+        ..default()
+    };
+    for [w, h] in sizes {
+        let level;
+        (level, texels) = texels.split_at(w * h * 4);
+        let mut add = |texels: &[u8]| {
+            let at = out.len();
+            out.resize(at + block.compressed_size(w, h), 0);
+            block.compress(texels, w, h, how, &mut out[at..]);
+        };
+        add(level);
+        if form == Form::Pairs {
+            let second: Vec<u8> = level
+                .as_chunks()
+                .0
+                .iter()
+                .flat_map(|[_, _, b, a]| [*b, *a, 0, 255])
+                .collect();
+            add(&second);
+        }
+    }
+    Ok(out)
 }
 
 /// Unpacks a picture and adds its smaller copies.
@@ -193,7 +261,19 @@ impl Job for Picture {
     type Made = Bytes;
 
     fn run(bytes: &[u8]) -> Result<Bytes, Error> {
-        Ok(Bytes(picture(bytes, false)?))
+        Ok(Bytes(picture(bytes, Form::Plain)?))
+    }
+}
+
+/// Unpacks a street map, whose four channels have nothing to do with each other.
+pub struct StreetMap;
+
+impl Job for StreetMap {
+    const NAME: &str = "street map";
+    type Made = Bytes;
+
+    fn run(bytes: &[u8]) -> Result<Bytes, Error> {
+        Ok(Bytes(picture(bytes, Form::Pairs)?))
     }
 }
 
@@ -207,16 +287,16 @@ impl Job for Sheet {
     fn run(bytes: &[u8]) -> Result<Bytes, Error> {
         let image = image::load_from_memory(bytes)?.into_rgba8();
         let (width, height) = image.dimensions();
-        Ok(Bytes(ktx2(&image, width, height, 1, false, fingers())))
+        Ok(Bytes(ktx2(&image, width, height, 1, Form::Plain, fingers())?))
     }
 }
 
 /// A picture and its smaller copies in a KTX2 file.
-pub fn picture(bytes: &[u8], colour: bool) -> Result<Vec<u8>, Error> {
+pub fn picture(bytes: &[u8], form: Form) -> Result<Vec<u8>, Error> {
     let image = image::load_from_memory(bytes)?.into_rgba8();
     let (width, height) = image.dimensions();
     let (texels, levels) = plain_chain(image.into_raw(), width as usize, height as usize);
-    Ok(ktx2(&texels, width, height, levels, colour, fingers()))
+    ktx2(&texels, width, height, levels, form, fingers())
 }
 
 /// All levels of an image, largest first, each texel the mean of the four it covers.
@@ -242,53 +322,47 @@ pub fn plain_chain(mut data: Vec<u8>, width: usize, height: usize) -> (Vec<u8>, 
 /// All levels of an image, largest first. Colour comes only from what is opaque, so a leaf keeps
 /// its own green to the edge and beyond. Alpha rises with each level: averaging a leaf with the
 /// gaps round it would otherwise thin a crown out with distance.
-fn chain(data: &[u8], width: usize, height: usize) -> (Vec<u8>, u32) {
-    let first = data.as_chunks::<4>().0.iter().map(|t| t.map(f32::from));
-    let mut levels = vec![first.collect::<Vec<_>>()];
+fn chain(mut data: Vec<u8>, width: usize, height: usize) -> (Vec<u8>, u32) {
+    let mut starts = vec![0];
     let (mut w, mut h) = (width, height);
+    data.reserve_exact(data.len() / 3 + 4 * (w + h));
     while w > 1 || h > 1 {
-        let (fine, nw, nh) = (levels.last().unwrap(), (w / 2).max(1), (h / 2).max(1));
-        let mut coarse = Vec::with_capacity(nw * nh);
+        let (from, nw, nh) = (starts[starts.len() - 1], (w / 2).max(1), (h / 2).max(1));
+        starts.push(data.len());
         for y in 0..nh {
-            let rows = [y * 2, (y * 2 + 1).min(h - 1)].map(|y| &fine[y * w..][..w]);
             for x in 0..nw {
-                let columns = [x * 2, (x * 2 + 1).min(w - 1)];
-                let mut sum = [0.0; 4];
-                for texel in rows.iter().flat_map(|row| columns.map(|x| row[x])) {
-                    (0..3).for_each(|c| sum[c] += texel[c] * texel[3]);
-                    sum[3] += texel[3];
+                let mut sum = [0u32; 4];
+                for (right, down) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let at = from + ((y * 2 + down).min(h - 1) * w + (x * 2 + right).min(w - 1)) * 4;
+                    let [r, g, b, a] = [0, 1, 2, 3].map(|c| data[at + c] as u32);
+                    sum = [sum[0] + r * a, sum[1] + g * a, sum[2] + b * a, sum[3] + a];
                 }
-                let by = if sum[3] > 0.0 { 1.0 / sum[3] } else { 0.0 };
-                coarse.push([sum[0] * by, sum[1] * by, sum[2] * by, sum[3] / 4.0]);
+                let [r, g, b, a] = sum;
+                let mean = |c: u32| ((c + a / 2) / a.max(1)) as u8;
+                data.extend([mean(r), mean(g), mean(b), ((a + 2) / 4) as u8]);
             }
         }
-        levels.push(coarse);
         (w, h) = (nw, nh);
     }
     // From the smallest up, what is see-through takes the colour of the level below.
-    for level in (0..levels.len() - 1).rev() {
+    for level in (0..starts.len() - 1).rev() {
         let w = (width >> level).max(1);
         let (half, half_h) = ((w / 2).max(1), ((height >> level) / 2).max(1));
-        let (fine, coarse) = levels.split_at_mut(level + 1);
-        for (y, row) in fine[level].chunks_exact_mut(w).enumerate() {
-            let below = &coarse[0][(y / 2).min(half_h - 1) * half..][..half];
-            for (x, texel) in row.iter_mut().enumerate().filter(|(_, t)| t[3] < 128.0) {
-                let [r, g, b, _] = below[(x / 2).min(half - 1)];
-                *texel = [r, g, b, texel[3]];
+        let (fine, coarse) = data.split_at_mut(starts[level + 1]);
+        for (i, texel) in fine[starts[level]..].as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            if texel[3] < 128 {
+                let below = ((i / w / 2).min(half_h - 1) * half + (i % w / 2).min(half - 1)) * 4;
+                texel[..3].copy_from_slice(&coarse[below..below + 3]);
             }
         }
     }
-    let mut bytes = Vec::with_capacity(data.len() * 4 / 3 + 4);
-    for (level, texels) in levels.iter().enumerate() {
-        let raise = 1.0 + 0.25 * level as f32;
-        // Adding a half rounds: the browser has no instruction for `round`.
-        bytes.extend(
-            texels
-                .iter()
-                .flat_map(|[r, g, b, a]| [*r, *g, *b, a * raise].map(|v| (v + 0.5) as u8)),
-        );
+    let ends = starts.iter().skip(1).copied().chain([data.len()]).collect::<Vec<_>>();
+    for (level, (from, to)) in starts.iter().zip(ends).enumerate() {
+        for texel in data[*from..to].as_chunks_mut::<4>().0 {
+            texel[3] = ((texel[3] as usize * (4 + level) + 2) / 4).min(255) as u8;
+        }
     }
-    (bytes, levels.len() as u32)
+    (data, starts.len() as u32)
 }
 
 #[cfg(test)]
@@ -306,7 +380,7 @@ mod tests {
         ] {
             let level = |l: u32| vec![l as u8; (width >> l) as usize * 4];
             let texels: Vec<u8> = (0..levels).flat_map(level).collect();
-            let file = ktx2(&texels, width, 1, levels, false, fingers);
+            let file = ktx2(&texels, width, 1, levels, Form::Plain, fingers).unwrap();
             let image = Image::from_buffer(
                 &file,
                 ImageType::MimeType("image/ktx2"),
@@ -328,7 +402,7 @@ mod tests {
     #[test]
     fn a_prepared_model_has_every_image_with_its_smaller_copies() {
         let mut png = std::io::Cursor::new(Vec::new());
-        let picture = image::RgbImage::from_pixel(4, 2, image::Rgb([90, 60, 30]));
+        let picture = image::RgbImage::from_pixel(4, 4, image::Rgb([90, 60, 30]));
         picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
         let png = png.into_inner();
         let json = json!({
@@ -350,16 +424,16 @@ mod tests {
             json!({ "POSITION": 0, "TEXCOORD_0": 1 }),
             "no texture reads the second coordinates"
         );
-        for (i, format) in [TextureFormat::Rgba8Unorm, TextureFormat::Rgba8UnormSrgb]
-            .into_iter()
-            .enumerate()
-        {
+        for (i, format, bytes) in [
+            (0, TextureFormat::Rgba8Unorm, (16 + 4 + 1) * 4),
+            (1, TextureFormat::Bc1RgbaUnormSrgb, 3 * 8),
+        ] {
             let view = &model.json["bufferViews"][model.json["images"][i]["bufferView"].as_u64().unwrap() as usize];
             let from = view["byteOffset"].as_u64().unwrap() as usize;
             let image = Image::from_buffer(
                 &model.bin[from..from + view["byteLength"].as_u64().unwrap() as usize],
                 ImageType::MimeType(model.json["images"][i]["mimeType"].as_str().unwrap()),
-                CompressedImageFormats::NONE,
+                CompressedImageFormats::BC,
                 i == 1,
                 ImageSampler::Default,
                 default(),
@@ -367,10 +441,10 @@ mod tests {
             .unwrap();
             assert_eq!(
                 (image.size(), image.texture_descriptor.mip_level_count),
-                (UVec2::new(4, 2), 3)
+                (UVec2::new(4, 4), 3)
             );
             assert_eq!(image.texture_descriptor.format, format);
-            assert_eq!(image.data.unwrap(), [90, 60, 30, 255].repeat(8 + 2 + 1));
+            assert_eq!(image.data.unwrap().len(), bytes);
         }
     }
 
@@ -403,6 +477,37 @@ mod tests {
     }
 
     #[test]
+    fn the_channels_of_a_street_map_keep_out_of_each_others_way() {
+        // Red and blue rise one way, green the other, and alpha is a chequerboard.
+        let texel = |i: u32| {
+            let (x, y) = (i % 16, i / 16);
+            [x * 16, 255 - y * 16, x * 8, if (x + y) % 2 == 0 { 100 } else { 140 }].map(|v| v as u8)
+        };
+        let map: Vec<u8> = (0..256).flat_map(texel).collect();
+        let file = ktx2(&map, 16, 16, 1, Form::Pairs, false).unwrap();
+        let image = ktx2_buffer_to_image(&file, CompressedImageFormats::BC, false).unwrap();
+        assert_eq!(image.texture_descriptor.format, TextureFormat::Bc5RgUnorm);
+        assert_eq!(image.texture_descriptor.array_layer_count(), 2);
+        let data = image.data.unwrap();
+        assert_eq!(data.len(), 2 * 256);
+        for (layer, channels) in data.chunks(256).zip([[0, 1], [2, 3]]) {
+            let mut plain = [0; 1024];
+            Format::Bc5.decompress(layer, 16, 16, &mut plain);
+            for i in 0..256 {
+                for (made, from) in channels.into_iter().enumerate() {
+                    let (is, was) = (plain[i * 4 + made], texel(i as u32)[from]);
+                    assert!(is.abs_diff(was) <= 4, "texel {i} channel {from}: {is}, not {was}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_whole_blocks_are_compressed() {
+        assert!(ktx2(&[0; 6 * 4 * 4], 6, 4, 1, Form::Colour, false).is_err());
+    }
+
+    #[test]
     fn second_coordinates_stay_when_a_texture_reads_them() {
         let made = |mut json: Value| {
             json["asset"] = json!({ "version": "2.0" });
@@ -427,15 +532,15 @@ mod tests {
         let image: Vec<u8> = (0..16)
             .flat_map(|i| if i % 4 == 0 && i < 8 { [40, 80, 20, 255] } else { pale })
             .collect();
-        let (data, levels) = chain(&image, 4, 4);
+        let (data, levels) = chain(image, 4, 4);
         assert_eq!((data.len(), levels), ((16 + 4 + 1) * 4, 3));
         assert!(data.chunks(4).all(|t| t[..3] == [40, 80, 20]), "{data:?}");
-        assert_eq!(data[67], (127.5f32 * 1.25).round() as u8);
+        assert_eq!(data[67], 160, "half see-through, and a quarter more");
     }
 
     #[test]
     fn an_image_of_any_size_gets_every_level() {
-        let (data, levels) = chain(&[90, 60, 30, 255].repeat(5 * 3), 5, 3);
+        let (data, levels) = chain([90, 60, 30, 255].repeat(5 * 3), 5, 3);
         assert_eq!((data.len(), levels), ((15 + 2 + 1) * 4, 3));
         assert!(data.chunks(4).all(|t| t == [90, 60, 30, 255]), "{data:?}");
     }

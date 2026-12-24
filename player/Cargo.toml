@@ -15,6 +15,8 @@ bevy_3d_tiles_prepare = "0.3.2"
 base64 = "0.23.1"
 bytemuck = "1.25"
 ktx2 = "0.5"
+# Compresses pictures for the graphics card while they load.
+texpresso = "2.0.2"
 wgpu-types = { version = "30.0.2", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # The physics engine under bevy_rapier3d, for shapes that can be handed from a worker.
@@ -65,4 +67,6 @@ wesl = { git = "https://github.com/webgpu-tools/wesl-rs", rev = "7372b438f6ce674
 # 0.20.1 makes the buffers of the lights anew for every frame. A browser frees them when it gets round
 # to it: on an iPhone they filled what a page may have within minutes. The branch is 0.20.1 with Bevy's own
 # fix (bevyengine/bevy#25869). Goes with the next release of Bevy.
-bevy_pbr = { git = "https://github.com/pcomans/bevy", rev = "4d6c0fb3bdd45a8ed98c5296fcfef43235e2fd02" }
+bevy_pbr = { git = "https://github.com/pcomans/bevy", rev = "154463f591bf8fe85213f036c1823645e98b54bb" }
+# Bevy keeps 4 MB of books for every block of meshes, however small. On a phone that was 100 MB.
+bevy_render = { git = "https://github.com/pcomans/bevy", rev = "154463f591bf8fe85213f036c1823645e98b54bb" }

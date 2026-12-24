@@ -1,5 +1,7 @@
 // The player's hands off the drawing thread: its own program, running again in a few workers.
 const HANDS = 3;
+// An idle hand keeps the memory it has. It is let go after this long.
+const REST_MS = 2000;
 const waiting = [];
 const idle = [];
 let hired = 0;
@@ -25,7 +27,14 @@ function hire(program) {
       hired--;
       hand.terminate();
       if (waiting.length) hire(program);
-    } else idle.push(hand);
+    } else {
+      idle.push(hand);
+      hand.rest = setTimeout(() => {
+        idle.splice(idle.indexOf(hand), 1);
+        hired--;
+        hand.terminate();
+      }, REST_MS);
+    }
     share();
   };
   // It never started, or broke down: the work it held is asked for again by whoever wanted it.
@@ -43,6 +52,7 @@ function hire(program) {
 function share() {
   while (waiting.length && idle.length) {
     const hand = idle.pop();
+    clearTimeout(hand.rest);
     const { job, bytes, fingers } = (hand.task = waiting.shift());
     hand.postMessage({ job, bytes, fingers }, [bytes.buffer]);
   }

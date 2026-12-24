@@ -26,7 +26,7 @@ struct Nearest {
 impl Geometry {
     // Ordinary tile meshes shed their CPU data on upload. Keep only the positions
     // and triangle indices needed by an inspection, including any overhangs.
-    pub fn new<'a>(parts: impl IntoIterator<Item = (&'a Surface, &'a [Vec3], &'a [u32])>) -> Self {
+    pub fn new<'a>(parts: impl IntoIterator<Item = (&'a Surface, &'a [Vec3], Vec<u32>)>) -> Self {
         Self(
             parts
                 .into_iter()
@@ -39,7 +39,7 @@ impl Geometry {
                         ground,
                         bounds: Aabb::enclosing(points)?,
                         points: points.to_vec(),
-                        indices: indices.to_vec(),
+                        indices,
                     })
                 })
                 .collect(),
@@ -144,8 +144,8 @@ mod tests {
         let floor = [[-10., 0., -5.], [10., 0., -5.], [0., 0., 5.]].map(Vec3::from);
         let facade = [[0., 0., -5.], [0., 0., 5.], [0., 10., 0.]].map(Vec3::from);
         let indices = [0, 1, 2];
-        let lot = Geometry::new([(&ground, &floor[..], &indices[..])]);
-        let neighbour = Geometry::new([(&wall, &facade[..], &indices[..])]);
+        let lot = Geometry::new([(&ground, &floor[..], indices.to_vec())]);
+        let neighbour = Geometry::new([(&wall, &facade[..], indices.to_vec())]);
         let distances: Vec<_> = (0..route.frames)
             .map(|i| {
                 let key = route.sample(i);

@@ -34,7 +34,7 @@ struct Street {
 @group(constants::MATERIAL_BIND_GROUP) @binding(101) var colour_layers: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(102) var ground_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(103) var relief_layers: texture_2d_array<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(104) var paint_map: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(104) var paint_map: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var paint_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var direction_map: texture_2d<f32>;
 
@@ -111,7 +111,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // The street map.
     let at = (in.uv - street.offset) / street.size;
-    let map = textureSampleGrad(paint_map, paint_sampler, at, dx / street.size, dy / street.size);
+    let map = vec4<f32>(
+        textureSampleGrad(paint_map, paint_sampler, at, 0, dx / street.size, dy / street.size).rg,
+        textureSampleGrad(paint_map, paint_sampler, at, 1, dx / street.size, dy / street.size).rg,
+    );
     let known = f32(street.mapped != 0u) * level_ground;
     let edge = (map.b * 2.0 - 1.0) * 8.0;
     if street.kind == 1u {

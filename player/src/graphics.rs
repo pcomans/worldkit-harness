@@ -88,11 +88,10 @@ pub fn first_size() -> (u32, u32) {
 /// Keeps meshes in blocks that never grow. Bevy grows a block by copying it to a larger one, and a
 /// browser frees the old one only when it next collects garbage, which it does not hurry to do: on an
 /// iPhone there was more in blocks left behind than in use, until the page was ended for it.
-/// Nor are they small: Bevy keeps 4 MB of books for each, whatever its size.
 #[cfg(target_arch = "wasm32")]
 pub fn lean(app: &mut App) {
     use bevy::render::{RenderApp, mesh::allocator::MeshAllocatorSettings};
-    const BLOCK: u64 = 16 << 20;
+    const BLOCK: u64 = 4 << 20;
     let mut settings = MeshAllocatorSettings::default();
     (settings.min_slab_size, settings.max_slab_size) = (BLOCK, BLOCK);
     app.sub_app_mut(RenderApp).insert_resource(settings);

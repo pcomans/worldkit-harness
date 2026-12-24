@@ -13,6 +13,7 @@ use bevy::{
     mesh::{Indices, PrimitiveTopology, VertexAttributeValues, skinning::SkinnedMesh},
     platform::collections::HashMap,
     prelude::*,
+    render::render_resource::TextureFormat,
 };
 use bevy_rapier3d::prelude::Collider;
 use serde::Deserialize;
@@ -280,9 +281,17 @@ pub fn bound(
 fn mean_colour(image: &Image) -> Result<Color> {
     let texels = (image.width() * image.height()) as usize;
     let data = image.data.as_ref().ok_or("an image has no data")?;
+    let mut plain = vec![0; texels * 4];
+    let bark = match image.texture_descriptor.format {
+        TextureFormat::Bc1RgbaUnormSrgb => texpresso::Format::Bc1,
+        TextureFormat::Bc3RgbaUnormSrgb => texpresso::Format::Bc3,
+        other => return Err(format!("bark in {other:?} has no colours to read").into()),
+    };
+    let (w, h) = (image.width() as usize, image.height() as usize);
+    bark.decompress(&data[..bark.compressed_size(w, h)], w, h, &mut plain);
     let linear: [f32; 256] = std::array::from_fn(|v| Color::srgb_u8(v as u8, 0, 0).to_linear().red);
     let (mut sum, mut n) = (Vec3::ZERO, 0.0);
-    for [r, g, b, _] in data.as_chunks::<4>().0.iter().take(texels) {
+    for [r, g, b, _] in plain.as_chunks::<4>().0 {
         if r.max(g).max(b) > &16 {
             sum += Vec3::from([r, g, b].map(|v| linear[*v as usize]));
             n += 1.0;
@@ -595,6 +604,7 @@ mod tests {
             AssetSourceBuilder, AssetSourceId,
             memory::{Dir, MemoryAssetReader},
         },
+        image::{CompressedImageFormatSupport, CompressedImageFormats},
         render::{RenderPlugin, settings::WgpuSettings},
     };
     use serde_json::json;
@@ -716,6 +726,7 @@ mod tests {
             })
             .disable::<bevy::winit::WinitPlugin>()
             .disable::<bevy::log::LogPlugin>(),))
+        .insert_resource(CompressedImageFormatSupport(CompressedImageFormats::BC))
         .init_resource::<Props>()
         .add_systems(Update, arrive);
         app.finish();
