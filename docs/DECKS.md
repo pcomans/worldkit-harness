@@ -108,7 +108,9 @@ outline and the curb to the vehicle layer of the T0–T2 ground partition.
 Keep the original turn when removing a close pair of curb samples. Cut
 out obstacles as for the walk. The strip shares the ground surface and
 its collision mesh. The source widths, grading, driving lines and distant
-simplified roads stay unchanged.
+simplified roads stay unchanged. The raised curbs, walks and ground
+barriers stop at T2 too. The edges of elevated freeways are drawn at
+every level.
 
 At a mapped `footway=crossing`, drop the walk to 8 mm above the ground
 and flare back to its usual height over 1.8 m. On a freeway link, use a
@@ -122,7 +124,7 @@ with its ground triangles in plan. Compare the two planes at each vertex
 of the overlap. Raise each affected section of the walk and its bevel by
 the largest shortfall to 3 mm clearance, up to 30 mm. The cap keeps a
 larger terrain error from turning into a tall step. Keep cut vertices
-and tile borders fixed. The original solids serve the coarser levels.
+and tile borders fixed. The original solids serve T1 and T2.
 
 Ground borders use the same orange colliding solids as the raised
 edges. The optional `inferred_road_edges` list in `todo.json` records

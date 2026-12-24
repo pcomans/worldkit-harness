@@ -96,16 +96,21 @@ for (const mapped of [false, true])
         assert.ok(Math.abs(abovePlane(34) - 0.008) < 0.015, "lowered crossing at side " + side);
         assert.ok(Math.abs(abovePlane(18) - 0.15) < 0.015, "raised sidewalk at side " + side);
       }
-      // Orange crowns stand above the deck on both sides. The pieces
-      // below it are the existing girders and any mapped support.
-      const road = tiles.flatMap(t => t.decks.flatMap(d => d.triangles.flatMap(t => t.points)))
-        .filter(([x, , z]) => x > 40 && x < 110 && Math.abs(z + 120) < 10);
-      for (const side of [-1, 1]) {
-        const outer = Math.max(...road.map(([, , z]) => side * (z + 120)));
-        const crown = faces.flatMap(f => f.points).filter(([, , z]) =>
-          Math.abs(side * (z + 120) - outer - 0.45) < 0.01);
-        assert.ok(crown.some(([x, y]) => road.some(([u, v]) =>
-          Math.abs(x - u) < 0.01 && Math.abs(y - v - 0.9) < 0.01)), "decoded parapet crown on side " + side);
+      // The curb goes with the pavement under it, at T0 to T2. Orange crowns
+      // stand above the freeway's deck on both sides at every level. The
+      // pieces below it are the existing girders and any mapped support.
+      for (let T = 0; T <= 4; T++) {
+        const at = treeTiles(out, { projection: PROJECTION, T });
+        const points = at.flatMap(t => t.pieces.flatMap(p => p.triangles)).filter(orange).flatMap(f => f.points);
+        assert.equal(points.some(([x, , z]) => x > 10 && x < 40 && Math.abs(z + 60) < 7), T <= 2, `street curb at T${T}`);
+        const road = at.flatMap(t => t.decks.flatMap(d => d.triangles.flatMap(t => t.points)))
+          .filter(([x, , z]) => x > 40 && x < 110 && Math.abs(z + 120) < 10);
+        for (const side of [-1, 1]) {
+          const outer = Math.max(...road.map(([, , z]) => side * (z + 120)));
+          const crown = points.filter(([, , z]) => Math.abs(side * (z + 120) - outer - 0.45) < 0.01);
+          assert.ok(crown.some(([x, y]) => road.some(([u, v]) =>
+            Math.abs(x - u) < 0.01 && Math.abs(y - v - 0.9) < 0.01)), `decoded parapet crown at T${T} on side ${side}`);
+        }
       }
       if (!mapped) {
         const acrossFence = faces.some(

@@ -145,7 +145,8 @@ export function buildDecks({
     ...tubeOpenings.map(o => ({ shape: [o.polygon] })),
   ];
   const { solids: borders, reports: roadEdges, cornerParts } = groundEdges({ roads: drawnRoads, ground, obstacles: edgeObstacles, decks: deckSurfaces });
-  for (const solid of borders) supportSolids.push({ ...solid, support: true });
+  // T0 to T2, as the pavement drawn under them: every curb of a city in the far levels was most of their triangles.
+  for (const solid of borders) supportSolids.push({ ...solid, support: true, through: 2 });
   console.log(`ground road edges: ${borders.length} inferred runs`);
   if (supportKeys.size) {
     const obstacles = [
