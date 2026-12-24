@@ -55,8 +55,8 @@ Then open the folder in your coding agent and ask:
 > local and give me a command to reopen it.
 
 Your agent finds the setup and commands in [that page](docs/HOMETOWN.md).
-Walk the first world, then ask for what is missing: a street you recognize,
-the houses that repeat, a landmark, painted streets.
+It looks up what the place looks like and keeps improving the world from
+there.
 
 Repeat builds automatically [reuse matching terrain meshes and solver
 results](docs/REFINING.md#repeating-a-graded-build) across worktrees on

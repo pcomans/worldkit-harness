@@ -1,13 +1,16 @@
 # Build someone's hometown
 
-For the coding agent. They know the place; you know how to build it. Get
-them into a first world early, because walking it shows both of you what
-matters next. From then on they say what is wrong or missing, and you
-decide how to fix it.
+For the coding agent. They choose the neighborhood and the places that
+matter most. You find out what it looks like and build it. Get them into a
+first world early, then keep going: look up current photos of its streets
+and landmarks, compare them with the game from the same spots, and fix what
+differs most. Don't ask them to describe the place or send photos, and
+don't wait for them to notice what is wrong.
 
-A round is finished when they can open the world themselves with a command
-you gave them, and know what is measured, what is guessed and what is
-still wrong.
+A round is finished when the places they named are recognizable beside
+dated photos, they can open the world themselves with a command you gave
+them, and they know what is measured, what is guessed and what is still
+wrong.
 
 ## What must stay true
 
@@ -57,19 +60,20 @@ world. `--at` and `--shot` take
 [pictures](../player/README.md) from a fixed spot: keep a few, and
 use the same ones before and after each change.
 
-## What to offer next, and where it lives
+## What to improve next, and where it lives
 
-| They want | Start at |
+| What differs from the photos | Start at |
 | --- | --- |
-| A hill, road, bridge or wall put right | [Terrain and structures](REFINING.md#terrain-and-structures) |
-| A street they recognize | [Looks](LOOKS.md#local-authoring): evidence you prepare, answers you write |
+| A hill, road, bridge or wall | [Terrain and structures](REFINING.md#terrain-and-structures) |
+| Ordinary buildings along a street | [Looks](LOOKS.md#local-authoring): evidence you prepare, answers you write |
 | Many similar houses at once | [Family discovery](../.claude/skills/family-discovery/SKILL.md), then [families](FAMILIES.md) |
 | A landmark | [Detailed content](../.claude/skills/detailed-content/SKILL.md) |
 | Lane markings, parked cars, street furniture | [Street paint](../tools/street-study/README.md#standalone-place) |
-| To share it | [Contributing](../CONTRIBUTING.md) |
 
-Capturing street photos for looks uses Browserbase, a paid service. Their own
-dated photos work for a landmark or a family.
+Look places up with whatever browser or search you have. Only the automatic
+photo capture for looks needs Browserbase, a paid service.
+
+If they want to share the result, see [Contributing](../CONTRIBUTING.md).
 
 Tell us where the path broke: [open an issue](https://github.com/pcomans/worldkit-harness/issues)
 with the verdict and the step, if they agree.
