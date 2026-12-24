@@ -78,8 +78,8 @@ be new.
 
 ```sh
 "$WK_PYTHON" -B -m unittest
-node ../../tools/machine-lock.mjs run --name=victorian-box -- "$WK_PYTHON" -B -u render.py 7 "$WK_SCRATCH/trees/victorian-box/seed-7" --views front trunk foliage --width 1400 --samples 96
-node ../../tools/machine-lock.mjs run --name=victorian-box -- "$WK_PYTHON" -B -u lineup.py "$WK_SCRATCH/trees/victorian-box/lineup.jpg" --seeds 1 2 3 4 5 6 7 8 9 10
+node ../../tools/machine-lock.mjs run --name=victorian-box --budget-min=<minutes> -- "$WK_PYTHON" -B -u render.py 7 "$WK_SCRATCH/trees/victorian-box/seed-7" --views front trunk foliage --width 1400 --samples 96
+node ../../tools/machine-lock.mjs run --name=victorian-box --budget-min=<minutes> -- "$WK_PYTHON" -B -u lineup.py "$WK_SCRATCH/trees/victorian-box/lineup.jpg" --seeds 1 2 3 4 5 6 7 8 9 10
 ```
 
 Change 7 to any nonnegative integer to reproduce that seed. Omit `--views`

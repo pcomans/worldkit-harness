@@ -19,6 +19,6 @@ for part in "1 2 3 4 5" "6 7 8 9 10" "lineup"; do
   first=0
   free=$(df -k $WK_SCRATCH | awk 'NR==2{print int($4/1048576)}')
   if [ $free -lt 8 ]; then echo "LOW DISK: ${free} GB free, stopping before: $part"; exit 3; fi
-  node $LOCK run --name=swamp-myrtle --max-load-wait-min=180 -- zsh $HERE/batch.sh $R $W $N ${=part}
+  node $LOCK run --name=swamp-myrtle --budget-min=30 --max-load-wait-min=180 -- zsh $HERE/batch.sh $R $W $N ${=part}
 done
 echo "ROUND COMPLETE"

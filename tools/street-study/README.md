@@ -23,7 +23,7 @@ to the [fetched place](../../docs/FETCH.md) directory, whose OSM file the
 painter uses, and `OUT` to the folder its build wrote.
 
 ```sh
-node tools/machine-lock.mjs run --name=streets -- \
+node tools/machine-lock.mjs run --name=streets --budget-min=<minutes> -- \
   node tools/paint-streets.mjs "$PLACE/place.json" "$OUT"
 ```
 

@@ -86,7 +86,7 @@ folder, with the repository machine lock configured:
 
 ```sh
 python -B -m unittest test_growth      # structure, size, density and colour
-node ../../tools/machine-lock.mjs run --name=magnolia -- python -B -u render.py 7 "$WK_SCRATCH/magnolia-7" --views front side trunk bark foliage lineup
+node ../../tools/machine-lock.mjs run --name=magnolia --budget-min=<minutes> -- python -B -u render.py 7 "$WK_SCRATCH/magnolia-7" --views front side trunk bark foliage lineup
 ```
 
 Change 7 to any nonnegative integer; the output directory must be new.

@@ -440,8 +440,21 @@ test("the lookup: never the build of another main; --for with --places-sha names
   }
 });
 
+test("a build past its budget: the lock's alarm is said by the run as well as kept in its error log", async () => {
+  const w = world();
+  try {
+    const script = `console.error("OVER BUDGET: made up"); console.error("another line"); await import(process.argv[1]);`;
+    const r = await w.run("ok", { command: (src, placeJson, out, flags) => [process.execPath, "--input-type=module", "-e", script, join(src, "pipeline/build-slice.mjs"), placeJson, out, ...flags] });
+    assert.equal(r.state, "built", w.lines.join("\n"));
+    assert.deepEqual(w.lines.filter((l) => /OVER BUDGET|another line/.test(l) && !l.startsWith("building")), ["OVER BUDGET: made up"]);
+    assert.match(readFileSync(join(r.dir, "build.err.log"), "utf8"), /^OVER BUDGET: made up\nanother line\n/);
+  } finally {
+    w.done();
+  }
+});
+
 test("the CLI refuses a wrong command", () => {
-  for (const [args, why] of [[[], /no --store/], [["--store=/x"], /no --places/], [["--store=/x", "--places-sha=abc"], /--places-sha only with --for/], [["--store=/x", "--places=/p", "--place=q", "--data=/d", "--for=abc"], /--for needs --places-sha/], [["--bogus"], /unknown/], [["--start="], /unknown or empty/]]) {
+  for (const [args, why] of [[[], /no --store/], [["--store=/x"], /no --places/], [["--store=/x", "--places-sha=abc"], /--places-sha only with --for/], [["--store=/x", "--places=/p", "--place=q", "--data=/d"], /--budget-min/], [["--store=/x", "--places=/p", "--place=q", "--data=/d", "--for=abc"], /--for needs --places-sha/], [["--bogus"], /unknown/], [["--start="], /unknown or empty/]]) {
     const r = spawnSync(process.execPath, [join(ROOT, "tools/main-build.mjs"), ...args], { encoding: "utf8", env: ownEnv() });
     assert.equal(r.status, 2, args.join(" "));
     assert.match(r.stderr, why);
@@ -449,11 +462,11 @@ test("the CLI refuses a wrong command", () => {
 });
 
 test("the real command: the joined build under the machine lock, its heap and flags", () => {
-  const argv = lockedBuild("/src", "/p/place.json", "/o", "abcdef0123456789");
-  assert.deepEqual(argv.slice(1, 6), [join(ROOT, "tools/machine-lock.mjs"), "run", "--name=main-build-abcdef0123456789", "--max-wait-min=300", "--max-load-wait-min=300"]);
-  assert.deepEqual(argv.slice(6), ["--", process.execPath, "--max-old-space-size=14336", "/src/pipeline/build-slice.mjs", "/p/place.json", "/o", ...BUILD_ARGS]);
+  const argv = lockedBuild("/src", "/p/place.json", "/o", "abcdef0123456789", 60);
+  assert.deepEqual(argv.slice(1, 7), [join(ROOT, "tools/machine-lock.mjs"), "run", "--name=main-build-abcdef0123456789", "--budget-min=60", "--max-wait-min=300", "--max-load-wait-min=300"]);
+  assert.deepEqual(argv.slice(7), ["--", process.execPath, "--max-old-space-size=14336", "/src/pipeline/build-slice.mjs", "/p/place.json", "/o", ...BUILD_ARGS]);
   assert.deepEqual(BUILD_ARGS, ["--grade"]);
-  assert.deepEqual(lockedBuild("/src", "/p/place.json", "/o", "abcdef0123456789", [...BUILD_ARGS, "--start=MADEUP23+"]).slice(-2), ["--grade", "--start=MADEUP23+"]);
+  assert.deepEqual(lockedBuild("/src", "/p/place.json", "/o", "abcdef0123456789", 60, [...BUILD_ARGS, "--start=MADEUP23+"]).slice(-2), ["--grade", "--start=MADEUP23+"]);
 });
 
 test("the joined build fingerprints the wall environment before reusing a surveyed result", async () => {
@@ -514,7 +527,7 @@ test("mesh capture refuses ordinary unpinned runs and keeps the locked build ent
   try {
     await assert.rejects(w.run("ok", {captureMeshes:true}), /pinned downloads/);
     assert.equal(w.builds(),0);
-    assert.ok(lockedBuild("/src","/place","/out","test",BUILD_ARGS,true).includes("/src/tools/lib/capture-windows.mjs"));
+    assert.ok(lockedBuild("/src","/place","/out","test",60,BUILD_ARGS,true).includes("/src/tools/lib/capture-windows.mjs"));
   } finally { w.done(); }
 });
 

@@ -48,7 +48,7 @@ jobs:
           WK_SMOKE_CHANNEL: ${{ vars.WK_SMOKE_CHANNEL }}
         run: |
           export WK_MACHINE_LOCK="$RUNNER_TEMP/worldkit.lock"
-          node tools/machine-lock.mjs run --name=mac-release -- bash .github/mac/build.sh
+          node tools/machine-lock.mjs run --name=mac-release --budget-min=60 -- bash .github/mac/build.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: unsigned-${{ github.sha }}

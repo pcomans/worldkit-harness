@@ -86,7 +86,7 @@ then from this folder:
 
 ```sh
 "$WK_PYTHON" -B -m unittest test_growth
-node ../../tools/machine-lock.mjs run --name=nzxmas -- \
+node ../../tools/machine-lock.mjs run --name=nzxmas --budget-min=<minutes> -- \
   "$WK_PYTHON" -B -u render.py 7 "$WK_SCRATCH/nzxmas-7" --views front side bare trunk bark foliage scale
 ```
 

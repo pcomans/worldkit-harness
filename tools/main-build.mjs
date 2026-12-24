@@ -6,7 +6,7 @@
 // compared or the owner reviews. The lead runs it by hand after every
 // landing; branches and reviews look it up.
 //
-//   node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}" [--capture-meshes]
+//   node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}" --budget-min=<minutes> [--capture-meshes]
 //   node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}" --print-latest
 //   node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}" --for=<harness commit> --places-sha=<places commit>
 //
@@ -77,9 +77,10 @@ import { cacheRoot, ensureDownloads, snapshotData } from "../pipeline/lib/shared
 import { fileDigest as fileHash } from "../pipeline/lib/file-inventory.mjs";
 import { inventory } from "../pipeline/lib/file-inventory.mjs";
 import { tmpdir } from "node:os";
-import { mkdtempDisposableSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempDisposableSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createInterface } from "node:readline";
 
 import { archive, buildResult, takeTree } from "./compare-builds.mjs";
 import { installAssets } from "./world-assets.mjs";
@@ -159,8 +160,8 @@ export function dataDigest(dir) {
 /** The command that builds `placeJson` into `out` with the harness tree
  * `src` and the build's options `flags` (buildFlags): the joined build
  * under the machine lock, as `main-build-<id>`. */
-export function lockedBuild(src, placeJson, out, id, flags = BUILD_ARGS, captureMeshes = false) {
-  return [process.execPath, join(ROOT, "tools/machine-lock.mjs"), "run", `--name=main-build-${id}`, "--max-wait-min=300", "--max-load-wait-min=300", "--", process.execPath, HEAP, join(src, captureMeshes ? "tools/lib/capture-windows.mjs" : "pipeline/build-slice.mjs"), placeJson, out, ...flags];
+export function lockedBuild(src, placeJson, out, id, budgetMin, flags = BUILD_ARGS, captureMeshes = false) {
+  return [process.execPath, join(ROOT, "tools/machine-lock.mjs"), "run", `--name=main-build-${id}`, `--budget-min=${budgetMin}`, "--max-wait-min=300", "--max-load-wait-min=300", "--", process.execPath, HEAP, join(src, captureMeshes ? "tools/lib/capture-windows.mjs" : "pipeline/build-slice.mjs"), placeJson, out, ...flags];
 }
 
 /** Bytes under `path`, links counted as links (never followed). */
@@ -310,9 +311,10 @@ export function lookup({ harness = ROOT, places, place, data, store, start, forH
 
 /** One run (header): {state (built | reused | in-progress | discarded |
  * failed), key, dir, why}. `command(src, placeJson, out, flags)` is the
- * build's command line (default lockedBuild); `env` its environment.
+ * build's command line (default lockedBuild); `env` its environment;
+ * `budgetMin` how long it should take (machine-lock.mjs), its alarm said here.
  * Refusals throw, naming what and where. */
-export async function mainBuild({ harness = ROOT, places, place, data, store, start, env = process.env, command, captureMeshes = false, say = console.log, keep = KEEP, toolchain = toolchainNow(), wallToolchain = wallEnvironment }) {
+export async function mainBuild({ harness = ROOT, places, place, data, store, start, env = process.env, command, budgetMin, captureMeshes = false, say = console.log, keep = KEEP, toolchain = toolchainNow(), wallToolchain = wallEnvironment }) {
   if (captureMeshes && [process.env,env].some(vars=>Object.keys(vars).some(k=>/BLOB_READ_WRITE_TOKEN|VERCEL_OIDC_TOKEN|VERCEL_TOKEN/.test(k))))
     throw Error("The capture job must not receive upload credentials");
   const { inputs, key, downloads, assets } = keyed({ harness, env, wallToolchain, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, start });
@@ -363,7 +365,7 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
       }
     }
     const out = join(runDir, "out");
-    const cmd = (command ?? ((s, p, o, f) => lockedBuild(s, p, o, key.slice(0, 16), f, captureMeshes)))(src, join(placeDir, "place.json"), out, inputs.flags);
+    const cmd = (command ?? ((s, p, o, f) => lockedBuild(s, p, o, key.slice(0, 16), budgetMin, f, captureMeshes)))(src, join(placeDir, "place.json"), out, inputs.flags);
     say(`building ${runDir}: ${cmd.join(" ")}`);
     const outLog = join(runDir, "build.out.log");
     const errLog = join(runDir, "build.err.log");
@@ -374,9 +376,13 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
       const world = join(runDir, "places");
       const childEnv = { ...env, WK_WORLD_ROOT: existsSync(join(world,"assets.lock.json")) ? world : "" };
       if (captureMeshes) Object.assign(childEnv,{WK_CACHE_ROOT:cacheRoot(),WK_CACHE_REMOTE:"",WK_PUBLIC_BUILD_CACHE:"off"});
-      const child = spawn(cmd[0], cmd.slice(1), { cwd: src, env:childEnv, stdio: ["ignore", fo, fe] });
+      const child = spawn(cmd[0], cmd.slice(1), { cwd: src, env:childEnv, stdio: ["ignore", fo, "pipe"] });
+      createInterface({ input: child.stderr }).on("line", (l) => {
+        writeSync(fe, `${l}\n`);
+        if (l.startsWith("OVER BUDGET")) say(l);
+      });
       child.on("error", (e) => settle([null, null, e.message]));
-      child.on("exit", (c, s) => settle([c, s, ""]));
+      child.on("close", (c, s) => settle([c, s, ""]));
       if (child.pid) {
         const procs = [me, { pid: child.pid, start: startTime(child.pid) }].filter((p) => p.start);
         writeFileSync(join(runDir, "run.json.tmp"), JSON.stringify({ procs }));
@@ -444,7 +450,7 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
 }
 
 function usage(why) {
-  process.stderr.write(`usage: node tools/main-build.mjs --places=<checkout> --place=<folder> --data=<folder> --store=<folder> [--start=<code>[,<code>...]] [--capture-meshes | --print-latest | --for=<harness commit> --places-sha=<places commit>] (${why})\n`);
+  process.stderr.write(`usage: node tools/main-build.mjs --places=<checkout> --place=<folder> --data=<folder> --store=<folder> [--start=<code>[,<code>...]] [--budget-min=<minutes> [--capture-meshes] | --print-latest | --for=<harness commit> --places-sha=<places commit>] (${why})\n`);
   process.exit(2);
 }
 
@@ -454,7 +460,7 @@ async function main() {
     if (a === "--capture-meshes") o.captureMeshes = true;
     else if (a === "--print-latest") o.latest = true;
     else {
-      const m = a.match(/^--(places|place|data|store|start|for|places-sha)=(.+)$/);
+      const m = a.match(/^--(places|place|data|store|start|budget-min|for|places-sha)=(.+)$/);
       if (!m) usage(`unknown or empty argument ${a}`);
       o[m[1]] = m[2];
     }
@@ -465,6 +471,7 @@ async function main() {
   for (const k of ["places", "place", "data"]) if (!o[k]) usage(`no --${k}`);
   if (o.for && !o["places-sha"]) usage("--for needs --places-sha: the places commit the base was built with is named, never guessed");
   if (o.latest && o.for) usage("--print-latest or --for, not both");
+  if (!o.latest && !o.for && !(Number(o["budget-min"]) > 0)) usage("a build takes --budget-min=<minutes>: how long it should take");
   const where = { captureMeshes:o.captureMeshes, places: resolve(o.places), place: o.place, data: resolve(o.data), store: resolve(o.store), start: o.start };
   try {
     if (o.latest || o.for) {
@@ -472,7 +479,7 @@ async function main() {
       return;
     }
     lockPath();
-    const r = await mainBuild(where);
+    const r = await mainBuild({ ...where, budgetMin: o["budget-min"] });
     process.exitCode = r.state === "failed" ? 1 : 0;
   } catch (e) {
     console.error(`REFUSED: ${e.message}`);

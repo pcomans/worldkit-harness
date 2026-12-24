@@ -65,7 +65,7 @@ offline tool. From this folder, after sourcing `paths.local.sh`:
 
 ```sh
 "$WK_PYTHON" -B -m unittest test_skeleton
-node ../../tools/machine-lock.mjs run --name=swamp-myrtle -- \
+node ../../tools/machine-lock.mjs run --name=swamp-myrtle --budget-min=<minutes> -- \
   "$WK_PYTHON" -B -u render.py 7 "$WK_SCRATCH/swamp-myrtle-7" --views front side trunk bark foliage
 ```
 

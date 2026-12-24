@@ -17,7 +17,7 @@ for grp in "${groups[@]}"; do
   first=0
   free=$(df -g "$WK_SCRATCH" | tail -1 | awk '{print $4}')
   if [ "$free" -lt 8 ]; then echo "STOP: ${free} GB free before seeds $grp"; exit 3; fi
-  node $repo/tools/machine-lock.mjs run --name=brisbane-box --max-wait-min=240 -- \
+  node $repo/tools/machine-lock.mjs run --name=brisbane-box --budget-min=30 --max-wait-min=240 -- \
     $here/job.sh $out "$grp" "$@" 2>&1 | grep -v WAITING | tail -3
   echo "take done: $grp $(date +%H:%M)"
 done

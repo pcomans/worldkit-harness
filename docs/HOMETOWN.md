@@ -56,7 +56,7 @@ Turn the neighborhood into an outline and plan the fetch with
 With absolute paths in `PLACE` and `OUT`, from the repository root:
 
 ```sh
-node tools/machine-lock.mjs run --name=hometown -- npm run build -- "$PLACE/place.json" "$OUT" --grade
+node tools/machine-lock.mjs run --name=hometown --budget-min=<minutes> -- npm run build -- "$PLACE/place.json" "$OUT" --grade
 (cd player && cargo run --release -- --world "$OUT")
 ```
 

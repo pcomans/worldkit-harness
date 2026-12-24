@@ -17,7 +17,7 @@ The [earlier large build](INCREMENTAL_BUILDS.md#what-the-cache-already-buys-us) 
 With the machine lock and scratch root configured as in [Phase 0](INCREMENTAL_BUILDS.md#phase-0-result), run the [synthetic benchmark](../tests/bench/grading-profile.mjs).
 
 ```sh
-node tools/machine-lock.mjs run --name=grading-gate0 -- nice -n 19 node tests/bench/grading-profile.mjs
+node tools/machine-lock.mjs run --name=grading-gate0 --budget-min=<minutes> -- nice -n 19 node tests/bench/grading-profile.mjs
 ```
 
 Three trials on Node 26.13.1 under concurrent load. Each trial uses fresh local caches, fresh child processes and disabled remote sync. The runner writes raw milliseconds, call counts and keys to `grading.json` under the printed scratch directory. Values below are medians with observed ranges. Calculate shares per trial before taking the median.

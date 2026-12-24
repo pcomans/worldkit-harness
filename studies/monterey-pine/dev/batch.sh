@@ -1,6 +1,6 @@
 #!/bin/bash
 # Render seeds into a run folder. Run it under the machine lock:
-#   node tools/machine-lock.mjs run --name=pine -- dev/batch.sh RUNDIR "SEEDS" [render.py args...]
+#   node tools/machine-lock.mjs run --name=pine --budget-min=<minutes> -- dev/batch.sh RUNDIR "SEEDS" [render.py args...]
 # Pass --no-blend for check runs. Needs WK_PYTHON (see README).
 here=$(cd "$(dirname "$0")/.." && pwd)
 out=$1; seeds=$2; shift 2

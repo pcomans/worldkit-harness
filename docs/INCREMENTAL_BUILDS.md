@@ -352,7 +352,7 @@ It runs entirely on made-up inputs. With the [machine lock and scratch
 directory](#phase-0-result) configured, run
 
 ```sh
-node tools/machine-lock.mjs run --name=fixture-transfer -- nice -n 19 node tests/bench/incremental-transfer.mjs
+node tools/machine-lock.mjs run --name=fixture-transfer --budget-min=<minutes> -- nice -n 19 node tests/bench/incremental-transfer.mjs
 ```
 
 The producer must match an independent clean build before its entries
@@ -675,7 +675,7 @@ Use the Phase 1 scratch and lock setup. The fixture runner generates its own inp
 
 ```sh
 node --test tests/incremental-*.test.mjs
-node tools/machine-lock.mjs run --name=phase2-fixture -- nice -n 19 node tests/bench/incremental-finish.mjs
+node tools/machine-lock.mjs run --name=phase2-fixture --budget-min=<minutes> -- nice -n 19 node tests/bench/incremental-finish.mjs
 ```
 
 ## Phase 1 result
@@ -705,8 +705,8 @@ Use the same machine lock and scratch setup as Phase 0. The runner accepts no re
 
 ```sh
 node --test --test-concurrency=1 tests/solve-cache.test.mjs tests/shared-cache.test.mjs tests/incremental-profile.test.mjs tests/incremental-reuse.test.mjs tests/main-build.test.mjs
-node tools/machine-lock.mjs run --name=phase1-fixture -- nice -n 19 node tests/bench/incremental-reuse.mjs
-npm_config_offline=true node tools/machine-lock.mjs run --name=phase1-receipt -- nice -n 19 node tests/bench/joined-reuse.mjs
+node tools/machine-lock.mjs run --name=phase1-fixture --budget-min=<minutes> -- nice -n 19 node tests/bench/incremental-reuse.mjs
+npm_config_offline=true node tools/machine-lock.mjs run --name=phase1-receipt --budget-min=<minutes> -- nice -n 19 node tests/bench/joined-reuse.mjs
 ```
 
 ### Decision log and review
@@ -727,7 +727,7 @@ Set `WK_SCRATCH` to an existing scratch directory and use the machine's configur
 
 ```sh
 node --test tests/incremental-profile.test.mjs
-node tools/machine-lock.mjs run --name=incremental-profile -- nice -n 15 node tests/bench/incremental.mjs
+node tools/machine-lock.mjs run --name=incremental-profile --budget-min=<minutes> -- nice -n 15 node tests/bench/incremental.mjs
 ```
 
 The [runner](../tests/bench/incremental.mjs) generates two adjacent land cells with roads, mapped retaining walls, a hero building and configured façades. The cells are in different T3 groups and share a T4 ancestor. All buildings, cells and IDs are synthetic. One ordinary CLI build and an instrumented build each start with an empty cache. The runner compares every served path and SHA-256 digest, both exit statuses and the six build reports. The comparison excludes the timing fields in fit and stats, per-tile timing and peak memory. The unchanged repeat also compares the complete verdict.

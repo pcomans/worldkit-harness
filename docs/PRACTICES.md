@@ -40,9 +40,11 @@ everyone waits for them.
 - Known reds of `npm test` are listed in
   [tests/declared.mjs](../tests/declared.mjs). A failure not on that list is yours until shown otherwise.
 - A heavy step runs as
-  `node tools/machine-lock.mjs run --name=<who> -- <command…>`, with
-  `WK_MACHINE_LOCK` set (paths.local.sh). Heavy commands refuse to run
-  outside the lock and print the command to run.
+  `node tools/machine-lock.mjs run --name=<who> --budget-min=<minutes> -- <command…>`,
+  with `WK_MACHINE_LOCK` set (paths.local.sh). Heavy commands refuse to run
+  outside the lock and print the command to run. Past its budget a run
+  prints `OVER BUDGET` and goes on: what to do about it is yours to judge.
+  In a background run the line wakes nobody by itself.
 - A build meshes its tiles on every core. On a machine with other work, set
   `WK_BUILD_WORKERS` to the number of cores it may take.
 - Some tests depend on how fast the machine runs

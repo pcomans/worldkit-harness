@@ -61,7 +61,7 @@ async function run(captureMeshes) {
   const options={harness,places,place:"input",start:EAST_CELL,data:objects,captureMeshes,
     store:join(root,captureMeshes?"capture":"ordinary"),
     command(src,p,out,flags) {
-      const cmd=lockedBuild(src,p,out,"fixture",flags,captureMeshes);
+      const cmd=lockedBuild(src,p,out,"fixture",60,flags,captureMeshes);
       return cmd.slice(cmd.indexOf("--")+1);
     }};
   const result=await mainBuild(options);

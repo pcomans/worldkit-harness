@@ -91,7 +91,7 @@ From this folder:
 
 ```sh
 "$WK_PYTHON" -B -m unittest test_architecture
-node ../../tools/machine-lock.mjs run --name=gum -- "$WK_PYTHON" -B -u render.py 7 "$WK_SCRATCH/gum-7" --views front trunk bark foliage fruit
+node ../../tools/machine-lock.mjs run --name=gum --budget-min=<minutes> -- "$WK_PYTHON" -B -u render.py 7 "$WK_SCRATCH/gum-7" --views front trunk bark foliage fruit
 ```
 
 `dev/batch.sh RUNDIR "1 2 3"` grows several seeds in turn (run it under the

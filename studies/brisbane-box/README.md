@@ -143,7 +143,7 @@ reproduce a seed (here 7) into a new output directory:
 
 ```sh
 python -B -m unittest test_growth
-node ../../tools/machine-lock.mjs run --name=brisbane-box -- \
+node ../../tools/machine-lock.mjs run --name=brisbane-box --budget-min=<minutes> -- \
   "$WK_PYTHON" -B -u render.py 7 "$WK_SCRATCH/brisbane-box-7" --views front lineup trunk foliage crown
 ```
 

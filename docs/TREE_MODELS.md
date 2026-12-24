@@ -70,7 +70,7 @@ object mixing street and tree materials stops the export, named.
 ## Making them
 
 ```
-node tools/tree-models.mjs [--species=<variant>,...] [--seeds=1,2,3] [--reuse]
+node tools/tree-models.mjs [--species=<variant>,...] [--seeds=1,2,3] [--reuse] --budget-min=<minutes>
 ```
 
 For each variant named (all by default) it grows each seed with the study's

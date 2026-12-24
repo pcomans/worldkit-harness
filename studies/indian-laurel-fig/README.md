@@ -82,7 +82,7 @@ configured:
 
 ```sh
 python -B -m unittest test_form
-node ../../tools/machine-lock.mjs run --name=fig -- python -B -u render.py 7 "$WK_SCRATCH/fig-7" --width 1000 --samples 40 --gpu --views front side trunk bark foliage up lineup
+node ../../tools/machine-lock.mjs run --name=fig --budget-min=<minutes> -- python -B -u render.py 7 "$WK_SCRATCH/fig-7" --width 1000 --samples 40 --gpu --views front side trunk bark foliage up lineup
 ```
 
 Any nonnegative integer is a seed; the output directory must be new. Omit

@@ -25,7 +25,7 @@ disk_ok() {
 }
 take() {  # take NAME SEED OUTDIR
   disk_ok "$1"
-  node $LOCK run --name=victorian-box-$1 --max-wait-min=240 -- \
+  node $LOCK run --name=victorian-box-$1 --budget-min=30 --max-wait-min=240 -- \
     $PY -B -u $SRC/render.py $2 $3 --views ${VIEWS:-front trunk foliage} --width ${WIDTH:-1400} --samples ${SAMPLES:-96} 2>&1 \
     | grep -E 'Traceback|Error|seed' | cut -c1-300 || true
 }
@@ -46,7 +46,7 @@ if [[ $WHAT == render || $WHAT == all ]]; then
   done
   if [ ! -f $OUT/lineup.jpg ]; then
     disk_ok lineup
-    node $LOCK run --name=victorian-box-$ROUND-lineup --max-wait-min=240 -- \
+    node $LOCK run --name=victorian-box-$ROUND-lineup --budget-min=30 --max-wait-min=240 -- \
       $PY -B -u $SRC/lineup.py $OUT/lineup.jpg --width 5200 --samples ${SAMPLES:-96} --blend $OUT/lineup.blend 2>&1 | grep -E 'Traceback|Error' || true
   fi
 fi

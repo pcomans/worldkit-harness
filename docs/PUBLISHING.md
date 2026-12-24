@@ -104,7 +104,7 @@ the harness checkout with its dependencies and [Rust](https://rustup.rs)
 installed.
 
 ```sh
-node tools/machine-lock.mjs run --name=world-publish -- \
+node tools/machine-lock.mjs run --name=world-publish --budget-min=<minutes> -- \
   node tools/world-release.mjs publish "$JOINED" "$STORE" "$EXPECTED"
 ```
 
@@ -230,7 +230,7 @@ no signing key or Blob credentials. The joined build selects both main
 revisions, requires pinned assets and downloads, and records the toolchain.
 
 ```sh
-node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}" --store="$FRESH_STORE" --capture-meshes
+node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}" --store="$FRESH_STORE" --budget-min=<minutes> --capture-meshes
 ```
 
 Capture deliberately recomputes regional solves and meshes. Budget for
@@ -281,7 +281,7 @@ Use the existing protected Blob writer and the same joined directory.
 The option cannot be combined with `--preview`.
 
 ```sh
-node tools/machine-lock.mjs run --name=world-publish -- \
+node tools/machine-lock.mjs run --name=world-publish --budget-min=<minutes> -- \
   node tools/world-release.mjs publish "$JOINED" "$STORE" "$EXPECTED" --meshes="$SIGNED"
 ```
 
@@ -307,5 +307,5 @@ and an in-memory store, set the usual asset, scratch and lock paths and
 run the [synthetic comparison](../tests/bench/release-windows.mjs).
 
 ```sh
-node tools/machine-lock.mjs run --name=mesh-release-fixture -- node tests/bench/release-windows.mjs
+node tools/machine-lock.mjs run --name=mesh-release-fixture --budget-min=<minutes> -- node tests/bench/release-windows.mjs
 ```

@@ -1,5 +1,5 @@
 // [Build the world] Paint one place's streets into its build, where the player opens them with the world.
-//   node tools/machine-lock.mjs run --name=streets -- node tools/paint-streets.mjs <place.json> <build-folder>
+//   node tools/machine-lock.mjs run --name=streets --budget-min=<minutes> -- node tools/paint-streets.mjs <place.json> <build-folder>
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, renameSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

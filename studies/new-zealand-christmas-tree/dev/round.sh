@@ -25,4 +25,4 @@ for s in ${seeds}; do
 done
 JOB
 chmod +x $J
-node $study/../../tools/machine-lock.mjs run --name=nzxmas-$tag --max-wait-min=240 --max-load-wait-min=240 -- $J
+node $study/../../tools/machine-lock.mjs run --name=nzxmas-$tag --budget-min=30 --max-wait-min=240 --max-load-wait-min=240 -- $J

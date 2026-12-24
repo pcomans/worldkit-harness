@@ -24,4 +24,4 @@ rm -rf $out/src.$tag; cp -R $src $out/src.$tag
   echo "for s in $seeds; do rm -rf ${(q)out}/s\$s; ${(q)WK_PYTHON} -B -u render.py \$s ${(q)out}/s\$s ${(q)@} > ${(q)out}/log-s\$s.txt 2>&1 || echo \"seed \$s failed\"; done"
 } > $out/inner-$tag.sh
 chmod +x $out/inner-$tag.sh
-node $repo/tools/machine-lock.mjs run --name=fig-$tag --max-wait-min=300 -- $out/inner-$tag.sh
+node $repo/tools/machine-lock.mjs run --name=fig-$tag --budget-min=30 --max-wait-min=300 -- $out/inner-$tag.sh

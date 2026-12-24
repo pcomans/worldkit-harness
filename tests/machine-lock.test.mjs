@@ -180,12 +180,12 @@ test("a lock that is not the taker's at release is said loudly, never removed", 
 
 /** runUnderLock in a process of its own: quick clocks, quiet CPU,
  * outside any holder (a driver: the command has no test switch). */
-function runUnderLockProcess(dir, file, name, cmd, env = ownEnv()) {
+function runUnderLockProcess(dir, file, name, cmd, env = ownEnv(), budgetS = 3600) {
   const driver = join(dir, "driver.mjs");
   writeFileSync(driver, `import { runUnderLock } from ${JSON.stringify(LOCK)};
 const [file, name, ...cmd] = process.argv.slice(2);
 ${fakeCpu}
-process.exitCode = await runUnderLock({ file, name, cmd, maxWaitS: 60, pollMs: 20, sayEveryS: 0.2, cpu: fakeCpu(), heldAbove: "" });
+process.exitCode = await runUnderLock({ file, name, cmd, budgetS: ${budgetS}, maxWaitS: 60, pollMs: 20, sayEveryS: 0.2, cpu: fakeCpu(), heldAbove: "" });
 `);
   const p = spawn(process.execPath, [driver, file, name, ...cmd], { env });
   let out = "";
@@ -204,6 +204,31 @@ function slowPsEnv(dir, delayS) {
   writeFileSync(join(bin, "ps"), `#!/bin/sh\nsleep ${delayS}\nexec "${ps}" "$@"\n`, { mode: 0o755 });
   return ownEnv({ PATH: `${bin}:${process.env.PATH}` });
 }
+
+test("a run past its budget says so while it runs, again each budget after, and is left running; one inside it says nothing", () => scratch(async (dir) => {
+  const file = join(dir, "machine.lock");
+  // The command ends only once it has read two alarms in what the run has said so far.
+  const said = join(dir, "said");
+  const command = `const fs = require('fs'); let tries = 0; const look = () => (fs.existsSync(${JSON.stringify(said)}) ? process.exit(7) : ++tries > 300 ? process.exit(1) : setTimeout(look, 20)); look();`;
+  const lines = [];
+  const code = await runUnderLock({ file, name: "slow", heldAbove: "", cpu: fakeCpu(), budgetS: 0.05, cmd: [process.execPath, "-e", command],
+    say: (l) => { lines.push(l); if (lines.filter((x) => x.startsWith("OVER BUDGET")).length === 2) writeFileSync(said, ""); } });
+  assert.equal(code, 7);
+  assert.match(lines.find((l) => l.startsWith("OVER BUDGET")), /^OVER BUDGET: slow has run .* of its .* min/);
+  const within = await runUnderLockProcess(dir, file, "quick", [process.execPath, "-e", ""]);
+  assert.equal(within.code, 0, within.out);
+  assert.doesNotMatch(within.out, /OVER BUDGET/);
+}));
+
+test("a run names its budget: without one, or with none above 0, it is refused and nothing runs", () => scratch((dir) => {
+  const ran = join(dir, "ran");
+  for (const budget of [[], ["--budget-min=0"], ["--budget-min=soon"]]) {
+    const r = spawnSync(process.execPath, [LOCK, "run", "--name=job", ...budget, "--", "touch", ran], { env: ownEnv({ WK_MACHINE_LOCK: join(dir, "lock") }), encoding: "utf8" });
+    assert.equal(r.status, 2, r.stderr);
+    assert.match(r.stderr, /--budget-min/);
+    assert.equal(existsSync(ran), false);
+  }
+}));
 
 test("a command run under the lock: its process recorded in the lock while it runs; its exit code passed on; the lock released", () => scratch(async (dir) => {
   const file = join(dir, "machine.lock");
@@ -234,7 +259,7 @@ test("a `run` inside a command run under the lock is refused at once, naming the
   const file = join(dir, "machine.lock");
   const inner = join(dir, "inner");
   const t0 = Date.now();
-  const r = await runUnderLockProcess(dir, file, "outer", ["sh", "-c", `"${process.execPath}" "${LOCK}" run --name=inner -- true > "${inner}" 2>&1; echo "exit $?" >> "${inner}"`]);
+  const r = await runUnderLockProcess(dir, file, "outer", ["sh", "-c", `"${process.execPath}" "${LOCK}" run --name=inner --budget-min=1 -- true > "${inner}" 2>&1; echo "exit $?" >> "${inner}"`]);
   assert.equal(r.code, 0, r.out);
   const said = readFileSync(inner, "utf8");
   assert.match(said, /refused: this runs under the machine lock already \(held by outer \(pid \d+\)\)/);
@@ -384,7 +409,7 @@ test("CLI CPU wait catches signals before spawn, removes handlers and frees the 
     const sleep = cpu.sleep;
     cpu.sleep = async ms => { process.emit(sig, sig); await sleep(ms); };
     const lines = [];
-    const code = await runUnderLock({ file, name: "signal", heldAbove: "", cpu, maxLoadWaitS: 2,
+    const code = await runUnderLock({ file, name: "signal", heldAbove: "", cpu, maxLoadWaitS: 2, budgetS: 3600,
       cmd: ["touch", join(dir, "ran")], say: l => lines.push(l) });
     assert.equal(code, 1);
     assert.match(lines.join("\n"), new RegExp(sig));

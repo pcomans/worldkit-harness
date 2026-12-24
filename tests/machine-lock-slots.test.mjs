@@ -133,7 +133,7 @@ function runUnderLockProcess(dir, file, name, cmd) {
   writeFileSync(driver, `import { runUnderLock } from ${JSON.stringify(LOCK)};
 const [file, name, ...cmd] = process.argv.slice(2);
 ${fakeCpu}
-process.exitCode = await runUnderLock({ file, name, cmd, maxWaitS: 60, pollMs: 20, sayEveryS: 0.2, cpu: fakeCpu(), heldAbove: "" });
+process.exitCode = await runUnderLock({ file, name, cmd, budgetS: 3600, maxWaitS: 60, pollMs: 20, sayEveryS: 0.2, cpu: fakeCpu(), heldAbove: "" });
 `);
   const p = spawn(process.execPath, [driver, file, name, ...cmd], { env: ownEnv() });
   let out = "";

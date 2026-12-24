@@ -22,7 +22,7 @@ and the survey measurements filed, an example run is
 python3 -m venv "$WK_SCRATCH/wall-env"
 . "$WK_SCRATCH/wall-env/bin/activate"
 python3 -m pip install -r pipeline/walls/requirements.txt
-node tools/machine-lock.mjs run --name=place -- npm run build -- "$PLACE/place.json" "$OUT" --grade
+node tools/machine-lock.mjs run --name=place --budget-min=<minutes> -- npm run build -- "$PLACE/place.json" "$OUT" --grade
 ```
 
 The adapter reads Web Mercator EPT with LAZ nodes, a local manifest,
@@ -132,7 +132,7 @@ For a complete example without private data, run the single-wall
 [synthetic survey](../tests/bench/wall-survey.mjs) in the same environment.
 
 ```sh
-node tools/machine-lock.mjs run --name=wall-test -- node tests/bench/wall-survey.mjs
+node tools/machine-lock.mjs run --name=wall-test --budget-min=<minutes> -- node tests/bench/wall-survey.mjs
 ```
 
 The checked piece field can differ from the fitted surface. The wall

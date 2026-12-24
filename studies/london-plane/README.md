@@ -103,7 +103,7 @@ with `WK_PYTHON` pointing at that environment's interpreter and
 
 ```sh
 "$WK_PYTHON" -B -m unittest test_growth
-node ../../tools/machine-lock.mjs run --name=london-plane -- \
+node ../../tools/machine-lock.mjs run --name=london-plane --budget-min=<minutes> -- \
   "$WK_PYTHON" -B -u render.py 7 "$WK_SCRATCH/london-plane-7" --width 960 --samples 48 \
     --device GPU --views front lineup trunk bark foliage head bare barehead
 ```

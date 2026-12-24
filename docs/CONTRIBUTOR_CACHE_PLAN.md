@@ -90,9 +90,9 @@ Use an absolute scratch directory and the machine lock. Run the small
 fixture for the boundary case and the dense fixture for repeated timings.
 
 ```sh
-node tools/machine-lock.mjs run --name=signed-windows -- nice -n 19 node tests/bench/signed-windows.mjs
-node tools/machine-lock.mjs run --name=dense-windows -- nice -n 19 node tests/bench/signed-windows.mjs --dense
-node tools/machine-lock.mjs run --name=window-faults -- nice -n 19 node tests/bench/signed-windows.mjs --faults
+node tools/machine-lock.mjs run --name=signed-windows --budget-min=<minutes> -- nice -n 19 node tests/bench/signed-windows.mjs
+node tools/machine-lock.mjs run --name=dense-windows --budget-min=<minutes> -- nice -n 19 node tests/bench/signed-windows.mjs --dense
+node tools/machine-lock.mjs run --name=window-faults --budget-min=<minutes> -- nice -n 19 node tests/bench/signed-windows.mjs --faults
 ```
 
 The [runner](../tests/bench/signed-windows.mjs) starts with an empty

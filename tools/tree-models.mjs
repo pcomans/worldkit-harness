@@ -11,7 +11,7 @@
 // list back whole (tree-models.mjs readTreeModels, hashes included).
 // Species not named keep the models they have.
 //
-//   node tools/tree-models.mjs [--species=<variant>,...] [--seeds=1,2,3] [--reuse]
+//   node tools/tree-models.mjs [--species=<variant>,...] [--seeds=1,2,3] [--reuse] --budget-min=<minutes for one Blender run>
 //
 // --reuse: a seed whose scratch folder holds a grown scene is not grown
 // again, and one holding an export not exported again (after a run that stopped part way; never after the
@@ -24,6 +24,7 @@
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { createInterface } from "node:readline";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -56,6 +57,8 @@ const variants = OBJECT_KINDS.find((k) => k.kind === "tree").variants.map((v) =>
 const named = arg("species")?.split(",") ?? TREE_ASSETS.map((a) => a.variant);
 for (const n of named) if (!TREE_ASSETS.some((a) => a.variant === n)) throw new Error(`--species: ${n} is not a species study (tree-species.mjs TREE_ASSETS)`);
 const seeds = (arg("seeds") ?? "1,2,3").split(",").map(Number);
+const budget = arg("budget-min");
+if (!(Number(budget) > 0)) throw new Error("--budget-min=<minutes>: how long one Blender run should take");
 const reuse = process.argv.includes("--reuse");
 if (!seeds.length || seeds.some((s) => !Number.isInteger(s) || s < 0)) throw new Error(`--seeds: whole numbers 0 and up, e.g. 1,2,3`);
 
@@ -65,10 +68,13 @@ const AT_ONCE = 3;
 function locked(name, cmd, args, cwd) {
   console.log(`${name}: ${cmd} ${args.join(" ")}`);
   return new Promise((resolve, reject) => {
-    const child = spawn("node", [join(ROOT, "tools/machine-lock.mjs"), "run", `--name=${name}`, "--max-wait-min=240", "--", cmd, ...args], { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("node", [join(ROOT, "tools/machine-lock.mjs"), "run", `--name=${name}`, `--budget-min=${budget}`, "--max-wait-min=240", "--", cmd, ...args], { cwd, stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     child.stdout.on("data", (d) => { out = (out + d).slice(-200000); });
-    child.stderr.on("data", (d) => { out = (out + d).slice(-200000); });
+    createInterface({ input: child.stderr }).on("line", (l) => {
+      out = `${out}${l}\n`.slice(-200000);
+      if (l.startsWith("OVER BUDGET")) console.error(l);
+    });
     child.on("close", (code) => (code === 0 ? resolve(out) : reject(new Error(`${name}: ${cmd} ${args.join(" ")} failed (${code}):\n${out.split("\n").slice(-30).join("\n")}`))));
   });
 }

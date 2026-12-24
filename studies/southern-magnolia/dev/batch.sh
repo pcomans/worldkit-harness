@@ -16,5 +16,5 @@ FREE=$(df -g "$WK_SCRATCH" | awk 'NR==2{print $4}')
 (( FREE >= 8 )) || { echo "LOW DISK: ${FREE} GB free, not starting"; exit 3; }
 mkdir -p $OUT
 cd $STUDY
-node $REPO/tools/machine-lock.mjs run --name=magnolia-$R-$A-$B -- zsh -c "for s in {$A..$B}; do rm -rf '$OUT'/seed-\$s; '$WK_PYTHON' -B -u render.py \$s '$OUT'/seed-\$s $* || exit 1; done" 2>&1 | grep --line-buffered -E "Saved|Error|error|Traceback|line [0-9]|WAIT"
+node $REPO/tools/machine-lock.mjs run --name=magnolia-$R-$A-$B --budget-min=30 -- zsh -c "for s in {$A..$B}; do rm -rf '$OUT'/seed-\$s; '$WK_PYTHON' -B -u render.py \$s '$OUT'/seed-\$s $* || exit 1; done" 2>&1 | grep --line-buffered -E "Saved|Error|error|Traceback|line [0-9]|WAIT"
 exit ${pipestatus[1]}

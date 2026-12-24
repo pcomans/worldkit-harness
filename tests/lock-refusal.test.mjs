@@ -29,7 +29,7 @@ const MADE_UP = "made-up";
 const ROOT = new URL("../", import.meta.url).pathname;
 const LOCK = join(ROOT, "tools/machine-lock.mjs");
 /** The line a refusal ends with: the command wrapped in the lock's run. */
-const wrapped = (cmd) => `node tools/machine-lock.mjs run --name=<who> -- ${cmd}`;
+const wrapped = (cmd) => `node tools/machine-lock.mjs run --name=<who> --budget-min=<minutes> -- ${cmd}`;
 
 /** A scratch folder for one test, removed after. */
 function scratch(fn) {

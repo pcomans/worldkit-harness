@@ -8,7 +8,7 @@
 // `.second`, `.third`, `.fourth` and `.fifth`; a job takes the first free one,
 // in that order. No command line is matched.
 //
-//   node tools/machine-lock.mjs run --name=<who> [--max-wait-min=60] [--max-load-wait-min=60] -- <command…>
+//   node tools/machine-lock.mjs run --name=<who> --budget-min=<minutes> [--max-wait-min=60] [--max-load-wait-min=60] -- <command…>
 //   node tools/machine-lock.mjs held -- <command…>
 //   node tools/machine-lock.mjs status
 //
@@ -19,7 +19,10 @@
 // `run` takes a slot (the first to create its file has it; the others
 // poll), then waits for CPU usage below 50%, runs the command in a process
 // group of its own, ends what is left of that group when the command exits,
-// releases the lock and exits with the command's code. While waiting it says
+// releases the lock and exits with the command's code. The budget is how long
+// the command should take, set by who runs it: past it the run says OVER
+// BUDGET, and again each budget after, and goes on; at the end it says what
+// it took. A signal for whoever started it, not a limit. While waiting it says
 // who holds the slots and since when, once a minute; past the maximum wait
 // it gives up (exit 1), naming them or the CPU reading. A slot is held while
 // any process it records runs with the start time recorded (a pid reused by
@@ -371,8 +374,10 @@ export async function waitForCpu({ maxWaitS = 3600, sayEveryS = 60, say = consol
 /** `cmd` run under the lock at `file` (what `run` does): taken, CPU headroom
  * waited for, the command run in a group of its own (recorded in the lock),
  * what is left of that group ended when it exits, released. Its exit code;
- * 1 when the lock or the CPU wait was given up (said). */
-export async function runUnderLock({ file, name, cmd, maxWaitS = 3600, maxLoadWaitS = 3600, pollMs = 1000, sayEveryS = 60, say = console.error, cpu, heldAbove }) {
+ * 1 when the lock or the CPU wait was given up (said). `budgetS`: how long the
+ * command should take; past it this is said, and the command goes on. */
+export async function runUnderLock({ file, name, cmd, budgetS, maxWaitS = 3600, maxLoadWaitS = 3600, pollMs = 1000, sayEveryS = 60, say = console.error, cpu, heldAbove }) {
+  const asked = performance.now();
   let lock, interrupted = "";
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
   const stop = sig => { interrupted ||= sig; };
@@ -388,6 +393,10 @@ export async function runUnderLock({ file, name, cmd, maxWaitS = 3600, maxLoadWa
   } finally {
     for (const sig of signals) process.off(sig, stop);
   }
+  const began = performance.now();
+  const waited = `${((began - asked) / 60000).toFixed(1)} min`;
+  const took = () => `${((performance.now() - began) / 60000).toFixed(1)} min of its ${Number((budgetS / 60).toFixed(1))} min budget`;
+  const alarm = setInterval(() => say(`OVER BUDGET: ${name} has run ${took()} and is still going`), budgetS * 1000);
   const child = spawn(cmd[0], cmd.slice(1), { stdio: "inherit", detached: true, env: { ...process.env, ...lock.env } });
   // Every process seen in the command's tree, recorded in the lock.
   const seen = [];
@@ -412,6 +421,8 @@ export async function runUnderLock({ file, name, cmd, maxWaitS = 3600, maxLoadWa
     child.on("exit", (c, s) => done([c, s, ""]));
   });
   clearInterval(sampler);
+  clearInterval(alarm);
+  say(`${name} took ${took()}, after waiting ${waited} to start`);
   for (const [sig, h] of handlers) process.off(sig, h);
   const { left, still } = await endLeftovers(seen);
   if (left.length) say(`the command exited leaving ${left.map((p) => `pid ${p.pid}`).join(", ")} running: ended (SIGKILL)`);
@@ -465,7 +476,7 @@ export function lockRefusal(cmd, { env = process.env } = {}) {
   const { why } = verifiedMark(env);
   if (!why) return "";
   const text = Array.isArray(cmd) ? cmd.map(shellWord).join(" ") : cmd;
-  return `refused: ${why}: a heavy step runs only under the machine lock (docs/PRACTICES.md, Running the tests); run it as:\nnode tools/machine-lock.mjs run --name=<who> -- ${text}`;
+  return `refused: ${why}: a heavy step runs only under the machine lock (docs/PRACTICES.md, Running the tests); run it as:\nnode tools/machine-lock.mjs run --name=<who> --budget-min=<minutes> -- ${text}`;
 }
 
 /** A heavy entry point's check: returns under a verified mark; otherwise
@@ -497,7 +508,7 @@ export function refuseUnlessMadeUp(placePath) {
 }
 
 function usage(why) {
-  process.stderr.write(`usage: node tools/machine-lock.mjs run --name=<who> [--max-wait-min=60] [--max-load-wait-min=60] -- <command…> | held -- <command…> | status (${why})\n`);
+  process.stderr.write(`usage: node tools/machine-lock.mjs run --name=<who> --budget-min=<minutes> [--max-wait-min=60] [--max-load-wait-min=60] -- <command…> | held -- <command…> | status (${why})\n`);
   process.exit(2);
 }
 
@@ -550,13 +561,14 @@ async function main() {
   const cmd = dash < 0 ? [] : argv.slice(dash + 1);
   const o = { "max-wait-min": "60", "max-load-wait-min": "60" };
   for (const a of opts) {
-    const m = a.match(/^--(name|max-wait-min|max-load-wait-min)=(.+)$/);
+    const m = a.match(/^--(name|budget-min|max-wait-min|max-load-wait-min)=(.+)$/);
     if (!m) usage(`unknown or empty argument ${a}`);
     o[m[1]] = m[2];
   }
   if (!o.name) usage("no --name=<who>");
+  if (!o["budget-min"]) usage("no --budget-min=<minutes>: how long the command should take");
   if (cmd.length === 0) usage("no command after --");
-  for (const k of ["max-wait-min", "max-load-wait-min"]) if (!(Number(o[k]) > 0)) usage(`--${k}=${o[k]} is not a positive number`);
+  for (const k of ["budget-min", "max-wait-min", "max-load-wait-min"]) if (!(Number(o[k]) > 0)) usage(`--${k}=${o[k]} is not a positive number`);
   // A wrong command line is refused (exit 2) first, wherever it runs; then a run inside a holder's command.
   if (process.env[HELD_ENV]) {
     console.error(nested(process.env[HELD_ENV]));
@@ -569,7 +581,7 @@ async function main() {
   } catch (e) {
     usage(e.message);
   }
-  process.exitCode = await runUnderLock({ file, name: o.name, cmd, maxWaitS: o["max-wait-min"] * 60, maxLoadWaitS: o["max-load-wait-min"] * 60 });
+  process.exitCode = await runUnderLock({ file, name: o.name, cmd, budgetS: o["budget-min"] * 60, maxWaitS: o["max-wait-min"] * 60, maxLoadWaitS: o["max-load-wait-min"] * 60 });
 }
 
 if (import.meta.main) await main();

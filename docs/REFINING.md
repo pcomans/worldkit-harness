@@ -41,7 +41,7 @@ Surveyed places with mapped walls need the
 Run the build and open its folder in the [Bevy player](../player/README.md).
 
 ```sh
-node tools/machine-lock.mjs run --name=place -- npm run build -- "$PLACE/place.json" "$OUT" --grade
+node tools/machine-lock.mjs run --name=place --budget-min=<minutes> -- npm run build -- "$PLACE/place.json" "$OUT" --grade
 (cd player && cargo run --release -- --world "$OUT")
 ```
 

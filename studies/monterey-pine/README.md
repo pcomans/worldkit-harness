@@ -42,10 +42,10 @@ in `paths.local.sh` and source it first. From this folder:
 
 ```sh
 "$WK_PYTHON" -B -m unittest test_growth
-node ../../tools/machine-lock.mjs run --name=pine -- \
+node ../../tools/machine-lock.mjs run --name=pine --budget-min=<minutes> -- \
   "$WK_PYTHON" -B -u render.py 7 "$WK_SCRATCH/pine-7" --views front side trunk foliage cones ortho
 # A review round: every seed under the lock, then the sheets.
-node ../../tools/machine-lock.mjs run --name=pine -- \
+node ../../tools/machine-lock.mjs run --name=pine --budget-min=<minutes> -- \
   dev/batch.sh "$WK_SCRATCH/pines" "1 2 3 4 5 6 7 8 9 10" --views front ortho --width 800 --samples 32
 python sheet.py "$WK_SCRATCH/pines" "$WK_SCRATCH/pines/review" --seeds 1 2 3 4 5 6 7 8 9 10
 dev/fetch_refs.sh "$WK_SCRATCH/pine-refs"     # reference photos, scratch only

@@ -10,4 +10,4 @@ N=$1; shift
 df -h "$WK_SCRATCH" | tail -1
 free=$(df -g "$WK_SCRATCH" | awk 'NR==2{print $4}')
 if [ "$free" -lt 8 ]; then echo "DISK LOW: ${free} GB free; not starting $N"; exit 3; fi
-exec node "$HERE/../../../tools/machine-lock.mjs" run --name="$N" --max-wait-min=120 -- "$@"
+exec node "$HERE/../../../tools/machine-lock.mjs" run --name="$N" --budget-min=30 --max-wait-min=120 -- "$@"
