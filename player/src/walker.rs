@@ -6,13 +6,14 @@ use bevy::{
     animation::{AnimationTargetId, animated_field, animation_curves::AnimationCurve},
     input::mouse::AccumulatedMouseMotion,
     prelude::*,
-    window::{CursorGrabMode, CursorOptions},
+    window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 use bevy_rapier3d::prelude::*;
 
 use crate::{
     car::Car,
     geo::Frame,
+    graphics::Graphics,
     jetpack::{self, Flight},
     look,
     menu::Screen,
@@ -318,16 +319,18 @@ pub fn walk(
 pub fn follow(
     mut look: ResMut<Look>,
     mut viewer: ResMut<Viewer>,
-    debug: Res<crate::debug::Debug>,
+    graphics: Res<Graphics>,
+    window: Single<&Window, With<PrimaryWindow>>,
     context: ReadRapierContext,
     walker: Single<(Entity, &Walker, &Transform), Without<Camera3d>>,
     car: Option<Single<Entity, With<Car>>>,
-    camera: Single<(&mut Transform, &Camera, &Projection), (With<Camera3d>, Without<Walker>)>,
+    camera: Single<(&mut Transform, &Projection), (With<Camera3d>, Without<Walker>)>,
 ) {
     let (entity, walker, at) = walker.into_inner();
-    let (mut camera, view, projection) = camera.into_inner();
-    if let (Some(size), Projection::Perspective(lens)) = (view.physical_viewport_size(), projection) {
-        viewer.sharpness = size.y as f32 / (2.0 * (lens.fov / 2.0).tan()) * debug.detail as f32 / 100.0;
+    let (mut camera, projection) = camera.into_inner();
+    if let Projection::Perspective(lens) = projection {
+        // By the window, not the picture stretched over it: a lower resolution costs no detail.
+        viewer.sharpness = graphics.sharpness(window.physical_height(), lens.fov);
     }
     camera.rotation = Quat::from_rotation_y(look.yaw) * Quat::from_rotation_x(look.pitch);
     viewer.position = at.translation;

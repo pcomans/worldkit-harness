@@ -7,7 +7,7 @@ use crate::{
     options::{Options, Place},
     props::Props,
     release::Release,
-    stream::{REACH, StreamSet, Streaming, Viewer, World_},
+    stream::{REACH, StreamSet, Streaming, Viewer, World_, finer_within},
     walker::Walker,
 };
 
@@ -22,8 +22,6 @@ pub struct Debug {
     pub unknown: bool,
     /// Screen-space reflections on smooth architecture for this session.
     pub reflections: bool,
-    /// How finely the world is drawn, in percent of what the view needs.
-    pub detail: u32,
 }
 
 impl Default for Debug {
@@ -35,7 +33,6 @@ impl Default for Debug {
             holes: false,
             unknown: false,
             reflections: false,
-            detail: 100,
         }
     }
 }
@@ -261,7 +258,7 @@ fn write(
     debug: Res<Debug>,
     time: Res<Time<Real>>,
     streaming: Res<Streaming>,
-    frame: Res<Frame>,
+    (frame, viewer): (Res<Frame>, Res<Viewer>),
     world: Option<Res<World_>>,
     releases: Res<Assets<Release>>,
     walker: Single<(&Walker, &Transform), Without<Camera3d>>,
@@ -306,6 +303,8 @@ fn write(
         ));
         let levels: Vec<_> = levels.iter().map(|(level, n)| format!("{level}: {n}")).collect();
         lines.push(format!("by level   {}", levels.join("   ")));
+        let within: Vec<_> = finer_within(&viewer).map(|m| format!("{m:.0}")).collect();
+        lines.push(format!("finer within {} m", within.join(", ")));
         let (walker, at) = *walker;
         let (lonlat, height) = frame.to_earth(at.translation);
         lines.push(format!(

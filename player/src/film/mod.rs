@@ -26,6 +26,7 @@ use bevy::{
 
 use crate::{
     geo::Frame,
+    graphics::Graphics,
     look,
     options::Options,
     shot::Scene,
@@ -41,7 +42,6 @@ struct Film {
     route: Route,
     encoder: Encoder,
     size: UVec2,
-    detail_m: f32,
     target: Handle<Image>,
     index: u32,
     phase: Phase,
@@ -85,7 +85,6 @@ pub fn install(app: &mut App, options: &Options) -> Result<(), String> {
         route,
         encoder,
         size,
-        detail_m: options.film_detail_m.unwrap_or_default(),
         target,
         index: 0,
         phase: Phase::Move,
@@ -108,6 +107,7 @@ pub fn install(app: &mut App, options: &Options) -> Result<(), String> {
 
 fn position(
     mut film: ResMut<Film>,
+    graphics: Res<Graphics>,
     frame: Res<Frame>,
     mut viewer: ResMut<Viewer>,
     camera: Single<&Projection, With<Camera3d>>,
@@ -118,10 +118,9 @@ fn position(
         return;
     }
     let key = film.route.sample(film.index);
-    viewer.detail_m = film.detail_m;
     viewer.position = frame.to_scene(DVec2::new(key.lon, key.lat), key.height);
     if let Projection::Perspective(lens) = *camera {
-        viewer.sharpness = film.size.y as f32 / (2. * (lens.fov / 2.).tan());
+        viewer.sharpness = graphics.sharpness(film.size.y, lens.fov);
     }
     // Round the absolute timestamp once, avoiding accumulated nanosecond drift.
     clock.advance_to(Duration::from_secs_f64(film.index as f64 / film.route.fps as f64));
@@ -133,6 +132,7 @@ fn position(
 fn capture(
     mut commands: Commands,
     mut film: ResMut<Film>,
+    graphics: Res<Graphics>,
     streaming: Res<Streaming>,
     scene: Scene,
     inspector: inspect::Inspector,
@@ -166,7 +166,7 @@ fn capture(
     let loading = !streaming.settled() || !undressed.is_empty() || scene.arriving();
     // Let the sky get its light first. On a large initial cut, keep streaming
     // without drawing partial worlds. Warm up the full view before recording.
-    if film.index == 0 && film.detail_m > 0.0 {
+    if film.index == 0 {
         let active = !lighting_ready || !loading;
         if active != camera.is_active {
             info!(
@@ -194,7 +194,7 @@ fn capture(
     if film.index.is_multiple_of(film.route.fps) {
         info!(
             "film: frame {} detail radius {} m, {} finest tiles drawn",
-            film.index, film.detail_m, streaming.finest_drawn
+            film.index, graphics.full_detail_m, streaming.finest_drawn
         );
     }
     film.phase = Phase::Readback;

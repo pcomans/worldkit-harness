@@ -47,7 +47,7 @@ either.
 | Option | What it does |
 | --- | --- |
 | `--at <lat,lon[,height\|ground[,heading[,pitch]]]>` | Starts there. Without it, the world in `WK_WORLD_CHANNEL` starts at the first place in `WK_PLACES`, and any other at its own first start |
-| `--graphics <percent>,<off\|low\|medium\|high>` | Resolution and shadows for this run |
+| `--graphics <name>=<value>,...` | [Graphics and detail](#level-of-detail) for a `--shot`, `--tour` or `--film`, which ignore what the menu saved |
 | `--size <width>x<height>` | Window size |
 | `--shot <png>` | Saves a picture and reports load and frame times. If the scene is still loading after 90 seconds, it saves a diagnostic picture and exits with an error. Settling and timing a loaded scene can take longer. |
 | `--film <route.json> --output <movie.mp4> [--fps <rate>]` | [Record a camera path](#record-a-camera-path) in the native player |
@@ -96,7 +96,7 @@ Esc, then Debug, shows what helps to find faults in the world. In the browser,
 | Tile outlines (`tiles`, L) | The tiles drawn now, a color for each level |
 | Highlight holes (`holes`, P) | Bright green where the ground is missing |
 | False colors (`unknown`) | A plain ball for trees of unknown species, and orange for ground the build guessed |
-| Detail | Uses finer tiles nearer or farther than normal |
+| Level of detail | [How far away things are drawn how finely](#level-of-detail) |
 | Open this view in | Street View or Google Earth, in the web browser |
 
 L and P work while the debug text is up.
@@ -110,6 +110,23 @@ deferred pass until restart.
 
 Near a building the player draws its authored point lights and downward
 spotlights. They fade out between 50 and 80 metres from the camera.
+
+### Level of detail
+
+This page of the Debug menu says how far away things are drawn how finely. `--graphics` sets the same for
+a scripted run, together with the Graphics menu's `resolution` (percent) and `shadows` (`off`, `low`,
+`medium` or `high`, for how sharp they are).
+
+| Choice | `--graphics` | What it does |
+| --- | --- | --- |
+| Detail | `detail` | How far away each finer level of tiles is used, in percent of the usual. Resolution does not change it |
+| Full detail within | `full_detail_m` | The finest tiles are used this near at least. Only they have the windows and facades of ordinary buildings; the next level has plain boxes |
+| Trees, cars and street objects | `objects` | How far each is drawn, and drawn finely, in percent of the usual. Finer tiles follow as far as these things need them |
+| Shadows within | `shadows_m` | How far shadows are drawn |
+
+These are kept from one run to the next, except on a phone or tablet. There, too much ends the page for want
+of memory, so every start begins with the usual again, at half the detail. Debug text shows the distances
+that result, for the finest tiles first.
 
 ## Record a camera path
 
@@ -125,8 +142,8 @@ cargo run --release -- --world "$CHANNEL" --streets off \
 
 Omit `--streets off` to draw the streets. For a quick preview,
 use `--size 640x360 --fps 15` and a different output name. Defaults are
-1920×1080 and 30 fps. Both dimensions must be even. Use `--graphics 100,high`
-for high shadows. The camera always renders at the requested pixel size.
+1920×1080 and 30 fps. Both dimensions must be even. Use
+`--graphics shadows=high,shadows_m=500` for sharp shadows that reach far. The camera always renders at the requested pixel size.
 The first frame waits for the sky lighting to finish updating.
 
 Save a JSON array like this as `route.json`. Replace the example coordinates
@@ -149,10 +166,9 @@ and heights with positions above your world.
   Heading turns clockwise from north. Pitch is positive looking up.
 - Motion eases into and out of the route and follows the shorter turn between
   headings. Add intermediate keys for a long turn. Repeat a pose to hold it.
-- For distant buildings in a native recording, add `--film-detail-m 1500`
-  to keep the finest available tiles within 1,500 metres of the camera.
-  This can require significantly more memory and loading time. Without
-  this option the player uses its usual screen-space detail thresholds.
+- For distant buildings, add `--graphics full_detail_m=1500` to keep the
+  finest available tiles within 1,500 metres of the camera. This can
+  require significantly more memory and loading time.
 - The player waits for tiles, textures and props, then advances scene time by
   one frame per capture. A slow renderer increases export time. It needs a
   GPU but no display. A failed asset or a scene or GPU readback taking

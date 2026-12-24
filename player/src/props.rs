@@ -23,6 +23,7 @@ use crate::{
     look::SHADOW_ONLY,
     release::{Error, Release, object},
     stream::RETRY_S,
+    street::within,
     tile::Tile,
 };
 
@@ -41,6 +42,8 @@ struct Library {
 struct Kind {
     index: usize,
     draw_m: f32,
+    /// The tile levels that carry it, counted from the finest.
+    levels: Vec<u8>,
     shadow: bool,
     variants: Vec<Variant>,
 }
@@ -116,7 +119,8 @@ impl Shape {
 }
 
 struct Model {
-    parts: Vec<(Handle<Mesh>, Handle<StandardMaterial>, VisibilityRange)>,
+    parts: Vec<(Handle<Mesh>, Handle<StandardMaterial>)>,
+    draw_m: f32,
     shadow: bool,
     collision: Option<Shape>,
 }
@@ -158,6 +162,8 @@ pub struct Props(
     Vec<(usize, usize, usize)>,
     /// In false colours: with the plain stand-ins, and with what was inferred in the build's orange.
     pub bool,
+    /// For each kind, the coarsest tile level that carries it and how far it is drawn, in metres.
+    pub Vec<(u8, f32)>,
 );
 
 /// Fills in a tree when its file arrives. The parts are taken out of the file, and the file let go:
@@ -361,15 +367,6 @@ fn thinned(mesh: &Mesh, one_in: usize) -> Result<Mesh> {
     Ok(mesh)
 }
 
-fn within(near: f32, far: f32) -> VisibilityRange {
-    let fade = |d: f32| d..d + d * 0.1;
-    VisibilityRange {
-        start_margin: fade(near),
-        end_margin: fade(far),
-        use_aabb: false,
-    }
-}
-
 impl Props {
     pub fn read(
         release: &Release,
@@ -389,7 +386,10 @@ impl Props {
         let mut out = HashMap::default();
         let mut generic = Vec::new();
         let mut any_unknown = false;
+        let mut reaches = Vec::new();
         for kind in library.kinds {
+            let last = kind.levels.iter().max().ok_or("a kind of object is in no tile level")?;
+            reaches.push((FINEST - last, kind.draw_m));
             for variant in kind.variants {
                 if let Some(solid) = variant.solid {
                     let parts = solid
@@ -404,7 +404,6 @@ impl Props {
                                     metallic: g.metallic.unwrap_or(0.0),
                                     ..default()
                                 }),
-                                within(0.0, kind.draw_m),
                             ))
                         })
                         .collect::<Result<_, Error>>()?;
@@ -412,6 +411,7 @@ impl Props {
                         (kind.index, variant.index, 0),
                         Source::Solid(Model {
                             parts,
+                            draw_m: kind.draw_m,
                             shadow: kind.shadow,
                             collision: variant.collision,
                         }),
@@ -458,7 +458,7 @@ impl Props {
         if any_unknown && generic.is_empty() && !show_unknown {
             return Err(format!("the release has no {GENERIC} tree to show for trees of unknown kind").into());
         }
-        Ok(Self(out, trunk, default(), generic, show_unknown))
+        Ok(Self(out, trunk, default(), generic, show_unknown, reaches))
     }
 
     /// How tall a placed object is if it is a tree.
@@ -474,7 +474,17 @@ impl Props {
         self.2.len()
     }
 
-    pub fn spawn(&mut self, commands: &mut Commands, root: Entity, visual: Entity, tile: &Tile, server: &AssetServer) {
+    /// `farther`: how many times the usual distance things are drawn to.
+    pub fn spawn(
+        &mut self,
+        commands: &mut Commands,
+        root: Entity,
+        visual: Entity,
+        tile: &Tile,
+        server: &AssetServer,
+        farther: f32,
+    ) {
+        let within = |near: f32, far: f32| within(near * farther, far * farther);
         let size = tile.id.size_m().as_vec2();
         for o in &tile.objects {
             let (mut key, mut scale) = ((o.kind, o.variant, o.model), o.scale);
@@ -524,8 +534,8 @@ impl Props {
             };
             let collision = match source {
                 Source::Solid(model) => {
-                    for (mesh, material, range) in &model.parts {
-                        part(commands, mesh, material, range.clone(), place, model.shadow);
+                    for (mesh, material) in &model.parts {
+                        part(commands, mesh, material, within(0.0, model.draw_m), place, model.shadow);
                     }
                     &model.collision
                 }

@@ -10,7 +10,7 @@ use bevy::{
     window::PrimaryWindow,
 };
 
-use crate::options::Options;
+use crate::{options::Options, stream::SOLID_REACH};
 
 #[derive(Resource, SettingsGroup, Reflect, Clone, PartialEq, Debug)]
 #[reflect(Resource, SettingsGroup, Default)]
@@ -18,7 +18,15 @@ use crate::options::Options;
 pub struct Graphics {
     /// How much of the window's width and height the world is drawn at, in percent.
     pub resolution: u32,
+    /// How finely the world is drawn, in percent of what the window can show.
+    pub detail: u32,
+    /// Everything this near is drawn as finely as it was built, in metres.
+    pub full_detail_m: u32,
+    /// How far trees, cars and what else stands on the streets are drawn, in percent of the usual.
+    pub objects: u32,
     pub shadows: Shadows,
+    /// How far shadows are drawn, in metres.
+    pub shadows_m: u32,
     /// The most frames a second; 0 for as many as the screen shows.
     pub frame_limit: u32,
     pub show_frame_rate: bool,
@@ -36,10 +44,75 @@ impl Default for Graphics {
     fn default() -> Self {
         Self {
             resolution: first_resolution(),
+            // A phone's memory is short.
+            detail: if crate::touch::fingers() { 50 } else { 100 },
+            full_detail_m: SOLID_REACH as u32,
+            objects: 100,
             shadows: Shadows::Medium,
+            shadows_m: 300,
             frame_limit: 0,
             show_frame_rate: false,
         }
+    }
+}
+
+impl Graphics {
+    /// What is wrong with it, if anything: the settings file and the command line can say what the menu does not.
+    pub fn problem(&self) -> Option<String> {
+        [
+            ("resolution", self.resolution, 25..=100),
+            ("detail", self.detail, 25..=400),
+            ("full_detail_m", self.full_detail_m, SOLID_REACH as u32..=5000),
+            ("objects", self.objects, 100..=400),
+            ("shadows_m", self.shadows_m, 50..=2000),
+        ]
+        .into_iter()
+        .find(|(_, value, range)| !range.contains(value))
+        .map(|(name, value, range)| format!("{name} {value} is not from {} to {}", range.start(), range.end()))
+        .or_else(|| {
+            (!matches!(self.frame_limit, 0 | 10..=240))
+                .then(|| format!("frame limit {} is not 0 or 10 to 240", self.frame_limit))
+        })
+    }
+
+    /// How many times farther than usual things on the streets are drawn.
+    pub fn farther(&self) -> f32 {
+        self.objects as f32 / 100.0
+    }
+
+    /// The pixels a radian of the view counts for when tiles are chosen.
+    pub fn sharpness(&self, height: u32, fov: f32) -> f32 {
+        height as f32 / (2.0 * (fov / 2.0).tan()) * self.detail as f32 / 100.0
+    }
+
+    /// Changes one of them, by the name `--graphics` has for it.
+    pub fn set(&mut self, name: &str, value: &str) -> Result<(), String> {
+        if name == "shadows" {
+            self.shadows = match value {
+                "off" => Shadows::Off,
+                "low" => Shadows::Low,
+                "medium" => Shadows::Medium,
+                "high" => Shadows::High,
+                _ => return Err(format!("shadows {value:?} is none of off, low, medium and high")),
+            };
+            return Ok(());
+        }
+        let number = match name {
+            "resolution" => &mut self.resolution,
+            "detail" => &mut self.detail,
+            "full_detail_m" => &mut self.full_detail_m,
+            "objects" => &mut self.objects,
+            "shadows_m" => &mut self.shadows_m,
+            _ => {
+                return Err(format!(
+                    "{name:?} is none of resolution, detail, full_detail_m, objects, shadows and shadows_m"
+                ));
+            }
+        };
+        *number = value
+            .parse()
+            .map_err(|_| format!("{name} {value:?} is not a whole number"))?;
+        self.problem().map_or(Ok(()), Err)
     }
 }
 
@@ -112,9 +185,19 @@ impl Plugin for GraphicsPlugin {
         } else {
             app.add_plugins(SettingsPlugin::new("build.worldkit.player"));
             let mut graphics = app.world_mut().get_resource_or_init::<Graphics>();
-            if !(25..=100).contains(&graphics.resolution) || !matches!(graphics.frame_limit, 0 | 10..=240) {
-                warn!("the saved graphics settings are out of range and start over: {graphics:?}");
+            if let Some(problem) = graphics.problem() {
+                warn!("the saved graphics settings start over: {problem}");
                 *graphics = default();
+            }
+            // Too much detail ends the page on a phone. Kept, it would end it again at every start.
+            if crate::touch::fingers() {
+                *graphics = Graphics {
+                    resolution: graphics.resolution,
+                    shadows: graphics.shadows,
+                    frame_limit: graphics.frame_limit,
+                    show_frame_rate: graphics.show_frame_rate,
+                    ..default()
+                };
             }
         }
         if self.options.film.is_some() {
@@ -138,26 +221,27 @@ fn shadows(
     graphics: Res<Graphics>,
     mut map: ResMut<DirectionalLightShadowMap>,
     sun: Option<Single<(&mut DirectionalLight, &mut CascadeShadowConfig)>>,
-    mut now: Local<Option<Shadows>>,
+    mut now: Local<Option<(Shadows, u32)>>,
 ) {
     let Some(sun) = sun else { return };
-    if *now == Some(graphics.shadows) {
+    let wanted = Some((graphics.shadows, graphics.shadows_m));
+    if *now == wanted {
         return;
     }
-    *now = Some(graphics.shadows);
+    *now = wanted;
     let (mut light, mut cascades) = sun.into_inner();
     light.shadow_maps_enabled = graphics.shadows != Shadows::Off;
-    // Cascades, how far the first and the last reach, and texels across each.
-    let (num_cascades, first_cascade_far_bound, maximum_distance, size) = match graphics.shadows {
-        Shadows::Off | Shadows::Low => (2, 20.0, 120.0, 2048),
-        Shadows::Medium => (3, 15.0, 300.0, 2048),
-        Shadows::High => (4, 12.0, 500.0, 4096),
+    // Cascades, how far the first reaches, and texels across each.
+    let (num_cascades, first_cascade_far_bound, size) = match graphics.shadows {
+        Shadows::Off | Shadows::Low => (2, 20.0, 2048),
+        Shadows::Medium => (3, 15.0, 2048),
+        Shadows::High => (4, 12.0, 4096),
     };
     map.size = size;
     *cascades = CascadeShadowConfigBuilder {
         num_cascades,
         first_cascade_far_bound,
-        maximum_distance,
+        maximum_distance: graphics.shadows_m as f32,
         ..default()
     }
     .build();

@@ -9,11 +9,13 @@ use bevy_rapier3d::prelude::ColliderMassProperties;
 
 use crate::{
     geo::{COARSEST, FINEST, Frame, TileId},
+    graphics::Graphics,
     haze::Haze,
     look::Surfaces,
+    options::Options,
     props::Props,
     release::{Content, Page, PageLoader, Release, object},
-    street::{Streets, Undressed},
+    street::{FADE, Streets, Undressed},
     tile::Tile,
 };
 
@@ -22,7 +24,8 @@ pub const REACH: f32 = 10_000.0;
 /// A tile refines when its simplification could show by more than this many pixels.
 const MAX_ERROR_PX: f32 = 1.0;
 /// The finest tiles, which carry the collision, are kept this near whatever the view.
-const SOLID_REACH: f32 = 200.0;
+pub const SOLID_REACH: f32 = 200.0;
+const LEVELS: usize = (FINEST - COARSEST) as usize + 1;
 /// Refinement is undone a little farther out than it is done.
 const HYSTERESIS: f32 = 1.125;
 /// Tiles are chosen for where the viewer will be as well as where they are.
@@ -38,6 +41,8 @@ const FIRST_IN_FLIGHT_PHONE: usize = 16;
 /// Beyond it, coarser tiles do until the finer ones come.
 const NEARBY: f32 = 100.0;
 const SPAWNS_PER_FRAME: usize = 6;
+/// The same for a film, which holds its clock while the world loads.
+const SPAWNS_PER_FRAME_FILM: usize = 64;
 /// A tile outlives its last use by this long, so turning back is free.
 const KEEP_S: f32 = 8.0;
 /// The same on a phone, which has no room for the place one left beside the one one goes to.
@@ -53,8 +58,11 @@ pub struct Viewer {
     pub velocity: Vec3,
     /// Pixels a radian of the view covers.
     pub sharpness: f32,
-    /// Offline frames can hold the finest geometry beyond its usual screen-space threshold.
+    /// Everything this near is as fine as it was built, however little of that would show.
     pub detail_m: f32,
+    /// How far off each level gives way at least, the coarsest first: finer ones carry trees, cars and
+    /// other things that are drawn this far.
+    pub carried_m: [f32; LEVELS],
     /// The lowest ground of the tile below, and of all that are loaded.
     pub floor: f32,
     pub lowest: f32,
@@ -120,6 +128,8 @@ pub struct Streaming {
     drawn: usize,
     pub finest_drawn: usize,
     begun: bool,
+    /// How far the things in the tiles are drawn, in percent of the usual.
+    objects: u32,
 }
 
 impl Streaming {
@@ -292,6 +302,23 @@ fn refines_at(level: u8, viewer: &Viewer) -> f32 {
     (error_m * viewer.sharpness / MAX_ERROR_PX)
         .max(SOLID_REACH)
         .max(viewer.detail_m)
+        .max(viewer.carried_m[(level - COARSEST) as usize])
+}
+
+/// What `carried_m` has to be for things of which each is in the tiles from one level on, and drawn so far.
+fn carried(things: impl Iterator<Item = (u8, f32)>) -> [f32; LEVELS] {
+    let mut out = [0.0; _];
+    for (level, far) in things {
+        for coarser in &mut out[..(level - COARSEST) as usize] {
+            *coarser = far.max(*coarser);
+        }
+    }
+    out
+}
+
+/// Within how many metres each level gives way to the next finer one, the finest first.
+pub fn finer_within(viewer: &Viewer) -> impl Iterator<Item = f32> {
+    (COARSEST..FINEST).rev().map(|level| refines_at(level, viewer))
 }
 
 /// How many of these tiles that are in use now can be shown, or failed: their parent is drawn instead. Of how many.
@@ -357,7 +384,7 @@ fn stream(
     mut surfaces: Surfaces,
     mut props: ResMut<Props>,
     mut streets: Streets,
-    haze: Res<Haze>,
+    (haze, graphics, options): (Res<Haze>, Res<Graphics>, Res<Options>),
     mut visibility: Query<&mut Visibility, With<TileVisual>>,
     undressed: Query<(), With<Undressed>>,
 ) {
@@ -365,6 +392,19 @@ fn stream(
     let now = time.elapsed_secs();
     let streaming = &mut *streaming;
     streaming.begun = true;
+    // Things get their ranges when a tile is placed, so all are placed again.
+    if streaming.objects != graphics.objects {
+        streaming.objects = graphics.objects;
+        streaming.start_over(&mut commands);
+    }
+    viewer.detail_m = graphics.full_detail_m as f32;
+    // A phone has little room for finer tiles farther out: there things end with them, until asked for farther off.
+    viewer.carried_m = if crate::touch::fingers() && graphics.objects == 100 {
+        default()
+    } else {
+        let things = props.5.iter().copied().chain(streets.reach());
+        carried(things.map(|(level, m)| (level, m * graphics.farther() * FADE)))
+    };
     for node in streaming.nodes.values_mut() {
         node.undressed = matches!(node.state, State::Ready { visual, .. } if undressed.contains(visual));
     }
@@ -457,10 +497,8 @@ fn stream(
     } else {
         (IN_FLIGHT, KEEP_S)
     };
-    // A film holds its clock while loading. Batch more tiles per update when
-    // extending its detail radius, so the recorder renders fewer incomplete views.
-    let batch = if viewer.detail_m > SOLID_REACH {
-        64
+    let batch = if options.film.is_some() {
+        SPAWNS_PER_FRAME_FILM
     } else {
         SPAWNS_PER_FRAME
     };
@@ -538,8 +576,8 @@ fn stream(
                         for fixture in &tile.fixtures {
                             crate::look::fixture(&mut commands, visual, fixture, id.size_m().as_vec2());
                         }
-                        props.spawn(&mut commands, root, visual, tile, &server);
-                        streets.furnish(&mut commands, visual, tile, &props);
+                        props.spawn(&mut commands, root, visual, tile, &server, graphics.farther());
+                        streets.furnish(&mut commands, visual, tile, &props, graphics.farther());
                         State::Ready {
                             root,
                             visual,
@@ -734,6 +772,25 @@ fn a_cached_tile_alone_does_not_cover_the_current_view() {
     );
     assert_eq!(streaming.loaded(), 1);
     assert!(!streaming.has_view());
+}
+
+#[test]
+fn things_keep_the_tiles_that_carry_them() {
+    let mut viewer = Viewer {
+        sharpness: 771.0,
+        ..default()
+    };
+    let usual: Vec<_> = finer_within(&viewer).collect();
+    // Benches are in the finest tiles alone, trees in the two finest and cars in three.
+    let things = [(FINEST, 440.0), (FINEST - 1, 1760.0), (FINEST - 2, 2640.0)];
+    viewer.carried_m = carried(things.into_iter());
+    let now: Vec<_> = finer_within(&viewer).collect();
+    // A level comes only out of the one before.
+    assert_eq!(now, [440.0, 1760.0, 2640.0, 2640.0]);
+    // What is asked for first is told by this too, the finest tiles among it.
+    assert_eq!(refines_at(FINEST, &viewer), SOLID_REACH);
+    viewer.carried_m = carried([(FINEST, 100.0)].into_iter());
+    assert_eq!(finer_within(&viewer).collect::<Vec<_>>(), usual);
 }
 
 #[test]

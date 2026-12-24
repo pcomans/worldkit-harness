@@ -35,6 +35,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::{
     geo::{FINEST, TileId},
+    graphics::Graphics,
     mips::{self, Prepared},
     props::Props,
     release::{Error, Release, StreetLists, StreetMap, object},
@@ -54,6 +55,10 @@ const CAR_DETAIL_M: f32 = 22.0;
 /// No car is drawn farther away than this.
 pub const CAR_M: f32 = 600.0;
 const SMALL_M: f32 = 120.0;
+const SIGNAL_M: f32 = 400.0;
+const WELL_M: f32 = 130.0;
+/// Things fade out from their distance to this many times it.
+pub const FADE: f32 = 1.1;
 /// Colours of parked cars, in linear light, with how many in a hundred have them.
 const CAR_COLOURS: [(u32, [f32; 3]); 8] = [
     (25, [0.62, 0.62, 0.60]),
@@ -770,7 +775,14 @@ fn arrive(
 #[derive(Component)]
 struct Awaiting(Vec<(Thing, Transform)>, bool);
 
-fn stand(mut commands: Commands, study: Res<Study>, taken: Res<Taken>, waiting: Query<(Entity, &Awaiting)>) {
+fn stand(
+    mut commands: Commands,
+    study: Res<Study>,
+    taken: Res<Taken>,
+    graphics: Res<Graphics>,
+    waiting: Query<(Entity, &Awaiting)>,
+) {
+    let farther = graphics.farther();
     for (visual, Awaiting(things, finest)) in &waiting {
         let names = |t: &Thing| {
             if t.kind.starts_with("car-") {
@@ -808,9 +820,10 @@ fn stand(mut commands: Commands, study: Res<Study>, taken: Res<Taken>, waiting: 
             for (i, name) in names(thing).iter().enumerate() {
                 let range = match (car, i) {
                     (true, 0) if !finest => continue,
-                    (true, 0) => within(0.0, CAR_DETAIL_M),
-                    (true, _) => within(if *finest { CAR_DETAIL_M } else { 0.0 }, CAR_M),
-                    _ => within(0.0, if thing.kind.contains("signal") { 400.0 } else { SMALL_M }),
+                    (true, 0) => within(0.0, CAR_DETAIL_M * farther),
+                    (true, _) => within(if *finest { CAR_DETAIL_M * farther } else { 0.0 }, CAR_M * farther),
+                    _ if thing.kind.contains("signal") => within(0.0, SIGNAL_M * farther),
+                    _ => within(0.0, SMALL_M * farther),
                 };
                 for (mesh, material, coloured) in study.parts(name) {
                     let material = paint.as_ref().filter(|_| *coloured).unwrap_or(material).clone();
@@ -832,7 +845,7 @@ fn stand(mut commands: Commands, study: Res<Study>, taken: Res<Taken>, waiting: 
 }
 
 pub fn within(near: f32, far: f32) -> VisibilityRange {
-    let fade = |d: f32| d..d + d * 0.1;
+    let fade = |d: f32| d..d * FADE;
     VisibilityRange {
         start_margin: fade(near),
         end_margin: fade(far),
@@ -862,6 +875,12 @@ impl Streets<'_> {
     /// Can tiles be laid: are the street files here, or not asked for?
     pub fn ready(&self) -> bool {
         self.opening.is_none()
+    }
+
+    /// The coarsest tile level with cars and how far they are drawn, if any stand here.
+    pub fn reach(&self) -> Option<(u8, f32)> {
+        let study = self.study.as_ref()?;
+        (!study.things.is_empty()).then_some((FURNISHED, CAR_M))
     }
 
     /// What moving water is made of, if the study is open.
@@ -906,7 +925,7 @@ impl Streets<'_> {
     }
 
     /// Stands cars and street furniture on a tile's ground.
-    pub fn furnish(&mut self, commands: &mut Commands, visual: Entity, tile: &Tile, props: &Props) {
+    pub fn furnish(&mut self, commands: &mut Commands, visual: Entity, tile: &Tile, props: &Props, farther: f32) {
         let Some(study) = self.study.as_ref() else { return };
         commands.entity(visual).insert(Undressed(tile.id));
         if !tile.grass.is_empty() {
@@ -916,7 +935,7 @@ impl Streets<'_> {
             rocks.pile(commands, visual, tile);
         }
         if !tile.wells.is_empty() {
-            study.wells.dig(commands, visual, tile, props);
+            study.wells.dig(commands, visual, tile, props, farther);
         }
         let Some(things) = study.things.get(&tile.id) else {
             return;
@@ -947,12 +966,12 @@ impl Streets<'_> {
 impl Wells {
     /// Opens the paving round every tree that stands in it by a road. The size and the soil are
     /// inferred: the map only gives the tree.
-    fn dig(&self, commands: &mut Commands, visual: Entity, tile: &Tile, props: &Props) {
+    fn dig(&self, commands: &mut Commands, visual: Entity, tile: &Tile, props: &Props, farther: f32) {
         for (i, (o, place)) in tile.objects.iter().zip(&tile.wells).enumerate() {
             let (Some(tall), Some(place)) = (props.tree_height(o), *place) else {
                 continue;
             };
-            let shown = within(0.0, 130.0);
+            let shown = within(0.0, WELL_M * farther);
             let soil = self.soil[i % self.soil.len()].clone();
             commands.spawn((
                 Mesh3d(soil),

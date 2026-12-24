@@ -32,6 +32,7 @@ pub enum Screen {
     Places,
     Controls,
     Graphics,
+    Detail,
     Debug,
     Credits,
 }
@@ -53,6 +54,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(OnEnter(Screen::Places), places)
         .add_systems(OnEnter(Screen::Controls), controls)
         .add_systems(OnEnter(Screen::Graphics), graphics)
+        .add_systems(OnEnter(Screen::Detail), detail)
         .add_systems(OnEnter(Screen::Debug), debug)
         .add_systems(OnEnter(Screen::Credits), credits);
     #[cfg(target_arch = "wasm32")]
@@ -312,7 +314,7 @@ fn graphics(mut commands: Commands) {
         &mut commands,
         panel,
         "Shadows",
-        "Low draws them near you only. High is sharper and reaches farther.",
+        "Higher is sharper. How far they reach is under Debug, Level of detail.",
         &[
             ("Off", Does::Choose(|g| g.shadows = Shadows::Off)),
             ("Low", Does::Choose(|g| g.shadows = Shadows::Low)),
@@ -354,6 +356,58 @@ fn graphics(mut commands: Commands) {
         ],
     );
     button(&mut commands, panel, "Back", Does::Go(Screen::Paused)).insert(AutoFocus);
+}
+
+fn detail(mut commands: Commands) {
+    let panel = page(&mut commands, Screen::Detail, "Level of detail");
+    choices(
+        &mut commands,
+        panel,
+        "Detail",
+        "How far away the finer tiles are used, all levels alike.",
+        &[
+            ("50%", Does::Choose(|g| g.detail = 50)),
+            ("100%", Does::Choose(|g| g.detail = 100)),
+            ("200%", Does::Choose(|g| g.detail = 200)),
+            ("400%", Does::Choose(|g| g.detail = 400)),
+        ],
+    );
+    choices(
+        &mut commands,
+        panel,
+        "Full detail within",
+        "Buildings keep their windows this far. Needs more memory.",
+        &[
+            ("200 m", Does::Choose(|g| g.full_detail_m = 200)),
+            ("500 m", Does::Choose(|g| g.full_detail_m = 500)),
+            ("1 km", Does::Choose(|g| g.full_detail_m = 1000)),
+            ("2 km", Does::Choose(|g| g.full_detail_m = 2000)),
+        ],
+    );
+    choices(
+        &mut commands,
+        panel,
+        "Trees, cars and street objects",
+        "How far they are drawn. Reloads the world around you.",
+        &[
+            ("1x", Does::Choose(|g| g.objects = 100)),
+            ("2x", Does::Choose(|g| g.objects = 200)),
+            ("4x", Does::Choose(|g| g.objects = 400)),
+        ],
+    );
+    choices(
+        &mut commands,
+        panel,
+        "Shadows within",
+        "The farther they reach, the softer they get. Shadows, in Graphics, sharpens them.",
+        &[
+            ("120 m", Does::Choose(|g| g.shadows_m = 120)),
+            ("300 m", Does::Choose(|g| g.shadows_m = 300)),
+            ("600 m", Does::Choose(|g| g.shadows_m = 600)),
+            ("1.2 km", Does::Choose(|g| g.shadows_m = 1200)),
+        ],
+    );
+    button(&mut commands, panel, "Back", Does::Go(Screen::Debug)).insert(AutoFocus);
 }
 
 fn debug(mut commands: Commands) {
@@ -418,17 +472,6 @@ fn debug(mut commands: Commands) {
     choices(
         &mut commands,
         panel,
-        "Detail",
-        "How far away the finer tiles are used.",
-        &[
-            ("50%", Does::Debug(|d| d.detail = 50)),
-            ("100%", Does::Debug(|d| d.detail = 100)),
-            ("200%", Does::Debug(|d| d.detail = 200)),
-        ],
-    );
-    choices(
-        &mut commands,
-        panel,
         "Open this view in",
         "",
         &[
@@ -436,6 +479,7 @@ fn debug(mut commands: Commands) {
             ("Google Earth", Does::Browse(debug::google_earth)),
         ],
     );
+    button(&mut commands, panel, "Level of detail", Does::Go(Screen::Detail));
     button(&mut commands, panel, "Back", Does::Go(Screen::Paused)).insert(AutoFocus);
 }
 

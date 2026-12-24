@@ -2,11 +2,7 @@
 
 use bevy::{math::DVec2, prelude::*};
 
-use crate::{
-    debug::Debug,
-    graphics::{Graphics, Shadows},
-    release::Release,
-};
+use crate::{debug::Debug, graphics::Graphics, release::Release};
 
 #[derive(Resource, Clone, Default)]
 pub struct Options {
@@ -26,7 +22,6 @@ pub struct Options {
     pub tour: Option<String>,
     pub film: Option<String>,
     pub fps: Option<u32>,
-    pub film_detail_m: Option<f32>,
     pub output: Option<String>,
     /// For a scripted run, which does not follow what the person chose in the menu.
     pub graphics: Option<Graphics>,
@@ -166,16 +161,6 @@ impl Options {
                 #[cfg(not(target_arch = "wasm32"))]
                 "--film" => o.film = Some(value()?),
                 #[cfg(not(target_arch = "wasm32"))]
-                "--film-detail-m" => {
-                    o.film_detail_m = Some(
-                        value()?
-                            .parse::<f32>()
-                            .ok()
-                            .filter(|r| r.is_finite() && *r >= 0.0)
-                            .ok_or("--film-detail-m needs a non-negative distance in metres")?,
-                    );
-                }
-                #[cfg(not(target_arch = "wasm32"))]
                 "--fps" => {
                     o.fps = Some(
                         value()?
@@ -188,28 +173,19 @@ impl Options {
                 #[cfg(not(target_arch = "wasm32"))]
                 "--output" => o.output = Some(value()?),
                 "--graphics" => {
-                    let text = value()?;
-                    let wrong = || format!("--graphics: {text:?} is not <percent>,<off|low|medium|high>");
-                    let (percent, shadows) = text.split_once(',').ok_or_else(wrong)?;
-                    o.graphics = Some(Graphics {
-                        resolution: percent
-                            .parse()
-                            .ok()
-                            .filter(|p| (25..=100).contains(p))
-                            .ok_or_else(wrong)?,
-                        shadows: match shadows {
-                            "off" => Shadows::Off,
-                            "low" => Shadows::Low,
-                            "medium" => Shadows::Medium,
-                            "high" => Shadows::High,
-                            _ => return Err(wrong()),
-                        },
-                        ..default()
-                    });
+                    let mut graphics = Graphics::default();
+                    for choice in value()?.split(',') {
+                        choice
+                            .split_once('=')
+                            .ok_or(format!("{choice:?} is not <name>=<value>"))
+                            .and_then(|(name, value)| graphics.set(name.trim(), value.trim()))
+                            .map_err(|e| format!("--graphics: {e}"))?;
+                    }
+                    o.graphics = Some(graphics);
                 }
                 _ => {
                     return Err(format!(
-                        "unknown option {arg}: --world <channel url|build folder>, --at <lat,lon[,height|ground[,heading[,pitch]]]>, --graphics <percent>,<off|low|medium|high>, --shot <png>, --size <width>x<height>, --streets off, --tour <folder>, --film <route.json> [--fps <rate>] [--film-detail-m <metres>] --output <movie.mp4>, --debug <text,camera,tiles,holes,unknown,reflections>"
+                        "unknown option {arg}: --world <channel url|build folder>, --at <lat,lon[,height|ground[,heading[,pitch]]]>, --graphics <name>=<value>,..., --shot <png>, --size <width>x<height>, --streets off, --tour <folder>, --film <route.json> [--fps <rate>] --output <movie.mp4>, --debug <text,camera,tiles,holes,unknown,reflections>"
                     ));
                 }
             }
@@ -241,8 +217,8 @@ impl Options {
             if o.graphics.as_ref().is_some_and(|g| g.resolution != 100) {
                 return Err("--film renders at 100% resolution, use --size to change it".into());
             }
-        } else if o.output.is_some() || o.fps.is_some() || o.film_detail_m.is_some() {
-            return Err("--output, --fps and --film-detail-m require --film".into());
+        } else if o.output.is_some() || o.fps.is_some() {
+            return Err("--output and --fps require --film".into());
         }
         let published = o.world.starts_with("https://") && o.world.ends_with("/channels/v1.json");
         let built =
@@ -353,30 +329,27 @@ fn film_is_a_scripted_native_run() {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
 #[test]
-fn detail_radius_needs_a_film() {
-    let parse = |extra: &[&str]| {
-        Options::read(
-            ["--world", "https://example.test/channels/v1.json"]
-                .iter()
-                .chain(extra)
-                .map(|s| s.to_string()),
-        )
+fn graphics_are_named_and_mistakes_too() {
+    let read = |text: &str| {
+        let args = ["--world", "https://example.test/channels/v1.json", "--graphics", text];
+        Options::read(args.map(String::from).into_iter()).map(|o| o.graphics.unwrap())
     };
-    assert!(parse(&["--film-detail-m", "1800"]).is_err());
-    assert!(
-        parse(&[
-            "--film",
-            "route.json",
-            "--output",
-            "clip.mp4",
-            "--film-detail-m",
-            "1800"
-        ])
-        .is_ok()
+    let chosen = read("full_detail_m=1500, shadows=high,objects=200").unwrap();
+    let usual = Graphics::default();
+    assert_eq!((chosen.full_detail_m, chosen.farther()), (1500, 2.0));
+    assert_eq!(
+        (chosen.resolution, chosen.detail, chosen.shadows_m),
+        (usual.resolution, usual.detail, usual.shadows_m)
     );
-    for bad in ["-1", "inf", "NaN", "near"] {
-        assert!(parse(&["--film", "route.json", "--output", "clip.mp4", "--film-detail-m", bad]).is_err());
+    for (wrong, named) in [
+        ("100,high", "\"100\""),
+        ("detial=200", "\"detial\""),
+        ("detail=1000", "1000"),
+        ("shadows=soft", "\"soft\""),
+        ("full_detail_m=near", "\"near\""),
+    ] {
+        let problem = read(wrong).unwrap_err();
+        assert!(problem.contains(named), "{problem}");
     }
 }
