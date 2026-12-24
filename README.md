@@ -37,7 +37,7 @@ Elevation: USGS 3D Elevation Program.*
 
 ## Build your first place
 
-Start with a short walk you know by heart. You'll need
+Start with a neighborhood you know by heart. You'll need
 [Node 26.9+](https://nodejs.org), `osmium-tool`
 (`brew install osmium-tool` on macOS) and [Rust](https://rustup.rs) for the
 [player](player/README.md).
@@ -50,10 +50,9 @@ npm ci
 
 Then open the folder in your coding agent and ask:
 
-> Read docs/HOMETOWN.md. Model the walk from [starting point] to
-> [landmark] in [town] with WorldKit. I want to walk it on this
-> computer. My download budget is [size]. Keep the work local and give me
-> a command to reopen it.
+> Read docs/HOMETOWN.md. Build [neighborhood] in [town] with WorldKit.
+> The landmarks that matter most are [two or three places]. My download
+> budget is [size]. Keep the work local and give me a command to reopen it.
 
 [Model your hometown](docs/HOMETOWN.md) covers the remaining setup, the
 commands behind that prompt, and how to refine a street or a landmark.

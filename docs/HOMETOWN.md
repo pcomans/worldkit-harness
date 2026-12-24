@@ -1,23 +1,26 @@
 # Model your hometown
 
-Open a WorldKit checkout in your coding agent. Pick a walk you know well
-enough to spot a missing turn, a steep hill that should be flat, or a shop
-entrance on the wrong side of the street.
+Open a WorldKit checkout in your coding agent. WorldKit builds an area: you
+outline it on the map, and everything inside gets its ground, roads, water
+and buildings. Start with a neighborhood you know well enough to spot a
+missing street, a steep hill that should be flat, or a shop entrance on the
+wrong side of the street.
 
-> Model the walk from [starting point] to [landmark] in [town, country]
-> with WorldKit. I want to walk it on this computer. Start from
-> public data. My download budget is [size]. Keep the work local and give
-> me a command to reopen it.
+> Build [neighborhood] in [town, country] with WorldKit, starting from
+> public data. The landmarks that matter most are [two or three places].
+> My download budget is [size]. Keep the work local and give me a command
+> to reopen it.
 
-If you have a map pin, a date you want to recreate, or a limit on time or
-cost, include it. The [fetcher](FETCH.md) uses OpenStreetMap and USGS
+Your agent turns the neighborhood into an [outline](PLACE.md). If you know
+the exact edges, a date you want to recreate, or a limit on time or cost,
+include it. The [fetcher](FETCH.md) uses OpenStreetMap and USGS
 3DEP. Check terrain coverage early. Outside that coverage, the agent
-needs a compatible [local elevation raster](PLACE.md). A small walk can
+needs a compatible [local elevation raster](PLACE.md). A small area can
 still require a large regional map download.
 
 ## Choose what to refine
 
-**Basic.** Try the route on foot. The map and survey supply the ground,
+**Basic.** Explore the area on foot. The map and survey supply the ground,
 roads and building shapes. A ramp that ends in midair or a doorway buried
 in the sidewalk is worth fixing before spending time on the façade.
 
