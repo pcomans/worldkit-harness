@@ -124,6 +124,41 @@ about 3.4 GB of the gate's own working memory; none of it needs holding all
 at once. [measured by a block-build study, 2026-11-25; the split of the
 held part derived]
 
+### The road gate held an object for every half metre of road
+
+The first build of the whole 6.3 km² world on a 28 GB machine ran out of its
+14 GB JavaScript heap two and a half hours in, after every tile was made and
+before anything was written. The gate on the shipped road made the field's
+own triangles as objects (two, with their points, for each 0.5 m cell under a
+road), kept every level-0 ground triangle the same way, and indexed both. Two
+changes hold it down: the gate reads a stretch of roads at a time
+(`pipeline/lib/grade-gate-areas.mjs`), and the ground's triangles wait for it
+packed (`pipeline/lib/triangle-store.mjs`). Its answers are the same.
+[the crash measured, its cause derived, 2026-12-24]
+
+Prevention: what is held per metre of a place is held in typed arrays, and
+its test runs a large made-up case in a small heap
+(`tests/triangle-store.test.mjs`). The steps after the tiles run only at the
+end of a full build, so a fault there costs the whole build: they are the
+ones to test at scale first.
+
+### A map extract reaches far past its place, so size nothing by its features
+
+A world of 6.3 km² ran a 28 GB machine out of memory while grading the
+ground. The field held blocks round every road and water in the extract, and
+the extract carried 123,061 road polygons, some 50 km from the outline:
+1,160,844,160 vertices and 39 GB of arrays, before the brush had allocated
+its own. Fewer workers could not help, because the field is solved on one
+thread. Nothing outside the outline moves, so the field now counts roads and
+water only by the place. [measured, 2026-12-24]
+
+Prevention: a step that allocates by the box of its features first cuts them
+to the place, and its test adds features kilometres away and expects the
+same size (`tests/ground-field.test.mjs`). To see what a growing build holds,
+send its process SIGUSR1 and read `process.memoryUsage()` and the paused call
+frames through Node's inspector: the array sizes named the cause in minutes,
+where the log showed only the step before.
+
 ### Coarse levels cost by the place's box, not by its cells
 
 Levels 3 and 4 and the index do not cost per cell [measured]. They appear to follow

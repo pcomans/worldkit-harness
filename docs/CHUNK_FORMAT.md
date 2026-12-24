@@ -116,8 +116,9 @@ the map puts on the carriageway beside them:
   perpendicular 5.0 m, half on the kerb 1.0 m, from `parking:<side|both>=
   lane|half_on_kerb` with `:orientation` (parallel when none), or the older
   `parking:lane:<side|both>=parallel|diagonal|perpendicular|marked` with its
-  position `parking:lane:<side>:<orientation>` (the misspelt
-  `parking:lanes:*` read as the older). For a parking lane, each side's
+  position `parking:lane:<side>:<orientation>` (on the street when none, or
+  when it only repeats the orientation; the misspelt `parking:lanes:*` read
+  as the older). For a parking lane, each side's
   orientation overrides `parking:both:orientation`, even when the lane
   itself is tagged `parking:both=lane`. Parking beside the carriageway
   (`street_side`, `on_kerb`, a lay-by, `separate`) adds nothing.

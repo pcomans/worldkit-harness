@@ -73,3 +73,24 @@ test("support reaches the ground: two floating boxes do not hold each other up, 
   // The same with the posts gone: every box of it on nothing.
   assert.deepEqual(boxesOnNothing(chain.slice(1), options).map((b) => b.key), ["slab", "lantern", "wing"]);
 });
+
+test("a box against the drawn wall of a building with a file is held (it has no box); a gap, a corner, or a wall above or below holds nothing", () => {
+  const options = { lowestGround, tolerance: 0.03 };
+  const bridge = at("bridge", square(10, 2, 20, 8), 16, 6);
+  // A wall drawn at x, from y0 to y1 and from low to high (world: x, height, -y).
+  const wall = (x, y0, y1, low, high) => ({ positions: [[x, low, -y0], [x, low, -y1], [x, high, -y1], [x, high, -y0]], groups: [{ triangles: [[0, 1, 2], [0, 2, 3]] }] });
+  const on = (...solids) => boxesOnNothing([bridge], { ...options, solids }).map((b) => b.key);
+  assert.deepEqual(on(wall(10, 0, 10, 0, 30)), []);
+  // A floor's edge against it is enough, a centimetre off, where its building reaches over the box's height.
+  const floors = { positions: [...wall(9.99, 0, 10, 18, 18.5).positions, [5, 0, -5], [5, 30, -5], [5, 30, -6]], groups: [{ triangles: [[0, 1, 2], [0, 2, 3], [4, 5, 6]] }] };
+  assert.deepEqual(on(floors), []);
+  assert.deepEqual(on(wall(10, 0, 10, 0, 16.001)), ["bridge"]);
+  assert.deepEqual(on(wall(10, 0, 10, 0, 21.9)), ["bridge"]);
+  assert.deepEqual(on(wall(9.95, 0, 10, 0, 30)), ["bridge"]);
+  assert.deepEqual(on(wall(10, 7.7, 10, 0, 30)), ["bridge"]);
+  assert.deepEqual(on(wall(10, 0, 10, 0, 15.9)), ["bridge"]);
+  assert.deepEqual(on(wall(10, 0, 10, 22.1, 30)), ["bridge"]);
+  assert.deepEqual(on(wall(9, 0, 10, 0, 30), wall(10, 8, 12, 0, 30)), ["bridge"]);
+  // A face across the wall touches it on a line, not along it.
+  assert.deepEqual(on({ positions: [[5, 0, -5], [15, 0, -5], [15, 30, -5], [5, 30, -5]], groups: [{ triangles: [[0, 1, 2], [0, 2, 3]] }] }), ["bridge"]);
+});

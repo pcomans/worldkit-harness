@@ -389,6 +389,16 @@ finer ground beside it shows a gap.
   at most that piece's extent. That is the level's top layer, "sea",
   drawn as water triangles (Water).
 
+**Water joins water** (`pipeline/lib/open-sea.mjs`). Ground can be dug
+below the water level inland: a garage ramp, a loading dock. Low is not
+wet, so at every level a piece of the sea so made is water only where it
+reaches the place's outline, where the open sea lies, or lies on water the
+map holds (`area_water`). Any other piece is a dry pit: land at the survey,
+its place and area printed by the build. It is judged whole, across the
+bands and before any piece is left out of a partial build. A pit that
+touches the outline is still drawn as water, and a flooded pit
+the map does not hold is drawn dry.
+
 The contour, not the mapped coastline: a mapped coastline is a different
 line (on the first test place the seawall top sits metres above the water), so
 the shore would sit in two places.
@@ -551,10 +561,11 @@ What step 2 inherits from step 1:
   contour, so ground within a few centimetres of the water over an area
   (a tidal flat, flattened water at the water level) fights the plane
   there. Temporary.
-- **Dry basins are drawn flooded.** A level's sea is all survey below the
-  water level, joined to the open sea or not, so dry ground below it, a
-  basin behind a levee, is water (larger than `min_area_m2`), as it is
-  under the near ring's plane.
+- **Some dry basins are still drawn flooded.** Ground below the water level
+  that neither reaches the place's outline nor holds mapped water is dry
+  ([open-sea.mjs](../pipeline/lib/open-sea.mjs)). A basin that does either,
+  such as a district behind a levee with one mapped pond in it, is water
+  whole.
 - **The shore shifts between levels on gentle rippled beaches.** Each
   level's waterline is a generalisation of the full-detail shore within
   its band, up to about 10 m from it at level 3 on a 2 % beach with
@@ -782,7 +793,9 @@ build's output, never dropped unsaid:
   2 cm: a shared stretch of wall over half a metre) and reaching from at
   or under its base to at or over its top: a bridge between two
   buildings (rule c), a passage opening's slab between its building's
-  walls (rule d). A box resting on nothing fails the build, each one
+  walls (rule d); or the wall of a building drawn from its file, which has
+  no box: faces drawn within `TOUCH_M` of the box's side, between its base
+  and top, along more than half a metre of it. A box resting on nothing fails the build, each one
   said with its building, its heights and where it is. So a raised base
   (rule c) standing alone, with nothing under it or beside it, fails the
   build: it would float. Support reaches the ground: a box is held only

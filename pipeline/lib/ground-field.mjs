@@ -221,11 +221,24 @@ export function gradedField({ surface, gridM, fit, lines = {}, roads, clip, sea 
   const slope = maxSlope / Math.SQRT2;
   // What moves the ground: the roads and the inland water (Inland water),
   // each as polygons.
-  const sources = [...roads, ...water.flatMap((w) => w.shape), ...pieces.flatMap((p) => p.footprint)];
+  // Nothing outside the place moves, and the map extract reaches far past it
+  // (a road 50 km off is in it too), so of the roads and the water only what
+  // lies by the place counts, a piece wherever it lies.
+  const pad = most + 4 * g;
+  const boxOf = (polygon) => {
+    let [a0, b0, a1, b1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const ring of polygon) for (const [x, y] of ring) [a0, b0, a1, b1] = [Math.min(a0, x), Math.min(b0, y), Math.max(a1, x), Math.max(b1, y)];
+    return [a0, b0, a1, b1];
+  };
+  const places = clip.map(boxOf).map(([a0, b0, a1, b1]) => [a0 - pad, b0 - pad, a1 + pad, b1 + pad]);
+  const byPlace = (polygon) => {
+    const [a0, b0, a1, b1] = boxOf(polygon);
+    return places.map(([p0, q0, p1, q1]) => [Math.max(a0, p0), Math.max(b0, q0), Math.min(a1, p1), Math.min(b1, q1)]).filter(([a, b, c, d]) => a <= c && b <= d);
+  };
+  const sources = [...[...roads, ...water.flatMap((w) => w.shape)].flatMap(byPlace), ...pieces.flatMap((p) => p.footprint).map(boxOf)];
   // The box: all of them and the most reach beyond, in field vertices.
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (const polygon of sources) for (const ring of polygon) for (const [x, y] of ring) [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
-  const pad = most + 4 * g;
+  for (const [a0, b0, a1, b1] of sources) [x0, y0, x1, y1] = [Math.min(x0, a0), Math.min(y0, b0), Math.max(x1, a1), Math.max(y1, b1)];
   const [i0, j0] = [Math.floor((x0 - pad) / g), Math.floor((y0 - pad) / g)];
   const [nx, ny] = sources.length === 0 ? [0, 0] : [Math.ceil((x1 + pad) / g) - i0 + 1, Math.ceil((y1 + pad) / g) - j0 + 1];
   // Of the box, only the blocks of BLOCK × BLOCK vertices within twice the
@@ -238,9 +251,7 @@ export function gradedField({ surface, gridM, fit, lines = {}, roads, clip, sea 
   // vertices in the order it did over the whole box.
   const [bx, by] = [Math.ceil(nx / BLOCK), Math.ceil(ny / BLOCK)];
   const kept = new Uint8Array(bx * by);
-  for (const polygon of sources) {
-    let [a0, b0, a1, b1] = [Infinity, Infinity, -Infinity, -Infinity];
-    for (const ring of polygon) for (const [x, y] of ring) [a0, b0, a1, b1] = [Math.min(a0, x), Math.min(b0, y), Math.max(a1, x), Math.max(b1, y)];
+  for (const [a0, b0, a1, b1] of sources) {
     const block = (v, low, n) => Math.max(0, Math.min(n - 1, Math.floor((Math.floor(v / g) - low) / BLOCK)));
     for (let J = block(b0 - 2 * pad, j0, by); J <= block(b1 + 2 * pad, j0, by); J += 1) for (let I = block(a0 - 2 * pad, i0, bx); I <= block(a1 + 2 * pad, i0, bx); I += 1) kept[J * bx + I] = 1;
   }
@@ -595,9 +606,9 @@ function solveField(grid, { fit, lines, roads, clip, sea, buildings, water, piec
 
     const groundAt = (x, y) => {
       const [i, j] = [Math.round(x / g), Math.round(y / g)];
-      if (!inBox(i, j)) return null;
       const s = surveyAt(i, j);
-      return s == null ? null : s + D[at(i, j)];
+      // (An outline reaches on outside the place, where nothing is held and nothing moves.)
+      return s == null ? null : s + (inBox(i, j) ? D[at(i, j)] : 0);
     };
 
     // Inland water (docs/GRADING.md, Inland water): ponds, lakes and

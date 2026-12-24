@@ -87,6 +87,10 @@ test("a two-lane street with parking on both sides is two lanes, its edges and t
   // One side only, and each orientation.
   assert.equal(width({ highway: "residential", "parking:lane:right": "parallel" }), 10.2);
   assert.equal(width({ highway: "residential", "parking:lane:right": "diagonal" }), 12.5);
+  // A position that only repeats the orientation says nothing of where: read as none given.
+  assert.equal(width({ highway: "residential", lanes: "2", "parking:lane:both": "parallel", "parking:lane:both:parallel": "parallel" }), 12.4);
+  assert.deepEqual(roadWidth({ highway: "residential", lanes: "2", "parking:lane:both": "parallel", "parking:lane:both:parallel": "parallel" }).not_read, []);
+  assert.deepEqual(roadWidth({ highway: "residential", lanes: "2", "parking:lane:both": "parallel", "parking:lane:both:parallel": "diagonal" }).not_read, ["parking:lane:both:parallel=diagonal"]);
   assert.equal(width({ highway: "residential", "parking:right": "lane", "parking:right:orientation": "perpendicular" }), 13);
   assert.equal(width({ highway: "residential", "parking:right": "half_on_kerb" }), 9);
   // Parking off the carriageway adds nothing.

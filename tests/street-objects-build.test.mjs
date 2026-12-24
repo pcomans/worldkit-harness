@@ -17,7 +17,7 @@ import test from "node:test";
 import { objectLibrary } from "../pipeline/lib/object-models.mjs";
 import { OBJECT_KINDS } from "../pipeline/lib/street-objects.mjs";
 import { readTreeModels } from "../pipeline/lib/tree-models.mjs";
-import { EAST_CELL, OBJECTS, SURVEY, WEST_CELL, writeObjectsPlace } from "./fixtures/objects-place.mjs";
+import { EAST_CELL, OBJECTS, SURVEY, WATER_LEVEL_M, WEST_CELL, writeObjectsPlace } from "./fixtures/objects-place.mjs";
 import { lookSet } from "./fixtures/look-set.mjs";
 import { ORIGIN } from "./fixtures/objects-place.mjs";
 import { EAST_CELL as WORLD_EAST_CELL, PROJECTION, writeWorldPlace } from "./fixtures/world-place.mjs";
@@ -94,6 +94,8 @@ test("street objects end to end: drawn where mapped on the drawn ground, listed 
     assert.ok(holding.some((t) => t.id === record.quarter), `${id}: its quarter ${record.quarter} is no T0 tile holding it (${holding.map((t) => t.id).join(", ")})`);
     if (o.cell) assert.equal(cellOfRecord(record), o.cell.replace("+", ""), `${id}: not in ${o.cell}`);
     near(record.position[1], groundAt(tiles.find((t) => t.id === record.quarter), plan), 1e-3, `${id}: its height on the drawn ground`);
+    // A pit under the water level that no water reaches is ground (lib/open-sea.mjs).
+    if (o.pit) assert.ok(record.position[1] < WATER_LEVEL_M, `${id}: at ${record.position[1]}, not in the pit`);
   }
   // The bench pair either side of the cell edge: one each side.
   assert.deepEqual([cellOfRecord(drawn.get("n113")), cellOfRecord(drawn.get("n114"))], [WEST_CELL, EAST_CELL].map((c) => c.replace("+", "")));

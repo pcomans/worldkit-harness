@@ -1,10 +1,12 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { farLevelSettings, levelSea } from "../lib/far-levels.mjs";
-import { bounds, boundsOverlap, pointInMultiPolygon, ribbonParts } from "../lib/geometry.mjs";
+import { area, bounds, boundsOverlap, centroid, pointInMultiPolygon, ribbonParts } from "../lib/geometry.mjs";
+import { mappedWater, openSea } from "../lib/open-sea.mjs";
 import { round3, stableJson } from "../lib/util.mjs";
 import { DEFAULT_LIMITS, pavementWays } from "../lib/pavement-ways.mjs";
 import { fitWays } from "../lib/way-fit.mjs";
+import { TriangleStore } from "../lib/triangle-store.mjs";
 import { DRIVABLE, MAX_MOVE_M, movesOverLimit } from "../lib/way-check.mjs";
 import { coveredElevation, coveredProblem, coveredReads, coveredStretches } from "../lib/covered.mjs";
 import { stageCache } from "../lib/solve-cache.mjs";
@@ -14,11 +16,15 @@ import { JOIN_SLOPE, MOVE_TOLERANCE_M, STEP_SLOPE } from "../lib/pieces.mjs";
 import { groundedRuns, profileGroundOf } from "../lib/deck-profile.mjs";
 import { deckWays, roadPieces, stationsOf } from "../lib/decks.mjs";
 
-// The water inside the place's outline, everywhere in it.
-function seaOf({ place, water, surface, terrainClip: clip }, whole) {
+// The water inside the place's outline, everywhere in it, and the dry pits
+// below its level (lib/open-sea.mjs): { sea, pits }.
+function seaOf({ place, water, surface, terrainClip: clip }, whole, areas) {
   const level1 = farLevelSettings(place.far_levels, 0);
-  return water == null ? [] : [...levelSea(surface, clip, place.terrain_grid_m, water, 4 * level1.outline_tolerance_m, level1, level1.tile_chunks * place.chunk_size_m).bands]
-    .flatMap((band) => band.parts.flat()).filter((polygon) => boundsOverlap(bounds([polygon]), whole));
+  const wet = water == null ? [] : [...levelSea(surface, clip, place.terrain_grid_m, water, 4 * level1.outline_tolerance_m, level1, level1.tile_chunks * place.chunk_size_m).bands]
+    .flatMap((band) => band.parts.flat());
+  // Judged before any is left out: a piece may reach the sea through another.
+  const { sea, pits } = openSea(wet, clip, mappedWater(areas));
+  return { sea: sea.filter((polygon) => boundsOverlap(bounds([polygon]), whole)), pits };
 }
 
 /** Everything the road fit and the ground's field read, before either is
@@ -101,7 +107,7 @@ export function groundInputs({
  * the mapped buildings and the survey, for lib/ground-scope.mjs. */
 export function scopeInputs({ site, world, layers }) {
   return {
-    ...groundInputs({ site, layers }, seaOf(site, world.whole)),
+    ...groundInputs({ site, layers }, seaOf(site, world.whole, layers.all.areas).sea),
     origin: site.place.origin, surface: site.surface, terrainHashes: site.terrainHashes, lattice: site.lattice,
     buildings: layers.allBuildings.map(({ footprint }) => footprint), pieces: world.pieces.map(({ ground, piece }) => ({ footprint: ground.footprint, piece })),
   };
@@ -116,7 +122,8 @@ export function gradeGround({
     mappedBuildings, allBuildings,
   },
 }) {
-  const allSea = seaOf({ place, water, surface, terrainClip: clip }, whole);
+  const { sea: allSea, pits } = seaOf({ place, water, surface, terrainClip: clip }, whole, all.areas);
+  for (const pit of pits) console.log(`dry pit below the water level, joined to no water: ${round3(area([pit]))} m² at plan ${centroid([pit]).map(round3).join(", ")} m`);
   const sea = allSea.filter((polygon) => boundsOverlap(bounds([polygon]), near));
   const sourcesRead = performance.now();
 
@@ -235,12 +242,12 @@ export function gradeGround({
     // mapped building), for each spot's size without them (docs/PIECES.md,
     // What a footprint touches): solved again whole, so it is exact.
     const withoutPieces = pieces.length === 0 ? null : () => solveField("automatic", mappedBuildings, []);
-    graded = { fit, field, withoutPieces, settings, tolerance, report, drivable, overLimit, covered, moveLimit, ways, lines: Object.fromEntries(ways.map((way) => [way.source_key, way.line])), shipped: [], profiledKeys };
+    graded = { fit, field, withoutPieces, settings, tolerance, report, drivable, overLimit, covered, moveLimit, ways, lines: Object.fromEntries(ways.map((way) => [way.source_key, way.line])), shipped: new TriangleStore(), profiledKeys };
     mkdirSync(out, { recursive: true });
     writeFileSync(join(out, "fit.json"), stableJson(report));
     console.log(`fit: ${ways.length} ways in ${fitSeconds} s, ${fit.conflicts.length} conflicts, ${fit.spots.length} spots, ${fit.unbuilt.length} unbuilt stretches; field in ${fieldSeconds} s: ${JSON.stringify(field.stats)}`);
     for (const { source_key: key, largest_move_m: move, at } of overLimit) console.log(`over the move limit (${moveLimit} m): ${key} moves its centre line ${round3(move)} m at world ${round3(at[0])}, ${round3(-at[1])}`);
   }
 
-  return { sea, sourcesRead, walls, nearSurface, farSurface, tolerances, graded };
+  return { sea, allSea, sourcesRead, walls, nearSurface, farSurface, tolerances, graded };
 }

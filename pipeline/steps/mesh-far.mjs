@@ -2,6 +2,7 @@ import { buildTerrain } from "../lib/mesh-window.mjs";
 import { intersect } from "../lib/booleans.mjs";
 import { levelLayers, levelSea } from "../lib/far-levels.mjs";
 import { bounds, boundsOverlap } from "../lib/geometry.mjs";
+import { mappedWater, openSea } from "../lib/open-sea.mjs";
 import { tileId, tilesUnder } from "../lib/quad-grid.mjs";
 import { round3 } from "../lib/util.mjs";
 
@@ -9,8 +10,8 @@ import { round3 } from "../lib/util.mjs";
 export async function meshFar({
   site: { place, water, surface, terrainClip: clip, lattice, keepOffOf, gridCells },
   world: { x2Blocks, x4Blocks, near },
-  layers: { structures, areas },
-  terrain: { farSurface },
+  layers: { structures, areas, all },
+  terrain: { farSurface, allSea },
   decks: { quarterDecks, drawnRoads, quarterSupports },
   workers,
   writer: { windows, L3, L4, checks, worst, judgeBound, levelSeconds, writeTile },
@@ -28,8 +29,12 @@ export async function meshFar({
   for (const [settings, blocks] of [[L3, x2Blocks], [L4, x4Blocks]]) {
     const t0 = performance.now();
     const levelSettings = { ...settings };
-    const levelSeaPolygons = water == null ? [] : [...levelSea(surface, clip, place.terrain_grid_m, water, 4 * settings.outline_tolerance_m, settings, settings.tile_chunks * place.chunk_size_m).bands]
-      .flatMap((band) => band.parts.flat()).filter((polygon) => boundsOverlap(bounds([polygon]), near));
+    const wet = water == null ? [] : [...levelSea(surface, clip, place.terrain_grid_m, water, 4 * settings.outline_tolerance_m, settings, settings.tile_chunks * place.chunk_size_m).bands]
+      .flatMap((band) => band.parts.flat());
+    // Dry pits below the water are ground at every level (lib/open-sea.mjs).
+    // What level 1 found to be sea is water here too: a coarse level closes
+    // a narrow channel, and the harbour behind it is no pit for that.
+    const levelSeaPolygons = openSea(wet, clip, [...mappedWater(all.areas), ...allSea.map((polygon) => [polygon])]).sea.filter((polygon) => boundsOverlap(bounds([polygon]), near));
     const layers = levelLayers(levelSettings, { sea: null, roads: drawnRoads, areas, turning: structures.turning }).map((layer) => ({ id: layer.id, polygons: layer.parts.flat() }));
     if (water != null) layers.unshift({ id: "sea", polygons: intersect(levelSeaPolygons, clip) });
     // The level's tiles (T3: grid level 15, T4: 14), each a group of its

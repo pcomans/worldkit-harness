@@ -48,11 +48,13 @@ export function tileBuildings({
   const nearBoxes = (record, tolerance) => paintBoxes(record, unpaintedNearBoxes(record, record.pier ? 0 : tolerance));
   // Every box drawn at level 0 rests on something (rests-on.mjs, PHP-317):
   // the ground, another box's top, or a box wall to wall beside it over its
-  // whole height (a bridge between buildings, a passage opening's slab). One
+  // whole height (a bridge between buildings, a passage opening's slab), or a
+  // building file's wall along its side. One
   // resting on nothing fails the build, each said.
   const onNothing = boxesOnNothing([...quarterRecords.values()].flat().flatMap((record) => nearBoxes(record, LEVELS[0].vertical_tolerance_m).map((b) => ({ key: record.source_key, pier: record.pier, ...b }))),
-    { lowestGround: (footprint, { pier }) => pier && pierContact(footprint, pier) ? pier.top : groundProfile(footprint, surface).base_elevation_m, tolerance: LEVELS[0].vertical_tolerance_m })
-    .map(({ pier, ...b }) => ({ ...b, text: `the building ${b.key}: a box drawn from ${round3(b.base_elevation_m)} to ${round3(b.base_elevation_m + b.height_m)} m at world ${worldAt(centroid(b.footprint)).join(", ")} rests on nothing (the lowest ground under it ${round3(b.ground_m)} m, no box's top at its base, no box wall to wall beside it over its height): it would float` }));
+    { lowestGround: (footprint, { pier }) => pier && pierContact(footprint, pier) ? pier.top : groundProfile(footprint, surface).base_elevation_m, tolerance: LEVELS[0].vertical_tolerance_m,
+      solids: [...fileBuildings.values()].filter((f) => !f.look).map((f) => f.solids.near) })
+    .map(({ pier, ...b }) => ({ ...b, text: `the building ${b.key}: a box drawn from ${round3(b.base_elevation_m)} to ${round3(b.base_elevation_m + b.height_m)} m at world ${worldAt(centroid(b.footprint)).join(", ")} rests on nothing (the lowest ground under it ${round3(b.ground_m)} m, no box's top at its base, no box wall to wall beside it over its height, no building file's wall along its side): it would float` }));
   console.log(`drawn building boxes resting on nothing at level 0 (rests-on.mjs; each fails the build): ${onNothing.length}`);
   for (const b of onNothing) console.log(`  fails the build: ${b.text}`);
 

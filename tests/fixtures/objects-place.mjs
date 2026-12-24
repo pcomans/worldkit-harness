@@ -35,7 +35,7 @@ export const EAST_CELL = cellAt([100, 100]);
 export const WEST_CELL = cellAt([-100, 100]);
 // The survey (its lowest, 16.3 m at the outline's south-west corner, over the water level): a gentle plane and a ridge 1 m high across the street at x 50,
 // which its grading cuts; a hollow at (-70, 25) under the water level
-// (drawn as the sea inside the land); a steep hill at (85, 30), rippled, so
+// (a dry pit: no water reaches it and the map holds none); a steep hill at (85, 30), rippled, so
 // that level 1's ground differs from level 0's on it.
 export const WATER_LEVEL_M = 15.8;
 const ridge = (east, north) => 1 * Math.exp(-((east - 50) ** 2) / (2 * 6 ** 2) - ((north - 60) ** 2) / (2 * 10 ** 2));
@@ -45,7 +45,7 @@ const hill = (east, north) => {
   return 6 * g + 0.4 * Math.sin(1.3 * east) * Math.sin(1.1 * north) * g;
 };
 export const SURVEY = (east, north) => 20 + 0.04 * east + 0.03 * north + ridge(east, north) + hollow(east, north) + hill(east, north);
-// North of the hollow's middle, where the survey stands 0.3 m over the water level: a bench's anchor there is dry, its 0.9 m disc reaches the drawn water.
+// North of the hollow's middle, where the survey stands 0.3 m over the water level: a bench's 0.9 m disc there reaches over ground under the water level.
 const DRY_EDGE = (() => {
   let [lo, hi] = [0, 6];
   for (let k = 0; k < 60; k += 1) {
@@ -94,10 +94,10 @@ export const OBJECTS = [
   { id: 119, at: [-72.5, 62.5], tags: { emergency: "fire_hydrant" }, listed: "inside_building" },
   // 0.5 m outside the pond: its disc reaches the water.
   { id: 120, at: [-39.5, 75], tags: { amenity: "bench" }, listed: "on_water" },
-  // In the hollow under the water level: the drawn sea inside the land.
-  { id: 121, at: [-70, 25], tags: { emergency: "fire_hydrant" }, listed: "on_water" },
-  // On the hollow's dry edge, 0.3 m over the water level: its disc reaches the drawn sea.
-  { id: 122, at: [-70, DRY_EDGE], tags: { amenity: "bench" }, listed: "on_water" },
+  // In the hollow under the water level, a dry pit: on its ground.
+  { id: 121, at: [-70, 25], tags: { emergency: "fire_hydrant" }, drawn: { kind: 2, variant: 0, heading: 0, flags: 3 }, pit: true },
+  // On the hollow's side, 0.3 m over the water level: dry round it too.
+  { id: 122, at: [-70, DRY_EDGE], tags: { amenity: "bench" }, drawn: { kind: 1, variant: 0, heading: 0, flags: 3 } },
   // On the steep hill (over 1 in 2 here): its level-0 and level-1 heights each its own tile's ground.
   { id: 123, at: [80, 30], tags: { highway: "street_lamp", lamp_mount: "bent_mast" }, drawn: { kind: 0, variant: 0, heading: 0, flags: 1 }, steep: true },
 ];

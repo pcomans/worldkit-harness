@@ -65,7 +65,8 @@ function* stretches(items, boxesOf, most) {
   if (list.length) yield { list, tiles };
 }
 
-/** gradeGate's report for the same input, but for field_triangles (what was
+/** gradeGate's report for the same input (shipped.triangles may be a
+ * TriangleStore, triangle-store.mjs), but for field_triangles (what was
  * held at once, no finding). `tiles`: how far one stretch may reach. */
 export function gradeGateByArea({ worst = 20, tiles: most = STRETCH_TILES, ...input }) {
   const { fitMesh: mesh, shipped, g, ribbons = null } = input;
@@ -75,7 +76,7 @@ export function gradeGateByArea({ worst = 20, tiles: most = STRETCH_TILES, ...in
   // cells there come from fit triangles up to two cells farther.
   const margin = 4 + 2 * g;
   const fitNear = nearTiles(T.length / 3, (t) => [point(T[3 * t]), point(T[3 * t + 1]), point(T[3 * t + 2])]);
-  const shippedNear = nearTiles(shipped.triangles.length, (t) => shipped.triangles[t].corners);
+  const shippedNear = nearTiles(shipped.triangles.length, (t) => shipped.triangles.at(t).corners);
   const part = (near, travel, sections) => ({
     ...mesh,
     triangles: Uint32Array.from({ length: 3 * near.length }, (_, k) => T[3 * near[Math.floor(k / 3)] + (k % 3)]),
@@ -90,15 +91,16 @@ export function gradeGateByArea({ worst = 20, tiles: most = STRETCH_TILES, ...in
     worst: Infinity,
     fitMesh: part(fitNear(tiles), travel, sections),
     // (No key: the road against the field is read once, below.)
-    shipped: { triangles: Array.from(shippedNear(tiles), (t) => ({ corners: shipped.triangles[t].corners })) },
+    shipped: { triangles: Array.from(shippedNear(tiles), (t) => ({ corners: shipped.triangles.at(t).corners })) },
   });
 
   // The road against the field, with no line to read.
   const bare = (triangles) => gradeGate({ ...input, worst: Infinity, fitMesh: part([], [], []), shipped: { triangles } });
   const { field_triangles: _, ...report } = bare([]);
-  const road = shipped.triangles.filter((t) => t.key === "road:vehicle");
+  const road = [];
+  for (let t = 0; t < shipped.triangles.length; t += 1) if (shipped.triangles.at(t).key === "road:vehicle") road.push(t);
   for (let from = 0; from < road.length; from += most * ROAD_PER_TILE) {
-    const { faults, road_off_field_m: off } = bare(road.slice(from, from + most * ROAD_PER_TILE));
+    const { faults, road_off_field_m: off } = bare(road.slice(from, from + most * ROAD_PER_TILE).map((t) => shipped.triangles.at(t)));
     for (const fault of faults) report.faults.push(fault);
     report.road_off_field_m = Math.max(report.road_off_field_m, off);
   }

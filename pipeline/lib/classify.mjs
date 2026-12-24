@@ -482,7 +482,8 @@ function parkingSides(tags, notRead) {
     }
     const stem = old.replace(/:(left|right|both)$/u, "");
     const positionKey = [`${stem}:${side}:${orientation}`, `${stem}:both:${orientation}`].find((k) => tags[k] != null);
-    const position = positionKey ? tags[positionKey] : "on_street";
+    // (A position that repeats the orientation gives none.)
+    const position = positionKey && tags[positionKey] !== orientation ? tags[positionKey] : "on_street";
     if (position === "on_street" || position === "painted_area_only") sum += PARKING_M[orientation];
     else if (position === "half_on_kerb") sum += HALF_ON_KERB_M;
     else if (!OFF_CARRIAGEWAY.includes(position) && !notRead.includes(`${positionKey}=${position}`)) notRead.push(`${positionKey}=${position}`);

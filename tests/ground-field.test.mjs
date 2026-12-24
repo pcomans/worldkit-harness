@@ -18,6 +18,7 @@ import { DEFAULT_LIMITS } from "../pipeline/lib/pavement-ways.mjs";
 import { LEVELS, QUARTERS, buildCell, buildQuarters as buildQuartersOf, levelTolerances } from "../pipeline/lib/slice.mjs";
 import { keepOffMm } from "../pipeline/lib/tiles3d-write.mjs";
 import { MAX_MOVE_M, gradeGate, measureRibbon, measureShipped, movesOverLimit, outerSections } from "../pipeline/lib/way-check.mjs";
+import { TriangleStore } from "../pipeline/lib/triangle-store.mjs";
 import { gradeGateByArea } from "../pipeline/lib/grade-gate-areas.mjs";
 import { fitWays } from "../pipeline/lib/way-fit.mjs";
 import { coverageProblems, planOfQuarter, sharedBorderMismatches, surveyAt, verticalError } from "./slice-checks.mjs";
@@ -486,6 +487,32 @@ test("the field over two areas 3 km apart holds the blocks near their roads only
   }
 });
 
+// A map extract reaches far past the place it was cut for. Nothing outside
+// the outline moves, so roads and ponds out there must cost no memory and
+// change nothing, while a pond across the outline still reads its whole edge.
+test("the field holds nothing for roads and ponds far outside the place, and is the same with and without them", () => {
+  const square = (x, y, r) => [[[x - r, y - r], [x + r, y - r], [x + r, y + r], [x - r, y + r]]];
+  const across = { source_key: "w8", shape: [[[[150, 20], [900, 20], [900, 40], [150, 40]]]] };
+  const args = { surface: { vertexElevation: vertex }, gridM: 1, fit, lines: lineOf, clip };
+  const alone = gradedField({ ...args, roads: vehicleParts, water: [across] });
+  const farRoads = [-1, 1].flatMap((n) => [20000, 40000].map((d) => square(n * d, d, 300)));
+  const pond = { source_key: "w9", shape: [square(3000, 3000, 200)] };
+  const extract = gradedField({ ...args, roads: [...farRoads, ...vehicleParts], water: [across, pond] });
+  assert.equal(extract.stats.vertices, alone.stats.vertices);
+  assert.equal(extract.stats.box_vertices, alone.stats.box_vertices);
+  assert.ok(alone.stats.vertices < 2e6, `${alone.stats.vertices} vertices`);
+  assert.deepEqual(extract.waters[0], alone.waters[0]);
+  assert.deepEqual(extract.waters.map((w) => w.source_key), ["w8", "w9"]);
+  // The edge outside the outline is read too: the range over the whole edge.
+  const edge = [];
+  for (const [[x0, y0], [x1, y1]] of [[[150, 20], [900, 20]], [[900, 20], [900, 40]], [[900, 40], [150, 40]], [[150, 40], [150, 20]]]) {
+    const n = 2 * Math.hypot(x1 - x0, y1 - y0);
+    for (let k = 0; k < n; k += 1) edge.push(surveyAt(vertex, 1, [(x0 + ((x1 - x0) * k) / n) * 1000, (y0 + ((y1 - y0) * k) / n) * 1000]));
+  }
+  assert.ok(alone.waters[0].edge_range_m >= Math.max(...edge) - Math.min(...edge) - 0.5, `${alone.waters[0].edge_range_m}`);
+  for (let x = -60; x <= 200; x += 2.5) for (let y = -60; y <= 200; y += 2.5) assert.equal(extract.moveAt([x, y]), alone.moveAt([x, y]), `${x}, ${y}`);
+});
+
 // The field holds only the blocks of 64 × 64 vertices near a road (within
 // twice the pad, the most reach and four cells, of its outline's box),
 // which must hold every vertex the brush moves. A road whose box ends 3 m
@@ -629,6 +656,10 @@ test("the gate read a stretch at a time finds what the whole gate finds", () => 
     assert.ok(whole.report.undrivable.length > 0 && whole.report.outer_sections > 0);
     if (list === faulty) assert.deepEqual([...new Set(whole.report.faults.map((f) => f.measure))].sort(), ["crossfall", "grade_change_along", "off_field", "unread"]);
     for (const tiles of [1, 4]) assert.deepEqual(read(gradeGateByArea, list, { tiles }), whole, `${tiles} tiles`);
+    // The build hands its triangles over packed.
+    const packed = new TriangleStore();
+    for (const triangle of list) packed.push(triangle);
+    assert.deepEqual(read(gradeGateByArea, packed, { tiles: 4 }), whole, "packed");
   }
 });
 

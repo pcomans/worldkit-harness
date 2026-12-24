@@ -1252,7 +1252,9 @@ terrain therefore has one height, and the field's bends are its grid's
 edges, which the mesher already holds land to: there is no second outline
 and no second height to reconcile. D is held only in blocks of 64 × 64
 field vertices within twice the brush's pad (the most reach and four
-cells) of a road; everywhere else it is 0. A place of several areas apart
+cells) of a road, a water or a piece, and of roads and water only by the
+place's outline (nothing outside it moves, and the map extract reaches tens
+of kilometres past it); everywhere else it is 0. A place of several areas apart
 (docs/PLACE.md, `areas`) or a long diagonal road no longer fills a box
 round all of it: a trial build of two islands held 116 M vertices in that
 box, 108 M of them masked.
@@ -1883,6 +1885,10 @@ short of the outline at bends, ends and junctions and the field carries
 it on (`gate.outer_sections`, the count read); the fit's own sections end
 at its side and never saw that strip (a trial place, 2026-11-13:
 172 field triangles there steeper than 1 in 2).
+
+The ground's triangles are held packed while the tiles are made, and made
+objects only for the stretch of road being read (`triangle-store.mjs`): as
+objects a city's fill the build's heap.
 
 **What the gate reads, and what it does not.** It reads, on level 0's
 shipped triangles and on the field's own 0.5 m triangles: the change of
