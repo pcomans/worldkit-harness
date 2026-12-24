@@ -1838,7 +1838,10 @@ changes whether the build passes.
 place, out of its water, on the full quarters. Every travel line and
 cross-section of the fit is read twice by `measureShipped`: on the level-0
 tiles, and on the graded field's own 0.5 m triangles (every field cell a
-fit triangle touches). The build fails on the mesher's faults:
+fit triangle touches). The build reads it a stretch of roads at a time
+(grade-gate-areas.mjs), with only the triangles round each stretch held:
+the same report, from a fraction of the memory. The build fails on the
+mesher's faults:
 
 - a road triangle farther off the field than twice the road's tolerance
   (2 cm at `--grade`'s 1 cm) at a corner, the middle of an edge or its

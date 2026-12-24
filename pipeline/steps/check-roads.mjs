@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { multiPolygonContains } from "../lib/geometry.mjs";
 import { round3, stableJson } from "../lib/util.mjs";
-import { gradeGate } from "../lib/way-check.mjs";
+import { gradeGateByArea } from "../lib/grade-gate-areas.mjs";
 
 // The road check includes both sides of every T0 rectangle. A lattice
 // lookup alone would lose the east and north edges of a sparse selection.
@@ -41,7 +41,7 @@ export function checkRoads({
   decks: { carriedZones, underCarried },
   writer: { levelSeconds },
 }) {
-  // The gate on the graded roads as shipped (way-check.mjs gradeGate, at
+  // The gate on the graded roads as shipped (grade-gate-areas.mjs, at
   // level 0): the ground is the place less its water, on the full quarters.
   let gate = null;
   if (graded) {
@@ -70,7 +70,7 @@ export function checkRoads({
       return true;
     };
     const { fit, field, settings, tolerance, report, drivable, lines } = graded;
-    gate = gradeGate({ fitMesh: fit.mesh(), shipped: { triangles: graded.shipped }, fieldAt: field.vertexElevation, g: field.gridM, limits: settings.limits, noiseM: settings.noiseM, ground, toleranceM: tolerance, drivable, ribbons: { lines, widths: Object.fromEntries(fit.ways.map((w) => [w.source_key, w.width_m])), unbuilt: fit.unbuilt } });
+    gate = gradeGateByArea({ fitMesh: fit.mesh(), shipped: { triangles: graded.shipped }, fieldAt: field.vertexElevation, g: field.gridM, limits: settings.limits, noiseM: settings.noiseM, ground, toleranceM: tolerance, drivable, ribbons: { lines, widths: Object.fromEntries(fit.ways.map((w) => [w.source_key, w.width_m])), unbuilt: fit.unbuilt } });
     graded.shipped = null;
     if (carriedZones.length) {
       gate.under_carried_decks = { stretches: carriedZones.length, points_not_read: notShipped };

@@ -18,6 +18,7 @@ import { DEFAULT_LIMITS } from "../pipeline/lib/pavement-ways.mjs";
 import { LEVELS, QUARTERS, buildCell, buildQuarters as buildQuartersOf, levelTolerances } from "../pipeline/lib/slice.mjs";
 import { keepOffMm } from "../pipeline/lib/tiles3d-write.mjs";
 import { MAX_MOVE_M, gradeGate, measureRibbon, measureShipped, movesOverLimit, outerSections } from "../pipeline/lib/way-check.mjs";
+import { gradeGateByArea } from "../pipeline/lib/grade-gate-areas.mjs";
 import { fitWays } from "../pipeline/lib/way-fit.mjs";
 import { coverageProblems, planOfQuarter, sharedBorderMismatches, surveyAt, verticalError } from "./slice-checks.mjs";
 
@@ -601,6 +602,34 @@ test("the drivability bound fails the shipped road over it whatever the cause, a
   // A metre's step across w1 at x = 120 reads a change of grade over 0.3.
   const step = gate(triangles.map(({ key, corners }) => ({ key, corners: corners.reduce((sum, c) => sum + c[0], 0) / 3 > 120 ? corners.map(([x, y, z]) => [x, y, z + 1]) : corners })));
   assert.ok(step.undrivable.some((f) => f.source_key === "w1" && f.measure === "grade_change_along" && Math.abs(f.at[0] - 120) < 3), JSON.stringify(step.undrivable.slice(0, 3)));
+});
+
+// The build reads the gate a stretch of roads at a time (grade-gate-areas.mjs):
+// the same report, however small the stretches, on a road that passes and on
+// ones with a step, a hole and a tilt, inside a cell and with an outline.
+test("the gate read a stretch at a time finds what the whole gate finds", () => {
+  const triangles = shipped.flatMap((q) => q.triangles).map((t) => ({ key: t.key, corners: t.mm.map(([X, Y], k) => [X / 1000, Y / 1000, t.h[k]]) }));
+  const holed = triangles.filter(({ corners }) => !corners.every(([x, y]) => Math.hypot(x - 110, y - 71.4) < 2));
+  const lift = (x, y) => (x > 124 ? 1 : 0) + (Math.hypot(x - 64, y - 35) < 6 && x > 64 ? 1.6 : 0) + (x > 80 && x < 90 && y > 67 && y < 67.95 ? 0.4 : 0);
+  const faulty = holed.map(({ key, corners }) => ({ key, corners: corners.map(([x, y, z]) => [x, y, z + lift(x, y)]) }));
+  const ribbons = { lines: lineOf, widths: { w1: 6, w2: 4 }, unbuilt: [{ source_key: "w1", from_m: 20, to_m: 30, reason: "made up" }] };
+  const read = (gate, list, more) => {
+    let asked = 0;
+    const ground = ([x, y]) => {
+      asked += 1;
+      return x >= cell[0] && y >= cell[1] && x <= cell[2] && y <= cell[3];
+    };
+    const { field_triangles: _, ...report } = gate({ fitMesh: fit.mesh(), shipped: { triangles: list }, fieldAt: field.vertexElevation, g, limits: DEFAULT_LIMITS, noiseM: settings.noiseM, ground, toleranceM: ROAD_M, drivable: { grade_change: DEFAULT_LIMITS.grade_change, crossfall: 0.1 }, ribbons, ...more });
+    // (The sections' and the outline's readings come stretch by stretch.)
+    report.undrivable = report.undrivable.map((u) => JSON.stringify(u)).sort();
+    return { report, asked };
+  };
+  for (const list of [triangles, faulty]) {
+    const whole = read(gradeGate, list);
+    assert.ok(whole.report.undrivable.length > 0 && whole.report.outer_sections > 0);
+    if (list === faulty) assert.deepEqual([...new Set(whole.report.faults.map((f) => f.measure))].sort(), ["crossfall", "grade_change_along", "off_field", "unread"]);
+    for (const tiles of [1, 4]) assert.deepEqual(read(gradeGateByArea, list, { tiles }), whole, `${tiles} tiles`);
+  }
 });
 
 // A raise and a lowering that reach a vertex alike (docs/GRADING.md, The
