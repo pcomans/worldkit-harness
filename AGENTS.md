@@ -124,7 +124,7 @@ change.
   - No third-party text or images. No machine paths, secrets, account names
     or personal details.
   - No force pushes.
-- **Build scope.** Reuse compatible results from main and rebuild only what changed. If a building edit would recompute unchanged terrain, resolve the reuse failure first.
+- **Build and test scope.** Run the [tests your change can break](docs/PRACTICES.md#running-the-tests), not all there are: a player change needs no world build. Reuse compatible results from main and rebuild only what changed. If a building edit would recompute unchanged terrain, resolve the reuse failure first.
 - **User time.** Never keep the user waiting unless a technical constraint makes the delay unavoidable. Interactive launches bypass the machine lock.
 - **The machine.** Heavy steps run under the machine lock, five at once at
   most. Never `pkill` or `killall`: stop only processes you started, by

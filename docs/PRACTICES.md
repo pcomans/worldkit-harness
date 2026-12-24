@@ -23,8 +23,20 @@ for you is in [AGENTS.md](../AGENTS.md); the rest is your judgement.
 
 ## Running the tests
 
-- `npm test`: the pipeline and tool tests, about 5 minutes.
-- `cargo test` in `player/`: the player's tests.
+Run the tests your change can break. The others say nothing about it, and
+everyone waits for them.
+
+- The player: `cargo test` in `player/`. It needs no world build and no
+  pipeline tests. To see it run, open the live world.
+- The pipeline and the tools: `node --test` with the test files your change
+  reaches. Some reach a module only through a whole made-up build, so an
+  import search does not find them all. If you cannot tell which, run
+  `npm test` once, on the final version.
+- A change to a format the pipeline writes and the player reads, such as
+  [tiles](TILES3D_FORMAT.md), street lists and the
+  [release](PUBLISHING.md#runtime-files-and-caching): the tests of both.
+- `npm test`: every pipeline and tool test, about 5 minutes on a quiet machine
+  and far longer on a busy one.
 - Known reds of `npm test` are listed in
   [tests/declared.mjs](../tests/declared.mjs). A failure not on that list is yours until shown otherwise.
 - A heavy step runs as
