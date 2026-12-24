@@ -18,13 +18,22 @@
   #word.over { max-width: none; background: #0b1016; }
   #clear { position: fixed; inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); visibility: hidden; }
   #refused { position: fixed; top: 1.5rem; left: 50%; translate: -50%; padding: 0.75rem 1.25rem; border-radius: 6px; background: #2a6f97; color: #fff; }
+  /* Fingers have their controls there, and the menu has the same link. */
+  #site { display: none; position: fixed; z-index: 1; right: 1rem; bottom: 1rem; padding: 0.5rem 0.9rem; border-radius: 7px; background: #121a1fd9; color: #fff; font-size: 14px; text-decoration: none; }
+  #site:hover, #site:focus-visible { background: #2a6f97; }
+  /* A narrow window needs its last lines for the game's hints. */
+  @media (max-width: 70rem) { #site { bottom: 5.5rem; } }
+  @media (pointer: fine) { #site { display: block; } }
 </style>
 <main><canvas id="world"></canvas></main>
 <!-- Where nothing of the phone covers the picture: the player reads its place. -->
 <div id="clear"></div>
+<a id="site" href="https://worldkit.build" target="_blank">Built with <b>WorldKit</b> ↗</a>
 <p id="word" role="status">Loading the player…</p>
 <script type="module">
   const word = document.getElementById("word");
+  // A click on the link leaves the keys with the world.
+  document.getElementById("site").addEventListener("mousedown", (e) => e.preventDefault());
   let stopped = false, lost = false;
   const stop = (why) => {
     // What follows from lost graphics says less than the loss itself.

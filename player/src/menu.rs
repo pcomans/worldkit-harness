@@ -151,6 +151,12 @@ fn paused(mut commands: Commands) {
     button(&mut commands, panel, "Graphics", Does::Go(Screen::Graphics));
     button(&mut commands, panel, "Debug", Does::Go(Screen::Debug));
     button(&mut commands, panel, "Credits", Does::Go(Screen::Credits));
+    button(
+        &mut commands,
+        panel,
+        "worldkit.build",
+        Does::Browse(|_| "https://worldkit.build".into()),
+    );
     // A browser tab is closed, not quit.
     #[cfg(not(target_arch = "wasm32"))]
     button(&mut commands, panel, "Quit", Does::Quit);
@@ -229,7 +235,7 @@ enum Does {
     Choose(fn(&mut Graphics)),
     Debug(fn(&mut Debug)),
     Demo,
-    /// Opens the address of the view.
+    /// Opens an address, which can be that of the view.
     Browse(fn(&Place) -> String),
     #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
     Quit,
