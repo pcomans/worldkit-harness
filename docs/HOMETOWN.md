@@ -8,8 +8,7 @@ wrong side of the street.
 
 > Build [neighborhood] in [town, country] with WorldKit, starting from
 > public data. The landmarks that matter most are [two or three places].
-> My download budget is [size]. Keep the work local and give me a command
-> to reopen it.
+> Keep the work local and give me a command to reopen it.
 
 Your agent turns the neighborhood into an [outline](PLACE.md). If you know
 the exact edges, a date you want to recreate, or a limit on time or cost,

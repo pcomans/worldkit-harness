@@ -51,8 +51,8 @@ npm ci
 Then open the folder in your coding agent and ask:
 
 > Read docs/HOMETOWN.md. Build [neighborhood] in [town] with WorldKit.
-> The landmarks that matter most are [two or three places]. My download
-> budget is [size]. Keep the work local and give me a command to reopen it.
+> The landmarks that matter most are [two or three places]. Keep the work
+> local and give me a command to reopen it.
 
 [Model your hometown](docs/HOMETOWN.md) covers the remaining setup, the
 commands behind that prompt, and how to refine a street or a landmark.
