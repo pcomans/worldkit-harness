@@ -5,7 +5,7 @@ reads its output.
 
 Each ground is generated from the words below with fal's PATINA (paid; needs FAL_KEY), unless the
 originals folder has it. The same words and seed need not give the same picture again: keep the
-originals. ground_<layer>_color.png is colour and height, ground_<layer>_relief.png the slope along
+originals. ground_<layer>_color.webp is colour and height, ground_<layer>_relief.webp the slope along
 x and y, roughness and height. The player numbers the layers in the order below (LAYERS in
 player/src/street.rs, with the mean colours this prints; the cliff's is not used).
 """
@@ -15,6 +15,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+# A page downloads these.
+PACKED = {"quality": 80, "alpha_quality": 80, "exact": True}
 MAPS = ("basecolor", "normal", "roughness", "height")
 GROUNDS = {
     "asphalt": "old city street asphalt seen straight from above, fine dark grey worn aggregate with small pale exposed stones, tyre polished, even flat lighting, no cracks, no markings, no shadows, uniform",
@@ -47,8 +49,8 @@ def main():
             generate(words, name, originals)
         colour, slope, rough, height = (
             np.asarray(Image.open(f).convert(mode)) for f, mode in zip(files, ("RGB", "RGB", "L", "L")))
-        Image.fromarray(np.dstack([colour, height])).save(out / f"ground_{layer}_color.png")
-        Image.fromarray(np.dstack([slope[..., :2], rough, height])).save(out / f"ground_{layer}_relief.png")
+        Image.fromarray(np.dstack([colour, height])).save(out / f"ground_{layer}_color.webp", **PACKED)
+        Image.fromarray(np.dstack([slope[..., :2], rough, height])).save(out / f"ground_{layer}_relief.webp", **PACKED)
         linear = np.where(colour / 255 <= .04045, colour / 255 / 12.92, ((colour / 255 + .055) / 1.055) ** 2.4)
         print(layer, name, "mean colour", *linear.mean((0, 1)).round(4))
 

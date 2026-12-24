@@ -13,7 +13,7 @@ import { tileStage } from "../../pipeline/lib/tile-meshes.mjs";
 import { subtreeFile, tilesOf } from "../cesium/subtree-bytes.mjs";
 import { FORMAT_VERSION, tileGlb } from "../../pipeline/lib/tiles3d-write.mjs";
 
-const MATERIALS = JSON.parse(readFileSync(new URL("../../game/materials.json", import.meta.url), "utf8")).materials;
+const MATERIALS = JSON.parse(readFileSync(new URL("../../assets/materials.json", import.meta.url), "utf8")).materials;
 export const L = 18;
 export const X = 2 ** 18 + 100_000;
 export const Y = 2 ** 17 + 30_000;

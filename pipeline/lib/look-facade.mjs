@@ -81,7 +81,7 @@ import { BUILDING_FORMAT, BUILDING_TRIANGLES, BUILDING_VERSION, MARKS, OVERHANG_
 import { outlineRest, samePlan, stackBands } from "./building-parts.mjs";
 import { CLEAN_M, CLIP_PIECE_MIN_M2, cleanPolygons } from "./building-rules.mjs";
 import { ClipType, combine, intersect, shrunkBy } from "./booleans.mjs";
-import { canonicalMultiPolygon, pointInRing, segmentsIntersect, signedRingArea } from "./geometry.mjs";
+import { area as areaOf, canonicalMultiPolygon, pointInRing, segmentsIntersect, signedRingArea } from "./geometry.mjs";
 import { BASE_STOREYS, CATALOGUE, PALETTE, migratedWords, roofConflict } from "./look-file.mjs";
 import { ringFault } from "./pieces.mjs";
 import { slopedRoof } from "./tile-meshes.mjs";
@@ -937,27 +937,26 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
   const beside = besideOver(bottom, H);
   // A neighbour reaching into the outline deeper than a party wall: a data
   // conflict the build settles (rule b), never dressed over.
+  const walls = [P, ...courts.map(r => [...r].reverse())];
+  const edges = walls.flatMap(ring => ring.map((a, k) => [a, ring[(k + 1) % ring.length]]));
   for (const nb of neighbours) {
     // Siblings (other pieces of one building) overlap in plan by design.
     if (nb.sibling) continue;
-    const common = intersect([[P, ...courts.map(r => [...r].reverse())]], [[nb.ring, ...nb.courts.map(r => [...r].reverse())]]);
+    const common = intersect([walls], [[nb.ring, ...nb.courts.map(r => [...r].reverse())]]);
     let deepest = 0;
-    let area = 0;
     // How deep: the farthest point of the common area's edges (sampled
-    // every 0.1 m) from the outline.
-    for (const polygon of common) {
-      const ring = polygon[0];
-      area += Math.abs(signedRingArea(ring));
+    // every 0.1 m) from the nearest exterior or courtyard wall.
+    for (const ring of common.flat()) {
       ring.forEach((a, i) => {
         const b = ring[(i + 1) % ring.length];
         const steps = Math.max(1, Math.ceil(Math.hypot(...sub(b, a)) / 0.1));
         for (let j = 0; j <= steps; j += 1) {
           const p = add(a, mul(sub(b, a), j / steps));
-          deepest = Math.max(deepest, Math.min(...P.map((q, k) => toSegment(p, q, P[(k + 1) % n]))));
+          deepest = Math.max(deepest, Math.min(...edges.map(([a, b]) => toSegment(p, a, b))));
         }
       });
     }
-    if (deepest > PARTY_M + 1e-6) fail(`the neighbour ${nb.id} overlaps the outline ${r3(deepest)} m deep (${r3(area)} m²; a party wall lies within ${PARTY_M} m): a data conflict between two mapped buildings (the build's rule b), not dressed`);
+    if (deepest > PARTY_M + 1e-6) fail(`the neighbour ${nb.id} overlaps the outline ${r3(deepest)} m deep (${r3(areaOf(common))} m²; a party wall lies within ${PARTY_M} m): a data conflict between two mapped buildings (the build's rule b), not dressed`);
   }
   // Inside a neighbouring court the inner wall is a potential party
   // wall and blocks the view of streets on the other side of the shell.
@@ -2140,7 +2139,6 @@ function partsFacade(look, massing, palette, groundAt) {
   };
   const drawn = asRead(ccwRing(massing.outline), "the map's ring");
   for (const m of members) m.ring = ccwRing(asRead(m.ring, `the member ${m.id}`)[0][0]);
-  const areaOf = (multi) => multi.reduce((sum, polygon) => sum + Math.abs(signedRingArea(polygon[0])) - polygon.slice(1).reduce((h, ring) => h + Math.abs(signedRingArea(ring)), 0), 0);
   for (const m of members) {
     const outside = combine(ClipType.Difference, [[m.ring]], drawn);
     // How deep it reaches: its farthest vertex from the outline's edges. Two

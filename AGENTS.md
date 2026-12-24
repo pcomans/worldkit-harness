@@ -117,13 +117,10 @@ change.
     files.
   - No third-party text or images. No machine paths, secrets, account names
     or personal details.
-  - Never add or include code that would oblige us to put worldkit under
-    the GPL. A GPL program may be run as a separate tool, its output used
-    as data.
   - No force pushes.
 - **Build scope.** Reuse compatible results from main and rebuild only what changed. If a building edit would recompute unchanged terrain, resolve the reuse failure first.
 - **User time.** Never keep the user waiting unless a technical constraint makes the delay unavoidable. Interactive launches bypass the machine lock.
-- **The machine.** Heavy steps run under the machine lock, three at once at
+- **The machine.** Heavy steps run under the machine lock, five at once at
   most. Never `pkill` or `killall`: stop only processes you started, by
   PID.
 - **Disk space.** Keep temporary work, including builds and intermediate renders, in your

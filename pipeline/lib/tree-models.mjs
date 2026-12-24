@@ -1,16 +1,15 @@
-// The game's tree models (docs/TREE_MODELS.md): game/trees/models.json and
+// The player's tree models (docs/TREE_MODELS.md): assets/trees/models.json and
 // the files it lists, installed from the asset repository (written there from
 // tools/tree-models.mjs's run on the species studies). The build reads the list to give each tree it draws a model
 // (chooseTreeModel) and writes the models it can use into the place's
-// library (object-models.mjs objectLibrary); the game reads the same files
-// from res://trees.
+// library (object-models.mjs objectLibrary); the player reads the same files.
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const TREE_MODELS_DIR = fileURLToPath(new URL("../../game/trees/", import.meta.url));
+export const TREE_MODELS_DIR = fileURLToPath(new URL("../../assets/trees/", import.meta.url));
 export const TREE_MODELS_FORMAT = "world-harness/tree-models";
 export const TREE_MODELS_VERSION = 1;
 export const TREE_MODELS_FILE = "models.json";

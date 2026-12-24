@@ -50,7 +50,7 @@ const targets = new Map(Object.entries({
   "lib/ground-field.mjs": ["gradedField"],
   "lib/shared-cache.mjs": ["buildInputs"],
   "lib/tiles3d-write.mjs": ["tileGlb", "writeWorld"],
-  "../tools/world-assets.mjs": ["prepareGame"],
+  "../tools/world-assets.mjs": ["prepareAssets"],
 }).map(([path, names]) => [new URL(path, pipeline).href, names]));
 if (finish) {
   targets.set(new URL("lib/tile-sides.mjs", pipeline).href, ["refuseDifferingSides"]);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { digest } from "../pipeline/lib/file-inventory.mjs";
-import { planWorld, upload, switchChannel } from "../tools/lib/world-host.mjs";
+import { planWorld, upload, switchChannel, worldFolder } from "../tools/lib/world-host.mjs";
 
 function memory() {
   const data = new Map(), writes = [];
@@ -27,9 +27,9 @@ function build(change) {
     for (const level of [0,7,14]) pages.set(side+"/s/"+level+"/0/0.subtree",
       {bytes:Buffer.from("availability"), tiles:{}});
     pages.get(side+"/s/14/0/0.subtree").tiles[side+"/t/14/0/0.glb"] =
-      {hash:add(side === "e" ? change : "unchanged"), assets:[]};
+      add(side === "e" ? change : "unchanged");
   }
-  return planWorld(objects,pages,{materials:digest("player"),tileset:add("tileset"),library:add("library"),assets:add(JSON.stringify({trees:{},swatches:{}}))});
+  return planWorld(objects,pages,{tileset:add("tileset"),library:add("library"),assets:add(JSON.stringify({trees:{},swatches:{}}))});
 }
 
 test("a changed tile writes only its branch, release and channel. Rollback reuses all bytes", async()=>{
@@ -65,11 +65,9 @@ test("failed uploads, corrupt immutable objects and concurrent publication never
   assert.equal(current(),a.id);
 });
 
-test("refuse a different material contract and preserve a concurrent winner",async()=>{
+test("a concurrent winner keeps the channel",async()=>{
   const store=memory(), a=build("a"), b=build("b");
   await upload(store,a,"new");
-  const bytes=Buffer.from(JSON.stringify({...JSON.parse(b.bytes),materials:digest("different")}));
-  await assert.rejects(upload(store,{...b,bytes,id:digest(bytes)},a.id),/Incompatible/);
   const write=store.write;
   store.write=async function(key,...args) {
     if(key==="channels/v1.json") this.data.set(key,Buffer.from("concurrent"));
@@ -77,26 +75,6 @@ test("refuse a different material contract and preserve a concurrent winner",asy
   };
   await assert.rejects(upload(store,b,a.id),/conflict/);
   assert.equal(store.data.get("channels/v1.json").toString(),"concurrent");
-});
-
-test("a staged player has a public start URL and animated character without world content",async()=>{
-  const {stagePlayer}=await import("../tools/world-release.mjs");
-  const {existsSync,readFileSync,mkdtempDisposableSync}=await import("node:fs");
-  const {tmpdir}=await import("node:os");
-  const {join}=await import("node:path");
-  using tmp=mkdtempDisposableSync(join(tmpdir(),"hosted-"));
-  const url="https://example.org/world/channels/v1.json";
-  const out=join(tmp.path,"player");
-  assert.throws(()=>stagePlayer("game",out,url+"?key=secret"),/channel/);
-  stagePlayer("game",out,url);
-  for (const file of ["avatar.glb","avatar_wordmark.png"]) {
-    for (const suffix of ["", ".import"]) {
-      const path = join("textures/player", file + suffix);
-      assert.deepEqual(readFileSync(join(out,path)), readFileSync(join("game",path)));
-    }
-  }
-  assert.ok(readFileSync(join(out,"project.godot"),"utf8").includes(url));
-  for(const dir of ["trees","textures/swatches",".godot","tiles","tests"]) assert.ok(!existsSync(join(out,dir)));
 });
 
 test("rollback by immutable release ID rechecks dependencies without a local project",async()=>{
@@ -122,4 +100,11 @@ test("signed meshes finish before channel activation, never on a stale channel",
   assert.equal(calls,2);
   await assert.rejects(upload(store,plan,"new",fail),/changed/);
   assert.equal(calls,2);
+});
+
+test("a world is published to the folder its public address names", () => {
+  assert.equal(worldFolder("https://store.test/channels/v1.json"), "");
+  assert.equal(worldFolder("https://store.test/a/b2/channels/v1.json"), "a/b2/");
+  for (const wrong of [undefined, "", "http://store.test/channels/v1.json", "https://store.test/a/", "https://store.test/a/channels/v1.json?x"])
+    assert.throws(() => worldFolder(wrong), /WK_WORLD_CHANNEL/);
 });

@@ -19,12 +19,6 @@ In order, each reached by making the harness better (AGENTS.md, The goal):
   PHP-28);
 - drivable from downtown to Treasure Island (PHP-320).
 
-## Won't do for now
-
-- **The earlier player's web build.** It is unshipped (game/README.md, Tests,
-  Web is postponed). The browser version is now the [Bevy player](../player/README.md)
-  itself, in Chrome first.
-
 ## The world
 
 - **Model the entire world**: the whole planet as one world, fully
@@ -138,5 +132,5 @@ In order, each reached by making the harness better (AGENTS.md, The goal):
 
 ## Platforms
 
-- **Platforms after the desktop**: iPhone and iPad (the Mobile renderer).
+- **Platforms after the desktop**: iPhone and iPad.
   From the first roadmap; whether it is still wanted is not confirmed.

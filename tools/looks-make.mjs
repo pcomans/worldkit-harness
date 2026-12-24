@@ -8,12 +8,12 @@
 // Nothing is fetched; nothing outside bundles/ is written. Refuses with a reason; never skips a building.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { sameCourts } from "../pipeline/lib/courtyards.mjs";
 import { FIT_LENGTH_M } from "../pipeline/lib/building-file.mjs";
-import { joinedBuildings } from "./lib/looks-map.mjs";
+import { joinedBuildings, surveyOf } from "./lib/looks-map.mjs";
 import { usableViews } from "./lib/looks-batch.mjs";
 import { markPhoto, MIN_SECTION_RATIO, poseOfSidecar, sectionShape, splitThinPhotos, targetBand } from "./lib/looks-mark.mjs";
 import { catalogueText } from "./lib/looks-prompt.mjs";
@@ -59,9 +59,8 @@ const outerRing = (f) => {
   return { ring: r, courtyards: rings[0].slice(1).map(c => c.slice(0, -1).map(p => proj.toPlan(p))) };
 };
 // Lidar (the place's roof-heights.json files, docs/HEIGHTS.md): per source key.
-const lidar = new Map();
-const walk = (d) => { for (const e of readdirSync(d)) { const p = join(d, e); if (statSync(p).isDirectory()) walk(p); else if (e === "roof-heights.json") for (const b of JSON.parse(readFileSync(p, "utf8")).buildings) lidar.set(b.source_key, b); } };
-walk(`${PLACE}/world`);
+const { heights } = surveyOf(INPUTS);
+const lidar = heights?.entries ?? new Map();
 // The joined place (the frame the landed looks use): origin and the extract the build reads.
 const joinedProj = createProjection(JSON.parse(readFileSync(`${INPUTS}/joined-place.json`, "utf8")).origin);
 const buildingOf = joinedBuildings(INPUTS, joinedProj);
@@ -244,14 +243,14 @@ for (const b of plan) {
   const ht = t.height ? `${t.height} m (the map's height tag)` : null;
   F.push(`Height: ${ht ?? "the map gives no height for the outline"}.`);
   F.push(`Storeys: ${t["building:levels"] ? `${t["building:levels"]} (the map's building:levels tag)` : "the map gives no storey count for the outline"}.`);
-  if (ld) F.push(`Laser survey (2023): the roof is about ${r1(ld.roof_m)} m over the ground (median of the roof returns), the highest point about ${r1(ld.top_m)} m${ld.flags.length ? `; the survey notes: ${ld.flags.join(", ").replace("two_levels", "two roof heights").replace("overhang", "something overhangs part of the outline")}` : ""}.`);
+  if (ld?.roof_m != null) F.push(`Laser survey (${heights.survey.flown}): the roof is about ${r1(ld.roof_m)} m over the ground (median of the roof returns), the highest point about ${r1(ld.top_m)} m${ld.flags.length ? `; the survey notes: ${ld.flags.join(", ").replace("two_levels", "two roof heights").replace("overhang", "something overhangs part of the outline")}` : ""}.`);
   else F.push("Laser survey: no roof height recorded for the outline itself.");
   F.push(`Map use tag: building=${t.building}.`, "");
   if (members.length) {
     F.push(`The map also holds ${members.length} part${members.length > 1 ? "s" : ""} inside or along this outline (blue dashed on plan.png). Their heights help you find the tower, podium or wing in the photos; you still describe the whole building once:`);
     for (const m of members) {
       if (m.missing) { F.push(`- a part the map names but whose outline is not in this extract`); continue; }
-      const bits = [`${Math.round(m.area).toLocaleString("en")} m²`, m.height ? `height ${m.height} m` : "no height", m.levels ? `${m.levels} storeys` : null, m.min_height ? `starts ${m.min_height} m up` : null, m.lidar ? `laser roof about ${r1(m.lidar.roof_m)} m` : null].filter(Boolean);
+      const bits = [`${Math.round(m.area).toLocaleString("en")} m²`, m.height ? `height ${m.height} m` : "no height", m.levels ? `${m.levels} storeys` : null, m.min_height ? `starts ${m.min_height} m up` : null, m.lidar?.roof_m != null ? `laser roof about ${r1(m.lidar.roof_m)} m` : null].filter(Boolean);
       F.push(`- ${bits.join(", ")}`);
     }
     F.push("");

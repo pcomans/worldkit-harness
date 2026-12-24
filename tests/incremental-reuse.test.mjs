@@ -29,9 +29,9 @@ test("real scope rejects dirty producers, frame edits and neighbouring additions
   using temp = mkdtempDisposableSync(join(tmpdir(),"scope-"));
   const root = temp.path;
   const input = join(root,"input");
-  for (const name of ["pipeline","tools","tests/bench","game/trees","game/textures","node_modules","input/world/selections/world-test"])
+  for (const name of ["pipeline","tools","tests/bench","assets/trees","assets/textures","node_modules","input/world/selections/world-test"])
     mkdirSync(join(root,name),{recursive:true});
-  for (const name of ["package.json","package-lock.json","game/materials.json","input/world/selections/world-test/frame.json","pipeline/source.mjs"])
+  for (const name of ["package.json","package-lock.json","assets/materials.json","input/world/selections/world-test/frame.json","pipeline/source.mjs"])
     writeFileSync(join(root,name),"a");
   const key = (flags = ["--grade"]) => scope(flags,root,input);
   const baseline = key();

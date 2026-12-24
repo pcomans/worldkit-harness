@@ -22,7 +22,7 @@
 // way and the place of its largest change.
 
 import { ON_EDGE_M, QUANTUM_M, THINNEST_M, partsIn } from "./way-geometry.mjs";
-import { TOLERANCE, cellsMeet, changeAt, forEachRow, locate, nextOf } from "./way-lines.mjs";
+import { TOLERANCE, cellsMeet, changeAt, forEachRow, locate, nextOf, readsJoint } from "./way-lines.mjs";
 const CELL_M = 8;
 // Two cuts of a segment closer than this are one, as two breakpoints of a
 // profile are (way-lines.mjs, MERGE_M).
@@ -54,7 +54,7 @@ export function measureRibbon(mesh, limits, { noiseM, overlaps: withOverlaps = t
   const readings = { lines: [], sections: [] };
   const triangles = trianglesOf(mesh);
   for (const line of mesh.travel) {
-    const profile = profiles ? profiles(line) : profileOf(line, triangles);
+    const profile = profiles ? profiles(line) : profileOf(line, triangles, { base: limits.grade_change_base_m });
     // A reading on a stretch the line's `segments` leave out (its height
     // unknown) is a fault of the caller's window, never a pass.
     const known = (value) => {
@@ -161,10 +161,10 @@ export function measureShipped(fitMesh, shipped, limits, { noiseM, ground = null
   };
   const offGround = [];
   const profiles = (line) => {
-    const fit = profileOf(line, fitTriangles);
+    const fit = profileOf(line, fitTriangles, { base: limits.grade_change_base_m });
     if (fit.unread) return fit;
     // The shipped triangles, none the line's own, read at the deepest.
-    const ship = profileOf({ ...line, hosts: [-1], segments: undefined }, near, ground != null);
+    const ship = profileOf({ ...line, hosts: [-1], segments: undefined }, near, { lenient: ground != null });
     if (ship.unread) return ship;
     const s = [...new Set([...fit.s, ...ship.s])].sort((a, b) => a - b).filter((v, k, all) => k === 0 || v - all[k - 1] > MERGE_S);
     const pieceOf = (profile, v) => locate(profile, v)[0];
@@ -308,7 +308,7 @@ function weights([A, B, C], p) {
 //
 // With `lenient`, a part on no triangle is a breakpoint whose height is
 // unknown (NaN) instead of leaving the whole line unread.
-function profileOf({ run, part, size, hosts, points, segWay, segCells, cyclic, segments }, near, lenient = false) {
+function profileOf({ run, part, size, hosts, joints, points, segWay, segCells, cyclic, segments }, near, { base = Infinity, lenient = false } = {}) {
   const m = points.length;
   const breaks = [];
   let arc = 0;
@@ -365,7 +365,7 @@ function profileOf({ run, part, size, hosts, points, segWay, segCells, cyclic, s
         if (item) break;
       }
       if (!item && !lenient) return { unread: { way: segWay[k], at: mid } };
-      breaks.push({ s: arc + kept[c - 1] * length, from, item, own: item != null && item.part === part && (!segments || segments.read[k] === 1), way: segWay[k] });
+      breaks.push({ s: arc + kept[c - 1] * length, from, item, own: item != null && item.part === part && (!segments || segments.read[k] === 1), joint: item != null && joints.includes(item.run) && (!segments || segments.read[k] === 1), way: segWay[k] });
     }
     arc += length;
   }
@@ -376,7 +376,7 @@ function profileOf({ run, part, size, hosts, points, segWay, segCells, cyclic, s
   const heightOf = ({ item, from }) => (item ? weights(item.corners, from).reduce((sum, w, k) => sum + w * item.corners[k][2], 0) : NaN);
   return {
     s: Float64Array.from(kept, (b) => b.s),
-    own: Uint8Array.from(kept.slice(0, pieces), (b) => (b.own ? 1 : 0)),
+    own: Uint8Array.from(kept.slice(0, pieces), (b, k) => (b.own || (b.joint && readsJoint(b.s, kept[k + 1]?.s ?? arc, arc, base)) ? 1 : 0)),
     cyclic,
     length: arc,
     ends,

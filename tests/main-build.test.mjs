@@ -35,8 +35,8 @@ appendFileSync(process.env.FAKE_BUILD_RUNS, JSON.stringify({ place, out, flags }
 const how = process.env.FAKE_BUILD ?? "ok";
 if (how === "pin" && process.env.WK_WORLD_ROOT !== dirname(dirname(place))) process.exit(3);
 if (how === "pin") {
-  mkdirSync(join(out,"player"),{recursive:true});
-  writeFileSync(join(out,"player","project.godot"),"demo");
+  mkdirSync(join(out,"assets"),{recursive:true});
+  writeFileSync(join(out,"assets","materials.json"),"demo");
 }
 if (how === "nothing") process.exit(0);
 // Asleep at most 60 s, and never once the test's folder is gone: a failed test leaves no build behind.
@@ -77,6 +77,7 @@ function world(placesFiles = {}) {
     "package.json": JSON.stringify({ name: "made-up", private: true, type: "module" }),
     "package-lock.json": JSON.stringify({ name: "made-up", lockfileVersion: 3, requires: true, packages: { "": { name: "made-up" } } }),
     "pipeline/build-slice.mjs": FAKE_BUILD,
+    "assets.lock.json": JSON.stringify({ commit: "a".repeat(40), files: {} }),
   });
   const placesUp = repo("places", { "made-up-place/place.json": JSON.stringify({ id: "made-up-place", osm: "data/map.osm.pbf" }), "README.md": "made-up", ...placesFiles });
   const data = join(root, "data");
@@ -470,17 +471,12 @@ test("the joined build fingerprints the wall environment before reusing a survey
 test("the archived world controls assets, even with a different ambient project", async () => {
   const w = world({"assets.lock.json":JSON.stringify({commit:"c".repeat(40)})});
   try {
-    const bin = join(w.root,"harness/game/addons/meshopt_decoder/bin");
-    mkdirSync(bin,{recursive:true});
-    writeFileSync(join(bin,"decoder"),"one");
     const result = await w.run("pin", { env: { ...process.env, WK_WORLD_ROOT:w.root, FAKE_BUILD:"pin", FAKE_BUILD_RUNS:w.go } });
     assert.equal(result.state, "built");
     const proof = record(result.dir).release;
     assert.equal(proof.assets,"c".repeat(40));
-    assert.match(proof.files.player["project.godot"],KEY);
+    assert.match(proof.files.assets["materials.json"],KEY);
     assert.match(proof.files.tiles["tileset.json"],KEY);
-    writeFileSync(join(bin,"decoder"),"two");
-    assert.notEqual((await w.run("pin")).key,result.key);
   } finally { w.done(); }
 });
 
@@ -494,8 +490,6 @@ test("a world with no pin is built with the assets the harness commit pins; with
     git("init", "-q");
     git("add", ".");
     git("commit", "-q", "-m", "assets");
-    mkdirSync(join(w.harnessUp, "game"));
-    writeFileSync(join(w.harnessUp, "game/project.godot"), "made up");
     w.commit(w.harnessUp, "assets.lock.json", JSON.stringify(pinOf(repo)));
     const env = ownEnv({ FAKE_BUILD: "ok", FAKE_BUILD_RUNS: w.go, WK_ASSETS: "" });
     const none = await w.run("ok", { env });
@@ -503,7 +497,7 @@ test("a world with no pin is built with the assets the harness commit pins; with
     assert.match(none.why, /the assets of harness commit [0-9a-f]{40}: Set WK_ASSETS/);
     const built = await w.run("ok", { env: { ...env, WK_ASSETS: repo } });
     assert.equal(built.state, "built");
-    assert.equal(readFileSync(join(built.dir, "src/game/trees/pine/0.glb"), "utf8"), "a tree");
+    assert.equal(readFileSync(join(built.dir, "src/assets/trees/pine/0.glb"), "utf8"), "a tree");
   } finally { w.done(); }
 });
 

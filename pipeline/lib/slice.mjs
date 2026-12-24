@@ -69,8 +69,8 @@ function atTile(where, mesh) {
  * each quarter in order, built: per level { level, name, bounds (plan mm),
  * vertices: [{ point: [east, north] mm, height }], triangles: [{ key,
  * corners }] (counter-clockwise from their front: above, or the sea's side
- * for the skirt), worst } (worst: the mesher's largest land error in
- * tolerances). Returns { partition }: with `withPartition`, the boundaries
+ * for the skirt), worst, beyond } (worst: the mesher's largest land error in
+ * tolerances; beyond: where it breaks the bound, or null, far-mesh.mjs). Returns { partition }: with `withPartition`, the boundaries
  * the partition drew, [[a, b, leftId, rightId]] in plan mm (for tests).
  *
  * The ground's heights are surface's: with `surface.subdivision` k (the
@@ -231,7 +231,7 @@ export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [],
       }, { name: quarter.name, level: settings.level, ox, oy, shared, heights });
       const vertices = mesh.vertices.map(({ point, height }) => ({ point: [point[0] + ox, point[1] + oy], height }));
       const triangles = mesh.triangles.map(({ owner: o, corners }) => ({ key: ownerKey[o], corners }));
-      return { level: settings.level, name: quarter.name, bounds: quarter.rect, worst: mesh.worst, ...withSeaOutside(vertices, triangles, water, quarter.rect, shared) };
+      return { level: settings.level, name: quarter.name, bounds: quarter.rect, worst: mesh.worst, beyond: mesh.beyond, ...withSeaOutside(vertices, triangles, water, quarter.rect, shared) };
     }));
     onQuarter(k, built);
   });
@@ -330,7 +330,7 @@ export function buildQuarters({ quarters, clip, gridM, surface, water, sea = [],
         const partWorst = Math.max(0, ...[...mesh.worstOf].filter(([o]) => merged[o].label === label).map(([, w]) => w));
         parts[label] = { vertices: partVertices, triangles: partTriangles, worst: partWorst };
       }
-      return { level: settings.level, name: group.name, bounds: group.rect, worst: mesh.worst, parts };
+      return { level: settings.level, name: group.name, bounds: group.rect, worst: mesh.worst, beyond: mesh.beyond, parts };
     }));
     onGroup(g, built);
   });

@@ -185,10 +185,10 @@ export function terrainPieces(width, height, { side = MAX_IMAGE_PX, pixels = MAX
 // The catalog query for a survey's rasters within the terrain bbox: their
 // ids, to lock the export to that survey instead of 3DEP's best-available
 // mosaic. The ids are not stable, so they are looked up at each fetch and
-// never stored.
+// never stored. A null survey asks for all intersections for diagnosis.
 export function surveyQuery(survey, bbox) {
   const query = [
-    `where=${encodeURIComponent(`${RASTER_NAME_FIELD} LIKE '%${survey}%'`)}`,
+    `where=${encodeURIComponent(survey === null ? "1=1" : `${RASTER_NAME_FIELD} LIKE '%${survey}%'`)}`,
     `geometry=${bbox.join(",")}`,
     "geometryType=esriGeometryEnvelope",
     "inSR=4326",
@@ -198,6 +198,35 @@ export function surveyQuery(survey, bbox) {
     "f=json",
   ].join("&");
   return `${TERRAIN_CATALOG}?${query}`;
+}
+
+export class SurveyMiss extends Error {}
+
+function catalogRows(response, label) {
+  invariant(response?.error == null, `3DEP catalog query failed: ${JSON.stringify(response?.error)}`);
+  const idField = response?.objectIdFieldName;
+  invariant(typeof idField === "string" && Array.isArray(response.features), "3DEP catalog query returned no features list");
+  invariant(response.exceededTransferLimit !== true, `3DEP catalog query for ${label} returned only the first ${response.features.length} rasters (exceededTransferLimit); paging is not implemented`);
+  return response.features.map(feature => feature.attributes);
+}
+
+function acquisitionDate(response, rasters) {
+  const dateFields = (response.fields ?? []).filter((field) => field.type === "esriFieldTypeDate");
+  if (dateFields.length !== 1) return null;
+  const days = rasters.map((attributes) => attributes[dateFields[0].name]).filter(Number.isFinite)
+    .map((ms) => new Date(ms).toISOString().slice(0, 10)).sort();
+  if (!days.length) return null;
+  return days[0] === days.at(-1) ? days[0] : `${days[0]}/${days.at(-1)}`;
+}
+
+// An intersection alone establishes neither coverage nor a usable datum.
+export function surveyCandidates(response, bbox) {
+  const rows = catalogRows(response, "intersecting rasters");
+  if (!rows.length) return `3DEP has no intersecting rasters for bbox ${bbox}`;
+  return [
+    `3DEP rasters intersecting bbox ${bbox} (full coverage unknown):`,
+    ...rows.map(row => `  ${row[response.objectIdFieldName]}  ${row[RASTER_NAME_FIELD]}  acquired ${acquisitionDate(response, [row]) ?? "unknown"}  vertical datum ${row.VerticalDatum || "unknown"}`),
+  ].join("\n");
 }
 
 // The survey's rasters in a catalog query response (an ArcGIS query result:
@@ -212,16 +241,12 @@ export function surveyQuery(survey, bbox) {
 // one's VerticalDatum (pipeline/lib/datum.mjs code): a raster stating none,
 // one the harness does not handle, or two among the rasters, refused.
 export function surveyRasters(response, survey) {
-  invariant(response?.error == null, `3DEP catalog query failed: ${JSON.stringify(response?.error)}`);
-  const idField = response?.objectIdFieldName;
-  invariant(typeof idField === "string" && Array.isArray(response.features), "3DEP catalog query returned no features list");
-  invariant(response.exceededTransferLimit !== true, `3DEP catalog query for survey "${survey}" returned only the first ${response.features.length} rasters (exceededTransferLimit); paging is not implemented`);
-  const rasters = response.features.map((feature) => feature.attributes)
-    .filter((attributes) => {
-      const name = String(attributes?.[RASTER_NAME_FIELD] ?? "");
-      return name === survey || name.endsWith(`_${survey}`);
-    });
-  invariant(rasters.length > 0, `3DEP has no rasters of survey "${survey}" in this place's bbox`);
+  const rasters = catalogRows(response, `survey "${survey}"`).filter((attributes) => {
+    const name = String(attributes?.[RASTER_NAME_FIELD] ?? "");
+    return name === survey || name.endsWith(`_${survey}`);
+  });
+  if (!rasters.length) throw new SurveyMiss(`3DEP has no rasters of survey "${survey}" in this place's bbox`);
+  const idField = response.objectIdFieldName;
   const verticals = new Set(rasters.map((attributes) => {
     const where = `3DEP catalog, survey "${survey}", raster ${attributes[idField]}`;
     invariant(typeof attributes.VerticalDatum === "string" && attributes.VerticalDatum.trim() !== "", `${where}: the catalog states no VerticalDatum: the terrain's heights would have no stated vertical datum`);
@@ -230,14 +255,7 @@ export function surveyRasters(response, survey) {
   invariant(verticals.size === 1, `3DEP catalog, survey "${survey}": its rasters state ${verticals.size} vertical datums (${[...verticals].join(", ")}): one terrain is on one`);
   const [vertical] = verticals;
   const ids = rasters.map((attributes) => attributes[idField]).sort((a, b) => a - b);
-  const dateFields = (response.fields ?? []).filter((field) => field.type === "esriFieldTypeDate");
-  let acquisitionDate = null;
-  if (dateFields.length === 1) {
-    const days = rasters.map((attributes) => attributes[dateFields[0].name]).filter(Number.isFinite)
-      .map((ms) => new Date(ms).toISOString().slice(0, 10)).sort();
-    if (days.length > 0) acquisitionDate = days[0] === days.at(-1) ? days[0] : `${days[0]}/${days.at(-1)}`;
-  }
-  return { ids, acquisition_date: acquisitionDate, vertical };
+  return { ids, acquisition_date: acquisitionDate(response, rasters), vertical };
 }
 
 // An export request (the whole terrain's, or a piece's: anything with a

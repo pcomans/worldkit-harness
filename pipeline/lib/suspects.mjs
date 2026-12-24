@@ -1704,13 +1704,12 @@ export function knownSuspects(todo, { pieceAt = () => null } = {}) {
   const spots = (todo.items ?? []).map((item) => {
     const status = failing.has(item.id) ? "failing" : !item.decision ? "open" : item.decision.decision === "accept" ? "accepted" : item.decision.decision === "piece" ? "piece" : "decided";
     const size = Math.max(item.size_m ?? 0, item.size_before_piece_m ?? 0);
-    const view = item.view?.player ? item.view.player.split(",").map(Number) : null;
     const decided = status === "accepted" || status === "piece" || status === "decided";
     return {
       signal: 5, kind: "spot", tag: item.kind, osm: [...new Set(item.id.split(":").filter((part) => /^[nwr]\d+$/u.test(part)))], spot: item.id,
       at: plan(item.at), height_m: item.view?.at?.[1] ?? Number.NaN, magnitude_m: size, measured: true, score: size,
       ...(decided ? { explained_by: { kind: "decision", id: item.id, text: `the decision on ${item.id} (${item.decision.decision}${item.decision.piece ? `, the piece ${item.decision.piece}` : ""})` } } : {}),
-      view: view ? { from: [view[0], view[2]], heading_deg: view[3] } : null,
+      view: item.view ? { from: item.view.from, heading_deg: item.view.heading } : null,
       numbers: { status, size_m: item.size_m, ...(item.size_before_piece_m != null ? { size_before_piece_m: item.size_before_piece_m } : {}) },
       text: `the build lists ${item.id} (${status}, ${item.size_m} m)${item.failing ? `: ${item.failing}` : `: ${item.did}`}`,
     };

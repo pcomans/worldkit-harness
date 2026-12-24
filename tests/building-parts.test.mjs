@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { ROOF_POST_M, ROOF_POST_SPACING_M, ROOF_SLAB_M, SLIVER_M, bandBoxes, heightState, outlineRest, partSpan, roofPosts, roofSpan, stackBands } from "../pipeline/lib/building-parts.mjs";
+import { ROOF_POST_M, ROOF_POST_SPACING_M, ROOF_SLAB_M, SLIVER_M, bandBoxes, buildingsInParts, heightState, outlineRest, partSpan, roofPosts, roofSpan, stackBands } from "../pipeline/lib/building-parts.mjs";
 import { intersect } from "../pipeline/lib/booleans.mjs";
 import { area, pointInMultiPolygon } from "../pipeline/lib/geometry.mjs";
 import { treeTiles } from "./reader.mjs";
@@ -90,6 +90,26 @@ test("a roof stands on a row of posts: ROOF_POST_M square, along its long axis t
   assert.deepEqual([roofPosts(ring).posts.length, roofPosts(ring).bare], [0, 1]);
 });
 
+test("a roof reaching past the pier it stands on has its posts on the pier only, none over the water", () => {
+  // A roof 32 m long, the pier under its first 20 m: the row is laid out on the pier's part of it.
+  const roof = box(0, 0, 32, 4);
+  const pier = box(-5, -5, 20, 9);
+  const feature = { source_key: "w1", tags: { building: "roof", height: "4" } };
+  const { bandsOf, listed } = buildingsInParts({
+    decks: [{ key: "w2", area: pier, box: { min_x: -5, min_y: -5, max_x: 20, max_y: 9 }, top: 1.5 }],
+    buildings: [{ feature, footprint: roof, drawn: roof }], partsOf: new Map(), partShapes: new Map(),
+    boxOf: new Map([["w1", { base_elevation_m: 1.5, height_m: 4 }]]), footOf: new Map([["w1", 1.5]]), highOf: new Map([["w1", 1.5]]),
+    takenOf: new Map([["w1", { height_m: 4, height_rule: "osm_height" }]]), raisedOf: new Map(), clip: roof,
+  });
+  const [posts, slab] = bandsOf.get("w1").bands;
+  assert.equal(posts.plan.length, 3);
+  for (const post of posts.plan) near(area(intersect([post], pier)), ROOF_POST_M ** 2, 1e-6, "a post wholly on the pier");
+  near(area(slab.plan), 128, 1e-6, "the slab keeps its whole outline");
+  assert.equal(listed.roofs[0].posts.count, 3);
+  // A pier too narrow for a post: the polygon is bare (not drawn by the caller, said).
+  assert.deepEqual([roofPosts(roof, [], box(-1, 0, 0.1, 4)).posts.length, roofPosts(roof, [], box(-1, 0, 0.1, 4)).bare], [0, 1]);
+});
+
 test("a roof's posts stand from the ground to its slab's underside, one band under the slab's own", () => {
   const roof = box(0, 0, 16, 10);
   const bands = stackBands([member("roof", roof, 3.7, 4), member("roof:posts", roofPosts(roof).posts, 0, 3.7)], roof);
@@ -149,6 +169,19 @@ test("an outline less its parts: a piece narrower than SLIVER_M (where the map's
   // No parts: the outline as drawn.
   const whole = box(0, 0, 5, 5);
   assert.equal(outlineRest(whole, []).polygons, whole);
+});
+
+test("a low U-shaped member leaves a hole in the higher band even when its centroid lies outside the building", () => {
+  const u = (d) => [[[
+    [d, d], [30 - d, d], [30 - d, 30 - d], [20 + d, 30 - d],
+    [20 + d, 10 - d], [10 - d, 10 - d], [10 - d, 30 - d], [d, 30 - d],
+  ]]];
+  const outline = u(0), low = u(2);
+  const rest = outlineRest(outline, [low]);
+  assert.equal(area(rest.polygons), 304);
+  assert.equal(area(intersect(low, rest.polygons)), 0);
+  const bands = stackBands([member("outline", rest.polygons, 0, 12), member("low", low, 0, 4)], outline);
+  assert.deepEqual(shape(bands), [[0, 4, 700], [4, 12, 304]]);
 });
 
 test("a band's boxes at a level stack to the millimetre: each top is the next base, in the tiles' whole decimetres, the lowest from a tolerance under the foot", () => {
@@ -341,7 +374,7 @@ test("end to end: a building in parts drawn as its parts in bands at every level
   const plain = within(tilesOf(out, 0).flatMap((t) => t.buildings.map((x) => recordOf(x, t.file))), [150, 100, 160, 110]);
   assert.equal(plain.length, 1);
   // Two builds of one place: the same bytes, every tile, index and list.
-  const files = (root) => readdirSync(root, { recursive: true }).filter((f) => /^tiles\//u.test(f) || ["world.json", "todo.json", "drive.json"].includes(f)).sort();
+  const files = (root) => readdirSync(root, { recursive: true }).filter((f) => /^tiles\//u.test(f) || ["world.json", "todo.json"].includes(f)).sort();
   assert.deepEqual(files(outs[1]), files(outs[0]));
   for (const f of files(outs[0])) if (statSync(join(outs[0], f)).isFile()) assert.ok(readFileSync(join(outs[0], f)).equals(readFileSync(join(outs[1], f))), `${f} differs between two builds`);
 });

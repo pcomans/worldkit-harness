@@ -242,7 +242,7 @@ function wallRings(triangles, facing, where) {
  * on it: the skirts hung under every tile edge; each triangle in file
  * order, counter-clockwise in plan (x east, north up) when it faces up,
  * as the old tiles' were), buildings, barriers,
- * pieces, decks: [{ triangles: [{ points, material, roughness, metallic
+ * pieces, decks: [{ triangles: [{ points, key, material, roughness, metallic
  * (its glTF material's), colour ([r, g, b] sRGB bytes: a piece's or
  * deck's; else null) }], plan: [[x, z]]
  * (its points' plan positions, each once), base_m, top_m }] (a solid: its
@@ -298,7 +298,8 @@ export function readTreeTile(bytes, { L, x, y, projection, kinds = null }) {
       // The stored normals' up components (NORMAL, normalized BYTE): 0 a wall's, above 0 a roof's, below an underside's.
       const up = m.kind === "buildings" ? tile.accessor(drawn[k].attributes.NORMAL) : null;
       for (let t = 0; t < prim.indices.length; t += 3) {
-        tris.push({ material: prim.material.name, roughness: prim.material.roughness, metallic: prim.material.metallic, colour: colour(prim.indices[t]), points: [0, 1, 2].map((k) => world([prim.p[3 * prim.indices[t + k]], prim.p[3 * prim.indices[t + k] + 1], prim.p[3 * prim.indices[t + k] + 2]])) });
+        const key = tile.features[prim.feature_ids[prim.indices[t]]].key;
+        tris.push({ key, material: prim.material.name, roughness: prim.material.roughness, metallic: prim.material.metallic, colour: colour(prim.indices[t]), points: [0, 1, 2].map((k) => world([prim.p[3 * prim.indices[t + k]], prim.p[3 * prim.indices[t + k] + 1], prim.p[3 * prim.indices[t + k] + 2]])) });
         if (!up) continue;
         const ys = [0, 1, 2].map((c) => up[3 * prim.indices[t + c] + 1]);
         const part = ys.every((v) => v === 0) ? "wall" : ys.every((v) => v > 0) ? "up" : ys.every((v) => v < 0) ? "down" : null;
@@ -316,6 +317,11 @@ export function readTreeTile(bytes, { L, x, y, projection, kinds = null }) {
     }
   }
   return out;
+}
+
+// Joined components can include triangles from a neighbour on a shared wall.
+export function pieceTriangles(tile, key) {
+  return tile.pieces.flatMap((p) => p.triangles.filter((t) => t.key === key));
 }
 
 /**
@@ -368,7 +374,7 @@ export function treeTiles(out, { T = 0, projection } = {}) {
 }
 
 // Feed generated water to the same triangle and shared-side checks as files.
-const materials = JSON.parse(readFileSync(new URL("../game/materials.json", import.meta.url))).materials;
+const materials = JSON.parse(readFileSync(new URL("../assets/materials.json", import.meta.url))).materials;
 function waterBytes(L, x, y, projection, { height, skirt }) {
   const rect = planBox(L, x, y, projection);
   const [w, s, e, n] = rect, key = "sea:outside";

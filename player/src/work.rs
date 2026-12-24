@@ -23,7 +23,7 @@ pub async fn run<J: Job>(bytes: Vec<u8>) -> Result<J::Made, Error> {
 pub use browser::run;
 
 #[cfg(target_arch = "wasm32")]
-mod browser {
+pub mod browser {
     use js_sys::Uint8Array;
     use wasm_bindgen::prelude::*;
 
@@ -32,29 +32,49 @@ mod browser {
     #[wasm_bindgen(module = "/web/workers.js")]
     extern "C" {
         #[wasm_bindgen(catch)]
-        async fn away(program: JsValue, job: &str, bytes: Uint8Array) -> Result<JsValue, JsValue>;
+        async fn away(program: JsValue, job: &str, bytes: Uint8Array, fingers: bool) -> Result<JsValue, JsValue>;
+    }
+
+    /// Takes the program's memory in one piece, before anything is in it. Where Safari has to grow it,
+    /// it copies all of it to a new place and for a moment holds both: on an iPhone that was too much.
+    /// What is not used of it costs nothing.
+    pub fn claim_memory() {
+        const ROOM: usize = 448 << 20;
+        drop(std::hint::black_box(Vec::<u8>::with_capacity(ROOM)));
+    }
+
+    fn said(e: JsValue) -> String {
+        e.as_string().unwrap_or_else(|| format!("{e:?}"))
     }
 
     pub async fn run<J: Job>(bytes: Vec<u8>) -> Result<J::Made, Error> {
         let bytes = Uint8Array::from(&bytes[..]);
-        let made = away(wasm_bindgen::module(), J::NAME, bytes)
+        let made = away(wasm_bindgen::module(), J::NAME, bytes, crate::touch::fingers())
             .await
-            .map_err(|e| e.as_string().unwrap_or_else(|| format!("{e:?}")))?;
-        let made = Uint8Array::from(made).to_vec();
+            .map_err(said)?;
+        // It waits outside the program's own memory, which never shrinks again.
         let _work = crate::pace::turn().await;
+        let theirs = Uint8Array::from(made);
+        let made = theirs.to_vec();
+        // Free it now. A browser is in no hurry to: while the world loaded, hundreds of megabytes that had
+        // long been read were waiting for it.
+        theirs.buffer().transfer_with_length(0).map_err(said)?;
         Ok(postcard::from_bytes(&made)?)
     }
 
     /// What a worker calls.
     #[wasm_bindgen]
-    pub fn work(job: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    pub fn work(job: &str, bytes: &[u8], fingers: bool) -> Result<Vec<u8>, String> {
+        crate::touch::FINGERS.get_or_init(|| fingers);
         fn made<J: Job>(bytes: &[u8]) -> Result<Vec<u8>, String> {
             postcard::to_stdvec(&J::run(bytes).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
         }
         match job {
             crate::tile::Unpack::NAME => made::<crate::tile::Unpack>(bytes),
-            crate::texture::Roughness::NAME => made::<crate::texture::Roughness>(bytes),
             crate::mips::Prepare::NAME => made::<crate::mips::Prepare>(bytes),
+            crate::mips::Sheet::NAME => made::<crate::mips::Sheet>(bytes),
+            crate::mips::Picture::NAME => made::<crate::mips::Picture>(bytes),
+            crate::water::Moments::NAME => made::<crate::water::Moments>(bytes),
             _ => Err(format!("no worker does {job:?}")),
         }
     }

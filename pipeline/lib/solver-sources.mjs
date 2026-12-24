@@ -75,7 +75,7 @@ export function solverSources(root, group) {
     }
     add("package-lock.json");
     add("pipeline/build-slice.mjs");
-    add("game/materials.json"); // tile-meshes reads this at module initialization.
+    add("assets/materials.json"); // tile-meshes reads this at module initialization.
     const manifest = JSON.parse(add("package.json"));
     function trace(name) {
       if (files.has(name)) return;

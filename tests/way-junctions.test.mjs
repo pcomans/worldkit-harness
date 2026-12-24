@@ -21,6 +21,11 @@ const way = (source_key, road_class, width_m, line) => ({ source_key, line, widt
 
 const check = (fit, limits = DEFAULT_LIMITS) => measureRibbon(fit.mesh(), limits, SURVEY);
 
+// Fixtures about drawing one run, moved clear of the grid lines where long
+// runs are cut into spans (way-spans.mjs): the ways and their ground.
+const CLEAR_M = 100;
+const clear = (ways, ground) => [ways.map((w) => ({ ...w, line: w.line.map(([x, y]) => [x + CLEAR_M, y + CLEAR_M]) })), (x, y) => ground(x - CLEAR_M, y - CLEAR_M)];
+
 // Every fit here is held to the spacing invariant: no step of any line of
 // the drawn mesh shorter than the minimum spacing.
 const spacingBroken = [];
@@ -318,7 +323,7 @@ test("a cycle cut at a joint (street B's two ways meet 0.005° to 1° off straig
     ];
     const ground = (x, y) => 10 + 0.02 * x - 0.01 * y + 0.05 * Math.sin(x / 9) * Math.cos(y / 7);
     const label = `${deg}°, widths ${w3}/${w4}, grid ${gridM}`;
-    const { fit, faults } = junctionFaults(label, ways, ground, settings(gridM));
+    const { fit, faults } = junctionFaults(label, ...clear(ways, ground), settings(gridM));
     failures.push(...faults);
     if (fit && !fit.junctions.some((j) => j.ways.join() === "w3,w4" && j.kind === "key")) failures.push(`${label}: the joint is not cut`);
   }
@@ -347,7 +352,7 @@ function listedAtFault(cases, reason, whole = ["w1", "w2"]) {
   const failures = [];
   const ground = (x, y) => 10 + 0.02 * x - 0.01 * y + 0.05 * Math.sin(x / 9) * Math.cos(y / 7);
   for (const [label, ways, gridM, key] of cases) {
-    const { fit, faults } = junctionFaults(label, ways, ground, settings(gridM));
+    const { fit, faults } = junctionFaults(label, ...clear(ways, ground), settings(gridM));
     failures.push(...faults);
     if (!fit) continue;
     if (!fit.unbuilt.some((u) => u.source_key === key && u.reason === reason)) failures.push(`${label}: ${key} is not listed as "${reason}" (${fit.unbuilt.map((u) => `${u.source_key}: ${u.reason}`).join("; ") || "nothing listed"})`);
@@ -435,7 +440,7 @@ test("a cut joint of widths 6/14 at 120° and 130°: drawn whole, nothing listed
   const ground = (x, y) => 10 + 0.02 * x - 0.01 * y + 0.05 * Math.sin(x / 9) * Math.cos(y / 7);
   for (const [deg, gridM] of sweep([120, 130].flatMap((deg) => [0.5, 1, 2].map((gridM) => [deg, gridM])), [1, 4])) {
     const label = `${deg}°, widths 6/14, grid ${gridM}`;
-    const { fit, faults } = junctionFaults(label, streetB(deg, 6, 14, "cut"), ground, settings(gridM));
+    const { fit, faults } = junctionFaults(label, ...clear(streetB(deg, 6, 14, "cut"), ground), settings(gridM));
     failures.push(...faults);
     if (fit && fit.unbuilt.length) failures.push(`${label}: ${fit.unbuilt.map((u) => `${u.source_key}: ${u.reason}`).join("; ")}`);
     if (fit && !fit.junctions.some((j) => j.ways.join() === "w3,w4" && j.kind === "key")) failures.push(`${label}: the joint is not cut`);
@@ -873,7 +878,7 @@ test("an 8 m tertiary ending on an 8 m service road at 89.92–89.96° and 90.04
   const mouth = (deg) => [way("w1", "service", 8, [[-50.3, 0.2], [50.3, 0.2]]), way("w2", "tertiary", 8, [[40 * Math.cos((deg * Math.PI) / 180), 0.2 + 40 * Math.sin((deg * Math.PI) / 180)], [0, 0.2]])];
   const failures = [];
   for (const deg of sweep([89.92, 89.94, 89.96, 90.04, 90.06, 90.08], [0])) {
-    const { fit, faults } = junctionFaults(`${deg}°`, mouth(deg), ground, settings(0.5));
+    const { fit, faults } = junctionFaults(`${deg}°`, ...clear(mouth(deg), ground), settings(0.5));
     failures.push(...faults);
     if (!fit) continue;
     const length = fit.unbuilt.reduce((sum, u) => sum + u.to_m - u.from_m, 0);

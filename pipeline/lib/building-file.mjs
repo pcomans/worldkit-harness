@@ -69,7 +69,7 @@ const LATER = new Set(["roof", "roofs", "faces", "grid", "grids", "elements", "f
 const LATER_TEXT = "roofs other than flat, faces, grids and elements are NOT YET BUILT";
 const DATE = /^\d{4}-\d{2}-\d{2}$/u;
 // The swatch a surface naming none is drawn in (docs/BUILDINGS.md, Colours):
-// the plain boxes' (game/materials.json building).
+// the plain boxes' (assets/materials.json building).
 export const DEFAULT_SWATCH = "massing.default";
 const PALETTE_BY_ID = new Map(PALETTE.swatches.map((s) => [s.id, s]));
 if (!PALETTE_BY_ID.has(DEFAULT_SWATCH)) throw new Error(`pipeline/kit/palette.json: no swatch ${DEFAULT_SWATCH}, the building files' default surface`);
@@ -565,6 +565,16 @@ export function buildingFrame(building, fit) {
 // A ring counter-clockwise.
 const ccw = (ring) => (signedRingArea(ring) < 0 ? [...ring].reverse() : ring);
 
+// A union may name one corner twice, a unit or two of the boolean library's
+// grid apart (booleans.mjs, 2^-36 m), where a point on an edge is off its
+// line by the file's rounding. Such a pair is one corner. Corners a file
+// itself sets apart are farther than this and stay for ringFault to judge.
+const ONE_CORNER_M = 1e-9;
+const oneCornerEach = (ring) => ring.filter((p, k) => {
+  const q = ring[(k + 1) % ring.length];
+  return Math.hypot(q[0] - p[0], q[1] - p[1]) > ONE_CORNER_M;
+});
+
 /**
  * The parts the generator draws, in file order: each prism, each stage of
  * each stack, and each solid, as { id ("<volume>" or "<volume>/<stage>"),
@@ -611,7 +621,7 @@ export function buildingPlans(building, fit, frame = buildingFrame(building, fit
     if (volume.kind === "solid") {
       // Its plan: the union of its triangles seen from above.
       const flat = volume.triangles.map((t) => [t.map((i) => volume.vertices[i].slice(0, 2))]).filter(([ring]) => signedRingArea(ring) !== 0);
-      const plan = combine(ClipType.Union, flat, []);
+      const plan = combine(ClipType.Union, flat, []).map((polygon) => polygon.map(oneCornerEach));
       const heights = volume.vertices.map((p) => p[2]);
       // At far "plan" it stands in afar as this plan's one outline: a plan
       // of several polygons or with a hole has none.

@@ -1,7 +1,7 @@
 //! The car: Rapier's own vehicle, a body to look at, and F to get in and out. It is the nearest car
 //! parked in the street, or a red one of our own where none is.
 
-use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
+use bevy::{asset::RenderAssetUsages, camera::visibility::VisibilityRange, mesh::PrimitiveTopology, prelude::*};
 use bevy_rapier3d::{control::WheelTuning, prelude::*};
 
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
     options::Options,
     release::Page,
     stream::{Carried, Ground, StreamSet, Streaming},
-    street::{Parked, Study, Taken},
+    street::{CAR_M, Parked, Study, Taken, within},
     walker::{HALF_HEIGHT, Look, Walker},
 };
 
@@ -87,22 +87,28 @@ impl Shape {
     }
 }
 
+/// How far the thumb on the stick steers, -1 to 1 and to the left as a car's wheels turn. None
+/// without a thumb there.
+#[derive(Resource, Default)]
+pub struct Lean(pub Option<f32>);
+
 pub fn plugin(app: &mut App) {
-    app.add_systems(
-        Update,
-        (get_in_or_out, drive)
-            .chain()
-            .run_if(in_state(Screen::Playing))
-            .before(StreamSet)
-            .after(crate::walker::walk),
-    )
-    .add_systems(
-        PostUpdate,
-        (put_on_wheels, ride)
-            .chain()
-            .after(PhysicsSet::Writeback)
-            .before(crate::walker::follow),
-    );
+    app.init_resource::<Lean>()
+        .add_systems(
+            Update,
+            (get_in_or_out, drive)
+                .chain()
+                .run_if(in_state(Screen::Playing))
+                .before(StreamSet)
+                .after(crate::walker::walk),
+        )
+        .add_systems(
+            PostUpdate,
+            (put_on_wheels, ride)
+                .chain()
+                .after(PhysicsSet::Writeback)
+                .before(crate::walker::follow),
+        );
 }
 
 #[derive(Component)]
@@ -232,11 +238,17 @@ fn get_in_or_out(
 
 type Parts = [(Handle<Mesh>, Handle<StandardMaterial>, bool)];
 
+/// A car is seen as far as the parked ones are. Drawn in any other way it would need shaders of its own,
+/// which hold up the game for seconds as one gets in.
+fn as_parked() -> VisibilityRange {
+    within(0.0, CAR_M)
+}
+
 /// The parked car again, now as one that drives.
 fn drive_off(commands: &mut Commands, shape: Shape, place: Transform, parked: &Parked, body: &Parts, wheel: &Parts) {
     let look = |(mesh, material, own): &(Handle<Mesh>, Handle<StandardMaterial>, bool)| {
         let material = parked.paint.as_ref().filter(|_| *own).unwrap_or(material);
-        (Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()))
+        (Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), as_parked())
     };
     commands
         .spawn((Car, Carried, place, Visibility::default(), chassis(shape)))
@@ -355,6 +367,7 @@ fn room(rapier: &RapierContext, filter: QueryFilter, from: Vec3, yaw: f32, shape
 fn drive(
     mut commands: Commands,
     keys: Res<ButtonInput<KeyCode>>,
+    lean: Res<Lean>,
     time: Res<Time>,
     frame: Res<Frame>,
     streaming: Res<Streaming>,
@@ -388,7 +401,7 @@ fn drive(
     let (pedal, turn, hand) = if walker.driving {
         (
             axis(KeyCode::KeyW, KeyCode::KeyS),
-            axis(KeyCode::KeyA, KeyCode::KeyD),
+            lean.0.unwrap_or_else(|| axis(KeyCode::KeyA, KeyCode::KeyD)),
             keys.pressed(KeyCode::Space),
         )
     } else {
@@ -615,6 +628,7 @@ fn build(
                 car.spawn((
                     Mesh3d(mesh.clone()),
                     MeshMaterial3d(material.clone()),
+                    as_parked(),
                     Transform::from_xyz(x, y, z),
                 ));
             };
@@ -643,6 +657,7 @@ fn build(
                             w.spawn((
                                 Mesh3d(mesh.clone()),
                                 MeshMaterial3d(material.clone()),
+                                as_parked(),
                                 Transform::from_rotation(Quat::from_rotation_x(turn)),
                             ));
                         }

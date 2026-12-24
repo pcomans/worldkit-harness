@@ -5,8 +5,8 @@
 // one but glass and frame), basecolor.png, normal.png, roughness.png and
 // dial.json from <from>/<id>/, and a texture.json with the recipe's tile
 // size for the swatch's material and the roughness map's measured mean.
-// The roughness map is written as 8-bit grey (it is imported lossless, one
-// byte a texel); a source whose texels are not grey (R = G = B) is refused.
+// The roughness map is written as 8-bit grey (one byte
+// a texel); a source whose texels are not grey (R = G = B) is refused.
 // Then reads the library back whole (pixels included); refuses, naming the
 // swatch, anything missing.
 //   node tools/swatch-textures.mjs --from=<dialled folder> --recipe=<materials.json of the run>

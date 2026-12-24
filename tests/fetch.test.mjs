@@ -330,6 +330,28 @@ test("a killed dry run's scratch is removed by the next dry run, saying so; a ru
   assert.deepEqual(readdirSync(at.cacheDir).sort(), [`dry-run-${process.ppid}`, SNAPSHOT.file].sort());
 });
 
+test("an uncached dry run labels provisional terrain and gives the same dry command for after caching", async () => {
+  const at = snapshotPlace({ cached: false });
+  writeFileSync(at.placePath, readFileSync(PLACE_PATH));
+  const cache = join(at.dir, "a builder's cache");
+  const dated = `https://download.geofabrik.de/test-ocean/${SNAPSHOT.file}`;
+  const network = () => fakeMeta({ index: INDEX, answers: { [`${dated}.md5`]: at.md5 }, heads: { [dated]: { bytes: 1441 } } });
+  const args = [at.placePath, "--geofabrik", REGION, "--cache", cache, "--ept", "https://example.invalid/ept.json", "--dry-run"];
+  const lines = [];
+  await assert.rejects(fetchCommand(args, { root: ROOT, network, log: line => lines.push(line) }), error => {
+    assert.match(error.message, /no byte total/);
+    assert.ok(error.message.includes(join(cache, SNAPSHOT.file)));
+    assert.match(error.message, /final terrain extent.*lidar.*bytes/);
+    const repeat = error.message.split("\n").at(-1);
+    assert.match(repeat, /^node tools\/fetch_place\.mjs /);
+    const words = spawnSync("sh", ["-c", `printf '%s\\n' ${repeat}`], { encoding: "utf8" });
+    assert.deepEqual(words.stdout.trim().split("\n"), ["node", "tools/fetch_place.mjs", ...args]);
+    return true;
+  });
+  assert.ok(lines.some(line => line.includes("provisional terrain") && !line.includes("0 buildings")));
+  assert.ok(!existsSync(cache));
+});
+
 // A dry run never makes a missing cache folder (its scratch is made only
 // when the region file is in hand, so in an existing cache).
 test("a dry run with no cache folder leaves none behind", async () => {
@@ -339,7 +361,7 @@ test("a dry run with no cache folder leaves none behind", async () => {
   const io = dryRunIo({ root: ROOT, meta: fakeMeta({ index: INDEX, answers: { [`${dated}.md5`]: `${at.md5}  x\n` }, heads: { [dated]: { bytes: 1441, etag: null } } }), log: quiet });
   await fetchPlace({ root: ROOT, place, placePath: at.placePath, newPlace: null, region: REGION, cacheDir }, io);
   // The region file not in hand: no extract, so the terrain's buildings are not known.
-  assert.deepEqual(io.plan().unplanned, ["the terrain's area holds the place's buildings, whole, which need the new extract (the region file in hand): planned without them"]);
+  assert.deepEqual(io.plan().unplanned, [`The map extract determines the final terrain extent. Cache ${join(cacheDir, SNAPSHOT.file)} first.`]);
   assert.ok(!existsSync(cacheDir), "no cache folder made");
 });
 
@@ -352,7 +374,7 @@ test("the dry run never calls a cached file the recorded snapshot unless its own
   // The .md5 beside the dated file was not given: no total, and it says why.
   const plan = io.plan();
   assert.equal(plan.bytes, null);
-  const buildingsUnknown = "the terrain's area holds the place's buildings, whole, which need the new extract (the region file in hand): planned without them";
+  const buildingsUnknown = `The map extract determines the final terrain extent. Cache ${join(at.cacheDir, SNAPSHOT.file)} first.`;
   assert.deepEqual(plan.unplanned, [`the .md5 of the recorded ${SNAPSHOT.file} was not read`, buildingsUnknown]);
   // With its .md5 and size known: the dated file beside "-latest" is planned, and counted;
   // the terrain is planned over the cells alone, and the run has no total (its buildings unknown).
@@ -547,6 +569,32 @@ test("a survey's rasters are found by name, exactly, with their acquisition date
   assert.equal(query.searchParams.get("returnGeometry"), "false");
 });
 
+test("a terrain survey miss lists intersecting rasters without selecting one or fetching the separate lidar", async () => {
+  const at = snapshotPlace();
+  const terrain_survey = "XX_Example_1_B23";
+  const eptUrl = "https://example.invalid/XX_Example_1_B23/ept.json";
+  const bbox = terrainRequest(place, drawn(place)).bbox.join(",");
+  const run = async (nearby, reason) => {
+    const meta = fakeMeta({ index: INDEX, catalog: { ...CATALOG, features: [] } });
+    const get = meta.getJson;
+    meta.getJson = async (url) => new URL(url).searchParams.get("where") === "1=1" ? nearby : get(url);
+    const io = dryRunIo({ root: ROOT, meta, log: quiet });
+    await assert.rejects(fetchPlace({ root: ROOT, place: { ...place, terrain_survey }, placePath: at.placePath,
+      newPlace: null, region: REGION, cacheDir: at.cacheDir, eptUrl }, io), (error) => {
+      assert.match(error.message, /no rasters of survey "XX_Example_1_B23"/u);
+      assert.match(error.message, reason);
+      return true;
+    });
+    const queries = io.calls.filter(call => call.url && new URL(call.url).searchParams.has("where"));
+    assert.deepEqual(queries.map(call => new URL(call.url).searchParams.get("geometry")), [bbox, bbox]);
+    assert.ok(io.calls.some(call => call.text?.includes("point cloud") && call.text.includes(eptUrl)));
+    assert.ok(!io.calls.some(call => call.step === "download" || call.step === "rename" || call.url === eptUrl));
+  };
+  await run(CATALOG, /intersecting.*90412.*XX_Example_B23.*2023-03-01.*NAVD 88.*90377.*2023-04-01/su);
+  await run({ ...CATALOG, features: [] }, /no intersecting rasters/u);
+  await run({ ...CATALOG, exceededTransferLimit: true }, /exceededTransferLimit/u);
+});
+
 test("a place naming a terrain survey fetches its terrain locked to it, and stores the name, never the ids", async () => {
   const surveyed = { ...place, terrain_survey: SURVEY };
   validatePlace(surveyed, { files: false });
@@ -577,7 +625,11 @@ test("a place naming a terrain survey fetches its terrain locked to it, and stor
   // A place naming no survey: its terrain would state no vertical datum, refused before anything is fetched.
   const { terrain_survey: _, ...unlocked } = surveyed;
   const none = dryRunIo({ root: ROOT, meta: fakeMeta({ index: INDEX }), log: quiet });
-  await assert.rejects(fetchPlace({ root: ROOT, place: unlocked, placePath: at.placePath, newPlace: null, region: REGION, cacheDir: at.cacheDir }, none), /names no terrain_survey: the terrain's vertical datum is its survey's rasters' \(the 3DEP catalog's VerticalDatum\), so the fetch locks the export to a survey/u);
+  await assert.rejects(fetchPlace({ root: ROOT, place: unlocked, placePath: at.placePath, newPlace: null, region: REGION, cacheDir: at.cacheDir }, none), (error) => {
+    assert.match(error.message, /names no terrain_survey: the terrain's vertical datum is its survey's rasters' \(the 3DEP catalog's VerticalDatum\), so the fetch locks the export to a survey/u);
+    assert.ok(error.message.includes(surveyQuery(null, terrainRequest(unlocked, []).bbox)));
+    return true;
+  });
   assert.deepEqual(none.calls, [], "refused before any step");
   assert.equal(bare.calls.find((call) => call.path === "tests/fixtures/synthetic/terrain.part.tif").url, terrain.url);
   // The command line asks the catalog through the network's answers.

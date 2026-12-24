@@ -32,6 +32,9 @@ pub struct Haze(Handle<StandardMaterial>);
 #[derive(Component)]
 struct Beyond;
 
+#[derive(Component)]
+pub struct Bank;
+
 pub fn plugin(app: &mut App) {
     app.add_systems(Startup, beyond)
         .add_systems(Update, follow.after(StreamSet));
@@ -92,6 +95,7 @@ impl Haze {
     ) {
         if let Some(mesh) = bank(id, floor, exists) {
             commands.spawn((
+                Bank,
                 Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(self.0.clone()),
                 NotShadowCaster,

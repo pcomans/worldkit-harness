@@ -1,34 +1,60 @@
-// Authoring only. Batch all signs through Godot once, then bake ordinary solids.
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+// Authoring only: the outlines of a sign's letters, baked into ordinary solids.
+import { readFileSync } from "node:fs";
 import Constrainautor from "@kninnug/constrainautor";
 import Delaunator from "delaunator";
+import opentype from "opentype.js";
 import { signedRingArea } from "./geometry.mjs";
 import { closedSolidFaults, coplanarOverlapFaults } from "./solid-checks.mjs";
 
-export function fontOutlines(strings, { godot = process.env.WH_GODOT || "godot", font, tracking = 2 } = {}) {
+const EM = 48; // Outlines and tracking are in 48ths of the font's size.
+const STEPS = 16; // Points along one curve. lettering() drops those its tolerance does not need.
+
+/** Every closed outline of each string in the font file `font`: Map of string to rings of [x, y], y up. */
+export function fontOutlines(strings, { font: file, tracking = 2 } = {}) {
   if (!Number.isSafeInteger(tracking) || tracking < 0) throw Error("Tracking must be a nonnegative integer in 48px font units");
   if (!Array.isArray(strings)) throw Error("Expected an array of signs");
   const unique = [...new Set(strings)];
   if (!unique.length || unique.some((s) => typeof s !== "string" || !s.trim() || /[\r\n]/.test(s)))
     throw Error("Expected nonempty single-line signs");
-  const dir = mkdtempSync(join(tmpdir(), "worldkit-type-"));
-  const input = join(dir, "request.json"),
-    output = join(dir, "rings.json");
-  try {
-    writeFileSync(input, JSON.stringify({ font: font ? resolve(font) : "", strings: unique, tracking }));
-    const script = fileURLToPath(new URL("./font-outlines.gd", import.meta.url));
-    execFileSync(godot, ["--headless", "--script", script, "--", input, output], { cwd: dir, timeout: 120000 });
-    const result = JSON.parse(readFileSync(output, "utf8"));
-    if (result.length !== unique.length) throw Error("Incomplete font outline batch");
-    return new Map(unique.map((s, i) => [s, result[i]]));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  if (!file) throw Error("Name the sign's font file");
+  const bytes = readFileSync(file);
+  const font = opentype.parse(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+  return new Map(unique.map((text) => {
+    for (const char of text) if (!font.charToGlyphIndex(char)) throw Error(`Missing glyph ${char} in ${text}`);
+    const rings = [];
+    let count = 0;
+    font.forEachGlyph(text, 0, 0, EM, { kerning: true }, (glyph, x, y, size) => {
+      rings.push(...closed(glyph.getPath(x + tracking * count++, y, size).commands));
+    });
+    if (!rings.length) throw Error("No closed contours for " + text);
+    return [text, rings];
+  }));
 }
+
+/** The rings a glyph's drawing commands go round. The library's y runs down. */
+function closed(commands) {
+  const rings = [];
+  // A glyph's outlines are closed whether or not the font says so.
+  for (const c of commands) {
+    if (c.type === "M") rings.push([]);
+    if (c.type === "Z") continue;
+    const ring = rings.at(-1);
+    const [x, y] = ring.at(-1) ?? [];
+    const points = [[x, -y], ...(c.x1 === undefined ? [] : [[c.x1, c.y1]]), ...(c.x2 === undefined ? [] : [[c.x2, c.y2]]), [c.x, c.y]];
+    const steps = points.length > 2 ? STEPS : 1;
+    for (let i = 1; i < steps; i++) add(ring, bezier(points, i / steps));
+    add(ring, [c.x, c.y]);
+  }
+  for (const ring of rings) if (ring.length > 1 && String(ring[0]) === String(ring.at(-1))) ring.pop();
+  return rings.filter((ring) => ring.length > 2);
+}
+
+function add(ring, [x, y]) {
+  if (String(ring.at(-1)) !== String([x, -y])) ring.push([x, -y]);
+}
+
+const bezier = (points, t) => points.length === 1 ? points[0] :
+  bezier(points.slice(1).map((p, i) => p.map((v, k) => points[i][k] + (v - points[i][k]) * t)), t);
 
 // Douglas-Peucker on a closed ring. The coincident endpoints of the
 // first chord split it at the point farthest from the first corner.

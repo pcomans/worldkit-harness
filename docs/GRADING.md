@@ -44,7 +44,9 @@ the field. Individual raster samples are still read on demand.
 |---|---|
 | `pavement-ways.mjs` | Which ways are graded, their class order, the default limits |
 | `way-ribbon.mjs` | Runs, stations, cross-sections, fans, spacing |
-| `way-order.mjs` | The one order runs are drawn in; which ways share ground |
+| `way-order.mjs` | The one order runs are drawn in; which ways share ground; what each run is drawn from |
+| `way-spans.mjs` | Long runs cut into spans and joints (Spans and joints) |
+| `way-scope.mjs` | Which sections an edit can change, before a solve |
 | `way-clip.mjs` | A run's part drawn against its hosts: triangles, lines, cross-section pieces; a part whose ground comes out faulty refused, with the stations either side of the stretch at fault |
 | `way-surface.mjs` | The drawn place: points, heights, triangles, conformity at hosts; the mesh the check reads |
 | `way-lines.mjs` | The travel lines, the change of grade along them and where it is read, defined once |
@@ -116,13 +118,14 @@ field anchored the fit up to half the road's width beyond it, on ground
 the road does not reach (a trial place, 2026-11-13: the hillside over a
 tunnel portal lowered 15.2 m, the ground under a span's end raised 7.4 m,
 7.4 m of fill beside a motorway bridge's end). So does a ground way at a
-dead end, an end no other highway way meets (`structures.mjs` `capsOf`):
-the map ends the road at its end node, and its round cap paved half the
-road's width on past it, up the wall or bank the road ends at (a real
+dead end (`structures.mjs` `capsOf`). Where only steps or paths continue,
+the vehicle ribbon stops at the shared node. A round cap used to pave
+half the road's width past a dead end, up the wall or bank there (a real
 place, 2026-12-03: a dozen driveways and service roads ending at a wall or
 a garage, the field's ground 2 to 5.5 m off the survey just past their
-ends). An end on another way's node keeps its round cap, which fills the
-junction, and so does an end the map marks as a turning circle or loop (a
+ends). Vehicle roads meeting other vehicle roads keep their round caps
+to fill the junction. Paths keep theirs wherever they meet another way.
+The map can also mark the end as a turning circle or loop (a
 node tagged `highway=turning_circle` or `turning_loop`): the map says the
 road ends round there (drawn at the road's width, not the circle's own
 size). Where a structure runs the ground is left
@@ -418,7 +421,7 @@ junction fixture and on the trial place.
 
 ## Ways that share ground
 
-**One order.** Runs are drawn and fitted in one order, decided before any
+**One order.** Which run hosts which is decided by one order, before any
 of them is drawn: class (the table below); within a class, a run that
 passes through a node (an inner vertex of its own, or a joint of its run)
 where another ends comes first (Kahn's order); then key (a run's lowest
@@ -433,6 +436,11 @@ cross-section (from the mitre point through the node to the narrower half
 width), its stations within the mitre point's reach turned to pass through
 it. Both pieces compute that cross-section from the same points in the
 same order, so they meet exactly, with no sliver between them.
+
+Once the hosts are known, the runs are drawn and fitted by class, then by
+how many hosts deep each lies, then by key (a joint before the spans that
+run over it, its hosts' depth being less than theirs). A run's place against
+another then changes only when its hosts, or theirs, do.
 
 | Rank | Road classes |
 |---|---|
@@ -752,6 +760,31 @@ and a survey noise of 2 cm):
   step of every line still pass where the limit binds there.
 
 Every failure names the way and the place of its largest change of grade.
+
+## Spans and joints
+
+A long run is not fitted in one piece. It is cut near the lines of a 256 m
+grid (way-spans.mjs), and each piece is fitted apart, so a change at one
+end of a long road does not reach its other end.
+
+At each cut lies a **joint** (here a strip of road, not the node between
+two ways of a run), about 12 m of the road. It is fitted first,
+together with 40 m of the same road on either side; that context is read
+and thrown away, and only the joint is kept. The **spans** between the
+joints are then fitted onto them as a side street is onto its main road:
+their edges share the joint's points, and a travel line running over the
+seam is checked across it, so grade and change of grade hold there as
+anywhere else.
+
+Where a run is cut depends on its own line near the cut and on the roads it
+gives way to there, never on a road it hosts: a side street added to it
+moves no cut. A section is named by where it starts on the map, and what it
+lists is measured from there, so an edit further back along the road does
+not show in it. Each piece (a **section**) is fitted from its own drawing, the survey under it,
+and the fitted ground of its hosts near it (way-fit.mjs, `inputsOf` lists
+all it reads). The same inputs give the same bits, so a section solved by
+another build is reused. What the whole costs in heights, and what it
+guarantees, is in [PARALLEL_TERRAIN.md](PARALLEL_TERRAIN.md).
 
 ## The fit
 
@@ -1391,7 +1424,7 @@ Where the fit moves a graded road's centre line farther than the place's
 `MAX_MOVE_M`) off the ground it reads (the survey, or over a covered
 stretch the road's own grade: Under a structure and at a tunnel's mouth),
 the build fails and names each such way: its id, the largest move, where
-it is (plan position and a `?at=` view, as the worst ways have) and the
+it is (plan position and a view, as the worst ways have) and the
 stretches along it over the limit (`fit.json` `move_limit`, way-check.mjs
 `movesOverLimit`; printed by the build). Nothing is changed on the road:
 the fit's surface ships as it is, and a person decides case by case
@@ -1746,7 +1779,7 @@ Ids are built from map ids alone, never from positions or lengths, so they
 stay the same from build to build while the map's ways do; a way split,
 merged or renumbered in a later map gives new ids, and the old decisions
 turn stale, which fails the build until they are removed (docs/PLACE.md). An id listed twice is a bug and stops
-the build. Each item says where it is (plan x and world z, and a `?at=`
+the build. Each item says where it is (plan x and world z, and a
 view as the worst ways have), what the build did there, a size and a
 status: `open`, or `decided` where the place's world tree carries a decision
 for that id (docs/PLACE.md, Decisions; docs/WORLD.md). Decided items stay listed, with
@@ -1852,9 +1885,8 @@ pedestrian ways; the brushed ground beside the road.
 reading is the largest part of its bound (grade change or crossfall,
 whichever), each with that reading, where it is (`view.at`, world x,
 height, z), the way's direction there (`view.look`) and a place 12 m back
-along it to stand at (`view.player`, a `?at=` value, game/README.md). The
-build prints them, and `game/tests/shots.gd` shoots each from 14 m back
-and 5 m up, so every build shows its worst roads.
+along it to stand at (`view.player`: world x, height, z and heading). The
+build prints them.
 
 ## The whole-ground check
 

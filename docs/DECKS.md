@@ -172,7 +172,8 @@ clearance conflict goes through the ordinary deck failure check.
 place's grid cells** (T2, grid level 16; docs/TILES3D_FORMAT.md), land or
 sea, built by this build or not: every grid cell meeting the place's land
 (the outline and accepted pier coverage), its part outside the outline too,
-and every sea cell (docs/PLACE.md, `sea_area`). So a bridge leaving the
+and every sea cell (docs/PLACE.md, `sea_area`; not a shore cell built as
+sea). So a bridge leaving the
 outline over the water is drawn on to the edge of the land's grid cells,
 and across the sea cells to the far shore; a deck leaving the place's grid
 cells ends there, at the place's edge (`place_edge`, The lists). One rule

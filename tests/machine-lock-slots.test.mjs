@@ -1,7 +1,4 @@
-// tools/machine-lock.mjs, three equal slots: three heavy jobs may run at
-// once, a fourth waits. The slots are WK_MACHINE_LOCK itself and its
-// siblings `.second` and `.third`; a job takes the first free one, in that
-// order.
+// Five heavy jobs may run at once. A sixth waits for the first free slot.
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -21,10 +18,10 @@ process.env.WK_MACHINE_LOCK = "/nonexistent/folder/machine.lock";
 
 const ROOT = new URL("../", import.meta.url).pathname;
 const LOCK = join(ROOT, "tools/machine-lock.mjs");
-/** The lock's slot files as named on disk, first to third: written here, not
+/** The lock's slot files as named on disk, first to fifth: written here, not
  * read from the code, since live locks use these names. */
-const slotsOf = (file) => [file, `${file}.second`, `${file}.third`];
-/** The name in each slot's file, or null, first to third. */
+const slotsOf = (file) => [file, `${file}.second`, `${file}.third`, `${file}.fourth`, `${file}.fifth`];
+/** The name in each slot's file, or null, first to fifth. */
 const names = (file) => slotsOf(file).map((f) => (existsSync(f) ? JSON.parse(readFileSync(f, "utf8")).name : null));
 
 /** A scratch folder for one test, removed after. */
@@ -43,33 +40,37 @@ const take = (o) => takeLock({ pollMs: 20, sayEveryS: 0.1, say: () => {}, heldAb
 /** A record as a holder writes it; `more` its other fields. */
 const record = (name, procs, more = {}) => JSON.stringify({ name, job: "j", started: `start-of-${name}`, procs, ...more });
 
-test("three jobs run together, in the first slot, the second, then the third; a freed slot is the next one taken; released, every file is gone", () => scratch(async (dir) => {
+test("five jobs take slots in order and reuse a freed slot", () => scratch(async (dir) => {
   const file = join(dir, "machine.lock");
   const a = await take({ file, name: "compile" });
   const b = await take({ file, name: "unpack", maxWaitS: 1 });
   const c = await take({ file, name: "derive", maxWaitS: 1 });
-  assert.deepEqual(names(file), ["compile", "unpack", "derive"]);
+  const e = await take({ file, name: "render", maxWaitS: 1 });
+  const f = await take({ file, name: "review", maxWaitS: 1 });
+  assert.deepEqual(names(file), ["compile", "unpack", "derive", "render", "review"]);
   assert.deepEqual(Object.keys(readLock(file)), ["name", "job", "started", "procs"]);
   b.release();
   const d = await take({ file, name: "suite", maxWaitS: 1 });
-  assert.deepEqual(names(file), ["compile", "suite", "derive"]);
-  for (const l of [a, c, d]) l.release();
-  assert.deepEqual(names(file), [null, null, null]);
+  assert.deepEqual(names(file), ["compile", "suite", "derive", "render", "review"]);
+  for (const l of [a, c, d, e, f]) l.release();
+  assert.deepEqual(names(file), [null, null, null, null, null]);
 }));
 
-test("a fourth job waits while all three slots are held; past its maximum it gives up naming the holders; it starts when one is released", () => scratch(async (dir) => {
+test("a sixth job names all five holders and starts when one releases its slot", () => scratch(async (dir) => {
   const file = join(dir, "machine.lock");
   const t = await take({ file, name: "suite" });
   const n = await take({ file, name: "compile" });
   const m = await take({ file, name: "derive" });
+  const r = await take({ file, name: "render" });
+  const v = await take({ file, name: "review" });
   const said = [];
-  await assert.rejects(take({ file, name: "fourth", maxWaitS: 0.3, say: (l) => said.push(l) }), /GAVE UP after 0\.3 s waiting for the machine lock .*held by suite \(pid \d+, \S*\) since .* and compile \(pid \d+, \S*\) since .* and derive \(pid \d+, \S*\) since /);
-  assert.match(said.join("\n"), /WAITING for the machine lock .*held by suite .* and compile .* and derive/);
-  const waiting = take({ file, name: "fourth" });
+  await assert.rejects(take({ file, name: "sixth", maxWaitS: 3, say: (l) => said.push(l) }), /GAVE UP after 3 s waiting for the machine lock .*held by suite \(pid \d+, \S*\) since .* and compile \(pid \d+, \S*\) since .* and derive \(pid \d+, \S*\) since /);
+  assert.match(said.join("\n"), /WAITING for the machine lock .*held by suite .* and compile .* and derive .* and render .* and review/);
+  const waiting = take({ file, name: "sixth" });
   setTimeout(() => m.release(), 200);
-  const fourth = await waiting;
-  assert.deepEqual(names(file), ["suite", "compile", "fourth"]);
-  for (const l of [t, n, fourth]) l.release();
+  const sixth = await waiting;
+  assert.deepEqual(names(file), ["suite", "compile", "sixth", "render", "review"]);
+  for (const l of [t, n, sixth, r, v]) l.release();
 }));
 
 test("a stale holder is taken over slot by slot, saying whose it was; the other slots' live holders are left alone", () => scratch(async (dir) => {
@@ -80,7 +81,7 @@ test("a stale holder is taken over slot by slot, saying whose it was; the other 
   const n = await take({ file, name: "compile", say: (l) => said.push(l) });
   assert.match(said.join("\n"), /TOOK OVER a stale machine lock: crashed-compile \(pid \d+, j\) since start-of-crashed-compile/);
   assert.match(said.join("\n"), /TOOK OVER a stale machine lock: crashed-derive/);
-  assert.deepEqual(names(file), ["suite", "compile", null]);
+  assert.deepEqual(names(file), ["suite", "compile", null, null, null]);
   n.release();
   t.release();
 }));
@@ -92,7 +93,7 @@ test("a record with fields beyond its own (the `timing` a still-running older co
   await assert.rejects(take({ file, name: "new", maxWaitS: 0.3 }), /GAVE UP .*held by older-0 .* and older-1 .* and older-2 /);
   rmSync(slotsOf(file)[1]);
   const lock = await take({ file, name: "new", maxWaitS: 1 });
-  assert.deepEqual(names(file), ["older-0", "new", "older-2"]);
+  assert.deepEqual(names(file), ["older-0", "new", "older-2", "older-3", "older-4"]);
   lock.release();
   const text = JSON.stringify({ name: "x", pid: 5 });
   writeFileSync(slotsOf(file)[2], text);
@@ -103,7 +104,7 @@ test("a record with fields beyond its own (the `timing` a still-running older co
 test("lockRefusal: a step runs under the holder of any slot", () => scratch(async (dir) => {
   const file = join(dir, "machine.lock");
   // Every holder here has this test's pid: each slot is checked alone.
-  for (const i of [0, 1, 2]) {
+  for (const i of slotsOf(file).keys()) {
     for (const f of slotsOf(file).slice(0, i)) writeFileSync(f, record("other", [{ pid: process.ppid, start: startTime(process.ppid) }]));
     const lock = await take({ file, name: `job-${i}` });
     assert.equal(lock.slot, slotsOf(file)[i]);
@@ -141,16 +142,16 @@ process.exitCode = await runUnderLock({ file, name, cmd, maxWaitS: 60, pollMs: 2
   return new Promise((done) => p.on("exit", (code) => done({ code, out })));
 }
 
-test("four commands run under the lock: three at once, the fourth after one ends, naming who it waits for; all finish, every slot freed", () => scratch(async (dir) => {
+test("six commands share five slots and release them all", () => scratch(async (dir) => {
   const file = join(dir, "machine.lock");
   const trace = join(dir, "trace");
   writeFileSync(trace, "");
   const job = (n, ms) => [process.execPath, "-e", `const fs=require('fs');fs.appendFileSync(${JSON.stringify(trace)},'start ${n}\\n');setTimeout(()=>{fs.appendFileSync(${JSON.stringify(trace)},'end ${n}\\n')},${ms})`];
-  const rs = await Promise.all(["n-a", "n-b", "n-c", "n-d"].map((n) => runUnderLockProcess(dir, file, n, job(n, 1500))));
+  const rs = await Promise.all(["n-a", "n-b", "n-c", "n-d", "n-e", "n-f"].map((n) => runUnderLockProcess(dir, file, n, job(n, 1500))));
   for (const r of rs) assert.equal(r.code, 0, r.out);
   const lines = readFileSync(trace, "utf8").trim().split("\n");
-  assert.equal(lines.length, 8);
-  assert.deepEqual(lines.slice(0, 4).map((l) => l.split(" ")[0]), ["start", "start", "start", "end"], `three did not run at once, or a fourth ran beside them: ${lines.join(" | ")}`);
-  assert.match(rs.map((r) => r.out).join(""), /WAITING for the machine lock .*held by n-[a-d]/);
-  assert.deepEqual(names(file), [null, null, null]);
+  assert.equal(lines.length, 12);
+  assert.deepEqual(lines.slice(0, 6).map((l) => l.split(" ")[0]), ["start", "start", "start", "start", "start", "end"], `five did not run at once, or a sixth ran beside them: ${lines.join(" | ")}`);
+  assert.match(rs.map((r) => r.out).join(""), /WAITING for the machine lock .*held by n-[a-f]/);
+  assert.deepEqual(names(file), [null, null, null, null, null]);
 }));

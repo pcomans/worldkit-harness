@@ -125,7 +125,9 @@ millimetres as one partition, never rounded on their own afterwards.
   that meets no other kept way, and that the map marks as no turning
   circle or loop, is square at its end node, as the near tier's dead end
   is (structures.mjs `capsOf`), so a dead end keeps its full width to the
-  end and runs no farther.
+  end and runs no farther. A path meeting a vehicle road pins the shared
+  node on both centrelines. Only another vehicle road or a mapped turning
+  circle or loop rounds the vehicle end.
 - **Crossings repaired.** Simplified chains can cross each other, overlap,
   or pass through a vertex. Each conflict puts back the worst original
   vertex of the offending spans (never of a seam), until none is left.
@@ -199,7 +201,9 @@ millimetres as one partition, never rounded on their own afterwards.
   triangle's worst point is found over the triangle and over its part
   farther than the band from the tile's edge (the triangle cut to
   the inner square: the same search on that polygon), and a mesh beyond
-  either limit stops the build, naming the level, the tile and the point.
+  either limit fails the build, naming the level, the tile and the point;
+  the tile is drawn as meshed and the build goes on, so one run names every
+  such tile.
   It holds for land with the waterline at the water level because every
   waterline vertex lies on survey within half the tolerance of the water
   (the band, The land outline and the waterline).
@@ -271,7 +275,7 @@ every tile and at every level, so water meets water across a side at the
 same height and a skirt under it closes no step; on the place's outer
 edge it stood above the open sea drawn 0.3 m under the water and showed
 as a faint dark line along the data's edge (2026-11-23). None hangs from
-the file's own skirt either. `Whfm.hangs_skirt` is that one rule, for a
+the file's own skirt either. That one rule holds for a
 level's sides and a context part's open edges alike. Along a ground edge a level lies within its vertical tolerance of
 the survey (the seam's vertices include every survey vertex on it), so
 level L and level L − 1 differ there by at most `tol(L) + tol(L − 1)`, the
@@ -637,8 +641,7 @@ CHUNK_FORMAT.md, Quarters). Level 0 is the far mesher with:
   quarter lines by the far tiles' mask, so a building reaching across a
   quarter line lost the part over a drawn quarter while its own quarter was
   not drawn (an open side), or was drawn twice the other way round (seen
-  2026-11-12). `game/tests/buildings_test.gd` checks both, per level and
-  every frame of fly-ins.
+  2026-11-12).
 
 ### Buildings: parts, overlaps and raised bases
 
@@ -755,7 +758,10 @@ build's output, never dropped unsaid:
   the drawn ribbon of every way drawn under it (a passage, a covered
   service lane or footway, steps: any way drawn on the ground), a row
   under each piece of the slab beside them; a roof with no room for a
-  post left is not drawn, said. The posts are a member of the roof's own
+  post left is not drawn, said. A roof on a pier has its posts on the
+  pier's deck only, a row under the part of the slab over it: past the
+  deck's edge a post would start at the deck's height over the water.
+  The posts are a member of the roof's own
   band stack: one band from the ground (a tolerance under the
   foot, as every building's lowest band) to the slab's underside, the
   slab's band on it, so the posts' top and the slab's base are one height
@@ -1221,7 +1227,7 @@ the tile addresses, coverage and block indexes in this section.
 The design note of 2026-11-12, migration steps 1 to 3: every level on the
 plus-code lattice, coverage per area, block indexes, cells marked full,
 context or none (`pipeline/build-slice.mjs`, CHUNK_FORMAT.md, Tiles,
-coverage and block indexes; `game/scripts/world_loader.gd`).
+coverage and block indexes).
 
 | Level | Tile | Vertical / outline tolerance | Source | Borders | Skirt | Ring start |
 |---|---|---|---|---|---|---|
@@ -1263,44 +1269,6 @@ coverage and block indexes; `game/scripts/world_loader.gd`).
   it that is drawn, at its level: levels 2, 3 and 4 simplify footprints by
   1, 2 and 4 m and drop those under 0, 50 and 100 m², never merged.
 
-### Loading (game/scripts/world_loader.gd)
-
-- **A tree, one tile drawn per place.** x4 > x2 > cell > quarter at level
-  1 > the same quarter at level 0. An x4 block is wanted within the draw
-  distance. A tile refines (wants its children) when the viewer comes
-  within its level's ring start × the ring scale, and stops beyond that
-  plus the finer level's hysteresis (60, 60, 110, 220 m). The viewer is the
-  focus, where it will be in 2 s at its velocity, a car being driven or
-  moving, and any destination about to be moved to.
-- **Children swap in together**: a refining tile stays drawn until every
-  child is built, then the children show in the same frame; it stays
-  loaded, hidden, for an instant way back. A tile no tile wants is freed.
-- **Coverage first**: the region file, then the 5 × 5 areas around the
-  viewer, then a block's index when it first refines. A promised file that
-  does not come after two retries is a failed tile, a red box over its
-  rectangle and a line in the debug text, never empty ground.
-- **Builds in steps** (parse; mesh with skirts; collision at level 0;
-  buildings and barriers) under a 4 ms budget a frame, at least one step;
-  a tile counts as built after its last step. Fetches and builds go
-  nearest first to where the viewer will be in 2 s, coarse levels a little
-  earlier (they are few and cover much).
-- **Walls**: along each side of a full cell with no full cell beyond:
-  towards a context cell on a layer both the player and the cars collide
-  with, elsewhere for the cars only (as before). A reset (a fall into the
-  sea) waits until the ground at the destination is built, loading there
-  first.
-- **Haze**: depth fog in the sky's horizon colour, building from the camera
-  (smoothstep from 0 to the draw distance) and full at the draw distance,
-  so the view closes where loading stops; the open sea plane beyond the
-  data stays, and the sky's ground below the horizon takes the haze's
-  colour. A haze clear to half the draw distance met the sky in a hard
-  line seen from the air (from 150 m the sea from 5 to 10 km is about 10
-  pixels high), and the sky's default ground showed as a dark band
-  (2026-11-12).
-- **Runtime distances**: draw distance (default 10 km) and ring scale
-  (default 1): keys `[` `]` and `-` `=`, a column of buttons at the right edge,
-  `?draw=<m>&rings=<scale>` (natively `--draw=` `--rings=`).
-
 ### Decisions made while building
 
 1. **Level 2 keeps the near tier's source**, not step 1's generalised one:
@@ -1328,18 +1296,10 @@ coverage and block indexes; `game/scripts/world_loader.gd`).
 5. **The coverage file carries its area's quarter lattice lines** (41
    each way), so a client computes every tile's rectangle exactly without
    the projection; block indexes and tiles are named by content.
-6. **`car_start` moves to `world.json`, `drive_legs` to `drive.json`**
-   (fetched only by the drive test); the lattice leaves the index.
+6. **`car_start` moves to `world.json`, `drive_legs` to `drive.json`**; the lattice leaves the index.
 7. **The step-1 world pipeline** (`pipeline/build.mjs`, chunk grid, region
    indexes) is unchanged; only the slice stops reading it. (Retired
    2026-11-21: the slice build is the one build.)
-8. **Fly-out test** checks every frame that each full quarter's middle and
-   each context cell's middle within the draw distance is drawn by exactly
-   one tile (a hole or a doubled tile otherwise; buildings follow their
-   tile), and the windowed run saves frames; the note's magenta-pixel check
-   is not done (the open sea plane covers everything below the horizon).
-9. **A failed tile is drawn as a translucent red box** 30 m high over its
-   rectangle, its parent left drawn where it was.
 
 ### Measured on the first test place (2026-11-12, M1 Pro)
 
@@ -1374,38 +1334,6 @@ cells stay at level 4 while its own block's full cells are drawn at any
 level, so it is compared with every finer tile, its own block's included,
 along the line between its context and full cells (that comparison was
 dropped with the others on 2026-11-13 and restored the same day).
-
-**Loading** (the car start, draw distance 10 km, rings × 1): 123 files,
-2.97 MB at the start (the old single index: 176 files, 2.21 MB, its
-`index.json` alone 323 KB); the six block indexes are 35 KB each. Web
-(headless Chromium, Compatibility, `?measure`): all built 1.56 s after the
-start (old 2.05 s); 148 k primitives, WebAssembly 107 MB, JavaScript heap
-88 MB, video 67 MB, the same as the old build within 1 %.
-
-| Setting (web, at the start) | Files | MB | Tiles drawn L0–L4 | Primitives |
-|---|---|---|---|---|
-| draw 10 km, rings × 1 | 123 | 2.84 | 11, 41, 18, 3, 0 | 148 k |
-| draw 1 km, rings × 1 | 116 | 2.72 | 11, 41, 18, 0, 0 | 148 k |
-| draw 10 km, rings × 0.5 | 70 | 1.58 | 5, 19, 11, 5, 2 | 133 k |
-| draw 10 km, rings × 2 | 207 | 5.34 | 27, 85, 11, 0, 0 | 201 k |
-
-The island is about 2 km across: from the start every x4 block is within
-a kilometre, so the draw distance changes little here; the ring scale is
-what moves the cost. **Drive** (`?drive=150`, 42 legs round the island,
-web): worst frame 45.7 ms, 1 frame over 33 ms (old code, same run: 104.6
-ms, 4 frames); 1,167 files, 58.9 MB over the lap (old 1,077, 43.7 MB: the
-cells' level-2 tiles now load as ancestors and the look-ahead loads a
-little more); WebAssembly 128 MB, heap 23 MB, video 73 MB. Native (Forward+,
-windowed): worst frame 25.0 ms (old 33.3 ms); the longest build step 14.6 ms
-(a level-0 quarter's mesh), the most build work in one frame 16.3 ms (old
-27.8 ms). **Fly-out** (native, windowed, 150 m up, 40 m/s loop and 35 m/s
-across): 0 frames with a hole or a doubled tile in 14,980; worst frame
-15.5 ms; 161 k triangles, video 184 MB.
-
-**Margin at speed**: at 40 m/s a car crosses level 0's 160 m ring in 4 s;
-the drive test's waits for a whole level-0 ring from nothing were at most
-0.45 s on the web (median 0.16 s), so the ring is in about nine times
-faster than the car reaches its edge; level 1's 450 m ring gives 11 s.
 
 ## Step 2 notes
 

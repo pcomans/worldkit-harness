@@ -376,7 +376,7 @@ but glass and frame, docs/LOOKS.md, Textures) and flat where not.
 **The rule for a surface naming no swatch** (its own, or its stack's for a
 stage): it is drawn in `massing.default` (`DEFAULT_SWATCH`,
 building-file.mjs), the swatch the plain boxes are drawn in
-(`game/materials.json` `building`; docs/LOOKS.md, Textures), textured. Its
+(`assets/materials.json` `building`; docs/LOOKS.md, Textures), textured. Its
 colour `#ccc4b5` is the old flat default's, so a file naming no swatch
 anywhere draws in the plain boxes' colour, now textured. This is the stated
 default, not a fallback: a hero file meant to name every surface checks
@@ -403,15 +403,14 @@ its triangles seen from above).
 
 Hero generators can use [hero-lettering.mjs](../pipeline/lib/hero-lettering.mjs)
 to bake single-line text into ordinary solids. Call `fontOutlines` once per
-font and spacing choice with all the strings for the job. It shapes each
-distinct string once with Godot's TextMesh. Set `WH_GODOT` in the authoring
-environment (paths.local.sh), or pass `{godot: executable}`. The default face
-is Godot's bundled font. Pass `{font: localFontPath}` for another font you can
-use. Record the font and version with the model for repeatable results.
+font and spacing choice with all the strings for the job, and name the font
+file: `{ font: file }` is required, and a font without one of the letters
+stops. `tracking` adds space between letters in 48ths of the font size (2 if
+left out). Record the font and version with the model for repeatable results.
 Neither the world build nor the game needs that font file.
 
 ```js
-const outlines = fontOutlines(["HALL", "08"]);
+const outlines = fontOutlines(["HALL", "08"], { font: "path/to/font.ttf" });
 const letters = lettering(outlines.get("HALL"), { height: 0.6, depth: 0.06 });
 const plate = lettering(outlines.get("08"), {
   height: 0.3, depth: 0.08, board: [0.8, 0.45], tolerance: 0.003,
@@ -671,6 +670,19 @@ report, the groups' colours near and far (`colours`), each part's heights,
 triangles, swatch and colour (a solid's named ranges with theirs, `ranges`), plan and
 the middles of its roof and of its underside open to the ground, and the
 steps.
+
+**Finding a building's triangles.** In `todo.json`, match the map ID to
+`key` in `building_files` or `looks`. For a near build, `owner` is the T0
+tile address. In the GLB's `pieces` mesh, all the building's materials
+carry that key, including its detached parking solids. A hero's far pieces
+keep it too. A look uses boxes from T1 on.
+
+With `readTile` from `pipeline/lib/glb-read.mjs`, the key at triangle
+offset `i` in a primitive's index array is
+`tile.features[prim.feature_ids[prim.indices[i]]].key`. For a material edit,
+compare the decoded position triples per key across all primitives,
+allowing for triangle order. Compare materials and vertex colours separately.
+See `tests/swatch-parts.test.mjs` for two buildings sharing the same geometry.
 
 **Tests.** `tests/building-wiring.test.mjs`: the solids in world
 coordinates (winding and volume kept, the two groups, the far form's

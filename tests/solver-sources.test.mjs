@@ -11,7 +11,7 @@ test("solver dependencies follow imports, reexports, cycles and the wall subproc
     mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), text);
   }
-  for (const name of ["game/materials.json","package-lock.json","node_modules/pkg/index.js",
+  for (const name of ["assets/materials.json","package-lock.json","node_modules/pkg/index.js",
     "pipeline/build-slice.mjs","tools/lib/point-cloud-fetch.mjs",
     "pipeline/walls/transfer/source.mjs","pipeline/walls/transfer/survey-plan.mjs",
     "pipeline/steps/read-site.mjs","pipeline/steps/read-world.mjs","pipeline/steps/map-layers.mjs",
@@ -40,7 +40,7 @@ test("solver dependencies follow imports, reexports, cycles and the wall subproc
   renameSync(join(root, "node_modules"), join(root, "installed"));
   symlinkSync(join(root, "installed"), join(root, "node_modules"));
   beforeLink.check();
-  put("game/materials.json", "{}");
+  put("assets/materials.json", "{}");
   assert.throws(beforeLink.check, /changed/);
   put("pipeline/lib/roads.mjs", "await import(path)");
   assert.throws(grading, /roads.mjs/);
@@ -58,7 +58,7 @@ test("window producers ignore facade edits and bind mesher dependencies", () => 
     mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), text);
   }
-  for (const file of ["package-lock.json","game/materials.json","pipeline/build-slice.mjs",
+  for (const file of ["package-lock.json","assets/materials.json","pipeline/build-slice.mjs",
     "node_modules/pkg/index.js","pipeline/lib/far-mesh.mjs"]) put(file);
   put("package.json","{}");
   put("pipeline/lib/mesh-window.mjs",'import "./far-mesh.mjs"');

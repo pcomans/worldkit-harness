@@ -51,7 +51,7 @@ In this harness one unit is one metre (docs/CHUNK_FORMAT.md, Units and coordinat
 
 Pin and report:
 
-- engine version, renderer, import settings, material resource, shader or `StandardMaterial3D` parameters;
+- player revision, graphics settings, texture maps, material or shader parameters;
 - exact scene path, receiver node/object ID, material surface/slot, mesh dimensions, transform, and UV convention;
 - physical tile span and repeat counts;
 - camera transform, FOV, resolution, environment, and light transforms.

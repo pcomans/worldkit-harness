@@ -204,7 +204,7 @@ test("wall fitting reuses an untouched tile but never an edited one", async () =
     return createHash("sha256").update(bytes).digest("hex");
   }
   const origin = { lon: 0, lat: 0 }, projection = createProjection(origin);
-  const materials = JSON.parse(readFileSync(new URL("../game/materials.json", import.meta.url))).materials;
+  const materials = JSON.parse(readFileSync(new URL("../assets/materials.json", import.meta.url))).materials;
   const L = 18, x = 2 ** L, y = x / 2, id = [L, x, y].join("-");
   const rectMm = tileLinesMm(L, x, y, projection).map(Math.round);
   const opts = { L, x, y, rectMm }, stage = { ...flatTile(0, rectMm), barrier_boxes: 0 };

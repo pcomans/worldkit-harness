@@ -27,6 +27,9 @@ import { eptSourcesOf } from "./fixtures/point-cloud.mjs";
 import { PLACE_PATH } from "./fixtures/synthetic/place.mjs";
 import { drawn, syntheticPlace, temporaryDir } from "./helpers.mjs";
 
+// No test may reach a machine's own backup; those that need one name a folder.
+process.env.WK_INPUTS_REMOTE = "";
+
 const quiet = () => {};
 const md5Of = (buffer) => createHash("md5").update(buffer).digest("hex");
 
@@ -280,7 +283,7 @@ test("the command line: a dry run's total is a limit the download keeps to; a fa
     // the extract's) is not known, so neither is the total.
     const blind = await run("--dry-run");
     assert.ok(!blind.ok);
-    assert.match(blind.error, /the dry run has no byte total: 1 steps not planned \(the terrain's area holds the place's buildings, whole, which need the new extract/u);
+    assert.match(blind.error, /the dry run has no byte total:\n.*final terrain extent.*mid-atlantic-test-261117\.osm\.pbf/u);
     assert.equal(server.gets.get(dated), undefined, "the region file is not downloaded");
     assert.deepEqual(files(dir).filter((f) => !f.startsWith("place/place.json") && !f.startsWith("place/sources.json")), [], "a dry run leaves nothing");
     // The region file in the cache: a total.
@@ -293,9 +296,22 @@ test("the command line: a dry run's total is a limit the download keeps to; a fa
     // The catalog's answer (the survey lock) is read and counted too.
     assert.equal(total, exportTiffBound(terrain.width, terrain.height) + index + JSON.stringify(CATALOG).length, dry.lines.at(-1));
     assert.deepEqual(files(dir).filter((f) => !f.startsWith("place/place.json") && !f.startsWith("place/sources.json") && !f.startsWith("cache/")), [], "a dry run leaves nothing");
-    // A download given exactly the dry run's total succeeds, and counts no more.
+    // A download given exactly the dry run's total succeeds, and counts no
+    // more. A backup that cannot be written is said, with the files kept.
+    const backup = temporaryDir();
+    writeFileSync(join(backup, "geofabrik"), "a file where the folder goes");
+    process.env.WK_INPUTS_REMOTE = backup;
+    const unsaved = await run("--download", "--max-bytes", String(total));
+    assert.match(unsaved.error ?? "", /files are saved here, but backing them up \(WK_INPUTS_REMOTE\) failed/u);
+    assert.ok(existsSync(join(dirname(placePath), "data/terrain.tif")));
+    rmSync(join(backup, "geofabrik"));
     const real = await run("--download", "--max-bytes", String(total));
+    process.env.WK_INPUTS_REMOTE = "";
     assert.ok(real.ok, real.error);
+    // The backup holds the regional map and every pinned file, and nothing else.
+    const lock = JSON.parse(readFileSync(join(dirname(placePath), "downloads.lock.json"), "utf8"));
+    assert.deepEqual(files(backup), ["geofabrik/mid-atlantic-test-261117.osm.pbf", ...new Set(Object.values(lock.files).map((hash) => `objects/${hash}`))].sort());
+    assert.deepEqual(readFileSync(join(backup, "geofabrik/mid-atlantic-test-261117.osm.pbf")), region);
     assert.ok(existsSync(join(dirname(placePath),"downloads.lock.json")));
     assert.ok(existsSync(join(dirname(placePath),"data/terrain.tif")));
     const got = Number(/^downloaded (\d+) bytes of the (\d+)/u.exec(real.lines.at(-1))?.[1]);
@@ -305,7 +321,7 @@ test("the command line: a dry run's total is a limit the download keeps to; a fa
     declareSize = false;
     const unsized = await run("--dry-run");
     assert.ok(!unsized.ok);
-    assert.match(unsized.error, /the dry run has no byte total: 1 steps not planned \(the terrain's area .*\), 1 of 2 downloads of unknown size \(e\.g\. .*mid-atlantic-test-261117\.osm\.pbf\)/u);
+    assert.match(unsized.error, /the dry run has no byte total:\n.*final terrain extent.*\n1 of 2 downloads of unknown size \(e\.g\. .*mid-atlantic-test-261117\.osm\.pbf\)/u);
     assert.ok(!unsized.lines.some((line) => line.startsWith("the dry run's total")));
     // A snapshot Geofabrik does not have (404): refused, naming it.
     record(md5Of(Buffer.from("another day")));
@@ -372,6 +388,52 @@ test("the region file: only 404 or 410 is \"no longer given\"; other failures ar
     md5Route = null;
     assert.equal((await fetchRegionFile(io, { latestUrl, pinned, cacheDir })).from_cache, true);
   } finally {
+    await server.close();
+  }
+});
+
+// A snapshot Geofabrik removed comes from the inputs backup when one is set
+// and holds it: by the recorded MD5, under the byte limit, planned by a dry run.
+test("the region file: one Geofabrik no longer gives is taken from the inputs backup, checked and counted", async () => {
+  const old = Buffer.from("the region's map data, the recorded day");
+  const name = "r-261117.osm.pbf";
+  const server = await serve({});
+  const backup = temporaryDir();
+  process.env.WK_INPUTS_REMOTE = backup;
+  try {
+    const cacheDir = temporaryDir();
+    const pinned = { file: name, md5: md5Of(old), replication_timestamp: "2026-11-17T21:24:30Z" };
+    const fetch = (io) => fetchRegionFile({ ...io, note: quiet }, { latestUrl: server.url("/gf/r/r-latest.osm.pbf"), pinned, cacheDir });
+    const real = (maxBytes) => networkIo({ root: cacheDir, maxBytes });
+    // A backup without the map (empty, or holding another day's) is named in the refusal.
+    const without = /Geofabrik no longer gives it .*, and the inputs backup \(WK_INPUTS_REMOTE\) does not hold it/u;
+    await assert.rejects(fetch(real(1e6)), without);
+    mkdirSync(join(backup, "geofabrik"));
+    writeFileSync(join(backup, "geofabrik", "r-261118.osm.pbf"), "another day");
+    await assert.rejects(fetch(real(1e6)), without);
+    // Other bytes under its name are refused, and leave nothing.
+    const held = join(backup, "geofabrik", name);
+    writeFileSync(held, "other bytes");
+    await assert.rejects(fetch(real(1e6)), /the inputs backup's r-261117\.osm\.pbf has MD5 [0-9a-f]{32}, the place records/u);
+    writeFileSync(held, old);
+    utimesSync(held, new Date("2026-11-18T09:00:00Z"), new Date("2026-11-18T09:00:00Z"));
+    await assert.rejects(fetch(real(old.length - 1)), /stopped before downloading it/u);
+    assert.deepEqual(files(cacheDir), []);
+    const dry = dryRunIo({ root: cacheDir, meta: networkIo({ root: cacheDir, maxBytes: 1e6 }), log: quiet });
+    assert.equal((await fetch(dry)).in_hand, false);
+    assert.equal(dry.plan().downloads, old.length);
+    assert.deepEqual(files(cacheDir), []);
+    const io = real(old.length);
+    const got = await fetch(io);
+    assert.deepEqual(readFileSync(join(cacheDir, name)), old);
+    assert.deepEqual([got.md5, got.bytes, got.from_cache, got.downloaded_at], [pinned.md5, old.length, true, "2026-11-18T09:00:00.000Z"]);
+    assert.equal(io.downloaded(), old.length);
+    // A backup that cannot be read is said, not taken for an empty one.
+    rmSync(join(cacheDir, name));
+    process.env.WK_INPUTS_REMOTE = "no-such-remote:bucket";
+    await assert.rejects(fetch(real(1e6)), /the inputs backup \(WK_INPUTS_REMOTE\) could not be read/u);
+  } finally {
+    process.env.WK_INPUTS_REMOTE = "";
     await server.close();
   }
 });
@@ -503,7 +565,12 @@ test("the terrain: each export and the joined raster checked before they are kep
     assert.ok(existsSync(one.staged) && !existsSync(final), "staged, not yet in place");
     assert.equal(one.bytes, statSync(one.staged).size, "the size recorded is the file's");
     // Bands, joined and checked.
+    const notes = [];
+    io.note = text => notes.push(text);
     const banded = await fetchTerrain(io, t, final, { piecesDir: join(dir, "place", "pieces") });
+    assert.deepEqual(notes.filter(line => line.startsWith("terrain piece ")).map(line => line.split(" (")[0]),
+      ["terrain piece 1 of 3", "terrain piece 2 of 3", "terrain piece 3 of 3"]);
+    assert.match(notes.at(-1), /shared pixels: \d+ compared/);
     assert.equal(banded.seams.length, 2);
     // The size recorded (sources.json terrain.bytes, which builds check the
     // file against) is the joined file's, not the pieces' downloads.

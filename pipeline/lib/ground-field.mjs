@@ -91,6 +91,18 @@ export const FIELD_DEFAULTS = Object.freeze({
   most_reach_m: 20,
 });
 
+/** How far a change to what the field reads can move the ground: past a
+ * road's fit (its strip, `widest` the widest road's width), a mask, a
+ * water's outline or a survey vertex. A vertex takes the brush of anchors
+ * within the most reach, held by masks and by the opposite brush as far off
+ * (and a step), itself led by anchors and masks as far again; an anchor
+ * reads the fit within a half width and a cell's diagonal of itself. */
+export function fieldReach(gridM, widest) {
+  const { subdivision, most_reach_m: most } = FIELD_DEFAULTS;
+  const g = gridM / subdivision;
+  return 2 * (most + g) + widest / 2 + g * Math.SQRT2 + CARRY_BASE_M + gridM;
+}
+
 const orient = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 const smooth = (t) => t * t * (3 - 2 * t);
 
@@ -114,10 +126,13 @@ export function nearestInTriangle(P, p) {
   return best;
 }
 
-// A binary max-heap of (key, item).
+// A binary max-heap of (key, item); of equal keys the lowest item first.
+// Items are vertices in row order, so what is popped round a vertex does not
+// hang on what else is in the heap.
 function maxHeap() {
   const keys = [];
   const items = [];
+  const above = (a, b) => keys[a] > keys[b] || (keys[a] === keys[b] && items[a] < items[b]);
   return {
     get size() { return keys.length; },
     push(key, item) {
@@ -126,7 +141,7 @@ function maxHeap() {
       items.push(item);
       while (k > 0) {
         const up = (k - 1) >> 1;
-        if (keys[up] >= keys[k]) break;
+        if (!above(k, up)) break;
         [keys[up], keys[k]] = [keys[k], keys[up]];
         [items[up], items[k]] = [items[k], items[up]];
         k = up;
@@ -142,8 +157,8 @@ function maxHeap() {
         for (;;) {
           const [l, r] = [2 * k + 1, 2 * k + 2];
           let m = k;
-          if (l < keys.length && keys[l] > keys[m]) m = l;
-          if (r < keys.length && keys[r] > keys[m]) m = r;
+          if (l < keys.length && above(l, m)) m = l;
+          if (r < keys.length && above(r, m)) m = r;
           if (m === k) break;
           [keys[m], keys[k]] = [keys[k], keys[m]];
           [items[m], items[k]] = [items[k], items[m]];
@@ -209,7 +224,7 @@ export function gradedField({ surface, gridM, fit, lines = {}, roads, clip, sea 
   for (const polygon of sources) for (const ring of polygon) for (const [x, y] of ring) [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
   const pad = most + 4 * g;
   const [i0, j0] = [Math.floor((x0 - pad) / g), Math.floor((y0 - pad) / g)];
-  const [nx, ny] = roads.length === 0 ? [0, 0] : [Math.ceil((x1 + pad) / g) - i0 + 1, Math.ceil((y1 + pad) / g) - j0 + 1];
+  const [nx, ny] = sources.length === 0 ? [0, 0] : [Math.ceil((x1 + pad) / g) - i0 + 1, Math.ceil((y1 + pad) / g) - j0 + 1];
   // Of the box, only the blocks of BLOCK × BLOCK vertices within twice the
   // pad of a road or a water are held (a place of several areas apart, or a long
   // diagonal road, leaves most of its box far from any road): every vertex

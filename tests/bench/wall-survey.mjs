@@ -136,7 +136,7 @@ for (const stage of ["roads", "field", "walls"]) assert.ok(logs.some(line => lin
 const hashes = root => readdirSync(root, { recursive: true, withFileTypes: true })
   .filter(f => f.isFile()).map(f => [join(f.parentPath, f.name).slice(root.length), fileSha256(join(f.parentPath, f.name))]).sort();
 assert.deepEqual(hashes(join(again, "tiles")), hashes(join(out, "tiles")));
-for (const file of ["walls.json", "world.json", "drive.json"])
+for (const file of ["walls.json", "world.json"])
   assert.deepEqual(read(join(again, file)), read(join(out, file)));
 // Reviewed and stale labels alter only the report, even on a cache hit.
 const world = join(scratch.path, "world"), labeled = join(scratch.path, "labeled");

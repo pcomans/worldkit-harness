@@ -35,14 +35,13 @@
 //                         level 18), T1 quarters (17), T2 cells (16), T3 (15),
 //                         T4 (14)
 //   world.json            the frame, water level, levels, car starts (the
-//                         build's own record; the game reads tiles/)
-//   drive.json            the drive test's runs across cell borders
+//                         build's own record; the player reads tiles/)
 //   walls.json            connected wall coverage, seating and terrain edits on surveyed graded builds
 //   stats.json            counts per tile and level, border vertices, sizes,
 //                         times, memory, the worst vertical error
 import { relative } from "node:path";
 import { buildInputs } from "./lib/shared-cache.mjs";
-import { prepareGame } from "../tools/world-assets.mjs";
+import { prepareAssets } from "../tools/world-assets.mjs";
 import { readSite, UsageError } from "./steps/read-site.mjs";
 import { readWorld } from "./steps/read-world.mjs";
 import { mapLayers } from "./steps/map-layers.mjs";
@@ -77,7 +76,7 @@ import { buildResult } from "./steps/build-result.mjs";
 export function buildWorld(args, observer = {}, command = ["node", relative(process.cwd(), import.meta.filename), ...args]) {
   using inputs = buildInputs();
   const site = readSite({ args, observer, command, inputs });
-  site.game = prepareGame(site.out);
+  site.assets = prepareAssets(site.out);
   const world = readWorld({ site });
   const layers = mapLayers({ site, world });
   const files = resolveBuildingFiles({ site, world, layers });
@@ -105,7 +104,7 @@ export function buildWorld(args, observer = {}, command = ["node", relative(proc
   const drive = checkDrive({ site, layers, plans, decks });
   writeTodo({ site, world, layers, files, plans, walls: placedWalls, decks, buildings, buildingLists, objects, nearTiles, issues, review, drive });
   const stats = writeStats({ site, world, terrain, writer, treeOutput });
-  const verdict = buildResult({ site, world, layers, terrain, decks, buildings, boxes, roadChecks, issues, review, drive, stats });
+  const verdict = buildResult({ site, world, layers, terrain, decks, buildings, boxes, writer, roadChecks, issues, review, drive, stats });
   // A completed build may report failures. An interrupted one never seals a capture.
   observer.finish?.({
     origin: site.place.origin, clip: site.clip, barrierLines: walls.barrierLines,

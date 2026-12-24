@@ -79,6 +79,18 @@ impl TileId {
         })
     }
 
+    /// `w/t/14/5232/11639`: where the tree keeps this tile's file of a kind, `t`ile or `s`ubtree.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn uri(self, kind: char) -> String {
+        let half = 1 << self.level;
+        let (side, x) = if self.x < half {
+            ('w', self.x)
+        } else {
+            ('e', self.x - half)
+        };
+        format!("{side}/{kind}/{}/{x}/{}", self.level, self.y)
+    }
+
     /// `w/t/14/5232/11639.glb`: a hemisphere root and the address inside it.
     pub fn from_uri(uri: &str) -> Option<Self> {
         let mut parts = uri.split(['/', '.']);
@@ -146,10 +158,14 @@ impl Frame {
         (lonlat, (e - ecef(lonlat, 0.0)).dot(axes(lonlat).y_axis))
     }
 
+    /// The local east, up and south axes at any point, expressed in this scene.
+    pub fn orientation(&self, lonlat: DVec2) -> Quat {
+        Quat::from_mat3(&(self.axes.transpose() * axes(lonlat)).as_mat3())
+    }
+
     /// Places a tile's own frame: metres east, up and south of its north-west corner.
     pub fn tile(&self, id: TileId) -> Transform {
-        let turn = (self.axes.transpose() * axes(id.corner())).as_mat3();
-        Transform::from_translation(self.to_scene(id.corner(), 0.0)).with_rotation(Quat::from_mat3(&turn))
+        Transform::from_translation(self.to_scene(id.corner(), 0.0)).with_rotation(self.orientation(id.corner()))
     }
 }
 

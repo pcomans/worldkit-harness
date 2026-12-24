@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
@@ -42,8 +42,8 @@ test("fresh and restored road and terrain queries agree including attribution, c
   const ground = (x, y) => 5 + 0.01 * x + (Math.abs(y) < 1 ? 0.4 : 0.03 * y);
   const settings = { gridM: 1, surveyM: 1, noiseM: 0.02, limits: DEFAULT_LIMITS };
   const roads = stageCache(place, "roads", { ways, settings });
-  const fit = fitWays(ways, ground, settings, roads.read);
-  const again = fitWays(ways, unexpected, settings, roads.read);
+  const fit = fitWays(ways, ground, settings, { whole: roads.read });
+  const again = fitWays(ways, unexpected, settings, { whole: roads.read });
   assert.deepEqual(again.mesh(), fit.mesh());
   const square = (x, y) => [[[-x, -y], [x, -y], [x, y], [-x, y]]];
   const spec = {
@@ -169,4 +169,30 @@ test("mesh windows are shared locally and never consult the private solver remot
   const file = solveFile(place, "window", task().key);
   writeFileSync(file, "truncated");
   assert.throws(() => task().read(() => assert.fail("unexpected recompute")), /Corrupt window/);
+});
+
+test("a window refuses a source edited while the build runs, though its size and time are the old ones, and one added", async t => {
+  const root = temporaryDir();
+  t.mock.property(process, "env", { ...process.env, WK_CACHE_REMOTE: "", WK_CACHE_ROOT: root });
+  const lib = join(root, "pipeline", "lib");
+  mkdirSync(lib, { recursive: true });
+  mkdirSync(join(root, "tools", "lib"), { recursive: true });
+  writeFileSync(join(root, "tools", "lib", "point-cloud-fetch.mjs"), "");
+  writeFileSync(join(root, "package-lock.json"), "{}");
+  for (const name of ["solver-sources", "solution-archive", "shared-cache"])
+    writeFileSync(join(lib, name + ".mjs"), `export * from ${JSON.stringify(new URL(`../pipeline/lib/${name}.mjs`, import.meta.url).href)};`);
+  copyFileSync(new URL("../pipeline/lib/solve-cache.mjs", import.meta.url), join(lib, "solve-cache.mjs"));
+  const source = join(lib, "made-up.mjs");
+  writeFileSync(source, "// one");
+  const { stageCache: cache } = await import(pathToFileURL(join(lib, "solve-cache.mjs")));
+  const task = () => cache(place, "window", { tile: "a" });
+  assert.equal(task().read(() => 1), 1);
+  const { atime, mtime } = statSync(source);
+  writeFileSync(source, "// two");
+  utimesSync(source, atime, mtime);
+  assert.throws(task, /sources changed/u);
+  writeFileSync(source, "// one");
+  assert.equal(task().read(unexpected), 1);
+  writeFileSync(join(lib, "added.mjs"), "");
+  assert.throws(task, /sources changed/u);
 });

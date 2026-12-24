@@ -12,7 +12,7 @@ import { createProjection } from "../../pipeline/lib/projection.mjs";
 import { T_LEVELS, tileBounds } from "../../pipeline/lib/quad-grid.mjs";
 import { tileGlb } from "../../pipeline/lib/tiles3d-write.mjs";
 
-export const MATERIALS = JSON.parse(readFileSync(new URL("../../game/materials.json", import.meta.url), "utf8")).materials;
+export const MATERIALS = JSON.parse(readFileSync(new URL("../../assets/materials.json", import.meta.url), "utf8")).materials;
 
 /** Tile (L, x, y)'s projection (centred on it) and rectangle (plan mm: exactMm its lines, rectMm rounded as the build rounds them). */
 export function tileFrame(L, x, y) {
@@ -44,7 +44,7 @@ export function groundFan(rectMm, ring, h = 0) {
     const a = push(P(...mid, at(-1)));
     const b = push(P(...ring[k], at(k)));
     const c = push(P(...ring[(k + 1) % ring.length], at((k + 1) % ring.length)));
-    part.indices.push(a, c, b); // Godot's clockwise front, seen from above
+    part.indices.push(a, c, b); // clockwise front, seen from above
   }
   return part;
 }

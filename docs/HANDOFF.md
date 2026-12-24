@@ -100,14 +100,8 @@ mouth at the first test place, not from hope. The rules themselves are in
   code covers only the cells it builds (WORLD.md, Cut-down builds).
 - Batch several spots so they share full builds.
 - Every piece keeps its own drive points (from the road in front of it
-  to where a car must stop) in its notes. The piece test does not read
-  notes: run it with them, `game/tests/piece_test.gd --drive=<x>,<z>,<x>,<z>`;
-  without `--drive=` it drives at each piece by a rule (an upright face of
-  the piece, head on and at a slant, never onto a ramp or deck) and says
-  so, and it fails at a piece the rule finds no drive for (on a real place
-  whose only head-on approach starts on a road deck, for one): give
-  `--drive=` there (docs/PIECES.md, Tests, with the proposed `drives` field
-  that would carry a piece's own drives in the place's data).
+  to where a car must stop) in its notes. Drive them in the player
+  (docs/PIECES.md, Tests).
 - One build per checkout of the world tree at a time.
 - Never hand-merge a generated list: take either side, then run
   `node pipeline/world-lists.mjs <tree>/selections/<id>` (WORLD.md, Working in one tree at

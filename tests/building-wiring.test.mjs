@@ -22,7 +22,7 @@ import { PALETTE } from "../pipeline/lib/look-file.mjs";
 import { buildingMassing } from "../pipeline/lib/building-massing.mjs";
 import { gridX } from "../pipeline/lib/quad-grid.mjs";
 import { loadWorldTree, scanTree } from "../pipeline/lib/world-tree.mjs";
-import { treeTiles } from "./reader.mjs";
+import { pieceTriangles, treeTiles } from "./reader.mjs";
 import { BUILDING_FILE, BUILDING_FILE_BASE_M, BUILDING_FILE_WAYS, EAST_CELL, PROJECTION, squareDir, writeWorldPlace } from "./fixtures/world-place.mjs";
 import { boxesSolid } from "./fixtures/building-files.mjs";
 import { lookSet } from "./fixtures/look-set.mjs";
@@ -66,7 +66,7 @@ test("a building file's solids: the massing in world x, y, z (x east, z south), 
   const spireTop = s.far.positions.filter((p) => p[0] > 100 && Math.abs(p[1] - BUILDING_FILE_BASE_M - 13) < 1e-9);
   assert.deepEqual([...new Set(spireTop.map((p) => `${Math.round(p[0])},${Math.round(-p[2])}`))].sort(), ["108,108", "108,112", "112,108", "112,112"]);
   assert.deepEqual(s.far.groups.map((g) => g.colour), s.colours.far.map((c) => [1, 3, 5].map((k) => Number.parseInt(c.slice(k, k + 2), 16))));
-  // Its parts as the game's test reads them: the tower's lantern's top, the bridge's underside.
+  // Its parts: the tower's lantern's top, the bridge's underside.
   const parts = new Map(s.parts.map((p) => [p.id, p]));
   assert.deepEqual([parts.get("tower/lantern").top_m, parts.get("bridge").bottom_m], [80, 26]);
   assert.ok(parts.get("bridge").under_at[0] > 90 && parts.get("bridge").under_at[0] < 100);
@@ -114,11 +114,8 @@ const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 const tilesOf = (out) => [0, 1, 2, 3, 4].map((T) => treeTiles(out, { T, projection: PROJECTION }).map((t) => ({ ...t, buildings: t.buildings.map((b) => ({ ...b, base_elevation_m: b.base_m, height_m: b.top_m - b.base_m })) })));
 // The outline's box (world x east, z south), and 1.5 m round it (the file's overhang).
 const [X0, X1, Z0, Z1] = [40 - 1.6, 120 + 1.6, -120 - 1.6, -92 + 1.6];
-const inBox = ([x, , z]) => x >= X0 && x <= X1 && z >= Z0 && z <= Z1;
-// A tile's pieces' triangles lying wholly in the building's box: the building file's solid (the tile
-// keeps a piece's triangles, not which solid each was: tests/reader.mjs), or null.
 const fileSolid = (tile) => {
-  const triangles = tile.pieces.filter((p) => p.triangles.every((t) => t.points.every(inBox))).flatMap((p) => p.triangles);
+  const triangles = pieceTriangles(tile, "w200");
   return triangles.length ? { triangles, positions: triangles.flatMap((t) => t.points) } : null;
 };
 const recordIn = (b) => b.rings[0].every(([x, z]) => x > X0 && x < X1 && z > Z0 && z < Z1);
@@ -183,7 +180,7 @@ test("end to end: the file's solids in exactly one owner tile a level, the box a
   // The owner: the T0 tile of the outline's centroid, and its parents.
   assert.equal(owners[0], entry.owner);
   // Two builds of one place: the same bytes, every tile, index and list.
-  const files = (root) => readdirSync(root, { recursive: true }).filter((f) => /^tiles\//u.test(f) || ["world.json", "todo.json", "drive.json"].includes(f)).sort();
+  const files = (root) => readdirSync(root, { recursive: true }).filter((f) => /^tiles\//u.test(f) || ["world.json", "todo.json"].includes(f)).sort();
   assert.deepEqual(files(outs.again), files(outs.a));
   for (const f of files(outs.a)) if (statSync(join(outs.a, f)).isFile()) assert.ok(readFileSync(join(outs.a, f)).equals(readFileSync(join(outs.again, f))), `${f} differs between two builds`);
   // Without the file the same place's tiles are the same bytes, but the owner's five (the map's box and parts drawn there instead).

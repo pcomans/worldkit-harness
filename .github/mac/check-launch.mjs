@@ -1,17 +1,14 @@
 import { readFileSync } from "node:fs";
 
-export function checkLaunch(log) {
-  const error = log.match(/^\s*(?:SCRIPT )?ERROR:.*$/m);
+/** Refuses a launch that did not open one release, stand the player on its ground and draw it whole. */
+export function checkLaunch(log, picture) {
+  const lines = log.replaceAll(/\x1b\[[0-9;]*m/g, "");
+  const error = lines.match(/^.*(?:\bERROR\b|panicked at).*$/m);
   if (error) throw new Error(error[0]);
-  const releases = log.match(/^HOSTED RELEASE [0-9a-f]{64}$/gm);
-  if (releases?.length !== 1) throw new Error("Expected one hosted release from the exported game");
-  const reports = log.split("\n").filter(line => line.startsWith("MEASURE "));
-  if (reports.length !== 1) throw new Error("Expected one MEASURE report from the exported game");
-  const report = JSON.parse(reports[0].slice(8));
-  if (report.platform !== "macOS" || !(report.load_total_ms > 0) ||
-      report.player?.enabled !== true || report.player.collides !== true) {
-    throw new Error("Mac export did not finish loading with a playable start");
-  }
+  if (lines.match(/ release [0-9a-f]{64}$/gm)?.length !== 1) throw new Error("Expected the app to open one release");
+  for (const mark of ["ground under the player", "trees and textures too"])
+    if (!lines.includes("load: " + mark)) throw new Error("The app never logged: " + mark);
+  if (picture.subarray(1, 4).toString() !== "PNG") throw new Error("Expected a picture of the start");
 }
 
-if (import.meta.main) checkLaunch(readFileSync(process.argv[2], "utf8"));
+if (import.meta.main) checkLaunch(readFileSync(process.argv[2], "utf8"), readFileSync(process.argv[3]));

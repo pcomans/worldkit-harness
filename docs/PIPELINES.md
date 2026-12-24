@@ -46,7 +46,7 @@ flowchart TD
   class U,V,X,Y,Z future
   W --> D
   H -->|Investigate failures and rebuild| B
-  H -->|Pass| N["Release · Player + assets + tiles"]
+  H -->|Pass| N["Release · Assets + tiles"]
   subgraph runtime["03 · Runtime"]
     M["Load one release in the player"]
     P["Stream nearby tiles and choose detail by distance"]
@@ -143,7 +143,8 @@ surfaces. See [the execution order](build-pipeline.html) and
 
 **Output.** The builder writes a tile hierarchy rooted at
 `tiles/tileset.json`, a model library and reports including `todo.json`.
-A pinned build also stages a matching project for the [earlier player](../game/README.md).
+A pinned build also stages the models and textures it was built with in
+`assets/`, where the [player](../player/README.md) finds them.
 
 **Acceptance.** Check the exit status and review the reports for ground
 displacement, clearance, open edges and unsupported geometry. Inspect
@@ -155,19 +156,18 @@ record or general rule and rebuild.
 ### Release handoff
 
 Pack a successful joined build or an approved preview with [the release tool](WORLD_STORAGE.md#local-releases).
-Verify the manifest before activation. The release ID binds the player,
-assets, library and tiles. Keep the prior ID available for rollback.
-Opening a session resolves the active release once.
+The release ID binds the assets, library and tiles. Keep the prior release
+available for rollback.
 
 For [hosted distribution](PUBLISHING.md), publish the verified world
 to Vercel Blob. A session pins the active manifest and reads nearby tiles,
-tree models and imported textures on demand. Reuse the installed player
+tree models and compressed textures on demand. Reuse the installed player
 for compatible world updates.
 
 ## 3. Runtime
 
-**Input.** The [Bevy player](../player/README.md) opens a published release. A build on
-your own disk still opens in the [earlier player](../game/README.md).
+**Input.** The [player](../player/README.md) opens a published release, or
+a build straight from its output folder.
 
 **Process.** The player requests tiles around the person or the car. It
 keeps the parent tile until all required children are ready. The finest
@@ -176,7 +176,7 @@ fades into haze. If the ground below has not arrived, the person waits
 where they are. A tile that fails is named in the log and asked for again.
 
 **Output.** A playable session remains on the release it opened. A new
-session picks up an activation or rollback.
+session picks up an update or rollback.
 
 **Acceptance.** Repeat a route across a tile boundary. Check for visible
 gaps, collision discontinuities and changes in frame time. Compare fixed
@@ -205,8 +205,8 @@ that a new survey agrees with it.
 | [Derive](DECKS.md) | Survey stations, roof heights, roof shapes and trees belong to the selection. | Distinguish an upper deck return from an unseen lower deck. Resolve disagreements with the original evidence. |
 | [Author](WORLD.md) | Global records hold accepted looks, profiles, structures, pieces and decisions. | Overlapping selections read the same records. Generated lists stay under `world/selections/<id>/`. |
 | [Grade](GRADING.md) | The wall fit, road elevations and terrain field feed the mesh builder. | Check fitted grades, wall contact and both approaches. A cache hit says nothing about the current build verdict. |
-| [Build](REFINING.md) | A pinned asset checkout supplies the models and textures. The harness writes the player project, model library, tile tree and reports. | Read `todo.json` and the exit status. A failed build can still write tiles for inspection. |
-| [Release](WORLD_STORAGE.md#local-releases) | A completed pinned build supplies `complete.json` and verified inventories. | Pack, activate, open a fresh session and inspect the same view. Roll back by activating the previous verified release. |
+| [Build](REFINING.md) | A pinned asset checkout supplies the models and textures. The harness writes the staged assets, model library, tile tree and reports. | Read `todo.json` and the exit status. A failed build can still write tiles for inspection. |
+| [Release](WORLD_STORAGE.md#local-releases) | A completed pinned build supplies `complete.json` and verified inventories. | Pack, open the packed release and inspect the same view. Roll back by opening the previous verified release. |
 
 ## What repeats on another worktree
 
@@ -237,8 +237,7 @@ explains the manifests, access boundaries and verification before eviction.
 Change a bridge's measured description in the world repository. Change
 the reusable mesher in the harness. Change a reusable model in the
 asset repository, then update the world's `assets.lock.json` commit and
-file digests. Rebuild against that pin. A release binds all three revisions
-to one player and tile set. An open session retains the version it opened.
+file digests. Rebuild against that pin. A release records all three revisions. An open session retains the version it opened.
 
 Use [the migration rehearsal](WORLD_STORAGE.md#rehearse-in-a-disposable-world-checkout)
 before cutover. Compare the same views, verify changed evidence and keep

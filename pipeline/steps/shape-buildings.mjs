@@ -26,9 +26,15 @@ export function heroTop(positions) {
   return top;
 }
 
+export function lookNeighbourhood(footprint) {
+  const bb = bounds(footprint);
+  const NEAR_M = 60;
+  return (o) => !(o.max_x < bb.min_x - NEAR_M || o.min_x > bb.max_x + NEAR_M || o.max_y < bb.min_y - NEAR_M || o.min_y > bb.max_y + NEAR_M);
+}
+
 /** Resolve the masses, openings, looks and roofs against the graded field. */
 export function shapeBuildings({
-  site: { place, projection, surface, mapFeatures, piers, clip },
+  site: { place, projection, surface, mapFeatures, piers, clip, surfaceOf = () => surface },
   world: { tree, heights, roofShapes, roofChoices },
   layers: { all, passagePlan, partsNotDrawn, partShapes, allBuildings, passageLines, openingsPlanned },
   files: { fileBuildings },
@@ -63,8 +69,9 @@ export function shapeBuildings({
   const boxOf = new Map(allBuildings.map(({ feature, footprint }) => {
     const key = feature.source_key;
     const support = pierUnder(footprint, piers.decks);
-    baseEvidence.set(key, support ? (support.floating ? "guess: " : "measured: ") + support.key + " " + support.evidence : "measured: lowest survey ground along the outline");
-    const profile = groundProfile(footprint, support ? deckSurface(support) : surface);
+    const ground = support ? deckSurface(support) : surfaceOf(key);
+    baseEvidence.set(key, support ? (support.floating ? "guess: " : "measured: ") + support.key + " " + support.evidence : ground.evidence ?? "measured: lowest survey ground along the outline");
+    const profile = groundProfile(footprint, ground);
     footOf.set(key, profile.base_elevation_m);
     highOf.set(key, profile.max_elevation_m);
     const given = buildingHeight(feature.tags);
@@ -163,7 +170,7 @@ export function shapeBuildings({
     const box = bounds(plan);
     return combine(ClipType.Union, [], ribbonsOf.filter((r) => boundsOverlap(r.box, box)).flatMap((r) => r.plan));
   };
-  const inParts = buildingsInParts({ decks: piers.decks, buildings: allBuildings.filter((b) => !fileBuildings.has(b.feature.source_key)), partsOf: partsNotDrawn, partShapes, boxOf, footOf, highOf, takenOf, raisedOf, surface, clip, ribbonsUnder,
+  const inParts = buildingsInParts({ decks: piers.decks, buildings: allBuildings.filter((b) => !fileBuildings.has(b.feature.source_key)), partsOf: partsNotDrawn, partShapes, boxOf, footOf, highOf, takenOf, raisedOf, surfaceOf, clip, ribbonsUnder,
     drawnBy: new Map([...fileBuildings.values()].map((f) => [f.key, f.look ? `its look (${f.folder})` : f.member ? `its member file (${f.folder})` : `its building file (${f.folder})`])) });
   const bandsOf = inParts.bandsOf;
   const canopySupport = mappedSupport(mapFeatures);
@@ -290,10 +297,9 @@ export function shapeBuildings({
     const lookBuildings = [...fileBuildings.values()].filter((f) => f.look);
     const failures = [];
     const byKey = new Map(allBuildings.map((b) => [b.feature.source_key, b]));
-    const inLookParts = lookBuildings.length ? buildingsInParts({ decks: piers.decks, buildings: lookBuildings.map((f) => byKey.get(f.key)), partsOf: partsNotDrawn, partShapes, boxOf, footOf, highOf, takenOf, raisedOf, surface, clip, ribbonsUnder }) : null;
+    const inLookParts = lookBuildings.length ? buildingsInParts({ decks: piers.decks, buildings: lookBuildings.map((f) => byKey.get(f.key)), partsOf: partsNotDrawn, partShapes, boxOf, footOf, highOf, takenOf, raisedOf, surfaceOf, clip, ribbonsUnder }) : null;
     for (const [key, banded] of inLookParts?.bandsOf ?? []) lookBandsOf.set(key, banded);
     const levelsOf = (tags) => (Number.isInteger(Number(tags["building:levels"])) && Number(tags["building:levels"]) > 0 ? Number(tags["building:levels"]) : null);
-    const NEAR_M = 60;
     // A neighbour's top: its tallest drawn height (W1 review R1), not its
     // outline's box: a hero's highest solid, the highest band of a building
     // in parts (its own, or a look's, as rule e takes them), else its box.
@@ -320,8 +326,7 @@ export function shapeBuildings({
         if (roofTagged(f.tags)) throw new Error(`${f.key}: a roof (building=roof): a look dresses walls (NOT YET BUILT for a roof)`);
         if (raisedOf.has(f.key)) throw new Error(`${f.key}: on a raised base (rule c): a look on a raised base is NOT YET BUILT`);
         const box = boxOf.get(f.key);
-        const bb = bounds(b.footprint);
-        const near = (o) => !(o.max_x < bb.min_x - NEAR_M || o.min_x > bb.max_x + NEAR_M || o.max_y < bb.min_y - NEAR_M || o.min_y > bb.max_y + NEAR_M);
+        const near = lookNeighbourhood(b.footprint);
         const neighbours = allBuildings.filter((x) => x.feature.source_key !== f.key && x.drawn?.length && near(bounds(x.drawn))).flatMap((x) => {
           const nb = boxOf.get(x.feature.source_key);
           const top = drawnTopOf(x.feature.source_key);

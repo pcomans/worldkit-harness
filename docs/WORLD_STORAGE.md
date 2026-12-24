@@ -13,7 +13,7 @@ See [Contribute a place](../CONTRIBUTING.md) for access and pull requests.
 
 | Repository | What belongs there |
 | --- | --- |
-| `worldkit` | Pipeline, reusable generators, the [Bevy player](../player/README.md), the earlier player and tests |
+| `worldkit` | Pipeline, reusable generators, the [player](../player/README.md) and tests |
 | World data (currently `worldkit-places`) | Accepted annotations, building definitions, corrections, placements, source manifests, attribution and region selections |
 | `worldkit-assets` | Redistributable models, textures, editable art sources and their provenance, all in plain Git |
 
@@ -27,14 +27,15 @@ model can serve thousands of placements.
 
 The world root owns `assets.lock.json`. Its `commit` is the full Git
 revision of the asset repository. Its `files` object maps relative paths
-under `trees/` and `textures/` to lowercase SHA-256 digests: every file
-that revision holds there, the models and textures with their metadata and
-the import settings publishing uses. Custom hero art needs a consuming model definition
+under `trees/`, `textures/` and `streets/` to lowercase SHA-256 digests: every
+file that revision holds there, the models and textures with their metadata
+and the player's street files. Custom hero art needs a consuming model definition
 before it can ship. The player character stays in the harness.
 
 The harness has an `assets.lock.json` of its own in the same form. Its
 tests, its tools and builds of a place without a world pin use those
-assets. Git ignores them in `game/trees/` and `game/textures/swatches/`:
+assets. Git ignores them in `assets/trees/`, `assets/textures/swatches/` and
+`player/streets/`:
 
 ```sh
 git clone https://github.com/pcomans/worldkit-assets.git "$WK_ASSETS"
@@ -44,13 +45,27 @@ node tools/world-assets.mjs install
 A pin's files are read from the asset repository's history at the pinned
 commit, so one clone serves every pin and its checkout is never read.
 Run `git fetch` there when a pin names a commit it does not hold.
-`install` never replaces files that differ from the pin.
+Run `node tools/world-assets.mjs install` in each worktree after setup or a
+pin change. Share `WK_ASSETS` across worktrees. Each install verifies local
+files against that worktree's pin and adds missing files. A standalone
+build checks that the trees and swatches are present before solving.
+
+If the installer reports a conflict, move the affected directory outside
+the checkout and reinstall. This example saves an old swatch collection.
+
+```sh
+previous=$(mktemp -d "$HOME/previous-assets.XXXXXX") &&
+mv assets/textures/swatches "$previous/" &&
+node tools/world-assets.mjs install
+```
+
+Review the saved files in `$previous` for local edits before discarding them.
 
 Set `WK_WORLD_ROOT` and `WK_ASSETS` to the respective checkouts.
-The builder stages `<out>/player` before reading models. For a standalone
-import run `node tools/world-assets.mjs stage <world-root> <asset-checkout> <fresh-project>`.
+The builder stages `<out>/assets` before reading models. To stage a pin on its
+own, run `node tools/world-assets.mjs stage <world-root> <asset-checkout> <fresh-folder>`.
 A file missing from the pin or from its commit, other content and an edited
-staged project stop the build. A build without a world pin cannot produce
+staged folder stop the build. A build without a world pin cannot produce
 a release receipt.
 
 To change an asset, commit it in `worldkit-assets`, then write the pin in
@@ -98,7 +113,7 @@ Inspect the new owners, per-record frames and coverage before building.
 Regenerate selection measurements from the matching acquisition. Use
 `--world="$FRESH_TREE"` for the rehearsal build. Check changed survey
 readings against existing profiles and rerun the review lists. Retain
-the previous world, player, assets and tiles together until the rehearsal
+the previous world, assets and tiles together until the rehearsal
 passes. Roll back by selecting the prior release and matching checkouts.
 
 ## Completed jobs and private evidence
@@ -154,7 +169,7 @@ absolute override for an isolated test or a different shared volume.
 
 | Directory | Contents and reuse |
 | --- | --- |
-| `geofabrik/` | Regional map extracts used by [fetch](FETCH.md). Local only. |
+| `geofabrik/` | Regional map extracts used by [fetch](FETCH.md). Kept elsewhere only by [an inputs backup](#backing-up-inputs). |
 | `objects/<sha256>` | One read-only file per distinct content digest. Remote objects use the same key. |
 | `snapshots/<manifest digest>/data/` | The relative paths a recipe reads, hard-linked to the objects. A checkout’s `data/` symlink selects its snapshot. |
 | `solutions/` | [Regional solves and terrain meshes](REFINING.md#repeating-a-graded-build) keyed by stage, inputs, source and toolchain. Multiple revisions coexist. |
@@ -194,10 +209,38 @@ objects. Checksums detect damage and cannot authenticate an untrusted writer.
   local files and metadata in place. Repair remote access and rebuild.
   Only configure sync where the source terms allow private remote copies.
 
+## Backing up inputs
+
+Sources remove files: Geofabrik keeps most dated maps for days or months.
+To keep your own copy of what you fetch, set `WK_INPUTS_REMOTE` to an
+rclone target such as `remote:bucket`. It is optional. Without it nothing
+is backed up and nothing else changes.
+
+After each download, [fetch](FETCH.md) adds what the target does not hold:
+
+- `geofabrik/<dated name>`: the regional map.
+- `objects/<sha256>`: the files `downloads.lock.json` pins (the clipped
+  map, terrain, point cloud and any structure inventory).
+
+It never replaces or deletes a file there. If the backup fails, the fetch
+says so and exits as failed, with its files saved locally. Fetching the
+place again retries it, and downloads its terrain again. A place fetched
+before the backup was set is backed up by its next fetch.
+
+When Geofabrik no longer has a place's recorded map, the fetch takes it from
+the backup and checks it against the recorded MD5. Only the regional map is
+taken back this way. The `objects/` copies are for restoring by hand: point
+`WK_CACHE_REMOTE` at the same target, and a build restores the files its
+lock pins. Builds never read `WK_INPUTS_REMOTE`.
+
+A world pinned to a map that only your backup holds cannot be fetched by
+anyone else. To share such a world, publish the map or pin one Geofabrik
+still has.
+
 ## Local releases
 
-Build the native decoder first. A successful pinned joined build records
-the player and tile inventories in `complete.json`. A completed pinned
+A successful pinned joined build records
+the asset and tile inventories in `complete.json`. A completed pinned
 build with a failed verdict records them under `previewInputs`. Only an
 [approved early preview](PUBLISHING.md#early-previews) can use those files.
 Packing also requires
@@ -206,19 +249,17 @@ outside the joined build store so retention cannot remove active releases.
 
 ```sh
 node tools/world-release.mjs pack <joined-build-directory> <store>
-node tools/world-release.mjs activate <store> <id>
-node tools/world-release.mjs open <store> <fresh-session-directory>
+(cd player && cargo run --release -- --world <store>/<id>)
 ```
 
 The ID hashes a manifest of harness, world and asset commits, input
-digest, acquisition ID, toolchain, flags and file hashes. The packer checks the local
-desktop player, decoder path, library, reachable subtrees, GLBs and
-model references. `open` returns the session project and pinned tileset
-path. Run that copy with the [earlier player](../game/README.md) to keep import state outside the store.
-Reactivate an earlier verified ID for rollback. Retain every release
-still in use. Use [Publishing WorldKit](PUBLISHING.md) to publish the
-verified runtime graph, stage a player without world art and roll back
-the public channel independently of the local release selection.
+digest, acquisition ID, toolchain, flags and file hashes. The packer checks the
+asset files, library, reachable subtrees, GLBs and model references. A packed
+release is a folder with `assets/` and `tiles/`, so the player opens it as it
+opens a build. Keep every release still in use: going back is opening an
+earlier one. Use [Publishing WorldKit](PUBLISHING.md) to publish the verified
+runtime graph and to roll back the public channel, which is independent of
+these folders.
 
 ## Cutover evidence still required
 

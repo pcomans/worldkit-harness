@@ -1,5 +1,5 @@
 {
- "about": "Metres a degree east and north on WGS84 (a 6378137 m, f 1/298.257223563) at made-up latitudes: east N(lat)·cos(lat)·π/180, north M(lat)·π/180. Written by the projection-ellipsoid record's make-cases.mjs, each value checked there against GeographicLib 2.2.0 to 1e-9. The pipeline (pipeline/lib/projection.mjs, tests/projection.test.mjs) and the game (EarthFrame, game/tests/world_tree_test.gd) are each checked against this one table.",
+ "about": "Metres a degree east and north on WGS84 (a 6378137 m, f 1/298.257223563) at made-up latitudes: east N(lat)·cos(lat)·π/180, north M(lat)·π/180. Written by the projection-ellipsoid record's make-cases.mjs, each value checked there against GeographicLib 2.2.0 to 1e-9. The pipeline (pipeline/lib/projection.mjs, tests/projection.test.mjs) is checked against this table.",
  "metres_per_degree": [
   {
    "lat": 0,

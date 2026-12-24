@@ -8,13 +8,29 @@ use std::{
     task::{Poll, Waker},
     time::Duration,
 };
+use wasm_bindgen::prelude::*;
+
+use crate::stream::Streaming;
 
 /// Loading work a frame may start. The last piece can run over.
 const SHARE: Duration = Duration::from_millis(6);
 
 static SPENT: Mutex<(Duration, Vec<Waker>)> = Mutex::new((Duration::ZERO, Vec::new()));
 
+#[wasm_bindgen]
+extern "C" {
+    /// Tells the page (web/index.html) that the world around has loaded.
+    #[wasm_bindgen(js_namespace = globalThis)]
+    fn arrived();
+}
+
 pub fn plugin(app: &mut App) {
+    app.add_systems(Last, |streaming: Res<Streaming>, mut told: Local<bool>| {
+        if !*told && streaming.settled() {
+            *told = true;
+            arrived();
+        }
+    });
     app.add_systems(First, || {
         let waiting = {
             let mut spent = SPENT.lock().unwrap();

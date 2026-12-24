@@ -36,6 +36,7 @@ export const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
 export const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 export const distance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 export const boxOf = (points) => [Math.min(...points.map((p) => p[0])), Math.min(...points.map((p) => p[1])), Math.max(...points.map((p) => p[0])), Math.max(...points.map((p) => p[1]))];
+export const boxesMeet = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
 export const grow = (box, by) => [box[0] - by, box[1] - by, box[2] + by, box[3] + by];
 
 // Items with plan boxes, found by box.

@@ -478,6 +478,18 @@ test("an area's parts thinner than twice the outline tolerance fall to what lies
   });
 });
 
+test("a vehicle ribbon stops at the mapped end whether the level keeps the path beyond or drops it", () => {
+  const ways = [
+    road("w955", "vehicle", 8, [[60, 40], [60, 70]]),
+    road("w956", "pedestrian", 3, [[60, 70], [60, 90]]),
+  ];
+  for (const level of FAR_LEVELS) {
+    const { tiles } = meshLevel(level, levelLayers(level, { turning: new Set(), sea: seaOf(level), roads: ways, areas: [] }));
+    assert.equal(ownerAt(tiles, [60, 69]), "road:vehicle");
+    assert.equal(ownerAt(tiles, [60, 72]), level.min_path_width_m === null ? "terrain" : "road:pedestrian");
+  }
+});
+
 test("a kept road keeps its full width to a square end at every level: no point, no spike", () => {
   // A main road, a 45 m dead-end service road and a 12 m stub off it, the
   // service roads 4 m wide: the coarsest level keeps them, its outline
@@ -660,8 +672,7 @@ test("distant walls retain small bends that anchor roof facets", () => {
 // Two buildings sharing a wall (two neighbours in a trial place,
 // both 6 m): A has a notch 0.6 m deep in its east wall that B's tab
 // fills. Simplified at a far level's metre, A's notch goes and A's roof
-// covers B's tab: two buildings drawn in one place (buildings_test.gd,
-// "twice"). Kept out of its neighbours' footprints, A stays as it was
+// covers B's tab: two buildings drawn in one place. Kept out of its neighbours' footprints, A stays as it was
 // there; alone, it is simplified as before.
 test("a far level's simplified building stays out of its neighbours' footprints", () => {
   const fp = (ring) => canonicalMultiPolygon([[ring]], { round: true, validate: true });

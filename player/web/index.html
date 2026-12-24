@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>WorldKit</title>
 <script>
   // The page's files lie beside it, also when its address is a folder's without the last slash.
@@ -10,17 +10,29 @@
   document.head.append(base);
 </script>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1016; color: #e8edf2; font: 16px/1.5 system-ui, sans-serif; }
+  html, body { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; margin: 0; height: 100%; overflow: hidden; background: #0b1016; color: #e8edf2; font: 16px/1.5 system-ui, sans-serif; }
   main { height: 100%; }
   canvas { display: block; outline: none; }
   #word { position: fixed; inset: 0; display: grid; place-content: center; max-width: 32rem; margin: auto; padding: 1rem; text-align: center; }
   #word:empty { display: none; }
+  #word.over { max-width: none; background: #0b1016; }
+  #clear { position: fixed; inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); visibility: hidden; }
+  #refused { position: fixed; top: 1.5rem; left: 50%; translate: -50%; padding: 0.75rem 1.25rem; border-radius: 6px; background: #2a6f97; color: #fff; }
 </style>
 <main><canvas id="world"></canvas></main>
+<!-- Where nothing of the phone covers the picture: the player reads its place. -->
+<div id="clear"></div>
 <p id="word" role="status">Loading the player…</p>
 <script type="module">
   const word = document.getElementById("word");
-  const stop = (why) => { word.textContent = why; };
+  let stopped = false, lost = false;
+  const stop = (why) => {
+    // What follows from lost graphics says less than the loss itself.
+    if (lost) return;
+    stopped = true;
+    word.className = "over";
+    word.textContent = why;
+  };
   // Rust reports a panic to the console and then traps; keep what it said.
   const { error } = console;
   console.error = (...what) => {
@@ -30,7 +42,8 @@
   };
   // Safari cannot name a texture with `let`, which Bevy's materials do: write the texture itself where
   // the name is used. Goes once the Bevy we use has https://github.com/bevyengine/bevy/pull/26780.
-  if (navigator.gpu && !navigator.gpu.wgslLanguageFeatures?.has("texture_and_sampler_let")) {
+  const safari = navigator.gpu && !navigator.gpu.wgslLanguageFeatures?.has("texture_and_sampler_let");
+  if (safari) {
     const make = GPUDevice.prototype.createShaderModule;
     GPUDevice.prototype.createShaderModule = function (shader) {
       return make.call(this, { ...shader, code: withoutTextureNames(shader.code) });
@@ -49,16 +62,122 @@
     }
     return code;
   }
-  if (!navigator.gpu || !(await navigator.gpu.requestAdapter())) {
+  // On the web Bevy asks for each drawing program on the spot, and the page stands still until it is
+  // built: ten seconds in all where the computer has never seen them. Have them built in the
+  // background, and leave out what needs one until it is there. Not the programs that compute: Bevy
+  // runs some of those once only, and what they would have copied is then missing for good.
+  let building = Promise.resolve();
+  if (navigator.gpu) {
+    const pass = GPURenderPassEncoder.prototype;
+    const { setPipeline } = pass;
+    // Safari does nothing else meanwhile, and gives up on what waits for 30 seconds: one after another
+    // there, with a frame between, or what is to be drawn piles up. Chrome builds several at a time.
+    GPUDevice.prototype.createRenderPipeline = function (asked) {
+      const standIn = { made: null };
+      const made = safari ? building.then(() => this.createRenderPipelineAsync(asked)) : this.createRenderPipelineAsync(asked);
+      const done = made.then(
+        (made) => { standIn.made = made; },
+        (e) => { error(e); stop(`This browser refused to draw: ${e.message}`); },
+      );
+      building = done.then(() => new Promise(requestAnimationFrame));
+      return standIn;
+    };
+    pass.setPipeline = function ({ made }) {
+      this.without = !made;
+      if (made) setPipeline.call(this, made);
+    };
+    for (const name of ["draw", "drawIndexed", "drawIndirect", "drawIndexedIndirect"]) {
+      const draw = pass[name];
+      pass[name] = function (...what) {
+        if (!this.without) draw.apply(this, what);
+      };
+    }
+  }
+  // The player opens an address in the frame after the click, and Safari only allows it during the
+  // click: offer what was refused as a link.
+  const { open } = window;
+  window.open = (address, ...how) => {
+    const opened = open.call(window, address, ...how);
+    if (opened) return opened;
+    const link = document.createElement("a");
+    link.id = "refused";
+    link.href = address;
+    link.target = "_blank";
+    link.textContent = `Open ${new URL(address).hostname}`;
+    document.getElementById("refused")?.remove();
+    document.body.append(link);
+    const gone = (e) => {
+      if (e.type !== "click" && e.target === link) return;
+      setTimeout(() => link.remove());
+      for (const type of ["click", "pointerdown", "keydown"]) removeEventListener(type, gone, true);
+    };
+    for (const type of ["click", "pointerdown", "keydown"]) addEventListener(type, gone, true);
+    return window;
+  };
+  // Bevy copies a download as soon as it is there, before any timer runs. Free it then: left to the
+  // browser, 165 MB of them were waiting while the world loaded.
+  const { arrayBuffer } = Response.prototype;
+  Response.prototype.arrayBuffer = async function () {
+    const bytes = await arrayBuffer.call(this);
+    setTimeout(() => bytes.transfer(0));
+    return bytes;
+  };
+  // A phone short of memory takes the graphics away from a page that is otherwise well. Nothing can be
+  // drawn on what is left: offer to begin again.
+  if (navigator.gpu) {
+    const { requestDevice } = GPUAdapter.prototype;
+    GPUAdapter.prototype.requestDevice = async function (...asked) {
+      const device = await requestDevice.apply(this, asked);
+      device.lost.then(() => {
+        stop("The graphics were taken away, which happens when memory runs short. Tap or click to start again.");
+        lost = true;
+        addEventListener("pointerup", () => location.reload(), { once: true });
+      });
+      // A page that was left may linger, and on a reload the next one starts beside it.
+      addEventListener("pagehide", () => device.destroy());
+      return device;
+    };
+  }
+  // Safari's graphics start anew when a page that filled them is left, and for a moment there are none.
+  if (safari) {
+    const { requestAdapter } = GPU.prototype;
+    GPU.prototype.requestAdapter = async function (...asked) {
+      for (let left = 20; ; left--) {
+        const adapter = await requestAdapter.apply(this, asked);
+        if (adapter || !left) return adapter;
+        await new Promise((done) => setTimeout(done, 250));
+      }
+    };
+  }
+  // Safari stands still for a second or two for each large program it has not built before: keep the
+  // first view covered until all it needs is there. The player says when the world around has arrived.
+  const around = new Promise((done) => { globalThis.arrived = done; });
+  const show = async () => {
+    if (stopped) return;
+    if (safari) {
+      word.className = "over";
+      word.textContent = "Getting the world ready. The first time, this can take a minute.";
+      await Promise.race([around, new Promise((done) => setTimeout(done, 90_000))]);
+      for (let last; last !== building; ) await (last = building);
+      if (stopped) return;
+      word.className = "";
+    }
+    word.textContent = "";
+  };
+  const card = await navigator.gpu?.requestAdapter();
+  if (!card) {
     stop("This browser has no WebGPU, which the player needs. A current desktop Chrome has it.");
+  } else if (!card.features.has("texture-compression-bc")) {
+    stop("This device's graphics cannot show the world's textures. A current computer can.");
   } else {
     try {
-      const { default: start } = await import("./player.js");
+      // By its full address: Safari looks for "./player.js" beside the page's own address, not the base.
+      const { default: start } = await import(new URL("player.js", document.baseURI));
       await start();
-      word.textContent = "";
+      await show();
     } catch (e) {
       // winit leaves its entry point by throwing this; it is not a failure.
-      if (String(e).includes("Using exceptions for control flow")) word.textContent = "";
+      if (String(e).includes("Using exceptions for control flow")) await show();
       else { error(e); if (word.textContent.startsWith("Loading")) stop(`The player could not start: ${e}`); }
     }
   }

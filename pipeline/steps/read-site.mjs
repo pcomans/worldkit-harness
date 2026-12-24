@@ -77,7 +77,8 @@ export function readSite({ args, observer, command, inputs }) {
   // not built, so unknown ground, and listed by kind (todo.json sea_area);
   // what such a cell becomes is the owner's decision. A cell the map cannot
   // place on either side of the coastline is undecided: not built either, and
-  // listed with why; so is one whose nearest coastline lies past the map
+  // listed with why (a shore cell that is mostly water is built as sea too,
+  // with no deck); so is one whose nearest coastline lies past the map
   // extract's edge (a coastline the extract left out could be nearer). The
   // map extract must have been cut to take the whole sea area in (its record,
   // below), so the cells' map is all in it.
@@ -129,7 +130,7 @@ export function readSite({ args, observer, command, inputs }) {
       }
     }
     seaArea.standing_objects = [...objects.values()].sort((a, b) => compareSourceKeys(a.key, b.key));
-    console.log(`sea area: ${seaArea.cells} cells off the outline: ${seaArea.sea.length} sea, ${seaArea.shore.length} shore, ${seaArea.land.length} land, ${seaArea.undecided.length} UNDECIDED, ${seaArea.touched.length} water cells TOUCHED by the outline, ${seaArea.refused.length} water cells REFUSED, not built (todo.json sea_area): ${Object.entries(seaArea.refused_by_kind).map(([kind, n]) => `${kind} in ${n}`).join("; ") || "none"}`);
+    console.log(`sea area: ${seaArea.cells} cells off the outline: ${seaArea.sea.length} sea, ${seaArea.shore.length} shore (${seaArea.shore_built.length} of them mostly water, built as sea), ${seaArea.land.length} land, ${seaArea.undecided.length} UNDECIDED, ${seaArea.touched.length} water cells TOUCHED by the outline, ${seaArea.refused.length} water cells REFUSED, not built (todo.json sea_area): ${Object.entries(seaArea.refused_by_kind).map(([kind, n]) => `${kind} in ${n}`).join("; ") || "none"}`);
     // The objects standing in sea cells (owner, 2026-11-25: "sea, plus what
     // stands on it"): the cell is sea; a structure is one object for the
     // whole place, solved by the steps that draw it, never cell by cell. A

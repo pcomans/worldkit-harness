@@ -109,17 +109,12 @@ test("build-slice.mjs end to end with a world tree: a piece, decisions in their 
   assert.deepEqual(todo.failing, []);
   // What leaves the build is [lon, lat] (the projection design, ticket 1):
   // each list entry's "at" is its todo.json item's world x, z taken to lon,
-  // lat by the place's projection, 9 decimals; the drive legs (drive.json
-  // version 2) start at a latitude and longitude, with no frame beside them.
+  // lat by the place's projection, 9 decimals.
   const projection = createProjection(JSON.parse(readFileSync(a.place, "utf8")).origin);
   const lonLat = ([x, z]) => projection.toLonLat([x, -z]).map((v) => Number(v.toFixed(9)));
   for (const s of [...east.spots, ...west.spots]) assert.deepEqual(s.at, lonLat(todo.items.find((i) => i.id === s.id).at), s.id);
   for (const p of east.photos_needed) assert.deepEqual(p.at, lonLat(todo.photos_needed.find((q) => q.part === p.part).at), p.part);
   assert.match(readFileSync(join(squareDir(a.selection, EAST_CELL), "open.md"), "utf8"), /, at lon -?\d+\.\d+, lat -?\d+\.\d+ \(/u);
-  const drive = JSON.parse(readFileSync(join(dir, "a", "out", "drive.json"), "utf8"));
-  assert.equal(drive.version, 2);
-  assert.ok(drive.drive_legs.length > 0, "the place has drive legs");
-  for (const leg of drive.drive_legs) assert.ok(Object.keys(leg.from).sort().join() === "lat,lon" && Number.isFinite(leg.from.lat) && Number.isFinite(leg.from.lon), JSON.stringify(leg));
   // Without the piece the street's end cuts the hill 6.4 m; with it, nothing past the limit.
   const before = todo.items.find((i) => i.id === "tunnel_mouth:w2:start");
   assert.ok(before.size_before_piece_m > 6 && before.size_m < 2, `${before.size_before_piece_m} without the piece, ${before.size_m} with it`);
@@ -249,7 +244,7 @@ test("build-slice.mjs end to end with a world tree: a piece, decisions in their 
   // the cut lying outside it); the shed's footprint, under the masked shed,
   // touches nothing.
   named('its piece "mouth" owns only the ground inside its footprint, and this lies outside it');
-  assert.ok(!spoiled.output.includes('whose footprint does not touch it (moved, or the map changed): move the piece or decide again) ?at=168'), "the mouth's piece touches it by its ground without the pieces");
+  assert.ok(!spoiled.output.includes('the piece "mouth", whose footprint does not touch it'), "the mouth's piece touches it by its ground without the pieces");
   assert.ok(!spoiled.output.includes('the piece "shed"\'s footprint touches it'), "the shed's footprint touches nothing: the field without the pieces masks the shed");
 });
 

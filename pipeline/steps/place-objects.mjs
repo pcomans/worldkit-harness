@@ -8,7 +8,7 @@ import { round3 } from "../lib/util.mjs";
 
 /** Judge each street object against the surfaces that will be drawn. */
 export function placeObjects({
-  site: { game, place, water, projection, clip, piers },
+  site: { assets, place, water, projection, clip, piers },
   world: { pieces, treesRead },
   layers: { features, areas, buildings },
   decks: { ownerAt, drawnDecks, drawnRoads },
@@ -41,7 +41,7 @@ export function placeObjects({
     shores: water == null ? [] : clip.flatMap((polygon) => polygon.map((ring) => ({ key: "the sea", line: [...ring, ring[0]] }))),
     // The game's tree models (docs/TREE_MODELS.md), each tree drawn as one of its variant's.
     treeModels: readTreeModels(OBJECT_KINDS.find((k) => k.kind === "tree").variants.map((v) => v.name),
-      game ? { dir: join(game, "trees"), checkHashes: true } : undefined).byVariant,
+      assets ? { dir: join(assets, "trees"), checkHashes: true } : undefined).byVariant,
     palette: (place.object_palette ?? []).map((a) => ({ name: a.name, shape: [[a.outline.map((p) => projection.toPlan(p))]], choices: Object.fromEntries(Object.entries(a).filter(([k]) => k !== "name" && k !== "outline")) })),
   };
   // The map's trees are placed from the place's tree list (treePoints), not

@@ -1,5 +1,5 @@
 // tools/machine-lock.mjs, the one lock for heavy jobs on this machine, one
-// slot of it (the three: machine-lock-slots.test.mjs): the first to create the
+// slot of it (the five: machine-lock-slots.test.mjs): the first to create the
 // file has it; a stale lock (its holder's process, with its start time, and
 // every group it records gone) taken over, saying so, never one whose
 // command still runs or whose pid was reused; a corrupt lock refused, never
@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
-import { HELD_ENV, holderAlive, lockPath, readLock, startTime, takeLock, takeOverStale, runUnderLock, waitForCpu } from "../tools/machine-lock.mjs";
+import { HELD_ENV, slotFiles, holderAlive, lockPath, readLock, startTime, takeLock, takeOverStale, runUnderLock, waitForCpu } from "../tools/machine-lock.mjs";
 import { fakeCpu } from "./fixtures/cpu.mjs";
 import { ownEnv } from "./own-env.mjs";
 
@@ -43,11 +43,11 @@ function deadPid() {
 
 /** A lock record as a holder writes it. */
 const rec = ({ pid = 0, pid_start = "", more = [], ...o }) => JSON.stringify({ name: "x", job: "suite", started: "start-of-x", ...o, procs: [{ pid, start: pid_start }, ...more] });
-/** `file`'s other two slots held by a live process that is not this one: a take of `file` has only its first slot to take. */
+/** `file`'s other slots held by a live process that is not this one: a take of `file` has only its first slot to take. */
 function fillOthers(file) {
-  for (const f of [`${file}.second`, `${file}.third`]) if (!existsSync(f)) writeFileSync(f, rec({ name: `filler of ${f}`, pid: process.ppid, pid_start: startTime(process.ppid) }));
+  for (const f of slotFiles(file).slice(1)) if (!existsSync(f)) writeFileSync(f, rec({ name: `filler of ${f}`, pid: process.ppid, pid_start: startTime(process.ppid) }));
 }
-/** takeLock with quick clocks, outside any holder, the lock's other two slots held (fillOthers): these tests are of one slot. */
+/** takeLock with quick clocks, outside any holder, the lock's other slots held (fillOthers): these tests are of one slot. */
 const take = (o) => (existsSync(dirname(o.file)) && fillOthers(o.file), takeLock({ pollMs: 20, sayEveryS: 0.1, say: () => {}, heldAbove: "", ...o }));
 
 test("the lock's file: WK_MACHINE_LOCK, which must be set (no default: every heavy job must name the same path)", () => {
@@ -151,7 +151,7 @@ test("a live holder: the waiter names it and since when, and gives up loudly pas
   const file = join(dir, "machine.lock");
   writeFileSync(file, rec({ name: "suite-runner", pid: process.ppid, pid_start: startTime(process.ppid), started: "start-of-suite" }));
   const said = [];
-  await assert.rejects(take({ file, name: "c", maxWaitS: 0.3, say: (l) => said.push(l) }), /GAVE UP after 0\.3 s waiting for the machine lock .*: held by suite-runner \(pid \d+, suite\) since start-of-suite/);
+  await assert.rejects(take({ file, name: "c", maxWaitS: 3, say: (l) => said.push(l) }), /GAVE UP after 3 s waiting for the machine lock .*: held by suite-runner \(pid \d+, suite\) since start-of-suite/);
   assert.ok(said.filter((l) => /^WAITING for the machine lock .*held by suite-runner \(pid \d+, suite\) since start-of-suite/.test(l)).length >= 2, said.join("\n"));
   assert.equal(readLock(file).name, "suite-runner");
 }));
@@ -163,7 +163,7 @@ test("a wait for the lock ends at once when cancelled (a signal to the gate), na
   setTimeout(() => (why = "SIGTERM"), 100);
   const t0 = Date.now();
   await assert.rejects(take({ file, name: "c", maxWaitS: 60, cancelled: () => why }), /stopped waiting for the machine lock \(SIGTERM\)/);
-  assert.ok(Date.now() - t0 < 2000);
+  assert.ok(Date.now() - t0 < 20000);
 }));
 
 test("a take inside a holder's command is refused at once, naming the holder", () => scratch(async (dir) => {

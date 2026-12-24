@@ -19,19 +19,14 @@ for you is in [AGENTS.md](../AGENTS.md); the rest is your judgement.
   ordinary switches and file checkouts. Missing or changed skills produce
   a warning and leave the checkout usable. The installer preserves an
   existing hook and refuses a custom hooks directory.
-- `node tools/lib/worktree-setup.mjs` lists what a fresh worktree can need,
-  each piece with its fix command. Fix only the pieces your checks use.
 - Work in a worktree from `origin/main`.
 
 ## Running the tests
 
 - `npm test`: the pipeline and tool tests, about 5 minutes.
-- `cargo test` in `player/`: the Bevy player's tests.
-- The full suite with the earlier player's tests, about an hour:
-  `node tools/godot-tests.mjs "${WK_SUITE_ARGS[@]}" --out="$WK_SCRATCH/suite-<name>"`;
-  one entry with `--only=<entry>`.
-- Known reds on main are listed in [game/README.md](../game/README.md),
-  Tests. A failure not on that list is yours until shown otherwise.
+- `cargo test` in `player/`: the player's tests.
+- Known reds of `npm test` are listed in
+  [tests/declared.mjs](../tests/declared.mjs). A failure not on that list is yours until shown otherwise.
 - A heavy step runs as
   `node tools/machine-lock.mjs run --name=<who> -- <command…>`, with
   `WK_MACHINE_LOCK` set (paths.local.sh). Heavy commands refuse to run

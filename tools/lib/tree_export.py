@@ -20,7 +20,7 @@ The tree becomes two meshes, each with its own material:
   flattest in (principal axes of its points), textured from an unlit render
   of that prototype seen square-on; all prototypes share one atlas.
 
-Both carry the wind weights of game/shaders/vegetation_wind.gdshaderinc in
+Both carry wind weights in
 a second UV set (sway: metres at the point, a function of where it is in
 the tree, so wood and leaves meeting there move together; flutter: zero on
 wood, growing from a card's attachment to its far corner) and foliage the
@@ -354,9 +354,8 @@ def bleed(png_in, png_out):
 
     Every texel, not a margin: a far leaf is drawn from a small mip, which
     averages a leaf's edge with the gaps round it, and the shader raises the
-    alpha there to keep the leaf whole (vegetation_foliage.gdshader); a gap
-    left dark (the bake's background) then darkened far crowns by up to half
-    (tree_far_levels_test)."""
+    alpha there to keep the leaf whole; a gap
+    left dark (the bake's background) then darkened far crowns by up to half."""
     img = bpy.data.images.load(str(png_in))
     w, h = img.size
     a = np.array(img.pixels[:], np.float32).reshape(h, w, 4)

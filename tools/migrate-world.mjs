@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, rea
 import { dirname, join, resolve } from "node:path";
 import { commonSquare, indexOf } from "../pipeline/lib/quad-grid.mjs";
 import { cellsTouched, FRAME_FORMAT, loadWorldTree, spotIdOf } from "../pipeline/lib/world-tree.mjs";
+import { selectionFrame } from "../pipeline/lib/measurement-root.mjs";
 import { inventory, member, verify } from "../pipeline/lib/file-inventory.mjs";
 import { placeBuildings } from "../pipeline/lib/derive-heights.mjs";
 import { buildInputs } from "../pipeline/lib/shared-cache.mjs";
@@ -101,7 +102,7 @@ export function migrate(recipe,dest) {
   const root=join(work.path,"tree");
   const selection=member(root,"selections/"+place.id);
   mkdirSync(selection,{recursive:true});
-  write(join(selection,"frame.json"),{format:FRAME_FORMAT,version:1,place:place.id,origin:place.origin});
+  write(join(selection,"frame.json"),selectionFrame(place.id,place.origin));
   const seen=new Set(), cells=new Set();
   function visit(dir,depth) {
     for (const entry of readdirSync(dir,{withFileTypes:true})) {

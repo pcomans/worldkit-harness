@@ -18,7 +18,6 @@ use bevy::{
 
 use crate::{
     geo::{FINEST, TileId},
-    release::Error,
     street::ground_at,
     tile::Tile,
     verge::Triangle,
@@ -30,11 +29,13 @@ const COARSEST: u8 = 15;
 const TEXTURE_M: f32 = 1.7;
 /// Metres out for one down: how steep an armoured bank is commonly laid.
 const BANK: f32 = 1.5;
+/// The lightest a stone gets. Its colours are kept as parts of this, so that they fit in fewer bits.
+const PALEST: f32 = 1.5;
 /// The faces a stone is cut to.
 const CUTS: usize = 11;
 
 /// Degrees east and north, and the longest side in metres.
-type Stone = (f64, f64, f32);
+pub type Stone = (f64, f64, f32);
 
 pub struct Rocks {
     stones: HashMap<TileId, Vec<Stone>>,
@@ -42,19 +43,9 @@ pub struct Rocks {
 }
 
 impl Rocks {
-    /// The stones of the study, or none where it has no list of them.
-    pub fn read(
-        folder: &std::path::Path,
-        server: &AssetServer,
-        materials: &mut Assets<StandardMaterial>,
-    ) -> Result<Option<Self>, Error> {
-        let list = folder.join("rocks.json");
-        if !list.exists() {
-            warn!("the street files have no rocks.json: mapped rock armour is drawn without its stones");
-            return Ok(None);
-        }
+    pub fn new(list: Vec<Stone>, server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> Self {
         let mut stones: HashMap<TileId, Vec<Stone>> = default();
-        for stone in serde_json::from_slice::<Vec<Stone>>(&std::fs::read(list)?)? {
+        for stone in list {
             for level in COARSEST..=FINEST {
                 if stone.2 > smallest(level) {
                     let id = TileId::containing(level, DVec2::new(stone.0, stone.1));
@@ -73,16 +64,17 @@ impl Rocks {
                     ..ImageSamplerDescriptor::linear()
                 });
             })
-            .load("streets://boulder.png");
-        Ok(Some(Self {
+            .load("streets://boulder.webp");
+        Self {
             stones,
             material: materials.add(StandardMaterial {
+                base_color: Color::linear_rgb(PALEST, PALEST, PALEST),
                 base_color_texture: Some(texture),
                 perceptual_roughness: 0.92,
                 reflectance: 0.3,
                 ..default()
             }),
-        }))
+        }
     }
 
     pub fn pile(&self, commands: &mut Commands, visual: Entity, tile: &Tile) {
@@ -98,7 +90,13 @@ impl Rocks {
             })
             .collect();
         let (ground, shore, level) = (tile.ground.clone(), tile.shore.clone(), tile.id.level);
-        let cut = AsyncComputeTaskPool::get().spawn(async move { pile(&placed, &ground, &shore, level) });
+        // A phone has not the memory for the finest: a shore of them took a third of what a page may have.
+        let detail = match level {
+            FINEST if crate::touch::fingers() => 1,
+            FINEST => 2,
+            _ => 0,
+        };
+        let cut = AsyncComputeTaskPool::get().spawn(async move { pile(&placed, &ground, &shore, detail) });
         commands.spawn((Heap(cut), MeshMaterial3d(self.material.clone()), ChildOf(visual)));
     }
 }
@@ -162,8 +160,9 @@ fn on_bank(shore: &[[Vec3; 3]], at: Vec2) -> Option<(f32, Vec3)> {
     (height > foot).then(|| (height, Vec3::new(out.x, BANK, out.y).normalize()))
 }
 
-/// One mesh of all the stones that have ground under them, or a bank.
-fn pile(stones: &[(Vec2, f32)], ground: &[Triangle], shore: &[[Vec3; 3]], level: u8) -> Option<Mesh> {
+/// One mesh of all the stones that have ground under them, or a bank. `detail` is how often the
+/// ball they are cut from is divided.
+fn pile(stones: &[(Vec2, f32)], ground: &[Triangle], shore: &[[Vec3; 3]], detail: u32) -> Option<Mesh> {
     let mut low = Vec2::MAX;
     let mut high = Vec2::MIN;
     for (at, _) in stones {
@@ -178,18 +177,16 @@ fn pile(stones: &[(Vec2, f32)], ground: &[Triangle], shore: &[[Vec3; 3]], level:
         })
         .copied()
         .collect();
-    let ball = Sphere::new(1.0).mesh().ico(if level == FINEST { 2 } else { 0 }).ok()?;
-    let faces: Vec<[Vec3; 3]> = {
+    let ball = Sphere::new(1.0).mesh().ico(detail).ok()?;
+    let round: Vec<Vec3> = {
         let points = ball.attribute(Mesh::ATTRIBUTE_POSITION)?.as_float3()?;
-        let corners: Vec<usize> = ball.indices()?.iter().collect();
-        corners
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|t| t.map(|i| points[i].into()))
-            .collect()
+        points.iter().map(|p| (*p).into()).collect()
     };
+    let corners: Vec<usize> = ball.indices()?.iter().collect();
     let (mut points, mut normals, mut uvs, mut colours) = (vec![], vec![], vec![], vec![]);
+    let mut indices: Vec<u32> = vec![];
+    // Triangles of one flat face share their corners: a shore has millions.
+    let mut made: HashMap<(usize, IVec3), u32> = default();
     for (at, side) in stones {
         let on_land = ground_at(&near, *at).map(|(height, up, _)| (height, up));
         let Some((height, up)) = on_land.or_else(|| on_bank(shore, *at)) else {
@@ -227,14 +224,19 @@ fn pile(stones: &[(Vec2, f32)], ground: &[Triangle], shore: &[[Vec3; 3]], level:
             _ => Vec3::new(0.72, 0.72, 0.70),
         } * (0.8 + 0.4 * random());
         let shift = Vec2::new(random(), random());
-        for face in &faces {
-            let corner = face.map(|p| {
+        let cut: Vec<Vec3> = round
+            .iter()
+            .map(|p| {
                 let reach = cuts.iter().fold(1.0f32, |r, (way, far)| {
                     let toward = p.dot(*way);
                     if toward > 0.0 { r.min(far / toward) } else { r }
                 });
                 middle + lie * (p * reach * shape)
-            });
+            })
+            .collect();
+        made.clear();
+        for face in corners.as_chunks::<3>().0 {
+            let corner = face.map(|i| cut[i]);
             let normal = (corner[1] - corner[0])
                 .cross(corner[2] - corner[0])
                 .normalize_or(Vec3::Y);
@@ -243,7 +245,13 @@ fn pile(stones: &[(Vec2, f32)], ground: &[Triangle], shore: &[[Vec3; 3]], level:
                 continue;
             }
             let flat = normal.abs();
-            for p in corner {
+            for (i, p) in face.iter().zip(corner) {
+                let next = points.len() as u32;
+                let index = *made.entry((*i, (normal * 50.0).round().as_ivec3())).or_insert(next);
+                indices.push(index);
+                if index != next {
+                    continue;
+                }
                 points.push(p);
                 normals.push(normal);
                 uvs.push(
@@ -257,19 +265,19 @@ fn pile(stones: &[(Vec2, f32)], ground: &[Triangle], shore: &[[Vec3; 3]], level:
                         } / TEXTURE_M,
                 );
                 let lit = ((p.y - middle.y) / side + 0.35).clamp(0.0, 0.7) / 0.7;
-                let c = tone * (0.22 + 0.78 * lit);
+                let c = tone * (0.22 + 0.78 * lit) / PALEST;
                 colours.push([c.x, c.y, c.z, 1.0]);
             }
         }
     }
     (!points.is_empty()).then(|| {
-        let indices = Indices::U32((0..points.len() as u32).collect());
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colours)
-            .with_inserted_indices(indices)
+            .with_inserted_indices(Indices::U32(indices));
+        crate::tile::pack(mesh)
     })
 }
 
@@ -286,7 +294,7 @@ mod tests {
             ([p(0.0, 0.0), p(0.0, 10.0), p(10.0, 0.0)], Cover::Unknown),
             ([p(10.0, 10.0), p(10.0, 0.0), p(0.0, 10.0)], Cover::Unknown),
         ];
-        let mesh = pile(&[(Vec2::new(4.0, 5.0), 1.4)], &ground, &[], FINEST).unwrap();
+        let mesh = pile(&[(Vec2::new(4.0, 5.0), 1.4)], &ground, &[], 2).unwrap();
         let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
         let over = |p: &[f32; 3]| p[1] - (5.0 - p[0] / 2.0);
         assert!(points.iter().any(|p| over(p) < 0.0), "it is sunk in the bank");
@@ -296,7 +304,31 @@ mod tests {
                 .iter()
                 .all(|p| (p[0] - 4.0).abs() < 0.75 && (p[2] - 5.0).abs() < 0.75)
         );
-        assert!(pile(&[(Vec2::new(14.0, 5.0), 1.4)], &ground, &[], FINEST).is_none());
+        assert!(pile(&[(Vec2::new(14.0, 5.0), 1.4)], &ground, &[], 2).is_none());
+    }
+
+    #[test]
+    fn a_shore_of_stones_stays_small() {
+        let p = |x: f32, z: f32| Vec3::new(x, 2.0, z);
+        let ground = [
+            ([p(0.0, 0.0), p(0.0, 80.0), p(80.0, 0.0)], Cover::Unknown),
+            ([p(80.0, 80.0), p(80.0, 0.0), p(0.0, 80.0)], Cover::Unknown),
+        ];
+        let stones: Vec<_> = (0..100)
+            .map(|i| (Vec2::new((i % 10) as f32 * 7.0 + 3.0, (i / 10) as f32 * 7.0 + 3.0), 1.4))
+            .collect();
+        let each = |detail| {
+            let mesh = pile(&stones, &ground, &[], detail).unwrap();
+            let faces = mesh.indices().unwrap().len() / 3 / stones.len();
+            (mesh.get_vertex_buffer_size() / stones.len(), faces)
+        };
+        // With corners of its own for every triangle, a stone took 22 KB, and a tile has up to 1700.
+        let (bytes, faces) = each(2);
+        assert!(bytes < 12_000, "a stone takes {bytes} bytes");
+        assert!((130..=180).contains(&faces), "a stone has {faces} triangles");
+        let (phone, faces) = each(1);
+        assert!(phone * 3 < bytes * 2, "on a phone a stone takes {phone} bytes");
+        assert!((50..=80).contains(&faces), "on a phone a stone has {faces} triangles");
     }
 
     #[test]
@@ -314,6 +346,6 @@ mod tests {
             on_bank(&wall, Vec2::new(16.5, 8.0)).is_none(),
             "past the foot of the bank"
         );
-        assert!(pile(&[(Vec2::new(13.0, 8.0), 1.4)], &[], &wall, FINEST).is_some());
+        assert!(pile(&[(Vec2::new(13.0, 8.0), 1.4)], &[], &wall, 2).is_some());
     }
 }

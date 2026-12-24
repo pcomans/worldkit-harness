@@ -245,3 +245,32 @@ test("far plan: an older value refused as before, a stray field on a solid refus
   stray.raw.volumes[1].far_plan = DIAMOND;
   assert.throws(() => read(stray), /volumes\[1\]\.far_plan: unknown field/u);
 });
+
+// (h) The union of a solid's triangles may name one corner twice, a unit of
+// the boolean library's grid apart (2^-36 m), where a point on an edge is
+// off its line by the file's rounding. A gable whose ridge ends lie so, in
+// the wall's own axes a hair off the frame's: its plan keeps each corner once.
+test("a plan's corner the union names twice, a grid unit apart, is one corner", () => {
+  const [left, right, mid] = [[2, 2], [15.9997, 2.0928], [8.9998, 2.0464]];
+  const [backLeft, backRight, backMid] = [[1.9139, 14.9997], [15.9135, 15.0925], [8.9137, 15.0461]];
+  const vertices = [
+    [...left, 5], [...right, 5], [...right, 5.8], [...mid, 7], [...left, 5.8],
+    [...backLeft, 5], [...backRight, 5], [...backRight, 5.8], [...backMid, 7], [...backLeft, 5.8],
+  ];
+  const triangles = [[0, 1, 2], [0, 2, 3], [0, 3, 4], [5, 7, 6], [5, 8, 7], [5, 9, 8]];
+  for (let k = 0; k < 5; k += 1) {
+    const j = (k + 1) % 5;
+    triangles.push([k, 5 + j, j], [k, 5 + k, 5 + j]);
+  }
+  const file = building("w900077", rect(0, 0, 18, 17), [
+    { id: "gable", kind: "solid", vertices, triangles, far: "plan", ev: "seen: photo p1 (made up)" },
+  ]);
+  const b = read(file);
+  const [plan] = buildingPlans(b, fitCheck(b, file.now)).map((p) => p.plan);
+  const ring = plan[0][0];
+  ring.forEach((p, k) => {
+    const q = ring[(k + 1) % ring.length];
+    assert.ok(Math.hypot(q[0] - p[0], q[1] - p[1]) > 1, `corners ${k} and ${(k + 1) % ring.length} are two corners`);
+  });
+  sound(drawn(file).far);
+});

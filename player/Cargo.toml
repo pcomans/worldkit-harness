@@ -14,6 +14,8 @@ bevy_rapier3d = { version = "0.37.0", default-features = false, features = ["dim
 bevy_3d_tiles_prepare = "0.3.2"
 base64 = "0.23.1"
 bytemuck = "1.25"
+ktx2 = "0.5"
+wgpu-types = { version = "30.0.2", default-features = false }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 # The physics engine under bevy_rapier3d, for shapes that can be handed from a worker.
 rapier3d = { version = "0.36.1", default-features = false, features = ["dim3", "f32", "serde-serialize"] }
@@ -27,7 +29,7 @@ tokio = { version = "1", default-features = false, features = ["rt-multi-thread"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["webgpu"] }
-web-sys = { version = "0.3", features = ["Crypto", "Document", "Element", "Location", "SubtleCrypto", "UrlSearchParams", "Window"] }
+web-sys = { version = "0.3", features = ["Crypto", "Document", "DomRect", "Element", "Location", "MediaQueryList", "SubtleCrypto", "UrlSearchParams", "Window"] }
 js-sys = "0.3"
 postcard = { version = "1.2", default-features = false, features = ["use-std"] }
 wasm-bindgen = "0.2"
@@ -47,3 +49,20 @@ opt-level = 3
 debug = false
 [profile.release]
 lto = "thin"
+# For the browser. Safari holds several bytes of memory for each byte of program, and an iPhone gives
+# a page 2 GB for everything: a build of 65 MB took some 200 MB more there than this one of 44 MB.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+
+# 0.6.0 puts a shader's parts together in another order every time, so that no computer or phone ever
+# knows one again and builds them all anew at each start. Goes with the next release of wesl.
+# The commit named also has two smaller fixes made after 0.6.0 (#322, #323).
+[patch.crates-io]
+wesl = { git = "https://github.com/webgpu-tools/wesl-rs", rev = "7372b438f6ce67489c600abee84dc991c843ad97" }
+# 0.20.1 makes the buffers of the lights anew for every frame. A browser frees them when it gets round
+# to it: on an iPhone they filled what a page may have within minutes. The branch is 0.20.1 with Bevy's own
+# fix (bevyengine/bevy#25869). Goes with the next release of Bevy.
+bevy_pbr = { git = "https://github.com/pcomans/bevy", rev = "4d6c0fb3bdd45a8ed98c5296fcfef43235e2fd02" }

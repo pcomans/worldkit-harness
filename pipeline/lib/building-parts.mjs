@@ -87,21 +87,24 @@ function longAxis(ring) {
  * A roof's posts (rule e): plan, the roof's slab as drawn (a multipolygon);
  * ways, the drawn ways' openings under it (passages.mjs openingPlan's
  * pieces inside it, a multipolygon; a roof is open beneath, the way runs
- * under its slab: no post stands in it). Under each polygon of the plan
- * less the ways a row along its long axis through its middle: the
+ * under its slab: no post stands in it); deck, the area of the pier the
+ * roof stands on (null on land: its posts start at the pier's top, so none
+ * stands past the pier's edge, over the water). Under each polygon of the
+ * plan on the deck, less the ways, a row along its long axis through its middle: the
  * polygon's reach along that line cut into equal stretches of at most
  * ROOF_POST_SPACING_M, a square post ROOF_POST_M a side in the middle of
  * each, turned with the axis; a post not wholly under it is not drawn.
  * { posts: [polygon], bare: how many polygons of the plan have none (the
  * caller does not draw such a roof, said) }.
  */
-export function roofPosts(plan, ways = []) {
+export function roofPosts(plan, ways = [], deck = null) {
   const posts = [];
   let bare = 0;
   const half = ROOF_POST_M / 2;
   for (const whole of plan) {
     let under = 0;
-    for (const polygon of ways.length ? combine(ClipType.Difference, [whole], ways) : [whole]) {
+    const standing = deck ? intersect([whole], deck) : [whole];
+    for (const polygon of ways.length ? combine(ClipType.Difference, standing, ways) : standing) {
       const { middle: [mx, my], along: [ux, uy] } = longAxis(polygon[0]);
       const reach = polygon[0].map(([x, y]) => (x - mx) * ux + (y - my) * uy);
       const [from, to] = [Math.min(...reach), Math.max(...reach)];
@@ -268,7 +271,7 @@ const insidePoint = (shape) => {
 // A roof's span with its posts (roofPosts): where a polygon of its slab has
 // no post wholly under it, the roof is not drawn, said. [posts or null, span].
 const roofStands = (posts, span) => (posts.bare
-  ? [null, { ...span, drawable: false, note: `${posts.bare} polygon${posts.bare === 1 ? "" : "s"} of its slab with no post wholly under ${posts.bare === 1 ? "it" : "them"} (a row along its long axis through its middle runs outside it, or a drawn way under it leaves no room): not drawn` }]
+  ? [null, { ...span, drawable: false, note: `${posts.bare} polygon${posts.bare === 1 ? "" : "s"} of its slab with no post wholly under ${posts.bare === 1 ? "it" : "them"} (a row along its long axis through its middle runs outside it, or a drawn way under it, or the edge of the pier it stands on, leaves no room): not drawn` }]
   : [posts, span]);
 // A drawn roof's posts as its entry lists them: invented (no post is in the map).
 const postsListed = (posts) => ({ posts: { count: posts.posts.length, side_m: ROOF_POST_M, spacing_m: ROOF_POST_SPACING_M, state: "invented" } });
@@ -281,7 +284,7 @@ const postsText = (posts) => `on ${posts.posts.length} post${posts.posts.length 
  * footprint } of every part; boxOf, footOf, highOf, takenOf, raisedOf: per
  * outline key, its box as the build takes it, its foot and highest ground
  * (its outline's lowest and highest), its height as taken (the map's or the
- * survey's) and its raised base (rule c); surface: the terrain (a part's own
+ * survey's) and its raised base (rule c); surfaceOf(key): the terrain (a part's own
  * highest ground); clip: the place's land (rule 0: a part of no building is
  * listed where a building there would be the place's). Every part of a
  * building and every polygon tagged only building:part on the land is
@@ -293,7 +296,7 @@ const postsText = (posts) => `on ${posts.posts.length} post${posts.posts.length 
  * bandsOf (Map key → { foot_m, bands }), listed ({ parts, roofs,
  * lone_parts, refused, counts }), lines (for the console) }.
  */
-export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, boxOf, footOf, highOf, takenOf, raisedOf, surface, clip, drawnBy = new Map(), ribbonsUnder = () => [] }) {
+export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, boxOf, footOf, highOf, takenOf, raisedOf, surfaceOf, clip, drawnBy = new Map(), ribbonsUnder = () => [] }) {
   const hostParts = new Map();
   for (const [key, p] of partsOf) {
     if (!hostParts.has(p.host)) hostParts.set(p.host, []);
@@ -315,19 +318,20 @@ export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, b
     if (!partKeys.length && !roof) continue;
     const box = boxOf.get(key);
     const foot = footOf.get(key);
+    const deck = pierUnder(b.footprint, decks)?.area ?? null;
     let outline = roof ? roofOnGround(roofSpan(b.feature.tags, takenOf.get(key)), foot, highOf.get(key))
       : { lo_m: round3(box.base_elevation_m - foot), hi_m: round3(box.base_elevation_m + box.height_m - foot), by: takenOf.get(key).height_rule, drawable: raisedOf.get(key)?.drawable !== false, note: null };
     const parts = partKeys.map((pk) => {
       const { feature, footprint } = partShapes.get(pk);
       const ownHeight = buildingHeight(feature.tags).height_rule !== "default";
       const isRoof = roofTagged(feature.tags);
-      const high = pierUnder(footprint, decks)?.top ?? groundProfile(footprint, surface).max_elevation_m;
+      const high = pierUnder(footprint, decks)?.top ?? groundProfile(footprint, surfaceOf(key)).max_elevation_m;
       let span = isRoof ? roofOnGround(roofSpan(feature.tags), foot, high)
         : !ownHeight && outline.hi_m == null ? { lo_m: null, hi_m: null, by: "default", drawable: false, note: "no height of its own, and its building has none: not drawn" }
           : partSpan(feature.tags, outline.hi_m, outline.by);
       // A roof part stands on its posts, under it as drawn (inside its outline).
       let posts = null;
-      if (isRoof && span.drawable) [posts, span] = roofStands(roofPosts(intersect(footprint, b.drawn), ribbonsUnder(intersect(footprint, b.drawn))), span);
+      if (isRoof && span.drawable) [posts, span] = roofStands(roofPosts(intersect(footprint, b.drawn), ribbonsUnder(intersect(footprint, b.drawn)), deck), span);
       // The never-buried net (buildings.mjs boxOnSlope), as for a box: over the building's foot, up to the part's own highest ground.
       let lift = null;
       if (span.drawable && span.lo_m === 0 && !isRoof) {
@@ -348,7 +352,7 @@ export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, b
     }
     // A roof stands on its posts, under its slab as drawn.
     let outlinePosts = null;
-    if (roof && outline.drawable) [outlinePosts, outline] = roofStands(roofPosts(rest.polygons, ribbonsUnder(rest.polygons)), outline);
+    if (roof && outline.drawable) [outlinePosts, outline] = roofStands(roofPosts(rest.polygons, ribbonsUnder(rest.polygons), deck), outline);
     const postsOf = (posts, span) => (posts ? [{ key: `${key} posts`, plan: posts.posts, lo_m: 0, hi_m: span.lo_m }] : []);
     const members = [{ key, plan: outline.drawable ? rest.polygons : [], lo_m: outline.lo_m, hi_m: outline.hi_m }, ...postsOf(outlinePosts, outline),
       ...drawnParts.flatMap((p) => [{ key: p.key, plan: p.footprint, lo_m: p.span.lo_m, hi_m: p.span.hi_m }, ...postsOf(p.posts, p.span)])];

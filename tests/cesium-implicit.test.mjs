@@ -156,9 +156,7 @@ cesiumTest("implicit.child-order", `${TIU}:28`, () => {
 cesiumTest("implicit.subdivision-scheme", `${ISS}:4`, () => {
   // Cesium: a QUADTREE's branching factor is 4. Ours: every tile has four
   // children, and the writer's two roots say QUADTREE. (Cesium's OCTREE, 8,
-  // is not ours: octrees have no plan, inventory rows (PHP-271). The game refuses
-  // BINARY_TREE as Cesium does, implicit-loader.scheme-refused; its
-  // TreeSource also refuses OCTREE, which no test asks.)
+  // is not ours: octrees have no plan, inventory rows (PHP-271).)
   for (const [L, x, y] of [[0, 0, 0], [0, 1, 0], [13, 2 ** 14 - 1, 4000], [17, 0, 2 ** 17 - 1]]) assert.equal(childTiles(L, x, y).length, 4);
   for (const r of W().tileset.root.children) assert.equal(r.implicitTiling.subdivisionScheme, "QUADTREE");
 });

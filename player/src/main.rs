@@ -1,10 +1,16 @@
-//! The WorldKit player: the published world, streamed around you.
+//! The WorldKit player: a published world, or one just built, streamed around you.
 
 mod car;
 mod cliffs;
+mod debug;
+#[cfg(not(target_arch = "wasm32"))]
+mod film;
+#[cfg(not(target_arch = "wasm32"))]
+mod folder;
 mod geo;
 mod graphics;
 mod haze;
+mod jetpack;
 mod look;
 mod menu;
 mod mips;
@@ -20,6 +26,8 @@ mod street;
 mod texture;
 mod threads;
 mod tile;
+mod toast;
+mod touch;
 mod tour;
 mod verge;
 mod walker;
@@ -31,6 +39,7 @@ use bevy::{
     asset::io::{AssetSource, AssetSourceBuilder, AssetSourceId, web::WebAssetPlugin},
     camera::visibility::VisibilitySystems,
     prelude::*,
+    render::renderer::RenderAdapterInfo,
     window::{PresentMode, WindowLevel, WindowResolution},
     winit::WinitSettings,
 };
@@ -38,6 +47,7 @@ use bevy_rapier3d::prelude::*;
 
 use release::{Page, Release};
 use stream::{Ground, World_};
+use touch::fingers;
 
 fn main() -> AppExit {
     // A page's worker starts the same program, and then only calls `work::browser::work`.
@@ -45,6 +55,8 @@ fn main() -> AppExit {
     if web_sys::window().is_none() {
         return AppExit::Success;
     }
+    #[cfg(target_arch = "wasm32")]
+    work::browser::claim_memory();
     let options = match options::Options::read(options::asked()) {
         Ok(o) => o,
         Err(problem) => {
@@ -56,52 +68,68 @@ fn main() -> AppExit {
             return AppExit::from_code(2);
         }
     };
-    let (streets, unknown) = (options.streets.is_some(), options.unknown);
+    let streets = options.streets.is_some();
     let mut app = App::new();
     let mut own = AssetSource::get_default_reader(own_files());
     app.register_asset_source(
         AssetSourceId::Default,
         AssetSourceBuilder::new(move || Box::new(mips::Prepared::models(own()))),
     );
+    let plugins = DefaultPlugins
+        .set(threads::pools())
+        .set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "WorldKit".into(),
+                canvas: Some("#world".into()),
+                fit_canvas_to_parent: options.size.is_none(),
+                resolution: match options.size {
+                    Some(size) => WindowResolution::new(size.x, size.y).with_scale_factor_override(1.0),
+                    None => graphics::first_size().into(),
+                },
+                // The system stops drawing a covered window, so scripted ones stay on top.
+                window_level: if options.scripted() {
+                    WindowLevel::AlwaysOnTop
+                } else {
+                    WindowLevel::Normal
+                },
+                present_mode: if options.scripted() {
+                    PresentMode::AutoNoVsync
+                } else {
+                    PresentMode::AutoVsync
+                },
+                ..default()
+            }),
+            ..default()
+        })
+        .set(WebAssetPlugin {
+            silence_startup_warning: true,
+        });
+    let plugins = if options.film.is_some() {
+        plugins
+            .set(WindowPlugin {
+                primary_window: None,
+                exit_condition: bevy::window::ExitCondition::DontExit,
+                ..default()
+            })
+            .disable::<bevy::winit::WinitPlugin>()
+            .set(bevy::render::RenderPlugin {
+                synchronous_pipeline_compilation: true,
+                ..default()
+            })
+    } else {
+        plugins
+    };
     app.add_plugins((
         graphics::GraphicsPlugin {
             options: options.clone(),
         },
         release::WorldSourcePlugin {
-            channel: options.channel.clone(),
+            world: options.world.clone(),
         },
         street::StreetSourcePlugin {
             folder: options.streets.clone(),
         },
-        DefaultPlugins
-            .set(threads::pools())
-            .set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: "WorldKit Bevy".into(),
-                    canvas: Some("#world".into()),
-                    fit_canvas_to_parent: options.size.is_none(),
-                    resolution: match options.size {
-                        Some(size) => WindowResolution::new(size.x, size.y).with_scale_factor_override(1.0),
-                        None => (1600, 900).into(),
-                    },
-                    // The system stops drawing a covered window, so scripted ones stay on top.
-                    window_level: if options.scripted() {
-                        WindowLevel::AlwaysOnTop
-                    } else {
-                        WindowLevel::Normal
-                    },
-                    present_mode: if options.scripted() {
-                        PresentMode::AutoNoVsync
-                    } else {
-                        PresentMode::AutoVsync
-                    },
-                    ..default()
-                }),
-                ..default()
-            })
-            .set(WebAssetPlugin {
-                silence_startup_warning: true,
-            }),
+        plugins,
         RapierPhysicsPlugin::<NoUserData>::default(),
     ))
     .insert_resource(STEP)
@@ -112,15 +140,18 @@ fn main() -> AppExit {
     } else {
         WinitSettings::game()
     })
-    .insert_resource(options)
+    .insert_resource(options.clone())
     .init_resource::<props::Props>()
     .init_asset::<Release>()
     .init_asset::<Page>()
     .init_asset::<tile::Tile>()
     .init_asset_loader::<release::ReleaseLoader>()
     .init_asset_loader::<release::PageLoader>()
-    .register_asset_loader(tile::TileLoader { streets, unknown })
-    .init_asset_loader::<texture::CtexLoader>()
+    .register_asset_loader(tile::TileLoader {
+        streets,
+        #[cfg(not(target_arch = "wasm32"))]
+        inspect_camera: options.film.is_some() && options.debug.camera,
+    })
     .add_plugins((
         threads::plugin,
         haze::plugin,
@@ -129,17 +160,36 @@ fn main() -> AppExit {
         street::plugin,
         water::plugin,
         texture::plugin,
-        walker::plugin,
-        car::plugin,
-        menu::plugin,
     ))
-    .add_systems(Startup, (open, notice))
-    .add_systems(PreUpdate, tour::play.after(bevy::input::InputSystems))
-    .add_systems(Update, (opened, say, shot::take, props::arrive))
+    .insert_resource(options.debug.clone())
+    .add_systems(PreStartup, |adapter: Res<RenderAdapterInfo>| {
+        check_adapter(adapter.device_type, &adapter.name)
+    })
+    .add_systems(Startup, open)
+    .add_systems(Update, (opened, props::arrive))
     .add_systems(PostUpdate, props::bound.before(VisibilitySystems::CalculateBounds));
+    if options.film.is_some() {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Err(problem) = film::install(&mut app, &options) {
+            eprintln!("--film: {problem}");
+            return AppExit::from_code(2);
+        }
+    } else {
+        app.add_plugins((walker::plugin, car::plugin, menu::plugin, debug::plugin, touch::plugin))
+            .add_plugins(toast::plugin)
+            .add_systems(Startup, notice)
+            .init_resource::<tour::Demo>()
+            .add_systems(
+                PreUpdate,
+                (tour::hand_over, tour::play, tour::steer)
+                    .chain()
+                    .after(bevy::input::InputSystems),
+            )
+            .add_systems(Update, (say, shot::take));
+    }
     // A page has no exit code, and shows what a panic says.
     #[cfg(target_arch = "wasm32")]
-    app.add_plugins(pace::plugin)
+    app.add_plugins((pace::plugin, graphics::lean))
         .add_systems(Last, |mut exits: MessageReader<AppExit>| {
             if exits.read().any(AppExit::is_error) {
                 panic!("the browser's console says why");
@@ -161,8 +211,12 @@ fn own_files() -> String {
     if program.to_string_lossy().contains(".app/Contents/MacOS/") {
         return inside.to_string_lossy().into_owned();
     }
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../game/textures/player").into()
+    concat!(env!("CARGO_MANIFEST_DIR"), "/assets").into()
 }
+
+/// Play can continue after reporting missing content. A film must not publish it.
+#[derive(Event)]
+struct IncompleteScene;
 
 #[derive(Resource)]
 struct Opening(Handle<Release>);
@@ -199,11 +253,11 @@ fn opened(
         return;
     };
     info!("release {}", release.id);
-    match props::Props::read(release, &mut meshes, &mut materials, options.unknown) {
+    match props::Props::read(release, &mut meshes, &mut materials, options.debug.unknown) {
         Ok(props) => {
             commands.insert_resource(props);
             commands.insert_resource(World_(opening.0.clone()));
-            if let Err(e) = release::opened(&options.channel) {
+            if let Err(e) = release::opened(&options.world) {
                 warn!("this world will not open without the store: {e}");
             }
         }
@@ -219,7 +273,7 @@ fn opened(
 struct Notice;
 
 fn notice(mut commands: Commands) {
-    commands.spawn((
+    commands.spawn(touch::Clear).with_child((
         Notice,
         Text::default(),
         TextShadow {
@@ -232,8 +286,10 @@ fn notice(mut commands: Commands) {
         },
         Node {
             position_type: PositionType::Absolute,
-            bottom: px(28),
+            // Clear of the thumbs' controls.
+            bottom: px(if fingers() { 212 } else { 28 }),
             left: px(28),
+            right: px(28),
             ..default()
         },
     ));
@@ -244,11 +300,13 @@ fn say(
     mut notice: Single<&mut Text, With<Notice>>,
     walker: Single<&walker::Walker>,
     options: Res<options::Options>,
+    demo: Res<tour::Demo>,
     time: Res<Time>,
-    mut shown: Local<(bool, f32)>,
+    mut shown: Local<(bool, bool, f32)>,
 ) {
-    if shown.0 != walker.driving {
-        *shown = (walker.driving, 0.0);
+    let now = (walker.driving, demo.0.is_some());
+    if (shown.0, shown.1) != now {
+        *shown = (now.0, now.1, 0.0);
     }
     let line = match walker.held {
         _ if options.shot.is_some() => "",
@@ -256,9 +314,11 @@ fn say(
         Some(Ground::Failed) => "This piece of the world could not be fetched. Trying again...",
         Some(Ground::Unknown) => "The map ends here.",
         None => {
-            shown.1 += time.delta_secs();
+            shown.2 += time.delta_secs();
             match shown.0 {
-                _ if shown.1 > 15.0 => "",
+                _ if shown.2 > 15.0 => "",
+                _ if shown.1 => "Touch the screen or a key to take over",
+                _ if fingers() => "Drag to look around",
                 true => "W A S D  drive     Space  handbrake     F  get out     Esc  menu",
                 false => "W A S D  walk     Shift  run     Space / C  fly up / down     F  car     Esc  menu",
             }
@@ -266,5 +326,28 @@ fn say(
     };
     if notice.0 != line {
         notice.0 = line.into();
+    }
+}
+
+// WebGPU can withhold the GPU model. Reject the adapter type wgpu identifies as software.
+fn check_adapter(kind: wgpu_types::DeviceType, name: &str) -> Result {
+    if kind == wgpu_types::DeviceType::Cpu {
+        return Err(format!("WorldKit requires a GPU. The selected adapter '{name}' uses CPU rendering. Check the graphics driver and GPU access.").into());
+    }
+    Ok(())
+}
+
+#[test]
+fn software_rendering_is_refused_by_device_type() {
+    use wgpu_types::DeviceType;
+    let message = check_adapter(DeviceType::Cpu, "test adapter").unwrap_err().to_string();
+    assert!(message.contains("test adapter") && message.contains("GPU"));
+    for kind in [
+        DeviceType::IntegratedGpu,
+        DeviceType::DiscreteGpu,
+        DeviceType::VirtualGpu,
+        DeviceType::Other,
+    ] {
+        check_adapter(kind, "test adapter").unwrap();
     }
 }

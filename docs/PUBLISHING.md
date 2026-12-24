@@ -2,13 +2,9 @@
 
 **Avoid new app downloads and Apple notarization for world updates.**
 
-The [Bevy player](../player/README.md) and the Godot app people download today read the
-same published world. Preparing textures and making that download
-[still need Godot](../player/README.md#what-still-needs-godot).
-
-A hosted player opens a public channel once per session. The channel
+A hosted [player](../player/README.md) opens a public channel once per session. The channel
 selects an immutable release of the compiled world. The release pins the
-tile hierarchy, object library, asset index and material contract.
+tile hierarchy, object library and asset index.
 A new session picks up an update or rollback. A teleport within an open
 session keeps the same release.
 
@@ -17,13 +13,13 @@ session keeps the same release.
 | Change | Action |
 | --- | --- |
 | Geography, building geometry, trees or texture maps using supported formats | Publish the verified world. Reuse the installed player. |
-| Game logic, UI or performance fixes compatible with the same content | Export and distribute the player. Keep the world channel. |
-| Required decoder, material contract or incompatible format | Prepare and verify a compatible player and world together. Give the pair a separate channel and keep the earlier one available. |
+| Game logic, UI or performance fixes compatible with the same content | Release the player. Keep the world channel. |
+| A format or material the released player cannot read | Prepare and verify a compatible player and world together, and release both. Players from before then refuse the world by its version. |
 
 GitHub Releases carries the player archive and checksum. Keep generated
 tiles, world models and world texture maps out of the download.
-The playable character ships with the executable. Its rig, animations and
-shirt artwork under `game/textures/player/` load before the world is available.
+The playable character ships with the executable: its rig, animations and
+shirt artwork are in `player/assets/`.
 Change the character through a player release. World asset pins cannot
 override the avatar. Source art stays
 in the asset repository at the revision selected by the world. Private B2 storage
@@ -32,8 +28,7 @@ serves the build and evidence archives. Players need no storage credentials.
 ```mermaid
 flowchart TD
   A["Pinned joined build with release approval"] --> B["Verify receipt and reachable files"]
-  I["Matching texture imports"] --> B
-  B --> C["Collect tile dependencies and compressed assets"]
+  B --> C["Collect tile dependencies and compress the textures"]
   C --> D["Upload missing objects to Vercel Blob"]
   D --> E["Verify public bytes and immutable manifest"]
   E --> M{"Signed contributor meshes supplied?"}
@@ -63,7 +58,7 @@ partial build or missing data is ineligible. The failed verdict stands.
 
 Run `node tools/world-release.mjs preview-id "$JOINED"` under the machine
 lock. Record the ID with the review. It binds the receipt, build log, asset
-pin, acquisition and player and tile hashes. For builds with
+pin, acquisition and the asset and tile hashes. For builds with
 `previewInputs`, the inventories must match those saved at completion.
 For an older completed build without that field, the first inspection
 establishes the output baseline. Check the original files before approval.
@@ -72,50 +67,42 @@ Append `--preview=<reviewed-id>` to the same `pack` or `publish` command
 below. Changes require a fresh review. The local and hosted manifests
 include `preview.id` and `preview.verdict`. Identify the preview and link
 the defects in the release notes. Never publish the build log, private
-evidence or input files as part of the runtime graph. The player, decoder,
-asset, tile, integrity and channel checks apply to every release.
-
-### Import the player project
-
-Publishing uses Godot to compress the textures. Use a fresh copy for its imports. Set `JOINED` to the completed build
-directory, `STORE` to the local release store and `IMPORT` to a fresh
-project directory in scratch. Run heavy steps under the machine lock.
-
-```sh
-cp -R "$JOINED/out/player" "$IMPORT"
-node tools/machine-lock.mjs run --name=world-import -- \
-  "$WH_GODOT" --headless --editor --import --path "$IMPORT"
-```
-
-The importer must produce S3TC and ETC2 variants of base color and normal
-maps, plus the shared lossless roughness map. The publisher checks the
-import settings and Godot's source and output checksums against the
-packed inputs. A stale or missing dependency stops publication.
+evidence or input files as part of the runtime graph. The asset, tile,
+integrity and channel checks apply to every release.
 
 ## Publish to a public Blob store
 
 Use a dedicated public store. Provide the [Blob SDK credentials](https://vercel.com/docs/vercel-blob)
 only in the publishing process. A protected CI release job can run the
-same command with the joined build, imported project and store access.
+same command with the joined build and store access.
 Keep upload credentials out of pull request jobs, signing jobs, player
-exports, command lines and logs.
+builds, command lines and logs.
 
 Confirm redistribution rights and arrange required attribution **before**
 uploading. Individual objects are public as soon as they are written.
 The publisher follows the runtime graph. It excludes the internal receipt,
 build reports, original PNGs, survey inputs, screenshots and private archives.
 
-Set `EXPECTED` to `new` for an empty channel. For updates, use the full
-release ID from the channel you intend to replace. Run from the harness
-checkout with dependencies installed.
+Set `WK_WORLD_CHANNEL` to the world's public address, as the player takes it:
+it names the folder of the store to publish to. Set `EXPECTED` to `new` for an empty channel. For updates, use the full
+release ID from the channel you intend to replace. Set `JOINED` to the
+completed build directory and `STORE` to the local release store. Run from
+the harness checkout with its dependencies and [Rust](https://rustup.rs)
+installed.
 
 ```sh
 node tools/machine-lock.mjs run --name=world-publish -- \
-  node tools/world-release.mjs publish "$JOINED" "$STORE" "$IMPORT" "$EXPECTED"
+  node tools/world-release.mjs publish "$JOINED" "$STORE" "$EXPECTED"
 ```
 
+Publishing compresses the maps of every swatch the tiles use, with their
+smaller sizes, into KTX2 files: base colour as BC1 in sRGB, normals as BC5
+and roughness as BC1. A map whose sides are not multiples of 4 pixels stops
+the publication. The compressed files live in a temporary folder and are
+never written to the build.
+
 Record the printed release ID and channel URL. Publication verifies the
-packed world, checks material compatibility, uploads missing content,
+packed world, compresses its textures, uploads missing content,
 then verifies public reads. Local verification receipts under
 `$STORE/.host-verified` bind a public URL and ETag to a verified SHA-256.
 A repeat run checks metadata and skips matching payloads. A fresh machine
@@ -135,41 +122,27 @@ location does not establish simultaneous propagation worldwide.
 
 ## Launch and distribute the player
 
-Set `CHANNEL` to the public HTTPS URL ending in `/channels/v1.json`.
-Test the channel directly with the Bevy player:
+Set `CHANNEL` to the public HTTPS URL ending in `/channels/v1.json` and open
+it:
 
 ```sh
 (cd player && cargo run --release -- --world "$CHANNEL")
 ```
 
-Test it with the player people download today, too:
+The [Mac release workflow](../.github/workflows/mac-release.yml) makes the
+download. It runs on pushes to main that change the player's code, the
+workflow, the asset pin or the licences. It builds `WorldKit.app` with
+[`mac-app.sh`](../player/mac-app.sh) and the public repository variable
+`WK_WORLD_CHANNEL` as the world it opens. It then starts the app and requires
+one opened release, ground under the player, every tree and texture loaded,
+no error in the log and a picture. Only main can use the `mac-signing`
+environment, which signs, notarizes and staples the app. The GitHub release
+holds the ZIP and its checksum.
 
-```sh
-"$WH_GODOT" --path game -- --world=real --world-file="$CHANNEL"
-```
-
-The rest of this section makes that download, which is still the Godot
-app. For distribution, stage a fresh project from the compatible game directory
-with the native decoder built. Set `PLAYER` to a new directory. The
-stager includes game code, shaders, material definitions and the decoder.
-It embeds the public channel as the startup default. Inspect the export
-preset and package the staged project with the platform's signing process.
-
-```sh
-node tools/world-release.mjs stage-player game "$PLAYER" "$CHANNEL"
-"$WH_GODOT" --headless --editor --import --path "$PLAYER"
-"$WH_GODOT" --path "$PLAYER"
-```
-
-The Mac release workflow embeds the public repository variable
-`WK_WORLD_CHANNEL`. It starts the exported Apple Silicon app and requires
-one hosted release, a loaded player and collision before signing. Only
-main can use the `mac-signing` environment. GitHub stores the signed,
-notarized and stapled ZIP and checksum as workflow artifacts.
 Setting the public variable `WK_SMOKE_CHANNEL` launches a fixture during
 verification and suppresses the GitHub release. The embedded URL remains
-unchanged. Remove the variable before a production push. Releases require
-a successful launch with the embedded channel. Reuse the app for compatible world updates.
+unchanged. Remove the variable before a production push. Reuse the app for
+compatible world updates.
 
 A future GitHub world publishing job can run the same publish command
 with a private write credential scoped to that job. Keep the website,
@@ -179,14 +152,15 @@ player, signing job and pull requests free of Blob write credentials.
 
 Use the target release ID and the ID currently selected by the channel.
 The command walks the retained public graph and verifies its dependencies
-before changing the channel. It needs no source checkout of the old world,
-texture imports or rebuilt tiles.
+before changing the channel. It needs no source checkout of the old world
+and no rebuilt tiles. `WK_WORLD_CHANNEL` names the world, as for publishing.
+A release of an earlier version is refused.
 
 ```sh
 node tools/world-release.mjs rollback "$STORE" "$TARGET" "$EXPECTED"
 ```
 
-Open a fresh session. Check the `HOSTED RELEASE` line against the target.
+Open a fresh session. Check the release ID in its log against the target.
 Keep the existing session open to confirm it remains on its original ID.
 
 ## Runtime files and caching
@@ -194,8 +168,8 @@ Keep the existing session open to confirm it remains on its original ID.
 | Blob path | Contents |
 | --- | --- |
 | `channels/v1.json` | Mutable reference with channel schema version and release ID |
-| `releases/<sha256>.json` | Immutable manifest with source revisions, material digest, two hemisphere roots, tileset, library and asset index digests |
-| `objects/<sha256>` | Immutable JSON, subtree page, GLB or imported texture |
+| `releases/<sha256>.json` | Immutable manifest with source revisions, two hemisphere roots, tileset, library and asset index digests |
+| `objects/<sha256>` | Immutable JSON, subtree page, GLB or compressed texture |
 
 Each sparse page contains its subtree availability bytes, child page
 hashes and tile entries keyed by [grid address](WORLD.md). Each tile names
@@ -204,24 +178,15 @@ and its three index pages. The new manifest and channel bring the total to
 six writes when other files stay identical. A geometry change can also
 change coarser meshes. Those changed bytes get new identities too.
 
-The asset index maps model files to GLB hashes and far-detail measurements,
-and swatches to scale, roughness and platform-specific texture hashes.
-The loader fetches only the dependencies of requested tiles. Embedded
+The asset index maps tree model files to GLB hashes, and swatches to the
+metres one repeat covers and the hashes of their three maps.
+The player fetches only the dependencies of requested tiles. Embedded
 tree textures and baked geometry stay inside their GLBs. Repeated uses
 share the same objects.
 
-The Bevy player keeps verified files in the system's cache folder, 4 GB at
-most. In a browser it relies on the browser's own cache.
-
-The rest of this section describes the Godot app's
-[loader](TILES3D_LOADER.md#backends). It schedules geometry and maps together, prioritizing nearby detail as the
-camera moves. Meshes can appear in baked colours while the material maps
-download. The player verifies SHA-256 before installation, shares concurrent reads and
-stores verified bytes under `user://world-objects-v1` across launches and releases.
-There is no size cap or automatic eviction. Disk use grows with the
-distinct content visited. A damaged cache entry triggers a fresh read. Missing content or
-a persistent digest mismatch reports the failed object. The player
-requires a reachable channel at startup, even with a warm disk cache.
+The player keeps verified files in the system's cache folder, 4 GB at most.
+When the store cannot be reached it opens the release it last saw there. In a
+browser it relies on the browser's own cache.
 
 ## Contributor terrain meshes
 
@@ -294,7 +259,7 @@ The option cannot be combined with `--preview`.
 
 ```sh
 node tools/machine-lock.mjs run --name=world-publish -- \
-  node tools/world-release.mjs publish "$JOINED" "$STORE" "$IMPORT" "$EXPECTED" --meshes="$SIGNED"
+  node tools/world-release.mjs publish "$JOINED" "$STORE" "$EXPECTED" --meshes="$SIGNED"
 ```
 
 The publisher verifies the proof, receipt, areas, file inventory and

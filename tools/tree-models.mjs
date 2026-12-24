@@ -1,18 +1,14 @@
 #!/usr/bin/env node
 // [Trees] Grows each species study's seeds in Blender and exports them as the game's tree models.
 //
-// Writes game/trees (docs/TREE_MODELS.md): for each tree variant the
+// Writes assets/trees (docs/TREE_MODELS.md): for each tree variant the
 // models of its study's seeds, each grown by the study's own render.py
 // (studies/<species>, a new scene) and turned into a game model by
 // tools/lib/tree_export.py, and `unknown`, the magenta stand-in; then
 // models.json, listing each model's file, bytes, SHA-256, seed and size.
 // Every step runs Blender as a separate program ($WK_PYTHON, the bpy
 // module; paths.example.sh), each under the machine lock. Then reads the
-// list back whole (tree-models.mjs readTreeModels, hashes included), and
-// has the game measure every model's far levels into far.json
-// (game/tools/tree_far_levels.gd, $WH_GODOT, in a real window, under the
-// lock; docs/TREE_MODELS.md, In the game): the game refuses a model
-// without them.
+// list back whole (tree-models.mjs readTreeModels, hashes included).
 // Species not named keep the models they have.
 //
 //   node tools/tree-models.mjs [--species=<variant>,...] [--seeds=1,2,3] [--reuse]
@@ -55,7 +51,6 @@ const DBH = {
 const arg = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 const env = (name) => process.env[name] || (console.error(`${name} is not set (source paths.local.sh; paths.example.sh)`), process.exit(2));
 const python = env("WK_PYTHON");
-const godot = env("WH_GODOT");
 const scratch = join(env("WK_SCRATCH"), "tree-models");
 const variants = OBJECT_KINDS.find((k) => k.kind === "tree").variants.map((v) => v.name);
 const named = arg("species")?.split(",") ?? TREE_ASSETS.map((a) => a.variant);
@@ -64,7 +59,7 @@ const seeds = (arg("seeds") ?? "1,2,3").split(",").map(Number);
 const reuse = process.argv.includes("--reuse");
 if (!seeds.length || seeds.some((s) => !Number.isInteger(s) || s < 0)) throw new Error(`--seeds: whole numbers 0 and up, e.g. 1,2,3`);
 
-// At most three Blender runs at once (the machine lock's slots).
+// Keep this batch to three Blender runs even when more machine slots are free.
 const AT_ONCE = 3;
 
 function locked(name, cmd, args, cwd) {
@@ -171,8 +166,3 @@ writeFileSync(listPath, `${JSON.stringify(list, null, 1)}\n`);
 const read = readTreeModels(variants, { checkHashes: true });
 const n = [...read.byVariant.values()].reduce((a, m) => a + m.length, 0);
 console.log(`tree models: ${n} in ${variants.length} variants, ${listPath} read back whole`);
-// Each model's far levels, measured by the game as it draws them.
-const farPath = join(TREE_MODELS_DIR, "far.json");
-rmSync(farPath, { force: true });
-await locked("tree-far-levels", godot, ["--path", join(ROOT, "game"), "--script", "res://tools/tree_far_levels.gd", "--", `--out=${farPath}`], ROOT);
-console.log(`far levels: ${farPath}`);

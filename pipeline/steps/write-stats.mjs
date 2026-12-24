@@ -9,7 +9,7 @@ export function writeStats({
   world: { fullCodes },
   terrain: { sourcesRead },
   writer: { statsRows, checks, worst, meshSeconds, levelSeconds, keptOffSides },
-  treeOutput: { meshed, driveLegs, worldWritten },
+  treeOutput: { meshed, worldWritten },
 }) {
   // The whole-ground check: every level of the full cells one surface.
   const checked = checks.map((check, level) => {
@@ -29,12 +29,11 @@ export function writeStats({
       border_vertices: total(level, "border_vertices", tag), border_vertices_simplified: total(level, "border_vertices_simplified", tag), worst_vertical_error_tolerances: round3(worst[level]),
       ...(tag === `l${level}` ? { ground_check_failures: checked[level].failures } : {}),
     }))),
-    drive_legs: driveLegs.length,
     world_tree: { tiles: worldWritten.tiles, subtrees: worldWritten.subtrees, points_kept_off_sides: keptOffSides },
     seconds: { sources: round3((sourcesRead - started) / 1000), ...levelSeconds, slowest_tile: meshSeconds.reduce((max, t) => Math.max(max, t), -Infinity), index: round3((finished - meshed) / 1000) },
     peak_resident_mb: Math.round(process.resourceUsage().maxRSS / 1024),
   }));
-  console.log(`Wrote ${statsRows.length} tiles for ${gridCells.length} grid cells (${codes.length} land cells) to ${out} in ${round3((finished - started) / 1000)} s; ${driveLegs.length} drive legs`);
+  console.log(`Wrote ${statsRows.length} tiles for ${gridCells.length} grid cells (${codes.length} land cells) to ${out} in ${round3((finished - started) / 1000)} s`);
   for (const { level, triangles, open_edges: open, t_junctions: t, same_way_edges: sameWay, folded_edges: folded, flipped_triangles: flipped, area_difference_m2: area, steps, built_steps: built, failures } of checked) {
     console.log(`ground check, level ${level}: ${triangles} triangles, ${open} open edges, ${t} T-junctions, ${sameWay} edges run the same way by both their triangles, ${folded} folded, ${flipped} turned over, area off by ${area} m², ${steps} steps (${built} built)${failures.length ? `; FAILS: ${failures.join(", ")}` : ""}`);
   }

@@ -48,7 +48,7 @@ export function writeTodo({
     const [configured, family_hero, unique_hero] = ["configured", "family_hero", "unique_hero"].map(keysOf);
     return { configured, family_hero, unique_hero, counts: { massing: allBuildings.length - configured.length - family_hero.length - unique_hero.length, configured: configured.length, family_hero: family_hero.length, unique_hero: unique_hero.length }, massing_is: "every other building the build draws from the map (its box, or its bands in parts)" };
   })();
-  writeFileSync(join(out, "todo.json"), stableJson({ format: "world-harness/todo", version: 1, ...listed, ...(pieces.length ? { pieceFailing } : {}), pieces: pieceReports, ...(fileEntries.length ? { building_files: fileEntries } : {}), looks: lookEntries, fidelity, ...(tree ? { photos_needed: photosNeeded } : {}),
+  writeFileSync(join(out, "todo.json"), stableJson({ format: "world-harness/todo", version: 2, ...listed, ...(pieces.length ? { pieceFailing } : {}), pieces: pieceReports, ...(fileEntries.length ? { building_files: fileEntries } : {}), looks: lookEntries, fidelity, ...(tree ? { photos_needed: photosNeeded } : {}),
     omitted_barriers: omittedBarriers, flagged_barriers: flaggedBarriers,
     // The buildings' rules (building-rules.mjs): parts not drawn, overlaps
     // clipped, raised bases.
@@ -122,7 +122,7 @@ export function writeTodo({
     // A cut-down build: the failing spots it does not build, listed apart.
     ...(option("cells") != null ? { failing_elsewhere: todo.failing.filter((i) => elsewhere.has(i.id)).map((i) => i.id), pieces_not_shipped: piecesNotShipped } : {}) }));
   console.log(`unsolved spots (todo.json): ${Object.entries(todo.counts).map(([kind, { open, decided }]) => `${kind} ${open} open${decided ? `, ${decided} decided` : ""}`).join("; ")}${todo.stale.length ? `; ${todo.stale.length} decisions for spots no longer found: ${todo.stale.map((d) => d.id).join(" ")}` : ""}`);
-  for (const item of todo.failing) console.log(`  ${elsewhere.has(item.id) ? "fails elsewhere in the place (not built here)" : "fails the build"}: ${item.id} (${round3(item.size_m)} m${item.failing ? `; ${item.failing}` : ""}) ?at=${item.view?.player}`);
+  for (const item of todo.failing) console.log(`  ${elsewhere.has(item.id) ? "fails elsewhere in the place (not built here)" : "fails the build"}: ${item.id} (${round3(item.size_m)} m${item.failing ? `; ${item.failing}` : ""}) --at ${item.view?.player}`);
   for (const decision of todo.stale.filter((d) => d.failing)) console.log(`  fails the build: the decision for ${decision.id}: ${decision.failing}`);
   // A piece that acknowledges a spot its footprint does not touch, or the
   // like (unsolved.mjs pieceFailing): every reason said, here as in todo.json.

@@ -29,13 +29,29 @@ use crate::{
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
-/// Registers `world://` for a channel URL. Add before `DefaultPlugins`.
+/// Registers `world://` for a channel URL or a build's folder. Add before `DefaultPlugins`.
 pub struct WorldSourcePlugin {
-    pub channel: String,
+    pub world: String,
 }
 
 impl Plugin for WorldSourcePlugin {
     fn build(&self, app: &mut App) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.world.starts_with("https://") {
+            let build = PathBuf::from(&self.world);
+            app.register_asset_source(
+                "world",
+                AssetSourceBuilder::new(move || {
+                    Box::new(crate::mips::Prepared::models(Box::new(
+                        crate::folder::FolderReader::new(
+                            &build,
+                            concat!(env!("CARGO_MANIFEST_DIR"), "/../assets").as_ref(),
+                        ),
+                    )))
+                }),
+            );
+            return;
+        }
         if let Some(cache) = cache_dir().filter(|c| c.exists()) {
             std::thread::spawn(move || {
                 if let Err(e) = prune(&cache, CACHE_BYTES) {
@@ -44,7 +60,7 @@ impl Plugin for WorldSourcePlugin {
             });
         }
         let base = self
-            .channel
+            .world
             .trim_start_matches("https://")
             .trim_end_matches("/channels/v1.json")
             .to_owned();
@@ -261,7 +277,7 @@ async fn digest(bytes: &[u8]) -> Result<String, AssetReaderError> {
     Ok(hex(&js_sys::Uint8Array::new(&answer).to_vec()))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -371,14 +387,10 @@ pub struct Start {
     pub heading_deg: f32,
 }
 
+/// A textured material: how much ground its square covers, and its maps.
 #[derive(Clone, Deserialize)]
 pub struct Swatch {
     pub tile_m: f32,
-    pub s3tc: SwatchMaps,
-}
-
-#[derive(Clone, Deserialize)]
-pub struct SwatchMaps {
     pub basecolor: String,
     pub normal: String,
     pub roughness: String,
@@ -419,12 +431,8 @@ impl AssetLoader for ReleaseLoader {
             roots: HashMap<String, String>,
         }
         #[derive(Deserialize)]
-        struct Tree {
-            hash: String,
-        }
-        #[derive(Deserialize)]
         struct Assets {
-            trees: HashMap<String, Tree>,
+            trees: HashMap<String, String>,
             swatches: HashMap<String, Swatch>,
         }
         #[derive(Deserialize)]
@@ -444,8 +452,12 @@ impl AssetLoader for ReleaseLoader {
             &ctx.read_asset_bytes(format!("world://releases/{}.json", channel.release))
                 .await?,
         )?;
-        if channel.version != 1 || manifest.version != 1 {
-            return Err("this player reads channel and release version 1".into());
+        if channel.version != 2 || manifest.version != 2 {
+            return Err(format!(
+                "this world is version {} and {}, and this player reads version 2",
+                channel.version, manifest.version
+            )
+            .into());
         }
         let tileset: serde_json::Value =
             serde_json::from_slice(&ctx.read_asset_bytes(object(&manifest.tileset, "json")).await?)?;
@@ -475,7 +487,7 @@ impl AssetLoader for ReleaseLoader {
             starts,
             roots: addressed(manifest.roots)?,
             swatches: assets.swatches,
-            tree_hashes: assets.trees.into_iter().map(|(k, t)| (k, t.hash)).collect(),
+            tree_hashes: assets.trees,
             library,
         })
     }
@@ -516,27 +528,23 @@ pub struct Page {
 }
 
 impl Page {
-    fn parse(root: TileId, bytes: &[u8]) -> Result<Self, Error> {
-        #[derive(Deserialize)]
-        struct Entry {
-            hash: String,
-        }
+    pub fn parse(root: TileId, bytes: &[u8]) -> Result<Self, Error> {
         #[derive(Deserialize)]
         struct Raw {
             subtree: String,
             #[serde(default)]
-            tiles: HashMap<String, Entry>,
+            tiles: HashMap<String, String>,
             #[serde(default)]
             children: HashMap<String, String>,
         }
         let raw: Raw = serde_json::from_slice(bytes)?;
         let mut tiles: HashMap<_, _> = addressed(raw.tiles)?
             .into_iter()
-            .map(|(id, e)| (id, Content::Glb(e.hash)))
+            .map(|(id, e)| (id, Content::Glb(e)))
             .collect();
         if root.level == COARSEST {
             let subtree = base64::engine::general_purpose::STANDARD.decode(raw.subtree)?;
-            for id in available(root, &subtree)? {
+            for id in marked(root, &subtree, "tileAvailability", 0..=FINEST - root.level)? {
                 tiles.entry(id).or_insert(Content::OpenWater);
             }
         }
@@ -547,8 +555,17 @@ impl Page {
     }
 }
 
-/// The tiles a 3D Tiles 1.1 subtree marks available, down to the finest level.
-fn available(root: TileId, subtree: &[u8]) -> Result<Vec<TileId>, Error> {
+/// How many levels a subtree covers; the next ones begin below them.
+#[cfg(not(target_arch = "wasm32"))]
+pub const SUBTREE_LEVELS: u8 = 7;
+
+/// The addresses a 3D Tiles 1.1 subtree marks in one of its lists, this many levels below its root.
+pub fn marked(
+    root: TileId,
+    subtree: &[u8],
+    list: &str,
+    depths: std::ops::RangeInclusive<u8>,
+) -> Result<Vec<TileId>, Error> {
     let u64_at = |o: usize| {
         subtree
             .get(o..o + 8)
@@ -559,8 +576,12 @@ fn available(root: TileId, subtree: &[u8]) -> Result<Vec<TileId>, Error> {
     };
     let json: serde_json::Value =
         serde_json::from_slice(subtree.get(24..24 + json_len).ok_or("subtree is cut short")?)?;
-    let tiles = &json["tileAvailability"];
-    let bits = match tiles["bitstream"].as_u64() {
+    // Of contents there may be several, each with a list; ours have one.
+    let marks = match &json[list] {
+        serde_json::Value::Array(lists) => lists.first().unwrap_or(&serde_json::Value::Null),
+        marks => marks,
+    };
+    let bits = match marks["bitstream"].as_u64() {
         Some(i) => {
             let view = &json["bufferViews"][i as usize];
             let field = |k: &str| {
@@ -576,15 +597,22 @@ fn available(root: TileId, subtree: &[u8]) -> Result<Vec<TileId>, Error> {
                     .ok_or("subtree is cut short")?,
             )
         }
-        None if tiles["constant"] == 1 => None,
-        None => return Ok(vec![]),
+        None if marks["constant"] == 1 => None,
+        None if marks["constant"] == 0 => return Ok(vec![]),
+        None => return Err(format!("subtree has no {list}").into()),
     };
     let mut out = Vec::new();
     let mut first = 0usize;
-    for depth in 0..=FINEST - root.level {
+    for depth in depths {
         for morton in 0..1usize << (2 * depth) {
             let bit = first + morton;
-            if bits.is_none_or(|b| b[bit / 8] >> (bit % 8) & 1 == 1) {
+            let byte = match bits {
+                Some(bits) => *bits
+                    .get(bit / 8)
+                    .ok_or_else(|| format!("subtree's {list} is cut short"))?,
+                None => 0xff,
+            };
+            if byte >> (bit % 8) & 1 == 1 {
                 let pick =
                     |shift: u32| (0..depth as u32).fold(0, |v, i| v | ((morton as u32 >> (2 * i + shift)) & 1) << i);
                 out.push(TileId {
@@ -733,7 +761,7 @@ mod tests {
         };
         let page = serde_json::json!({
             "subtree": base64::engine::general_purpose::STANDARD.encode(subtree(&bits)),
-            "tiles": { "w/t/14/10/20.glb": { "hash": "abc" } },
+            "tiles": { "w/t/14/10/20.glb": "abc" },
         });
         let page = Page::parse(root, page.to_string().as_bytes()).unwrap();
         assert_eq!(page.tiles.get(&root), Some(&Content::Glb("abc".into())));

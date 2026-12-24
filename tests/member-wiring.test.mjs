@@ -18,6 +18,7 @@ import { readTile } from "../pipeline/lib/glb-read.mjs";
 import { contentUri, tileAt } from "../pipeline/lib/quad-grid.mjs";
 import { PROJECTION, EAST_CELL, squareDir, writeWorldPlace } from "./fixtures/world-place.mjs";
 import { temporaryDir } from "./helpers.mjs";
+import { pieceTriangles, readTreeTile } from "./reader.mjs";
 
 const run = (args) => new Promise((done) => {
   execFile(process.execPath, [fileURLToPath(new URL("../pipeline/build-slice.mjs", import.meta.url)), ...args], { maxBuffer: 64 * 2 ** 20 }, (error, stdout, stderr) => done({ code: error ? error.code : 0, output: `${stdout}${stderr}` }));
@@ -110,6 +111,8 @@ test("detached parking ships roof solids and a partitioned parking surface in th
     assert.ok(tile.features.some(f => f.key === "area:w300-parking-0-" + suffix), JSON.stringify(tile.features));
   }
   const [L, ox, oy] = entry.owner.split("/").map(Number);
-  const owner = readTile(readFileSync(join(out, "tiles", contentUri(L, ox, oy))), { L, x: ox, y: oy });
-  assert.ok(owner.meshes().some(m => m.kind === "pieces" && m.points.some(p => Math.abs(p.tile[1] - 25.4) < 0.01)));
+  const owner = readTreeTile(readFileSync(join(out, "tiles", contentUri(L, ox, oy))), { L, x: ox, y: oy, projection: PROJECTION, kinds: ["pieces"] });
+  const triangles = pieceTriangles(owner, entry.key);
+  assert.equal(triangles.length, entry.triangles.near + entry.parking[0].triangles);
+  assert.ok(triangles.some(t => t.points.some(([, y]) => Math.abs(y - 25.4) < 0.01)));
 });

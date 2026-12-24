@@ -113,7 +113,7 @@ def arrange(a, f, rule):
     if abs(region.area * 2 - support) > 1.0e-5:
         raise ValueError(("unequal area", region.area * 2, support))
     sh.prepare(region)
-    # Regularize coordinate precision far below the millimetres used in the Godot asset.
+    # Regularize coordinate precision far below the millimetres used in the built asset.
     rails = sh.intersection(sh.multilinestrings(table[1][np.sort(relevant)]), region)
     if rails.is_empty or rails.length < 1.0e-5:
         return {}

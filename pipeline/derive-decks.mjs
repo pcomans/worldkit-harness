@@ -20,7 +20,7 @@ import { readFileSync } from "node:fs";
 
 import { deriveDecks } from "./lib/derive-decks.mjs";
 import { buildInputs } from "./lib/shared-cache.mjs";
-import { placeOutlines, surveyWater, validatePlace } from "./lib/place.mjs";
+import { placeOutlines, surveyWater } from "./lib/place.mjs";
 import { readOsmFeatures } from "./lib/osm.mjs";
 import { placeLand } from "./lib/piers.mjs";
 import { placeGridCells, readSeaRecord } from "./lib/place-cells.mjs";
@@ -30,7 +30,8 @@ import { validateSurvey } from "./lib/roof-heights.mjs";
 import { createTerrainSurface } from "./lib/terrain-surface.mjs";
 import { loadPlaceTerrain, terrainVerticalOf } from "./lib/terrain-raster.mjs";
 import { round3 } from "./lib/util.mjs";
-import { cellsTouched, loadWorldTree, writeDecksFiles } from "./lib/world-tree.mjs";
+import { cellsTouched, writeDecksFiles } from "./lib/world-tree.mjs";
+import { measurementRoot, measurementTree } from "./lib/measurement-root.mjs";
 import { refuseUnlessMadeUp } from "../tools/machine-lock.mjs";
 
 const args = process.argv.slice(2);
@@ -49,7 +50,7 @@ const seconds = () => round3((performance.now() - started) / 1000);
 using inputs = buildInputs();
 const { placePath, place, input } = inputs.recipe(recipe);
 const folder = input(sourceFolder);
-validatePlace(place, { path: placePath });
+const root = measurementRoot({ recipe, placePath, place, world: option("world") });
 const projection = createProjection(place.origin);
 // The place's land: its outline and accepted pier coverage
 // (piers.mjs placeLand), as the build reads it.
@@ -60,10 +61,8 @@ const { land: clip, piers } = placeLand(place, projection, mapFeatures, placePat
 // is read wherever it is drawn, over a sea cell too.
 const { deckInPlace, landGridCells, seaCodes } = placeGridCells({ place, projection, clip, features: mapFeatures, seaRecord });
 const survey = validateSurvey(JSON.parse(readFileSync(input(option("survey")), "utf8")), option("survey"));
-const root = option("world") ?? place.world;
-if (!root) throw new Error(`${placePath} has no world tree (its "world"), and no --world was given: the decks are written into the tree`);
 const placeCells = [...landGridCells.map(cell => cell.id), ...seaCodes];
-const tree = loadWorldTree(root, { origin: place.origin, placeId: place.id, placeCells });
+const tree = measurementTree(root, { origin: place.origin, placeId: place.id, placeCells });
 const sources = findSources(folder);
 console.log(`point cloud ${folder}: ${sources.tiles.length} LAS/LAZ tile${sources.tiles.length === 1 ? "" : "s"}${sources.ept ? `, an EPT of ${sources.ept.nodes.length} nodes (${sources.ept.path})` : ""}; survey ${survey.id}, flown ${survey.flown}`);
 // The terrain's vertical datum: its fetch's record (refused without one),

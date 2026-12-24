@@ -9,8 +9,7 @@
 //   known red, never a skip.
 //
 // Most entries are translated Cesium tests, registered with cesiumTest
-// (tests/cesium/support.mjs), which gives node the todo or skip. The Godot
-// tests' known reds are in tools/godot-tests.mjs (each entry's red).
+// (tests/cesium/support.mjs), which gives node the todo or skip.
 
 /** { id, ticket, failure (its error's first line) } */
 export const KNOWN_RED = [

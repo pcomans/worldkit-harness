@@ -1,5 +1,5 @@
 // Both the building and its tile use RGB bytes, a finite range in metres,
-// and unitless Godot energy. Only the coordinate frame changes on the way.
+// and unitless energy. Only the coordinate frame changes on the way.
 export function checkLights(lights, where, authored = false) {
   if (!Array.isArray(lights) || !lights.length) throw Error(where + ": expected nonempty lights array");
   const keys = ["at", "rgb", "energy", "range_m", "cone_deg"];

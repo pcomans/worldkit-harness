@@ -3,7 +3,7 @@
 use bevy::{
     anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening,
     camera::RenderTarget,
-    light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap},
+    light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, PointLightShadowMap},
     prelude::*,
     render::render_resource::TextureFormat,
     settings::{ReflectSettingsGroup, SaveSettingsDeferred, SettingsGroup, SettingsPlugin},
@@ -35,25 +35,67 @@ pub enum Shadows {
 impl Default for Graphics {
     fn default() -> Self {
         Self {
-            // On the web a sharp screen has more dots than a frame has time for. An address that names
-            // a size or asks for a picture means every dot.
-            #[cfg(target_arch = "wasm32")]
-            resolution: match web_sys::window() {
-                Some(page)
-                    if page.device_pixel_ratio() > 1.0
-                        && !crate::options::asked().any(|a| a == "--size" || a == "--shot") =>
-                {
-                    67
-                }
-                _ => 100,
-            },
-            #[cfg(not(target_arch = "wasm32"))]
-            resolution: 100,
+            resolution: first_resolution(),
             shadows: Shadows::Medium,
             frame_limit: 0,
             show_frame_rate: false,
         }
     }
+}
+
+/// The most of a window with this many dots that comes to about as many as a 1920 x 1080 screen has:
+/// more than that a browser on a laptop does not draw in time. One of the menu's choices.
+#[cfg(any(target_arch = "wasm32", test))]
+fn in_time(dots: f64) -> u32 {
+    let drawn = |percent: u32| dots * (percent as f64 / 100.0).powi(2);
+    [100, 75, 67].into_iter().find(|p| drawn(*p) <= 2.3e6).unwrap_or(50)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn first_resolution() -> u32 {
+    100
+}
+
+/// An address that names a size or asks for a picture means every dot.
+#[cfg(target_arch = "wasm32")]
+fn first_resolution() -> u32 {
+    if crate::options::asked().any(|a| a == "--size" || a == "--shot") {
+        return 100;
+    }
+    // A phone's dots are too small to see, and its memory is short.
+    if crate::touch::fingers() {
+        return 50;
+    }
+    let (width, height) = first_size();
+    let page = web_sys::window().expect("the player runs in a page");
+    in_time(width as f64 * height as f64 * page.device_pixel_ratio().powi(2))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn first_size() -> (u32, u32) {
+    (1600, 900)
+}
+
+/// The page's own size. The canvas takes it anyway, but only after everything the picture needs has
+/// been made once at the first size.
+#[cfg(target_arch = "wasm32")]
+pub fn first_size() -> (u32, u32) {
+    let page = web_sys::window().expect("the player runs in a page");
+    let long = |side: Result<wasm_bindgen::JsValue, _>| side.ok().and_then(|n| n.as_f64()).unwrap_or(0.0) as u32;
+    (long(page.inner_width()).max(1), long(page.inner_height()).max(1))
+}
+
+/// Keeps meshes in blocks that never grow. Bevy grows a block by copying it to a larger one, and a
+/// browser frees the old one only when it next collects garbage, which it does not hurry to do: on an
+/// iPhone there was more in blocks left behind than in use, until the page was ended for it.
+/// Nor are they small: Bevy keeps 4 MB of books for each, whatever its size.
+#[cfg(target_arch = "wasm32")]
+pub fn lean(app: &mut App) {
+    use bevy::render::{RenderApp, mesh::allocator::MeshAllocatorSettings};
+    const BLOCK: u64 = 16 << 20;
+    let mut settings = MeshAllocatorSettings::default();
+    (settings.min_slab_size, settings.max_slab_size) = (BLOCK, BLOCK);
+    app.sub_app_mut(RenderApp).insert_resource(settings);
 }
 
 /// Before the other plugins, so that the choices are there when they start. A scripted run neither
@@ -64,6 +106,8 @@ pub struct GraphicsPlugin {
 
 impl Plugin for GraphicsPlugin {
     fn build(&self, app: &mut App) {
+        // The sun is the only light with shadows. Bevy keeps 24 MB for those of others all the same.
+        app.insert_resource(PointLightShadowMap { size: 16 });
         if self.options.scripted() {
             app.insert_resource(self.options.graphics.clone().unwrap_or_default());
         } else {
@@ -73,6 +117,10 @@ impl Plugin for GraphicsPlugin {
                 warn!("the saved graphics settings are out of range and start over: {graphics:?}");
                 *graphics = default();
             }
+        }
+        if self.options.film.is_some() {
+            app.add_systems(Update, shadows);
+            return;
         }
         app.add_systems(Startup, overlay)
             .add_systems(Update, (keep, shadows, picture, rate));
@@ -127,6 +175,7 @@ struct Picture;
 struct Rate;
 
 fn overlay(mut commands: Commands) {
+    let fingers = crate::touch::fingers();
     commands.spawn((
         Overlay,
         Camera2d,
@@ -160,7 +209,9 @@ fn overlay(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             top: px(12),
-            right: px(16),
+            // The menu's button has the right corner.
+            left: if fingers { px(28) } else { auto() },
+            right: if fingers { auto() } else { px(16) },
             ..default()
         },
     ));
@@ -249,4 +300,21 @@ fn limit(graphics: Res<Graphics>, mut due: Local<Option<std::time::Instant>>) {
     }
     // A frame that came late is not made up for.
     *due = Some(next.max(now) + step);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_window_is_drawn_at_about_as_many_dots_as_a_common_screen_has() {
+        let sizes = [
+            (1280, 720),
+            (1920, 1080),
+            (2560, 1440),
+            (2880, 1700),
+            (3456, 2000),
+            (7680, 4320),
+        ];
+        let drawn = sizes.map(|(w, h)| super::in_time(w as f64 * h as f64));
+        assert_eq!(drawn, [100, 100, 75, 67, 50, 50]);
+    }
 }

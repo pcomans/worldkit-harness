@@ -184,7 +184,7 @@ export function buildBuildings({
         reserved.push(p);
         parkingAreas.push(...p.areas);
         if (!quarterPieces.has(quarter.name)) quarterPieces.set(quarter.name, []);
-        quarterPieces.get(quarter.name).push(p.mesh);
+        quarterPieces.get(quarter.name).push({ ...p.mesh, source_key: f.key });
       }
     }
     const ownerCell = gridIdAt(f.middle);

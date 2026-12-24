@@ -143,8 +143,7 @@ cesiumTest("glb.bin-padding-refused", `${CN} TestGltfReader.cpp:536`, () => {
   // Cesium reads a GLB whose BIN chunk is 4 bytes longer than buffer 0 (the
   // model, buffer 0's bytes, one warning). Ours refuses a BIN chunk with
   // more than 3 bytes of padding, naming the lengths: a deliberate
-  // difference (docs/TILES3D_FORMAT.md, Refused input; the game's
-  // glb.bin-padding-read refuses it so). The tile as written reads. Left
+  // difference (docs/TILES3D_FORMAT.md, Refused input). The tile as written reads. Left
   // out: the 4 bytes Cesium's file has after the GLB's declared length
   // (glb.trailing-bytes-refused).
   const { json, bin } = splitGlb(tile0());

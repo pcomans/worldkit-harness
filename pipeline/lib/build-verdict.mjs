@@ -29,11 +29,12 @@ import { unsolvedSpots } from "./unsolved.mjs";
  * clean, docs/SHAPES.md Ways through buildings), so a
  * cut-down build fails on them too; boxes: one line per building box drawn
  * at level 0 that rests on nothing (rests-on.mjs, PHP-317), in the cells
- * built. Returns { todo
+ * built; tiles: one line per tile whose land lies beyond its level's bound
+ * (far-mesh.mjs, beyond). Returns { todo
  * (unsolvedSpots'), failures: [why], elsewhere: [why] }: the build fails
  * when failures is not empty.
  */
-export function buildVerdict({ items, decisions = {}, maxMove, graded, deepSkirts, checked = [], gate = null, pieces = {}, pieceReports = [], world = [], folders = {}, unchecked = new Map(), elsewhere = new Set(), roads = [], boxes = [] }) {
+export function buildVerdict({ items, decisions = {}, maxMove, graded, deepSkirts, checked = [], gate = null, pieces = {}, pieceReports = [], world = [], folders = {}, unchecked = new Map(), elsewhere = new Set(), roads = [], boxes = [], tiles = [] }) {
   if (deepSkirts !== undefined) throw new Error("buildVerdict: deepSkirts is gone (PHP-218: skirts hang under every tile edge at their level's own depth; no per-tile depth, no skirt too deep)");
   if (typeof graded !== "boolean") throw new Error("buildVerdict: graded must be true or false");
   const todo = unsolvedSpots(items, decisions, maxMove, { graded, pieces, unchecked });
@@ -48,6 +49,7 @@ export function buildVerdict({ items, decisions = {}, maxMove, graded, deepSkirt
     ...world.map((why) => `the world tree: ${why}`),
     ...roads,
     ...boxes,
+    ...tiles,
   ];
   return { todo, failures, elsewhere: todo.failing.filter((item) => elsewhere.has(item.id)).map((item) => `unsolved spot ${item.id}: ${item.failing}`) };
 }

@@ -376,8 +376,10 @@ export const EDGE_BAND_MM = 2;
  * { vertices: [{ point, height }], triangles: [{ owner, corners: [i, j, k]
  * }], worst, worstOf }, triangles counter-clockwise from above, empty when the tile
  * has no ground; worst: the farthest its land lies off the survey, in
- * vertical tolerances; worstOf: the same per owner (a Map). Throws where the land breaks the bound
- * (docs/SHAPES.md, The bound).
+ * vertical tolerances; worstOf: the same per owner (a Map); beyond: null, or
+ * where the land breaks the bound with nothing left to add (docs/SHAPES.md,
+ * The bound), its farthest point: { error_m, at_mm, text }. The caller fails
+ * the build on it, named: the mesh is whole, but off the survey there.
  *
  * verticalOf(owner): the vertical tolerance an owner's land is held to
  * (verticalM by default; a graded road's is tighter): a triangle is held
@@ -390,7 +392,7 @@ export function meshTile({ tile, cells, G, isGround, isWater = () => false, isFl
   invariant(!border || rect, "a border has a rectangle");
   if (border && !(Array.isArray(border.keepOff) && border.keepOff.length === 4 && border.keepOff.every((k) => Number.isInteger(k) && k >= 1))) throw new Error(`meshTile: the border's keepOff ${JSON.stringify(border.keepOff)}: four whole millimetres [west, south, east, north], the writer's for the tile (tiles3d-write.mjs keepOffMm)`);
   const { edges, chains } = tileChains({ tile, cells, G, isGround, survey, rect });
-  if (edges.length === 0) return { vertices: [], triangles: [], worst: 0, worstOf: new Map() };
+  if (edges.length === 0) return { vertices: [], triangles: [], worst: 0, worstOf: new Map(), beyond: null };
   // The band along each of the tile's sides [west, south, east, north] (EDGE_BAND_MM).
   const [bandW, bandS, bandE, bandN] = border ? border.keepOff.map((k) => Math.max(EDGE_BAND_MM, k)) : [EDGE_BAND_MM, EDGE_BAND_MM, EDGE_BAND_MM, EDGE_BAND_MM];
   const beyondBand = (p) => p[0] >= rect[0] + bandW && p[1] >= rect[1] + bandS && p[0] <= rect[2] - bandE && p[1] <= rect[3] - bandN;
@@ -798,6 +800,7 @@ export function meshTile({ tile, cells, G, isGround, isWater = () => false, isFl
     const vertices = [];
     const out = [];
     let worst = 0;
+    let beyond = null;
     // Each owner's own worst too: a group of tiles meshed as one (slice.mjs)
     // writes its owners' parts apart, each with its own worst.
     const worstOf = new Map();
@@ -824,8 +827,8 @@ export function meshTile({ tile, cells, G, isGround, isWater = () => false, isFl
           const boundary = segmentAt.has(`${corners[hit.edge]}>${corners[(hit.edge + 1) % 3]}`);
           if (!boundary && (rect || p.every((x) => x >= EDGE_BAND_MM && x <= W - EDGE_BAND_MM)) && addFree(p)) continue refineMesh;
         }
-        throw new Error(`far tile: the mesh lies ${broken.error.toFixed(3)} m off the survey at ${(X / 1000).toFixed(4)}, ${(Y / 1000).toFixed(4)} m from the tile's south-west corner, ` +
-          `${Math.min(X, Y, W - X, W - Y).toFixed(1)} mm from its edge${rect ? ` and ${Math.min(X - rect[0], Y - rect[1], rect[2] - X, rect[3] - Y).toFixed(1)} mm from its border` : ""}, beyond the bound (tolerance ${toleranceOf(corners, o)} m)`);
+        if (!beyond || broken.error > beyond.error_m) beyond = { error_m: broken.error, at_mm: [X, Y], text: `the mesh lies ${broken.error.toFixed(3)} m off the survey at ${(X / 1000).toFixed(4)}, ${(Y / 1000).toFixed(4)} m from the tile's south-west corner, ` +
+          `${Math.min(X, Y, W - X, W - Y).toFixed(1)} mm from its edge${rect ? ` and ${Math.min(X - rect[0], Y - rect[1], rect[2] - X, rect[3] - Y).toFixed(1)} mm from its border` : ""}, beyond the bound (tolerance ${toleranceOf(corners, o)} m)` };
       }
       if (errors) {
         worst = Math.max(worst, errors.all.largest / verticalOf(o));
@@ -842,7 +845,7 @@ export function meshTile({ tile, cells, G, isGround, isWater = () => false, isFl
         }),
       });
     }
-    return { vertices, triangles: out, worst, worstOf };
+    return { vertices, triangles: out, worst, worstOf, beyond };
   }
 }
 

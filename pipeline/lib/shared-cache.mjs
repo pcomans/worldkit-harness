@@ -13,9 +13,9 @@ export function cacheRoot() {
   return path;
 }
 
-function remote(name) {
-  const root = process.env.WK_CACHE_REMOTE;
-  if (!root || !/^(?:[\w-]+:|\/)/u.test(root)) throw Error("Expected WK_CACHE_REMOTE as remote:bucket or absolute test directory");
+export function remote(name, variable = "WK_CACHE_REMOTE") {
+  const root = process.env[variable];
+  if (!root || !/^(?:[\w-]+:|\/)/u.test(root)) throw Error("Expected " + variable + " as remote:bucket or absolute test directory");
   return root.replace(/\/$/u, "") + "/" + name;
 }
 
@@ -135,10 +135,9 @@ function install(source,target,hash) {
   }
 }
 
-function syncObjects(objects, hashes, work, restore) {
+function syncObjects(objects, hashes, work, restore, address = remote("objects")) {
   const list = join(work,"files");
   writeFileSync(list,hashes.join("\n")+"\n");
-  const address = remote("objects");
   const flags = ["--files-from-raw",list];
   if (restore) {
     const target = join(work,"restore");
@@ -211,12 +210,13 @@ function materialize(place,pin,source) {
   return id;
 }
 
-function publishDownloads(pin,id) {
-  if (!process.env.WK_CACHE_REMOTE) return;
-  const receipt = join(dirname(snapshotData(id)), "sent-" + digest(remote("objects")));
+export function publishDownloads(pin,id,variable = "WK_CACHE_REMOTE") {
+  if (!process.env[variable]) return;
+  const address = remote("objects",variable);
+  const receipt = join(dirname(snapshotData(id)), "sent-" + digest(address));
   if (existsSync(receipt)) return;
   using work = mkdtempDisposableSync(join(cacheRoot(),".sync-"));
-  syncObjects(join(cacheRoot(),"objects"),[...new Set(Object.values(pin.files))],work.path,false);
+  syncObjects(join(cacheRoot(),"objects"),[...new Set(Object.values(pin.files))],work.path,false,address);
   writeFileSync(receipt,id);
 }
 

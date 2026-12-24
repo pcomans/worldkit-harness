@@ -19,7 +19,7 @@ export function meshNear({
   plans: { tubeOpenings, entrances },
   walls: { barrierLines },
   decks: { quarterDecks, drawnRoads, cornerParts },
-  writer: { windows, fitting, L2, ALL_LEVELS, checks, worst, meshSeconds, levelSeconds, writeTile, openGround },
+  writer: { windows, fitting, L2, ALL_LEVELS, checks, worst, judgeBound, meshSeconds, levelSeconds, writeTile, openGround },
   shapes: { quarterRecords },
   buildings: { quarterPieces, quarterFileSolids, quarterLookSolids },
   boxes: { shellsAt, nearBoxes, simplifiedBorder, onBorder, farFileSolids },
@@ -67,6 +67,7 @@ export function meshNear({
       const unit = quarters[k];
       const meshedIn = round3((performance.now() - lastTile) / 1000);
       worst[0] = Math.max(worst[0], mesh.worst);
+      judgeBound(mesh);
       // A wall fit changes the partition and the shipped triangles. In
       // that case check them once, after the last terrain edit.
       blendEntrances(mesh, entrances);
@@ -100,6 +101,7 @@ export function meshNear({
       const level = t.L === 17 ? 1 : 2;
       const mesh = { ...built.parts.full, bounds: rect, worst: built.worst };
       worst[level] = Math.max(worst[level], built.worst);
+      judgeBound(built);
       blendEntrances(mesh, entrances);
       if (!fitting) checks[level].add({ ...mesh, name: `${id} l${level}` });
       openGround(mesh);

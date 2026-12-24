@@ -1,5 +1,5 @@
 // Reads a PNG of 8-bit greyscale, grey + alpha, RGB or RGBA, not interlaced
-// (what Godot's save_png writes), with Node's zlib only.
+// (what a screenshot is), with Node's zlib only.
 
 import { crc32, inflateSync } from "node:zlib";
 

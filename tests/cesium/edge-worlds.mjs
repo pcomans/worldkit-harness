@@ -7,7 +7,7 @@
 const COLS = 2 ** 17;
 const ROWS = 2 ** 16;
 const ROW = 40000; // a made-up row near 39.7° N
-const ROW_MIN = 2185; // the built band (game/scripts/tiles3d/earth_frame.gd)
+const ROW_MIN = 2185; // the built band (pipeline/lib/quad-grid.mjs)
 const ROW_MAX = 63351;
 
 /** name -> { cells: [[cx, cy]], start: [cx, cy] }. */

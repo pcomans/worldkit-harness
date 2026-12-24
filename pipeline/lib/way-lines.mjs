@@ -81,6 +81,12 @@ export const MERGE_M = 1e-6;
 // breakpoints where its first step ends and its last begins, a step being
 // the line between two of its stations' points) }.
 //
+// A line running over a joint of its run (way-spans.mjs) reads the joint's
+// ground as its own: a chord across the seam is read by the span it reaches
+// into. Within the base length of the line's end on the joint the chord
+// would reach past what this span knows, and the other span reads it.
+export const readsJoint = (from, to, length, base) => from >= base - MERGE_M && to <= length - base + MERGE_M;
+
 // Where s lies on the profile: [i, f], s at S_i + f (S_j − S_i), j the
 // breakpoint after i (nextOf); past an end, f beyond [0, 1] on the end
 // piece.

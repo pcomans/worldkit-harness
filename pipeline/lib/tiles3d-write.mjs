@@ -142,7 +142,7 @@ function gather(tile, where, materialKey) {
     for (let v = 0; v < P.length / 3; v += 1) n.fid.push(fid);
     for (let t = 0; t < I.length; t += 3) {
       for (let k = 0; k < 3; k += 1) if (!Number.isInteger(I[t + k]) || I[t + k] < 0 || I[t + k] >= P.length / 3) throw new Error(`${where}: a ${part.node} index ${I[t + k]} outside its part`);
-      // Godot's front faces are clockwise: two corners swap back to glTF's counter-clockwise.
+      // The stage's front faces are clockwise: two corners swap back to glTF's counter-clockwise.
       n.tris.push(base + I[t], base + I[t + 2], base + I[t + 1]);
       n.group.push(part.group >= 0 ? part.group : -1 - lone++);
       n.material.push(mkey);
@@ -258,8 +258,8 @@ export function keepOffMm(rectMm, linesMm) {
  * (palette index, or a material name for a record), group (-1: none),
  * positions, normals (place frame: x east, y up, z south, metres), colors?
  * (r, g, b, a, sRGB: every part in `piece`, `glass` or `glass_clear`:
- * pieces, decks and a building box with its own colour), indices (Godot's
- * clockwise), skirt? (true: hangs from the tile's side; drawn, never
+ * pieces, decks and a building box with its own colour), indices
+ * (clockwise from the front), skirt? (true: hangs from the tile's side; drawn, never
  * collided with), roughness?, metallic? (a piece's, deck's or coloured
  * box's own) }], collision?: { convex:
  * [{ node, group, points }] } (T0 only), water_mask?: Uint8Array of 256 ×
@@ -268,7 +268,7 @@ export function keepOffMm(rectMm, linesMm) {
  * and a mask is the format's tile with no mesh (all water). opts: L, x, y (the grid tile),
  * rectMm [west, south, east, north] (the build's rectangle of that tile, plan
  * millimetres), projection (the place's, projection.mjs), materials
- * (game/materials.json's `materials`). Returns the GLB's bytes.
+ * (assets/materials.json's `materials`). Returns the GLB's bytes.
  */
 export function tileGlb(stageTile, { L, x, y, rectMm, projection, materials }) {
   const id = tileId(L, x, y);
@@ -286,7 +286,7 @@ export function tileGlb(stageTile, { L, x, y, rectMm, projection, materials }) {
   const materialKeys = new Map(); // key -> { name, roughness, metallic }
   const materialKey = (name, part) => {
     const m = materials[name];
-    if (!m) throw new Error(`${where}: material ${JSON.stringify(name)} is not in game/materials.json`);
+    if (!m) throw new Error(`${where}: material ${JSON.stringify(name)} is not in assets/materials.json`);
     const roughness = part.roughness ?? m.roughness;
     const metallic = part.metallic ?? m.metallic;
     for (const [what, v] of [["roughness", roughness], ["metallic", metallic]]) if (!(v >= 0 && v <= 1)) throw new Error(`${where}: ${name}'s ${what} ${v} is not from 0 to 1`);

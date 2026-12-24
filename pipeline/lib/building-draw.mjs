@@ -26,7 +26,7 @@ export const STEP_LISTED_M = 0.03;
 // so counter-clockwise seen from outside stays so.
 const rgb = (hex) => [1, 3, 5].map((k) => Number.parseInt(hex.slice(k, k + 2), 16));
 const worldOf = ({ origin, u, v }) => ([pu, pv, h]) => [origin[0] + pu * u[0] + pv * v[0], h, -(origin[1] + pu * u[1] + pv * v[1])];
-function worldSolid(massing, frame) {
+function worldSolid(massing, frame, key) {
   const positions = massing.positions.map(worldOf(frame));
   const groups = new Map();
   massing.triangles.forEach((t, k) => {
@@ -34,7 +34,7 @@ function worldSolid(massing, frame) {
     if (!groups.has(swatch)) groups.set(swatch, { colour: rgb(massing.colour[k]), roughness: massing.roughness[k], metallic: massing.metallic[k], swatch, triangles: [] });
     groups.get(swatch).triangles.push(t);
   });
-  return { positions, groups: [...groups.values()] };
+  return { source_key: key, positions, groups: [...groups.values()] };
 }
 const hexOf = (colour) => `#${colour.map((n) => n.toString(16).padStart(2, "0")).join("")}`;
 
@@ -91,7 +91,7 @@ function refuseSlivers(key, what, massing, frame) {
 /**
  * A validated building file (`raw`, its JSON as read; `building`,
  * readBuildingFile's) on the outline its fit check fitted (`fit`, fitCheck's,
- * fits): { near: the massing as a solid of the tiles' section (positions
+ * fits): { near: the massing as a solid of the tiles' section (source_key, positions
  * world [x, y, z] metres, groups [{ colour, roughness, metallic, swatch,
  * triangles }]), far: the far form
  * likewise (the prisms and stacks, each free solid's stand-in prism, as one
@@ -153,14 +153,14 @@ export function buildingFileSolids(raw, building, fit, { far: withFar = true } =
       under_at: part.z[0] > 0 ? faceAt(part, base + part.z[0], false) : null,
     };
   });
-  const nearSolid = worldSolid(massing, frame);
+  const nearSolid = worldSolid(massing, frame, building.key.map_id);
   if (building.lights) {
     nearSolid.lights = building.lights.map(({ at, rgb, energy, range_m, cone_deg }) => {
       const [x, z] = world(at);
       return { at: [x, round3(base + at[2]), z], rgb, energy, range_m, ...(cone_deg === undefined ? {} : { cone_deg }) };
     });
   }
-  const farSolid = far ? worldSolid(far, frame) : null;
+  const farSolid = far ? worldSolid(far, frame, building.key.map_id) : null;
   // One entry per colour, in the order of first use: two groups may share a colour (two swatches of one colour).
   const coloursOf = (solid) => [...new Set(solid.groups.map((g) => hexOf(g.colour)))];
   return {

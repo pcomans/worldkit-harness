@@ -10,9 +10,9 @@ export const scopeKey = record => digest(JSON.stringify(record));
 
 function producer(root) {
   const files = {};
-  for (const dir of ["pipeline", "tools", "tests/bench", "game/trees", "game/textures", "node_modules"])
+  for (const dir of ["pipeline", "tools", "tests/bench", "assets/trees", "assets/textures", "node_modules"])
     files[dir] = inventory(resolve(root, dir), dir === "node_modules" ? ".bin" : null);
-  for (const name of ["package.json", "package-lock.json", "game/materials.json"])
+  for (const name of ["package.json", "package-lock.json", "assets/materials.json"])
     files[name] = fileDigest(resolve(root, name));
   return scopeKey(files);
 }

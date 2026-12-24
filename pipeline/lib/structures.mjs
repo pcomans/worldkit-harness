@@ -27,11 +27,30 @@
 // fit moves such a stub's centre line metres). man_made=tunnel outlines are not
 // read: the ground over a tunnel lies inside them.
 
+import { ROAD_CLASSES } from "./classify.mjs";
 import { bounds, boundsOverlap, pointInMultiPolygon } from "./geometry.mjs";
 
 const tagged = (value) => value != null && value !== "no";
 const WALLS = new Set(["wall", "retaining_wall"]);
 const TURNING = new Set(["turning_circle", "turning_loop"]);
+const key = (p) => `${p[0]},${p[1]}`;
+const isVehicle = (f) => ROAD_CLASSES.vehicle[f.tags.highway] != null;
+
+// Every shared node pins the centreline. Where only paths or steps
+// continue, a round vehicle cap would pave and grade over their start.
+export function roadJunctions(roads, turning) {
+  const uses = new Map();
+  for (const { line, vehicle } of roads) for (const p of line) {
+    const id = key(p);
+    if (!uses.has(id)) uses.set(id, { all: 0, vehicles: 0 });
+    const node = uses.get(id);
+    node.all++;
+    if (vehicle) node.vehicles++;
+  }
+  const pinned = (p) => uses.get(key(p))?.all > 1;
+  const round = (p, vehicle) => turning.has(key(p)) || (vehicle ? uses.get(key(p))?.vehicles > 1 : pinned(p));
+  return { pinned, round };
+}
 
 // The share of a line's length inside any of `outlines` ({ area, box }),
 // sampled every metre.
@@ -60,8 +79,8 @@ function shareInside(line, outlines) {
  * hand deck profile), walls: Set
  * of the source keys of walls on a bridge, capsOf(feature): [start, end],
  * false at an end of a ground way that lies on a structure way's node, or
- * that meets no other highway way and is no turning circle or loop (a dead
- * end): its ribbon ends square there, geometry.mjs ribbonParts; turning:
+ * at a dead end (including a vehicle road continuing only as paths or
+ * steps): its ribbon ends square there, geometry.mjs ribbonParts; turning:
  * Set of the "x,y" keys of the nodes tagged highway=turning_circle or
  * turning_loop, which the far levels round as capsOf does }.
  */
@@ -98,7 +117,6 @@ export function findStructures(features, { onGround = new Set(), between = new S
     else if (Number(f.tags.layer) > 0 && share(f) >= 0.5) ways.set(f.source_key, "deck");
   }
   // The nodes of the structure ways, by position; approaches found until none is new.
-  const key = (p) => `${p[0]},${p[1]}`;
   const nodes = new Set();
   const addNodes = (f) => f.line.forEach((p) => nodes.add(key(p)));
   for (const f of highways) if (ways.has(f.source_key)) addNodes(f);
@@ -125,18 +143,17 @@ export function findStructures(features, { onGround = new Set(), between = new S
   const walls = new Set(features
     .filter((f) => f.line && f.line.length >= 2 && WALLS.has(f.tags.barrier) && (tagged(f.tags.bridge) || shareInside(f.line, outlines) >= 0.5))
     .map((f) => f.source_key));
-  // A ground way's end is round only where it meets another way there (a
-  // node another highway way, or this one again, also has) and that is no
-  // structure's: a dead end ends square at its node, where the map ends the
+  // A ground way's end is round at a junction (for a vehicle road, a
+  // vehicle junction) unless the node belongs to a structure. A dead
+  // end ends square at its node, where the map ends the
   // road (with a round cap the field held the road's height half its width
   // past the end, up a wall or bank the road meets there: a real place,
   // 2026-12-03, ground 2 to 5.5 m off the survey past a dozen ends). An
   // end the map marks as a turning circle or loop (a point tagged so on its
   // node) ends round too: the map says the road ends round there.
-  const uses = new Map();
-  for (const f of highways) for (const p of f.line) uses.set(key(p), (uses.get(key(p)) ?? 0) + 1);
   const turning = new Set(features.filter((f) => f.point && TURNING.has(f.tags.highway)).map((f) => key(f.point)));
-  const round = (p) => (uses.get(key(p)) > 1 || turning.has(key(p))) && !nodes.has(key(p));
-  const capsOf = (f) => (!f.line || ways.has(f.source_key) ? [true, true] : [round(f.line[0]), round(f.line.at(-1))]);
+  const { round } = roadJunctions(highways.map(f => ({ line: f.line, vehicle: isVehicle(f) })), turning);
+  const capsOf = (f) => (!f.line || ways.has(f.source_key) ? [true, true] :
+    [f.line[0], f.line.at(-1)].map(p => !nodes.has(key(p)) && round(p, isVehicle(f))));
   return { ways, walls, capsOf, turning };
 }

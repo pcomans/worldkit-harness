@@ -272,3 +272,21 @@ export function coveredElevation(line, stretches, survey) {
     return value ?? here;
   };
 }
+
+/**
+ * The survey coveredElevation reads for a way's stretches, as plain data:
+ * the grid heights round each stretch's ends, and round the places beyond
+ * them it carries a grade on from, across the way (`width_m` either side of
+ * the centre line, twice the drawn half width). A change in them moves the
+ * whole stretch, wherever along it a height is asked for.
+ */
+export function coveredReads(line, stretches, width_m, gridM, survey) {
+  const S = along(line);
+  const heights = [];
+  for (const { from_m, to_m, read_m } of stretches) for (const s of [from_m - read_m, from_m, to_m, to_m + read_m]) {
+    const at = Math.max(0, Math.min(S.at(-1), s));
+    const [a, b] = [pointOn(line, S, at, width_m), pointOn(line, S, at, -width_m)];
+    for (let i = Math.floor(Math.min(a[0], b[0]) / gridM); i <= Math.floor(Math.max(a[0], b[0]) / gridM) + 1; i += 1) for (let j = Math.floor(Math.min(a[1], b[1]) / gridM); j <= Math.floor(Math.max(a[1], b[1]) / gridM) + 1; j += 1) heights.push(survey(i * gridM, j * gridM));
+  }
+  return heights;
+}

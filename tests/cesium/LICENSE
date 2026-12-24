@@ -1,5 +1,5 @@
 The translated Cesium tests and references in this folder, and the
-tests/cesium-*.test.mjs and game/tests/cesium_*_test.gd files that use
+tests/cesium-*.test.mjs files that use
 them, are derived from:
 
 - CesiumJS (https://github.com/CesiumGS/cesium, tag 1.148),

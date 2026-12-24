@@ -2,29 +2,39 @@
 
 use bevy::{math::DVec2, prelude::*};
 
-use crate::graphics::{Graphics, Shadows};
+use crate::{
+    debug::Debug,
+    graphics::{Graphics, Shadows},
+    release::Release,
+};
 
 #[derive(Resource, Clone, Default)]
 pub struct Options {
-    pub channel: String,
-    /// Where to begin; the world's own first start without it.
+    /// A channel's https URL, or the folder a build wrote.
+    pub world: String,
+    /// Where to begin, rather than at `start`.
     pub at: Option<Place>,
     pub shot: Option<String>,
     pub shot_timeout_s: f32,
     /// The window in exact pixels, whatever the screen's density.
     pub size: Option<UVec2>,
-    /// Trees of unknown kind as a plain ball that stands out, not as a likely tree, and in orange
-    /// what the build inferred.
-    pub unknown: bool,
+    /// What the debug menu shows from the first frame on.
+    pub debug: Debug,
     /// A folder of street maps, ground textures and what stands on the street (tools/street-study).
     /// None draws the world without them: `--streets off`.
     pub streets: Option<String>,
     /// A folder for the pictures of a scripted, timed run.
     pub tour: Option<String>,
+    pub film: Option<String>,
+    pub fps: Option<u32>,
+    pub film_detail_m: Option<f32>,
+    pub output: Option<String>,
     /// For a scripted run, which does not follow what the person chose in the menu.
     pub graphics: Option<Graphics>,
     /// Where the menu can take the person, besides the world's own start.
     pub places: Vec<(String, Place)>,
+    /// Whether the world is the one that came with the list.
+    pub places_here: bool,
 }
 
 /// A view of the Earth, as a geographic link carries it.
@@ -82,17 +92,17 @@ fn named(text: &str) -> Result<Vec<(String, Place)>, String> {
         .collect()
 }
 
-/// Where the street files are: inside the Mac app, or in this machine's cache, which all checkouts share.
-/// A browser has no such folder.
+/// Where the street files are: inside the Mac app, or where this checkout's pinned assets are installed
+/// (tools/world-assets.mjs), or beside the page.
 fn own_streets() -> Option<String> {
     if cfg!(target_arch = "wasm32") {
-        return None;
+        return Some("assets/streets".into());
     }
     let program = std::env::current_exe().unwrap_or_default();
     let folder = if program.to_string_lossy().contains(".app/Contents/MacOS/") {
         program.with_file_name("../Resources/streets")
     } else {
-        std::env::home_dir().unwrap_or_default().join(".worldkit-cache/streets")
+        concat!(env!("CARGO_MANIFEST_DIR"), "/streets").into()
     };
     Some(folder.to_string_lossy().into_owned())
 }
@@ -110,18 +120,29 @@ pub fn asked() -> impl Iterator<Item = String> {
         .and_then(|w| w.location().search().ok())
         .unwrap_or_default();
     let query = web_sys::UrlSearchParams::new_with_str(&query).expect("a page's address can be read");
-    let unknown = query.has("unknown").then(|| "--unknown".into());
-    ["world", "at", "size", "shot"]
+    ["world", "at", "size", "shot", "streets", "debug"]
         .into_iter()
         .filter_map(move |name| Some([format!("--{name}"), query.get(name)?]))
         .flatten()
-        .chain(unknown)
 }
 
 impl Options {
     /// Is this a run for pictures or timings, with nobody at the keys?
     pub fn scripted(&self) -> bool {
-        self.shot.is_some() || self.tour.is_some()
+        self.shot.is_some() || self.tour.is_some() || self.film.is_some()
+    }
+
+    /// The first of the listed places, or where the world itself says when it did not come with the list:
+    /// another world need not hold those places.
+    pub fn start(&self, release: &Release) -> Place {
+        self.at.or(self.first_place()).unwrap_or_else(|| release.start())
+    }
+
+    pub fn first_place(&self) -> Option<Place> {
+        self.places
+            .first()
+            .filter(|_| self.places_here)
+            .map(|(_, place)| *place)
     }
 
     pub fn read(mut args: impl Iterator<Item = String>) -> Result<Self, String> {
@@ -130,10 +151,11 @@ impl Options {
             streets: own_streets(),
             ..default()
         };
-        o.channel = std::env::var("WK_WORLD_CHANNEL")
+        o.world = std::env::var("WK_WORLD_CHANNEL")
             .ok()
             .or(option_env!("WK_WORLD_CHANNEL").map(Into::into))
             .unwrap_or_default();
+        let own = o.world.clone();
         let places = std::env::var("WK_PLACES")
             .ok()
             .or(option_env!("WK_PLACES").map(Into::into));
@@ -141,7 +163,7 @@ impl Options {
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or(format!("{arg} needs a value"));
             match arg.as_str() {
-                "--world" => o.channel = value()?,
+                "--world" => o.world = value()?,
                 "--at" => o.at = Some(Place::parse(&value()?).map_err(|e| format!("--at: {e}"))?),
                 "--size" => {
                     let text = value()?;
@@ -151,9 +173,33 @@ impl Options {
                     o.size = Some(size.ok_or(format!("--size: {text:?} is not <width>x<height>"))?);
                 }
                 "--shot" => o.shot = Some(value()?),
-                "--unknown" => o.unknown = true,
+                "--debug" => o.debug = Debug::parse(&value()?).map_err(|e| format!("--debug: {e}"))?,
                 "--streets" => o.streets = Some(value()?).filter(|folder| folder != "off"),
                 "--tour" => o.tour = Some(value()?),
+                #[cfg(not(target_arch = "wasm32"))]
+                "--film" => o.film = Some(value()?),
+                #[cfg(not(target_arch = "wasm32"))]
+                "--film-detail-m" => {
+                    o.film_detail_m = Some(
+                        value()?
+                            .parse::<f32>()
+                            .ok()
+                            .filter(|r| r.is_finite() && *r >= 0.0)
+                            .ok_or("--film-detail-m needs a non-negative distance in metres")?,
+                    );
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                "--fps" => {
+                    o.fps = Some(
+                        value()?
+                            .parse()
+                            .ok()
+                            .filter(|n| *n > 0)
+                            .ok_or("--fps needs a positive integer")?,
+                    )
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                "--output" => o.output = Some(value()?),
                 "--graphics" => {
                     let text = value()?;
                     let wrong = || format!("--graphics: {text:?} is not <percent>,<off|low|medium|high>");
@@ -176,13 +222,50 @@ impl Options {
                 }
                 _ => {
                     return Err(format!(
-                        "unknown option {arg}: --world <channel url>, --at <lat,lon[,height|ground[,heading[,pitch]]]>, --graphics <percent>,<off|low|medium|high>, --shot <png>, --size <width>x<height>, --streets <folder|off>, --tour <folder>, --unknown"
+                        "unknown option {arg}: --world <channel url|build folder>, --at <lat,lon[,height|ground[,heading[,pitch]]]>, --graphics <percent>,<off|low|medium|high>, --shot <png>, --size <width>x<height>, --streets <folder|off>, --tour <folder>, --film <route.json> [--fps <rate>] [--film-detail-m <metres>] --output <movie.mp4>, --debug <text,camera,tiles,holes,unknown,reflections>"
                     ));
                 }
             }
         }
-        if !o.channel.starts_with("https://") || !o.channel.ends_with("/channels/v1.json") {
-            return Err("name the world: --world or WK_WORLD_CHANNEL, an https URL ending in /channels/v1.json".into());
+        if o.film.is_some() {
+            if o.shot.is_some() || o.tour.is_some() || o.at.is_some() {
+                return Err(
+                    "--film supplies the camera path and cannot be combined with --shot, --tour or --at".into(),
+                );
+            }
+            if o.debug
+                != (Debug {
+                    camera: o.debug.camera,
+                    unknown: o.debug.unknown,
+                    reflections: o.debug.reflections,
+                    ..default()
+                })
+            {
+                return Err("--film accepts --debug camera, unknown and reflections".into());
+            }
+            if !o.output.as_deref().is_some_and(|p| p.ends_with(".mp4")) {
+                return Err("--film needs --output <movie.mp4>".into());
+            }
+            if o.size
+                .is_some_and(|s| s.min_element() == 0 || s.x % 2 != 0 || s.y % 2 != 0)
+            {
+                return Err("--film needs positive even dimensions for --size".into());
+            }
+            if o.graphics.as_ref().is_some_and(|g| g.resolution != 100) {
+                return Err("--film renders at 100% resolution, use --size to change it".into());
+            }
+        } else if o.output.is_some() || o.fps.is_some() || o.film_detail_m.is_some() {
+            return Err("--output, --fps and --film-detail-m require --film".into());
+        }
+        let published = o.world.starts_with("https://") && o.world.ends_with("/channels/v1.json");
+        let built =
+            cfg!(not(target_arch = "wasm32")) && std::path::Path::new(&o.world).join("tiles/tileset.json").is_file();
+        o.places_here = published && o.world == own;
+        if !published && !built {
+            return Err(format!(
+                "{:?} is no world: --world or WK_WORLD_CHANNEL names an https URL ending in /channels/v1.json, or the folder a build wrote, which holds tiles/tileset.json",
+                o.world
+            ));
         }
         Ok(o)
     }
@@ -217,6 +300,33 @@ mod tests {
     }
 
     #[test]
+    fn a_world_is_a_channel_or_a_build() {
+        let build = std::env::temp_dir().join(format!("worldkit-options-{}", std::process::id()));
+        let read = || Options::read(["--world".to_string(), build.to_string_lossy().into()].into_iter());
+        assert!(read().err().unwrap().contains("tiles/tileset.json"));
+        std::fs::create_dir_all(build.join("tiles")).unwrap();
+        std::fs::write(build.join("tiles/tileset.json"), "{}").unwrap();
+        let world = read().map(|o| o.world);
+        std::fs::remove_dir_all(&build).unwrap();
+        assert_eq!(world.unwrap(), build.to_string_lossy());
+    }
+
+    #[test]
+    fn play_begins_at_the_first_listed_place_of_the_world_they_came_with() {
+        let mut o = Options {
+            places_here: true,
+            ..default()
+        };
+        assert_eq!(o.first_place(), None);
+        o.places = named("Mill: 10,20\nPier: 11,21").unwrap();
+        assert_eq!(o.first_place(), Some(o.places[0].1));
+        // Tests run without WK_WORLD_CHANNEL, so any named world is another.
+        let args = ["--world", "https://example.test/channels/v1.json"];
+        o.places_here = Options::read(args.map(String::from).into_iter()).unwrap().places_here;
+        assert_eq!(o.first_place(), None);
+    }
+
+    #[test]
     fn streets_are_drawn_unless_turned_off() {
         let streets = |args: &[&str]| {
             let args = ["--world", "https://example.test/channels/v1.json"].iter().chain(args);
@@ -225,5 +335,61 @@ mod tests {
         assert!(streets(&[]).unwrap().ends_with("streets"));
         assert_eq!(streets(&["--streets", "off"]), None);
         assert_eq!(streets(&["--streets", "/mine"]).unwrap(), "/mine");
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn film_is_a_scripted_native_run() {
+    let args = [
+        "--world",
+        "https://example.test/channels/v1.json",
+        "--film",
+        "route.json",
+        "--fps",
+        "60",
+        "--output",
+        "take.mp4",
+    ];
+    let parse = |extra: &[&str]| Options::read(args.iter().chain(extra).map(|s| s.to_string()));
+    assert!(parse(&[]).unwrap().scripted());
+    assert!(parse(&["--debug", "camera"]).unwrap().debug.camera);
+    for extra in [
+        ["--shot", "a.png"],
+        ["--tour", "images"],
+        ["--at", "1,2"],
+        ["--size", "721x480"],
+        ["--fps", "0"],
+        ["--debug", "text"],
+    ] {
+        assert!(parse(&extra).is_err(), "{extra:?}");
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn detail_radius_needs_a_film() {
+    let parse = |extra: &[&str]| {
+        Options::read(
+            ["--world", "https://example.test/channels/v1.json"]
+                .iter()
+                .chain(extra)
+                .map(|s| s.to_string()),
+        )
+    };
+    assert!(parse(&["--film-detail-m", "1800"]).is_err());
+    assert!(
+        parse(&[
+            "--film",
+            "route.json",
+            "--output",
+            "clip.mp4",
+            "--film-detail-m",
+            "1800"
+        ])
+        .is_ok()
+    );
+    for bad in ["-1", "inf", "NaN", "near"] {
+        assert!(parse(&["--film", "route.json", "--output", "clip.mp4", "--film-detail-m", bad]).is_err());
     }
 }

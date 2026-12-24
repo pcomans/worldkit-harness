@@ -8,7 +8,7 @@
 
 import { difference, intersect } from "./booleans.mjs";
 import { readExtractRecord } from "./extract-record.mjs";
-import { area, bounds, rectangle } from "./geometry.mjs";
+import { area, bounds, pointInMultiPolygon, rectangle } from "./geometry.mjs";
 import { createPlanLattice, tileAt, tileBounds, tileId } from "./quad-grid.mjs";
 import { seaAreaCells } from "./sea-area.mjs";
 import { round3 } from "./util.mjs";
@@ -41,11 +41,12 @@ export function readSeaRecord(place, placePath, projection) {
  * { lattice (the halving grid's plan lattice, its lines whole millimetres),
  * landGridCells [{ id, x, y, rect (plan mm) }] (every grid cell meeting the
  * land), seaArea (null with no sea area; else seaAreaCells' answer for the
- * cells the sea area takes in whole, off the land, with `touched`: the water
- * cells the outline touches, taken out of `sea`), seaCodes (the sea cells'
- * ids, sorted), seaRects (Map id -> rect, plan mm), gridIdAt(p) (a plan
+ * cells the sea area takes in whole, off the land, and the shore cells it
+ * takes in partly, with `touched`: the water cells the outline touches, taken
+ * out of `sea` and `shore_built`), seaCodes (the ids of the cells built as
+ * sea, sorted), seaRects (Map id -> rect, plan mm), gridIdAt(p) (a plan
  * point's grid cell, by the lattice's lines), deckInPlace(p) (a plan point
- * in a land or sea cell of the place: where a deck is planned, drawn and
+ * in a land or sea cell of the place, not a shore cell built as sea: where a deck is planned, drawn and
  * read) }.
  */
 export function placeGridCells({ place, projection, clip, features, seaRecord }) {
@@ -54,7 +55,7 @@ export function placeGridCells({ place, projection, clip, features, seaRecord })
   const seaRects = new Map();
   let seaArea = null;
   if (place.sea_area) {
-    // The grid cells the sea area takes in whole, off the land.
+    // The grid cells the sea area takes in, off the land.
     const areaRing = [[place.sea_area]];
     const lonLat = place.sea_area;
     const [lon0, lon1] = [Math.min(...lonLat.map((p) => p[0])), Math.max(...lonLat.map((p) => p[0]))];
@@ -65,11 +66,16 @@ export function placeGridCells({ place, projection, clip, features, seaRecord })
       for (let x = sw.x; x <= ne.x; x += 1) {
         const { west, south, east, north } = tileBounds(16, x, y);
         const rect = lattice.rect(16, x, y);
-        if (area(intersect(rectangle(...rect.map((v) => v / 1000)), clip)) > 0 || area(difference(rectangle(west, south, east, north), areaRing)) > 0) continue;
-        cells.push({ code: tileId(16, x, y), rect: rect.map((v) => v / 1000), mm: rect });
+        if (area(intersect(rectangle(...rect.map((v) => v / 1000)), clip)) > 0) continue;
+        const cell = rectangle(west, south, east, north);
+        const partly = area(difference(cell, areaRing)) > 0;
+        if (partly && !(area(intersect(cell, areaRing)) > 0)) continue;
+        cells.push({ code: tileId(16, x, y), partly, rect: rect.map((v) => v / 1000), mm: rect });
       }
     }
-    seaArea = { cells: cells.length, ...seaAreaCells({ cells, features, reach: seaRecord }) };
+    const within = (p) => pointInMultiPolygon(projection.toLonLat(p), areaRing);
+    seaArea = seaAreaCells({ cells, features, reach: seaRecord, within });
+    seaArea.cells = ["sea", "shore", "land", "undecided", "refused"].reduce((n, kind) => n + seaArea[kind].length, 0);
     const rectOf = new Map(cells.map((c) => [c.code, c]));
     // A water cell the outline touches (on its line, or passing within half
     // a millimetre of it) is not built: the land's tiles would stand ground
@@ -78,9 +84,10 @@ export function placeGridCells({ place, projection, clip, features, seaRecord })
       const [x0, y0, x1, y1] = rectOf.get(code).rect;
       return area(intersect(rectangle(x0 - 0.0005, y0 - 0.0005, x1 + 0.0005, y1 + 0.0005), clip)) > 0;
     };
-    seaArea.touched = seaArea.sea.filter(touches);
+    seaArea.touched = [...seaArea.sea, ...seaArea.shore_built].filter(touches).sort();
     seaArea.sea = seaArea.sea.filter((code) => !touches(code));
-    seaCodes = seaArea.sea;
+    seaArea.shore_built = seaArea.shore_built.filter((code) => !touches(code));
+    seaCodes = [...seaArea.sea, ...seaArea.shore_built].sort();
     for (const code of seaCodes) seaRects.set(code, rectOf.get(code).mm);
   }
   // Every grid cell meeting the place's land: the place's land cells.
@@ -103,8 +110,8 @@ export function placeGridCells({ place, projection, clip, features, seaRecord })
   };
   // Where a deck is planned, drawn and read: anywhere in the place's grid
   // cells, built or not: every grid cell meeting the place's land (its part
-  // outside the outline too) and every sea cell.
-  const placeGridIds = new Set([...landGridCells.map((cell) => cell.id), ...seaCodes]);
+  // outside the outline too) and every sea cell; a shore cell built as sea is not one.
+  const placeGridIds = new Set([...landGridCells.map((cell) => cell.id), ...(seaArea?.sea ?? [])]);
   const deckInPlace = (p) => placeGridIds.has(gridIdAt(p));
   return { lattice, landGridCells, seaArea, seaCodes, seaRects, gridIdAt, deckInPlace };
 }

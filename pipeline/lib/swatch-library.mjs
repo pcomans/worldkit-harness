@@ -1,6 +1,6 @@
 // The swatch texture library (docs/LOOKS.md, Textures): one texture set
 // per wall swatch of pipeline/kit/palette.json, in the game's folder
-// game/textures/swatches/<id>/, installed from the asset repository (basecolor.png, normal.png, roughness.png,
+// assets/textures/swatches/<id>/, installed from the asset repository (basecolor.png, normal.png, roughness.png,
 // all 1024² tileable; texture.json { format, version, swatch, tile_m,
 // roughness_mean }; dial.json, the dial's record). The build reads it to
 // know which swatches are drawn textured, and the materials it adds to the
@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
 
-export const SWATCH_DIR = new URL("../../game/textures/swatches/", import.meta.url);
+export const SWATCH_DIR = new URL("../../assets/textures/swatches/", import.meta.url);
 export const SWATCH_MAPS = Object.freeze(["basecolor", "normal", "roughness"]);
 export const SWATCH_TEXTURE_FORMAT = "worldkit/swatch-texture";
 export const MAP_SIZE = 1024;
@@ -148,7 +148,7 @@ export function readSwatchLibrary(palette, dir = SWATCH_DIR, { pixels = false } 
 
 /**
  * The tiles' materials (docs/TILES3D_FORMAT.md, Materials): the game's
- * table (game/materials.json's `materials`) and one material per textured
+ * table (assets/materials.json's `materials`) and one material per textured
  * swatch, `swatch_<id>`, in the palette's colour (0 to 1, sRGB), roughness
  * and metallic. A game material naming a `swatch` (building: the plain
  * boxes, drawn in massing.default's set) must have that swatch's colour (to
@@ -163,10 +163,10 @@ export function tileMaterials(gameMaterials, palette, library) {
   for (const [name, m] of Object.entries(gameMaterials)) {
     if (m.swatch === undefined) continue;
     const s = palette.swatches.find((x) => x.id === m.swatch);
-    if (!s || !library.has(s.id)) throw new Error(`game/materials.json: ${name} names swatch ${m.swatch}, which has no texture set`);
+    if (!s || !library.has(s.id)) throw new Error(`assets/materials.json: ${name} names swatch ${m.swatch}, which has no texture set`);
     const bytes = m.colour.map((c) => Math.round(c * 255).toString(16).padStart(2, "0")).join("");
-    if (`#${bytes}` !== s.colour) throw new Error(`game/materials.json: ${name} is drawn in ${s.id}'s texture set: its colour #${bytes} is not the palette's ${s.colour}`);
-    if (m.roughness !== s.roughness || m.metallic !== s.metallic) throw new Error(`game/materials.json: ${name} is drawn in ${s.id}'s texture set: its roughness ${m.roughness} is not the palette's ${s.roughness}${m.metallic !== s.metallic ? ` (metallic ${m.metallic}, the palette's ${s.metallic})` : ""}`);
+    if (`#${bytes}` !== s.colour) throw new Error(`assets/materials.json: ${name} is drawn in ${s.id}'s texture set: its colour #${bytes} is not the palette's ${s.colour}`);
+    if (m.roughness !== s.roughness || m.metallic !== s.metallic) throw new Error(`assets/materials.json: ${name} is drawn in ${s.id}'s texture set: its roughness ${m.roughness} is not the palette's ${s.roughness}${m.metallic !== s.metallic ? ` (metallic ${m.metallic}, the palette's ${s.metallic})` : ""}`);
   }
   return out;
 }

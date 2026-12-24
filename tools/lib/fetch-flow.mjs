@@ -32,12 +32,15 @@ import {
   osmPlan,
   recordedSnapshot,
   sourcesRecord,
+  SurveyMiss,
+  surveyCandidates,
   surveyQuery,
   surveyRasters,
   terrainAreaText,
   terrainRequest,
 } from "./fetch-plan.mjs";
 import { catalogFromFeatures, mergeCatalog } from "./catalog.mjs";
+import { backedUpBytes, restoreRegion } from "./inputs-backup.mjs";
 import { NO_DATA, joinPieces, pieceName } from "./terrain-pieces.mjs";
 import { eptBoxOf, eptSourcesDatum, nodeFile, planEptNodes, pointCloudArea } from "./point-cloud-fetch.mjs";
 
@@ -71,9 +74,10 @@ const cannotPlan = (io, why) => {
 // sources.json): that dated file, from the cache when the file of that name
 // there has its MD5, else fetched from beside the region's "-latest" file,
 // whose .md5 there must be the recorded MD5. Only Geofabrik answering that
-// the .md5 is gone (HTTP 404 or 410) is "no longer given"; that refusal says
-// a newer snapshot is taken only on request; any other failure is reported
-// as itself. Without `pinned` (--latest-snapshot): the dated file "-latest"
+// the .md5 is gone (HTTP 404 or 410) is "no longer given": then the inputs
+// backup's copy is taken, if one is set and holds it, by the same MD5, and
+// without one the refusal says a newer snapshot is taken only on request;
+// any other failure is reported as itself. Without `pinned` (--latest-snapshot): the dated file "-latest"
 // leads to today. A download is checked against its .md5 before it takes
 // its name. A file in the cache under the old "-latest" naming is never
 // used; a fetch that would download names such files and says to rename
@@ -118,7 +122,20 @@ export async function fetchRegionFile(io, { latestUrl, pinned = null, cacheDir }
       text = await io.getText(`${url}.md5`);
     } catch (error) {
       if (error.status === 404 || error.status === 410) {
-        throw new Error(`the recorded map snapshot ${pinned.file} (MD5 ${pinned.md5}, ${pinned.replication_timestamp}): ${notCached(name)}, and Geofabrik no longer gives it (${error.message}): it cannot be fetched again${renameHint(pinned.file, pinned.md5)}. A newer snapshot is taken only on request: --latest-snapshot`);
+        const bytes = backedUpBytes(name);
+        if (bytes != null) {
+          io.note(`${name}: Geofabrik no longer gives it (${error.message}); taking the inputs backup's copy (WK_INPUTS_REMOTE)`);
+          await io.restore(name, file, {
+            bytes,
+            check: async (part) => {
+              const md5 = await io.md5(part);
+              invariant(md5 === pinned.md5, `the inputs backup's ${name} has MD5 ${md5}, the place records ${pinned.md5}: it is not the recorded snapshot`);
+            },
+          });
+          // As from the cache: rclone keeps the file's own download time.
+          return { file, in_hand: !io.dryRun, url, md5_url: `${url}.md5`, bytes, md5: pinned.md5, from_cache: true, downloaded_at: io.dryRun ? null : io.modified(file) };
+        }
+        throw new Error(`the recorded map snapshot ${pinned.file} (MD5 ${pinned.md5}, ${pinned.replication_timestamp}): ${notCached(name)}, and Geofabrik no longer gives it (${error.message})${process.env.WK_INPUTS_REMOTE ? ", and the inputs backup (WK_INPUTS_REMOTE) does not hold it" : ""}: it cannot be fetched again${renameHint(pinned.file, pinned.md5)}. A newer snapshot is taken only on request: --latest-snapshot`);
       }
       throw new Error(`the .md5 of the recorded map snapshot ${pinned.file} could not be read (${error.message}); ${notCached(name)}`);
     }
@@ -204,12 +221,13 @@ export async function fetchTerrain(io, terrain, terrainPath, { urlOf = (request)
   io.note(`terrain: ${terrain.width} × ${terrain.height} px is more than one request takes (${MAX_IMAGE_PX} px a side, ${MAX_EXPORT_PIXELS} px), fetched in ${terrain.pieces.length} pieces, one at a time`);
   const piecePaths = terrain.pieces.map((piece) => join(piecesDir, `piece-${piece.row}-${piece.col}.tif`));
   try {
-    let bytes = 0;
     for (const [k, piece] of terrain.pieces.entries()) {
+      const label = pieceName(piece, k, terrain.pieces.length);
       try {
-        bytes += (await io.download(urlOf(piece), piecePaths[k], { plan: pixels(piece), check: (part) => checkTerrainImage(part, asked(piece)) })) ?? 0;
+        const size = await io.download(urlOf(piece), piecePaths[k], { plan: pixels(piece), check: (part) => checkTerrainImage(part, asked(piece)) });
+        if (!io.dryRun) io.note(`${label}: checked ${size} bytes`);
       } catch (error) {
-        throw new Error(`${pieceName(piece, k, terrain.pieces.length)}: ${error.message}`, { cause: error });
+        throw new Error(`${label}: ${error.message}`, { cause: error });
       }
     }
     if (io.dryRun) {
@@ -306,6 +324,25 @@ export async function fetchStructureInventory(io, { given, placeDir, pinned, lat
   };
 }
 
+// Only a name miss warrants an unfiltered lookup. This uses the same
+// metered IO and never supplies IDs for an export.
+async function terrainLock(io, survey, bbox, setting) {
+  const catalog = await io.getJson(surveyQuery(survey, bbox));
+  if (!catalog) return null;
+  try {
+    return surveyRasters(catalog, survey);
+  } catch (error) {
+    if (!(error instanceof SurveyMiss)) throw error;
+    let candidates;
+    try {
+      candidates = surveyCandidates(await io.getJson(surveyQuery(null, bbox)), bbox);
+    } catch (cause) {
+      throw new Error(`${error.message}\nCould not list intersecting rasters: ${cause.message}`, { cause });
+    }
+    throw new Error(`${error.message}\n${candidates}\nSelect the terrain survey by name with ${setting}. The point cloud is selected separately with --ept.`, { cause: error });
+  }
+}
+
 // root: repository root (commands run from it). place: the loaded place
 // (absolute osm/terrain paths); placePath: its file, anywhere (a place's
 // folder need not be in the repository). newPlace: the place.json object to
@@ -327,13 +364,18 @@ export async function fetchPlace({ root, place, placePath, newPlace, region, lat
   // The terrain's record states its heights' vertical datum, which only its
   // survey's rasters name (the 3DEP catalog's VerticalDatum; the service
   // itself states none): no survey, no stated datum (pipeline/lib/datum.mjs).
-  invariant(place.terrain_survey, `${placePath} names no terrain_survey: the terrain's vertical datum is its survey's rasters' (the 3DEP catalog's VerticalDatum), so the fetch locks the export to a survey: name one (docs/PLACE.md)`);
+  const setting = newPlace ? "--terrain-survey" : "terrain_survey in place.json";
+  if (!place.terrain_survey) {
+    const catalog = surveyQuery(null, terrainRequest(place, []).bbox);
+    throw new Error(`${placePath} names no terrain_survey: the terrain's vertical datum is its survey's rasters' (the 3DEP catalog's VerticalDatum), so the fetch locks the export to a survey. Choose one with ${setting}.\n3DEP catalog for the provisional bounds before reading buildings: ${catalog}`);
+  }
   invariant(!latestInventory || place.structure_inventory, "--latest-inventory: the place states no structure_inventory (docs/PLACE.md)");
   // The inventory's pin, checked before anything is asked for (as the map
   // snapshot's): fetchStructureInventory refuses the same, later, by itself.
   if (place.structure_inventory && !latestInventory) checkInventoryPin(place.structure_inventory, recordedInventory(recordedSources, sourcesPath), placeDir);
   invariant(latestSnapshot || pinned, `${sourcesPath} records no map snapshot (osm: the dated file, its MD5 and replication timestamp), so there is none to fetch again: to take Geofabrik's newest, say so (--latest-snapshot)`);
   io.note(pinned ? `map snapshot: the recorded ${pinned.file} (MD5 ${pinned.md5}, ${pinned.replication_timestamp})` : "map snapshot: Geofabrik's newest, as asked (--latest-snapshot)");
+  if (eptUrl) io.note(`terrain survey: ${place.terrain_survey}, point cloud (--ept): ${eptUrl}`);
   if (newPlace) await io.write(placePath, prettyJson(newPlace));
 
   const index = await io.getJson(GEOFABRIK_INDEX);
@@ -388,7 +430,9 @@ export async function fetchPlace({ root, place, placePath, newPlace, region, lat
       // The record names the extract it was cut into (the build checks it).
       await io.write(stagedClip, stableJson(clipGeoJson(place, fileSha256(osmOut))));
     } else {
-      io.note("timestamp, extract, content check and catalog not run: the region file is not in hand");
+      io.note("no regional map in hand: timestamp, extraction and content checks skipped");
+      const missing = eptUrl ? "final terrain extent and lidar download bytes" : "final terrain extent";
+      cannotPlan(io, `The map extract determines the ${missing}. Cache ${regionGot.file ?? "the regional map"} first.`);
     }
 
     const surveys = [];
@@ -410,20 +454,18 @@ export async function fetchPlace({ root, place, placePath, newPlace, region, lat
       if (features) {
         const projection = createProjection(place.origin);
         buildings = placeBuildings({ ...place, osm: osmOut }, projection, placeClip(place, projection, { round: true, validate: true }));
-      } else {
-        cannotPlan(io, "the terrain's area holds the place's buildings, whole, which need the new extract (the region file in hand): planned without them");
       }
       const terrain = terrainRequest(place, buildings);
-      io.note(terrainAreaText(terrain, buildings.length));
+      io.note(features ? terrainAreaText(terrain, buildings.length)
+        : `provisional terrain: ${terrain.width} × ${terrain.height} px for chunks and cells only, before including whole buildings`);
       // The survey lock: its rasters, their acquisition date and the vertical
       // datum their heights are on, as the catalog states it (the record
       // states it, terrain.vertical_datum; pipeline/lib/datum.mjs).
       let lockIds = null;
       let vertical = null;
       const survey = { name: place.terrain_survey, acquisition_date: null };
-      const catalog = await io.getJson(surveyQuery(place.terrain_survey, terrain.bbox));
-      if (catalog) {
-        const rasters = surveyRasters(catalog, place.terrain_survey);
+      const rasters = await terrainLock(io, place.terrain_survey, terrain.bbox, name ? `terrain_survey for area ${name} in place.json` : setting);
+      if (rasters) {
         lockIds = rasters.ids;
         vertical = rasters.vertical;
         survey.acquisition_date = rasters.acquisition_date;
@@ -449,16 +491,13 @@ export async function fetchPlace({ root, place, placePath, newPlace, region, lat
     }
 
     let pointCloud = null;
-    if (eptUrl) {
-      if (!features) cannotPlan(io, "the point cloud's area needs the new extract (its buildings and decks set the area), which needs the region file in hand");
-      else {
-        // The point-cloud folder is staged whole: a failed run leaves the old
-        // folder as its record describes it, never a mix of two runs.
-        const dir = join(placeDir, "data", "point-cloud");
-        const stagedDir = `${dir}.part`;
-        staged.push([stagedDir, dir]);
-        pointCloud = await fetchPointCloud({ place: { ...place, osm: osmOut }, dir, stagedDir, fromPlace, terrainBoxes, eptUrl }, io);
-      }
+    if (eptUrl && features) {
+      // The point-cloud folder is staged whole: a failed run leaves the old
+      // folder as its record describes it, never a mix of two runs.
+      const dir = join(placeDir, "data", "point-cloud");
+      const stagedDir = `${dir}.part`;
+      staged.push([stagedDir, dir]);
+      pointCloud = await fetchPointCloud({ place: { ...place, osm: osmOut }, dir, stagedDir, fromPlace, terrainBoxes, eptUrl }, io);
     }
 
     // The place's public inventory of structures, by its pin (or a new one, asked for).
@@ -851,6 +890,22 @@ export function networkIo({ root, maxBytes, retryWaits = RETRY_WAITS_S }) {
       renameSync(part, path);
       return got;
     },
+    // Takes a regional map of `bytes` bytes from the inputs backup, under
+    // the same limit, `.part` and check as a download.
+    async restore(name, path, { bytes, check }) {
+      invariant(bytes <= left(), refuse(bytes, `the inputs backup's ${name}`));
+      mkdirSync(dirname(path), { recursive: true });
+      const part = `${path}.part`;
+      try {
+        restoreRegion(name, part);
+        take(statSync(part).size, name);
+        await check(part);
+      } catch (error) {
+        rmSync(part, { force: true });
+        throw error;
+      }
+      renameSync(part, path);
+    },
     // A staged file or folder takes its final name (a folder: the old one
     // set aside, the staged one renamed, the old one removed); a staged
     // file or folder is removed; a file is linked (copied across devices).
@@ -947,6 +1002,11 @@ export function dryRunIo({ root, meta, log = console.log }) {
       }
       record({ step: "download", url, path: fromRoot(path), bytes }, `GET ${url}\n    -> ${fromRoot(path)} (${bytes == null ? "size not known" : `${plan?.bound ? "at most " : ""}${bytes} bytes`})`);
       return null;
+    },
+    async restore(name, path, { bytes }) {
+      total.files += 1;
+      total.bytes += bytes;
+      record({ step: "restore", name, path: fromRoot(path), bytes }, `restore ${name} from the inputs backup\n    -> ${fromRoot(path)} (${bytes} bytes)`);
     },
     unplanned(why) {
       total.unplanned.push(why);

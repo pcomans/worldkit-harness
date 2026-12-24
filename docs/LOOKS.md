@@ -1,6 +1,6 @@
 # Looks
 
-The files live in `worldkit-assets` under `textures/swatches/`. `game/textures/swatches/`
+The files live in `worldkit-assets` under `textures/swatches/`. `assets/textures/swatches/`
 is an installed copy that Git ignores. `tools/swatch-textures.mjs` writes to that copy:
 bring what it wrote to `worldkit-assets`, commit it there and write the
 pins again, as described in [world storage](WORLD_STORAGE.md#assets).
@@ -190,7 +190,7 @@ The asset index supplies their digests, scale and roughness mean.
 
 Every swatch but glass and frame is drawn textured (PHP-318; the owner,
 2026-12-08: "All in on fal"; glass and frame "Yes, both flat"). The texture
-sets are installed at `game/textures/swatches/<id>/`: `basecolor.png`,
+sets are installed at `assets/textures/swatches/<id>/`: `basecolor.png`,
 `normal.png` (OpenGL, green up) and `roughness.png` (white rough), each
 1024² and tileable, from fal PATINA, dialled to the swatch (its colour's
 mean the swatch's hex, its roughness's mean the palette's: `dial.json`, the
@@ -206,22 +206,11 @@ directly by swatch id. The catalogue colour choices are unchanged.
 set without one, a missing map, a set for a flat or unknown swatch, a
 texture.json naming another swatch or no tile size, a roughness mean more
 than 0.01 off the palette's (and, read pixel by pixel in the tests, a
-roughness map whose mean is not texture.json's: an inverted map). The
-sets are imported as treasure-island's world textures are (project.godot
-`[importer_defaults]`; each set's `.import` files): VRAM-compressed with
-mipmaps and Detect 3D off (the editor can otherwise rewrite the mode),
-ETC2/ASTC imported too (`textures/vram_compression/import_etc2_astc`),
-normal maps as normal maps (BC5). The roughness map is the one data
-texture: 8-bit grey, imported lossless. Imported DXT1 instead (the base
-colour's scheme), 11 of the 50 maps drew their mean more than the 0.01 the
-game holds it to off the map's, the worst 0.0187 (exposed_concrete.2;
-measured on Metal, the grey maps as committed); lossless draws each within
-0.0005 (measured; `game/tests/swatch_test.gd`, imported, holds each to
-0.01). Block compression darkens some base colours a
-little (brick.0 drawn #c06634 for #c46a3a, measured). A map's sides must be
-multiples of 4 (block compression pads others and slides the texture). The
-original 50 sets used 175 MB of GPU memory at startup on Metal. The
-expanded library contains 180 sets. Its GPU usage has not been measured.
+roughness map whose mean is not texture.json's: an inverted map). Publishing
+compresses each used set with its smaller sizes: base colour as BC1 in sRGB,
+normal map as BC5, roughness as BC1 ([PUBLISHING.md](PUBLISHING.md)). A map's
+sides must be multiples of 4, or publishing stops. The player reads a build's
+own PNGs as they are. The library contains 180 sets.
 `tools/swatch-textures.mjs` copies a dialled run in.
 
 - **In the tiles:** a building file's surface in a textured swatch is the
@@ -235,7 +224,7 @@ expanded library contains 180 sets. Its GPU usage has not been measured.
   `glass_look` value is needed. Rebuild tiles after changing the swatch.
   SECOND-PATH(PHP-338): two ways a look part is drawn (glass and frame
   flat).
-- **The plain boxes** (`building` in `game/materials.json`, no look) are
+- **The plain boxes** (`building` in `assets/materials.json`, no look) are
   drawn in `massing.default`'s set (`"swatch": "massing.default"`; its
   colour and roughness checked equal to the palette's). Plain gables
   use `roof_default` on their slopes (docs/HEIGHTS.md, Roof shapes).
@@ -245,15 +234,13 @@ expanded library contains 180 sets. Its GPU usage has not been measured.
   mix is the walls' front faces only, so a picked roof colour shows near
   (T0) and not afar, where a box's top takes the walls' mix (catalogue 1.3:
   a known limit, not changed here).
-- **In the game** (`tile_lit.gdshader`, `textured`): the maps are mapped
-  face-aligned in the tile's own metres, with no UVs: on a wall u runs along
-  the face (to the right seen from outside), v up the height; on a roof u
-  east, v south; one tile of the maps over `tile_m` metres. The roughness
-  drawn is the map's as it is (never times the factor, as glTF would: brick
-  0.9 × 0.9 would draw 0.81); the loader refuses a tile whose factor lies
-  more than 0.01 from the map's mean. Metallic 0. A tile naming a swatch the
-  game has no set for is refused by name; a library that does not read is
-  said loudly (`SWATCHES FAILED`) and is empty.
+- **In the player** (`player/src/tile.rs`, `player/src/look.rs`): the maps are
+  mapped face-aligned in the tile's own metres, with no UVs in the tile: on a
+  wall u runs along the face (to the right seen from outside), v up the
+  height; on a roof u east, v south; one tile of the maps over `tile_m`
+  metres. The roughness drawn is the map's as it is (never times the factor,
+  as glTF would: brick 0.9 × 0.9 would draw 0.81). Metallic 0. A swatch the
+  release has no set for is drawn magenta.
 - **Known limits:** the maps are anchored at the tile's north-west corner
   in the frame's metres, so a building's texture can shift at a tile level
   change (T1 to T2, 450 m out) and by a few centimetres when the scene
@@ -525,6 +512,8 @@ the original level thresholds.
   Joined map points form the inner walls. The plan shows the openings,
   and the photo labels and `seen_faces` still refer to the outer ring.
   The core, frame slabs, roof and collision leave the openings clear.
+  Overlap with a neighbour excludes the open courts. The depth check
+  measures from the nearest wall, including the walls of each courtyard.
   Courtyard walls use the tier's wall finish. Where a glass inset would
   reach a court the generator closes conflicting runs and lists them.
   The far boxes retain the original map holes. Ground-step edge numbers
@@ -623,7 +612,7 @@ photo identification, visibility, citations and delivery.
 
 ## The look prompt
 
-Both writers load the block below once at dispatch. The evidence bundle
+Both automatic writers load the block below once at dispatch. The evidence bundle
 is reusable across prompt changes. Its manifest marks it ready. Writers
 ignore any old `PROMPT.md` in that folder. The run records the prompt hash.
 Use a fresh `--tag` to ask again with changed instructions while retaining
@@ -692,6 +681,15 @@ makes that judgment once in [the look prompt](#the-look-prompt). Only a
 `yes` proceeds to preview and writing. It must also read (`readLook`), draw
 without a generator refusal and be the only look for its building.
 
+`tools/looks-check.mjs` runs the build's fit and shape steps on the joined
+map. It takes the building parts from that map and the height and roof
+measurements from the batch's selection. A preview failure stops the batch
+and stays in `check.json`. Only a writer's answer can trigger a writer retry.
+The preview keeps neighbouring buildings
+in place. It estimates level ground at each surveyed foot, using the
+target's foot for unmeasured neighbours and zero if neither has one.
+Only a full build can check grading, pier support and surrounding edits.
+
 ## Which buildings get what (owner, 2026-12-10)
 
 The owner's words: "Buildings will get a decorated look if possible. They
@@ -738,7 +736,7 @@ Only 3 of 14 passed, and one of those failed preview.
 Photo marking and plan rendering use ImageMagick 7. Check `magick --version`
 in the shell running the batch. The offline batch tests use it too.
 
-Run a batch with one command (PHP-369).
+Run a batch with one command (PHP-369), or [pause for local authoring](#local-authoring).
 `node tools/looks-batch.mjs <batch folder> --build-refusals <the last build's
 error output> [--to-places <places worktree>]`. The folder is in the data folder
 (photos never enter the repository) and holds the plan the place's own
@@ -762,7 +760,7 @@ step preserves incomplete pairs in a separate folder before retrying. A
 different building key or street view ID stops the run. Before dispatch,
 the batch checks each writer
 bundle against its planned map key and the manifest hashes of its marked street
-views, aerial and plan. Missing or changed images stop the batch with exit 2,
+views, aerial, plan and `fixed.json`. Missing or changed files stop the batch with exit 2,
 including on resume. This checks the files available to the writer. It cannot
 verify which files the writer opened. `report.json` carries the tokens and
 `cost.estimate_usd`, an estimate at the AI Gateway's list price (the price and
@@ -781,6 +779,37 @@ separate: a build, one short independent review, the gate once, the lead
 lands it.
 
 Review accumulated `better_option` suggestions together. The 1.5 review used saved descriptions where they clearly supported an approved choice. Ambiguous cases retain their existing picks and suggestions.
+
+### Local authoring
+
+To write the looks yourself, prepare the same evidence with `WK_BB` set for
+capture. Neither step needs an external writer credential.
+
+```sh
+node tools/looks-batch.mjs "$BATCH" --build-refusals "$LOG" --prepare
+```
+
+For each ID in `prepared`, work in `bundles/<id>/`. Follow [the look
+prompt](#the-look-prompt) using `facts.txt`, `catalogue.md`, `plan.png`, the
+marked street photos and `aerial.jpg`. Copy `answer-skeleton.json` and
+`basis-skeleton.json` to `run-local/answer.json` and `run-local/basis.json`
+and fill in both copies. Leave the map ID and fit in `fixed.json` untouched.
+The batch lists buildings with no usable marked section separately in
+`no_look_from_photos`. They need no answers.
+
+Set `WRITER` to the model ID that authored the answers and resume offline
+with the last build's error output. Add `--to-places "$PLACES"` for delivery.
+
+```sh
+node tools/looks-batch.mjs "$BATCH" --build-refusals "$LOG" --from-run run-local --model "$WRITER"
+```
+
+Resume checks the plan against build refusals and the prepared evidence,
+then runs `looks-check.mjs` on each answer. Only a valid `yes` gets a look.
+Inspect `run-local/check.json` for problems. The run records the hashes of
+both answers and the evidence manifest. Use a fresh run name if you revise
+the answers or rebuild the bundle with changed evidence. There is no automatic
+retry. Local usage is unmeasured, so `tokens` and `cost` are `null` in `report.json`.
 
 ## Catalogue migrations
 

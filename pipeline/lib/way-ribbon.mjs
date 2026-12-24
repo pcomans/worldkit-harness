@@ -40,7 +40,7 @@ const unit = (v) => {
 };
 const samePoint = (p, q) => p[0] === q[0] && p[1] === q[1];
 
-function cleanLine(line) {
+export function cleanLine(line) {
   const out = [line[0]];
   for (const p of line.slice(1)) if (!samePoint(p, out.at(-1))) out.push(p);
   return out;
@@ -50,18 +50,20 @@ function cleanLine(line) {
 // where ways of one class end at the same node: the ends of a class at a
 // node are paired, the two that continue each other most nearly straight
 // first; the ends in `apart` ("way,end", end 0 or 1, each mapped to the end
-// it was cut from) are not paired. Returns { runs: [{ parts: [{ way,
+// it was cut from) are not paired, and no end is at a point in `inserted`,
+// where a stretch of a way ends and no node is (way-spans.mjs). Returns { runs: [{ parts: [{ way,
 // reversed }], cyclic, cut (the end each of its ends was cut from, or
 // undefined) }] in the order of their first way, lines (each way's
 // line without repeated points), empty (ways with no length), and through
 // (for each node key "x,y", the ways whose run passes through it: an inner
 // vertex of the way, or an end paired with another).
-export function joinRuns(ways, apart = new Map()) {
+export function joinRuns(ways, apart = new Map(), inserted = new Set()) {
   const lines = ways.map((way) => cleanLine(way.line));
   const empty = [];
   const ends = new Map();
   const through = new Map();
   const passes = (key, way) => {
+    if (inserted.has(key)) return;
     if (!through.has(key)) through.set(key, new Set());
     through.get(key).add(way);
   };
@@ -74,6 +76,7 @@ export function joinRuns(ways, apart = new Map()) {
     for (const end of [0, 1]) {
       const [p, q] = end === 0 ? [line[0], line[1]] : [line.at(-1), line.at(-2)];
       const key = `${p[0]},${p[1]}`;
+      if (inserted.has(key)) continue;
       if (!ends.has(key)) ends.set(key, []);
       ends.get(key).push({ way, end, out: unit(sub(q, p)) });
     }

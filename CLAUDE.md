@@ -9,5 +9,5 @@
   the fork makes two writers in one worktree.
 - A brief to a subagent repeats the machine rules (no `pkill` or `killall`,
   scratch in the scratch folder, heavy steps only under the machine lock:
-  three at once at most): a subagent may not have read
+  five at once at most): a subagent may not have read
   this file.

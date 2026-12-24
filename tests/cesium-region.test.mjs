@@ -30,7 +30,7 @@ test.after(cleanup);
 const DEG = Math.PI / 180;
 const ICS = "packages/engine/Specs/Scene/Implicit3DTileContentSpec.js";
 
-/** The built band's first and last cell rows (grid level 16; game/scripts/tiles3d/earth_frame.gd ROW_MIN, ROW_MAX − 1). */
+/** The built band's first and last cell rows (grid level 16; pipeline/lib/quad-grid.mjs). */
 const BAND = [2185, 63350];
 
 /** Made-up tiles on the edge lines, (L, x, y) of the grid: [L, x, y, what]; `poles` adds the pole rows (outside the band). */

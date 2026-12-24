@@ -11,8 +11,8 @@ export const ownEnv = (extra = {}) => ({ ...Object.fromEntries(Object.entries(pr
 
 /** A lock of this test process's own, in a private file in `dir` that no
  * other job uses, taken at once: { env (the mark and WK_MACHINE_LOCK, for
- * ownEnv), release() }. A heavy entry point a test starts (godot-tests,
- * compare-builds, breaks on made-up inputs: light) passes its check under
+ * ownEnv), release() }. A heavy entry point a test starts
+ * (compare-builds, breaks on made-up inputs: light) passes its check under
  * it; it excludes no one (tools/machine-lock.mjs, lockRefusal). */
 export async function ownLock(dir, name = "a test's own lock") {
   const file = join(dir, "own-machine.lock");

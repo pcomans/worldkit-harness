@@ -45,3 +45,25 @@ test("a boundary a millimetre off a steep survey crease still meets the height b
   assert.ok(crossings.every((z) => Math.abs(z) <= 0.03));
   assert.ok(mesh.worst <= 1, `worst error ${mesh.worst * 30} mm`);
 });
+
+test("a tile whose land cannot be brought within the bound is meshed whole and says where it lies off the survey", () => {
+  // A six-metre tile with its border at 1 and 5 m, and a ridge 10 m high
+  // along x = 1.5 m, inside the 0.9 m along the border no point may be
+  // added in: nothing the mesher may add reaches the ridge's top.
+  const { chunks } = partitionGround({ clip: rectangle(1, 1, 5, 5), layers: [], gridM: 1, chunkCells: 6 });
+  const mesh = (ridge) => meshTile({
+    tile: chunks.get("0,-1"), cells: 6, G: 1000, isGround: (owner) => owner !== OUTSIDE, keepsShape: () => false, outlineMm: 0, verticalM: 0.03,
+    survey: createSurvey(Float64Array.from({ length: 13 ** 2 }, (_, k) => (k % 13 === 3 && k > 13 * 4 && k < 13 * 8 ? ridge : 0)), 12, 500),
+    border: { rect: [1000, 1000, 5000, 5000], keepOff: [900, 900, 900, 900] },
+  });
+  assert.equal(mesh(0).beyond, null);
+  const { beyond, triangles } = mesh(10);
+  assert.ok(beyond.error_m > 0.06, `${beyond.error_m} m`);
+  assert.ok(Math.abs(beyond.at_mm[0] - 1500) <= 500 && beyond.at_mm[1] > 1500 && beyond.at_mm[1] < 4500, beyond.at_mm.join());
+  assert.match(beyond.text, /m off the survey at .* beyond the bound \(tolerance 0\.03 m\)$/u);
+  const area = triangles.reduce((sum, { corners }) => {
+    const [a, b, c] = corners.map((i) => mesh(10).vertices[i].point);
+    return sum + ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2e6;
+  }, 0);
+  assert.ok(Math.abs(area - 16) < 1e-6, `${area} m² meshed of 16`);
+});

@@ -13,6 +13,9 @@ matched views.
 The [Solari trial](BEVY_SOLARI.md) records what Bevy's ray traced lighting did in
 the Bevy player, and why the player does without it.
 
+[The player in Safari and on an iPhone](SAFARI.md) holds everything found out
+about memory, drawing programs and debugging there.
+
 **Adding an entry.** Add one when a finding is likely to matter again: a
 cause, a measured limit, a mistake and the check that prevents it. Put it
 under its topic as a `###` heading that states the lesson, then say what
@@ -50,16 +53,15 @@ In the same preview, a constant-depth girder projected 0.93 m above an
 outer lane near a shallow landing while leaving the centre clear.
 [measured by the author, 2026-12-14]
 
-### Check long collision prisms in the native engine
+### Check long collision prisms in a physics engine
 
 A seven-sided building prism with nearly collinear edges passed the
-geometry checks. Jolt refused the 14-point hull in both directions of
-a drive, stopping the entire tile. Cycling through all 14 starting
+geometry checks. The physics engine refused the 14-point hull in both
+directions of a drive, stopping the entire tile. Cycling through all 14 starting
 vertices reproduced the refusal. Splitting along a shared diagonal into
 four and five sides preserved the footprint and both shapes loaded.
 The writer now stops merging roof triangles at five plan corners.
-The previously refused tile loaded in Godot. The runtime refusal still
-applies to every hull. [measured by the author, 2026-12-14]
+The previously refused tile then loaded. [measured by the author, 2026-12-14]
 
 ### Test a range from both of its ends
 
@@ -71,9 +73,9 @@ not only near the start. [measured]
 
 Tiles lie on the halving grid (WorldCRS84Quad, docs/TILES3D_FORMAT.md, The
 grid) and each is placed from its own address in a frame whose origin
-moves with the player (docs/TILES3D_LOADER.md, Moving origin): no shared
+moves with the player: no shared
 anchor, so no reach from one. The indicator can still show a T2 address. See [authored inputs](WORLD.md)
-for the remaining uses outside the player. [read game/scripts/tiles3d/earth_frame.gd, earth_loader.gd]
+for the remaining uses outside the player. [read player/src/geo.rs, stream.rs]
 
 ### Lengths in the plan frame are not true metres
 
@@ -720,7 +722,7 @@ reach over a neighbour, as at level 2), so the sky showed through those
 cells in the view from above, and the check passed for five days.
 Prevention: a check must measure the premise the rule rests on (here, what
 a tile draws), not restate the rule. [measured by the diagnosis of
-2026-11-28 and earth_select_test's holes walk, red before the fix;
+2026-11-28 and a walk that looks for holes, red before the fix;
 confirmed independently by the review's measure of every far tile's
 triangles]
 
@@ -735,9 +737,9 @@ byte-identical]
 A 24,844-triangle building went through the existing pieces route with no
 format or game change (454 KB raw, 70 KB brotli at level 0) and was drawn
 and hit by a ray. Its level-0 tile cost one loader step of about 33 ms
-natively and about 95 to 108 ms on the web, half the mesh build and half
+natively and about 95 to 108 ms in a browser, half the mesh build and half
 the physics engine building its collider; levels 1 and 2 cost about 54 ms
-frames each on the web. Before such buildings are common, the step must be
+frames each in a browser. Before such buildings are common, the step must be
 split. [measured by an experiments agent on a busy machine, 2026-11-26]
 
 ### A cold first visit
@@ -746,14 +748,11 @@ The live site's first visit on a cold cache: 3.3 s to ground, 5.4 s loaded,
 14.9 MB in 205 requests, nearly all compressed by the host. [measured by the
 deployer's live check, 2026-11-25]
 
-### Shader compiles on the web follow draw situations, not world size
+### Shader compiles follow draw situations, not world size
 
-On the web renderer (WebGL 2), Godot 4.7.2 compiles a program per shader,
-mode (colour, depth, each instanced or not) and specialization (which light
-types reach the object, probes, lightmap, shadow passes), on first draw, with
-no program cache; the desktop Forward+ renderer falls back to an ubershader
-while a specialized pipeline compiles. [read engine source] In an earlier project (the one the detailed-content
-method comes from)
+A renderer compiles a program per shader and per way of using it (colour or
+depth, instanced or not, which light types reach the object), on first draw.
+In an earlier project (the one the detailed-content method comes from)
 one drive compiled 163 programs from 18 shaders during play and every hitch
 was one of them; a warm-up that drew every (shader, use) pair behind the
 loading screen compiled 561 at load and 0 after, in 6.6 s, about 80 ms per
@@ -762,30 +761,14 @@ were per-building copies), and a warm-up proves only what its camera drew.
 [read, the earlier project's recorded measurements] So the budget counts draw
 situations, and streamed content must bring none it has not declared. [hypothesis]
 
-### The Compatibility renderer reads a custom vertex attribute only in some formats, and only when the mesh has it
+### Check a vertex attribute by its pixels
 
-`tile_lit.gdshader` reads a surface's roughness and metallic from
-`CUSTOM0` (red and green). Measured natively with Godot 4.7.2, a box drawn
-against a reference shader given the values (`game/tests/surface_decode_test.gd`):
-- Forward Plus drew the values from an RGBA8 `CUSTOM0` correctly.
-- The Compatibility renderer (the web build's) read an RGBA8 `CUSTOM0`'s
-  red but its green as 0, and a two-half-float (`RG_HALF`) one the same:
-  metallic was never drawn (4 of 7 cases off by up to 65/255). Four half
-  floats (`RGBA_HALF`, 8 bytes a vertex) passed all 7 cases in both
-  renderers; four floats (16 bytes) did too, by the review. The first look
-  had taken the over-bright Compatibility pictures for a light setting
-  only: they were missing metallic.
-- A mesh drawn with that shader but without `CUSTOM0` drew as zeros in
-  Forward Plus; in Compatibility it drew pixel for pixel as the same mesh
-  with roughness 0.05 had in the frames before: it kept the last value
-  drawn (OpenGL leaves a generic attribute's current value undefined after
-  a draw from an array).
-
-So: a vertex attribute a shader reads is checked by pixels in both
-renderers before it is trusted, every mesh drawn with the shader carries
-it, and its format is one measured to work in both (`Whfm.SURFACE_FORMAT`).
-[measured, 2026-11-29, PHP-30, natively; the web build itself (WebGL 2) not
-yet]
+One renderer read a custom vertex attribute in some formats and quietly gave
+0 in others, and a mesh without the attribute drew with the last value used.
+Nothing reported an error. Before an attribute a shader reads is trusted,
+draw it beside a reference given the values and compare the pixels, on every
+graphics backend the game runs on. Every mesh drawn with the shader carries
+it. [measured, 2026-11-29, PHP-30]
 
 ## Content, review and test method
 
@@ -1300,7 +1283,7 @@ not ruled out), and a game test failed 2 of 5 runs at loads of 23 to 31 and
 passed alone. A load gate checked before a run lets two starts in the same
 minute both pass. So one whole `npm test`, full suite or real place's build
 runs at a time, scheduled by the lead; a waiting job waits for those, not
-for a perfectly quiet machine (game/README.md, Tests). [the times and
+for a perfectly quiet machine. [the times and
 failure counts measured by a builder and a reviewer, 2026-11-26; that the
 load caused them is a suspicion; the five-agent figure is the lead's
 reading]
@@ -1351,13 +1334,12 @@ day, the same retry going through; cause unknown. Push, read the result,
 confirm the remote head, then delete in a separate step. [read, the
 lead's log, 2026-11-27]
 
-### The full suite never ran the pipeline
+### A test that reads a finished build proves nothing about the pipeline
 
-The Godot suite reads places built beforehand; it does not build them. So
-a whole suite run proved nothing about a pipeline change: its tests read
-the same inputs as on main. A pipeline change is shown by rebuilding the
-inputs and comparing (`tools/compare-builds.mjs`; game/README.md, Tests).
-[read, game/README.md, 2026-11-27]
+A suite that opens places built beforehand reads the same inputs on a branch
+as on main, so a whole run of it says nothing about a pipeline change. A
+pipeline change is shown by rebuilding the inputs and comparing
+(`tools/compare-builds.mjs`). [2026-11-27]
 
 ### Keep machine paths out of recorded files
 

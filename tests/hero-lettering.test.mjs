@@ -1,4 +1,8 @@
 import { test } from "node:test";
+import { join } from "node:path";
+import { writeFileSync } from "node:fs";
+import opentype from "opentype.js";
+import { temporaryDir } from "./helpers.mjs";
 import assert from "node:assert/strict";
 import { lettering, fontOutlines } from "../pipeline/lib/hero-lettering.mjs";
 import { signedVolume, closedSolidFaults, coplanarOverlapFaults, triangleArea } from "../pipeline/lib/solid-checks.mjs";
@@ -53,19 +57,54 @@ test("refuse empty, malformed, oversized and zero depth type", () => {
     assert.throws(() => lettering(rings, { ...options, ...changed }));
 });
 
-test("the authoring batch shapes actual glyphs once and covers every numeral", () => {
-  const signs = ["GATE 08", ...Array.from({ length: 10 }, (_, i) => String(i))];
-  const batch = fontOutlines([...signs, ...signs]);
-  assert.deepEqual([...batch.keys()], signs);
-  const title = lettering(batch.get(signs[0]), { height: 0.6, depth: 0.08 });
-  valid(title);
-  const eight = batch.get("8");
-  assert.equal(eight.length, 3);
-  for (const digit of signs.slice(1)) {
-    const plate = lettering(batch.get(digit), { height: 0.3, depth: 0.1, board: [0.6, 0.4], tolerance: 0.0045 });
-    valid(plate);
-    assert.ok(plate.inkCount > 0 && plate.inkCount < plate.triangles.length);
-  }
+// A made-up font of block letters: O a ring with an island and a round hole, I a bar, and a kerned pair.
+function madeUpFont() {
+  const box = (path, x, y, X, Y) => {
+    path.moveTo(x, y);
+    for (const p of [[X, y], [X, Y], [x, Y]]) path.lineTo(...p);
+    path.close();
+  };
+  const glyph = (name, unicode, advanceWidth, draw) => {
+    const path = new opentype.Path();
+    draw(path);
+    return new opentype.Glyph({ name, unicode, advanceWidth, path });
+  };
+  const o = glyph("O", 79, 700, (path) => {
+    box(path, 100, 0, 600, 700);
+    path.moveTo(200, 350);
+    path.quadraticCurveTo(200, 600, 350, 600);
+    path.quadraticCurveTo(500, 600, 500, 350);
+    path.quadraticCurveTo(500, 100, 350, 100);
+    path.quadraticCurveTo(200, 100, 200, 350);
+    path.close();
+    box(path, 300, 300, 400, 400);
+  });
+  const font = new opentype.Font({ familyName: "Made up", styleName: "Bold", unitsPerEm: 1000, ascender: 800, descender: -200,
+    glyphs: [glyph(".notdef", 0, 500, () => {}), glyph("space", 32, 300, () => {}), glyph("I", 73, 300, (path) => box(path, 100, 0, 200, 700)), o] });
+  const file = join(temporaryDir(), "made-up.otf");
+  writeFileSync(file, Buffer.from(font.toArrayBuffer()));
+  return file;
+}
+test("a font's outlines are closed, stand where the letters do, and make solid type", () => {
+  const font = madeUpFont();
+  const batch = fontOutlines(["I", "OI I", "I"], { font, tracking: 3 });
+  assert.deepEqual([...batch.keys()], ["I", "OI I"]);
+  const near = (got, want) => got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 1e-6, `${got} is not ${want}`));
+  const box = (ring) => [0, 1].flatMap((k) => [Math.min(...ring.map((p) => p[k])), Math.max(...ring.map((p) => p[k]))]);
+  const em = 48 / 1000;
+  near(box(batch.get("I")[0]), [100 * em, 200 * em, 0, 700 * em]);
+  const rings = batch.get("OI I");
+  assert.equal(rings.length, 5);
+  assert.ok(rings[1].length > 40, "a round hole keeps its curve");
+  near(box(rings[1]), [200, 500, 100, 600].map((v) => v * em));
+  // Each letter begins where those before it end, each 3 further along; a space has no outline but its width.
+  near(box(rings[4]).slice(0, 2), [(700 + 300 + 300 + 100) * em + 9, (700 + 300 + 300 + 200) * em + 9]);
+  valid(lettering(rings, { height: 0.6, depth: 0.08 }));
+  const plate = lettering(rings, { height: 0.3, depth: 0.1, board: [1.6, 0.4], tolerance: 0.0045 });
+  valid(plate);
+  assert.ok(plate.inkCount > 0 && plate.inkCount < plate.triangles.length);
+  assert.throws(() => fontOutlines(["IX"], { font }), /Missing glyph X in IX/);
+  assert.throws(() => fontOutlines(["I"]), /font file/);
 });
 test("a board contains its whole label and tracking is explicit", () => {
   assert.throws(() => fontOutlines([""]), /nonempty/);

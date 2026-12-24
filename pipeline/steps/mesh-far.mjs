@@ -12,7 +12,7 @@ export function meshFar({
   layers: { structures, areas },
   terrain: { farSurface },
   decks: { quarterDecks, drawnRoads, quarterSupports },
-  writer: { windows, L3, L4, checks, worst, levelSeconds, writeTile },
+  writer: { windows, L3, L4, checks, worst, judgeBound, levelSeconds, writeTile },
   shapes: { quarterRecords },
   buildings: { quarterFileSolids },
   boxes: { shellsAt, farFileSolids },
@@ -61,6 +61,7 @@ export function meshFar({
         // The part's own worst (a pad cell's triangles, meshed with it and
         // dropped, are not this tile's).
         worst[settings.level] = Math.max(worst[settings.level], part.worst);
+        judgeBound(built);
         const mesh = { ...part, bounds: groups[k].rect, barriers: [] };
         // The part covers its own cells of the block, not the pad cells.
         checks[settings.level].add({ ...part, name: `${block.id} l${settings.level}`, bounds: full.map((cell) => cell.rect) });

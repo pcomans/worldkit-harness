@@ -21,7 +21,7 @@ import { PALETTE } from "../pipeline/lib/look-file.mjs";
 import { lookSet } from "./fixtures/look-set.mjs";
 import { BUILDING_FILE_WAYS, EAST_CELL, LOOK_RINGS, PROJECTION, writeWorldPlace } from "./fixtures/world-place.mjs";
 import { temporaryDir } from "./helpers.mjs";
-import { treeTiles } from "./reader.mjs";
+import { pieceTriangles, treeTiles } from "./reader.mjs";
 
 // A building file's triangle's swatch (docs/BUILDINGS.md, Colours): a textured
 // one's from its material (swatch_<id>, no vertex colours); a flat one (glass,
@@ -45,17 +45,8 @@ const BOXES = {
   })),
 };
 const inBox = ([x0, y0, x1, y1]) => ([x, , z]) => x >= x0 - 0.7 && x <= x1 + 0.7 && -z >= y0 - 0.7 && -z <= y1 + 0.7;
-// The solid of building `key` in a tile level: the pieces wholly in its box whose plan centre (their
-// points' mean) lies in the box itself, in one tile (the tile keeps a piece's triangles, not which
-// solid each was: tests/reader.mjs; a neighbour's facade on a shared wall lies in both boxes'
-// margins, its centre on its own side).
-const centreIn = ([x0, y0, x1, y1]) => (p) => {
-  const points = p.triangles.flatMap((t) => t.points);
-  const [x, n] = [points.reduce((s, q) => s + q[0], 0) / points.length, -points.reduce((s, q) => s + q[2], 0) / points.length];
-  return x >= x0 && x <= x1 && n >= y0 && n <= y1;
-};
 function solidOf(level, key) {
-  const found = level.map((t) => ({ tile: t.id, piece: { triangles: t.pieces.filter((p) => p.triangles.every((tri) => tri.points.every(inBox(BOXES[key]))) && centreIn(BOXES[key])(p)).flatMap((p) => p.triangles) } })).filter((f) => f.piece.triangles.length);
+  const found = level.map((t) => ({ tile: t.id, piece: { triangles: pieceTriangles(t, key) } })).filter((f) => f.piece.triangles.length);
   assert.equal(found.length, 1, `${key}: one tile with its solid at this tile level (found ${found.length})`);
   return found[0];
 }
@@ -114,7 +105,7 @@ test("T1 draws a hero's far form (the near form at T0, the far form at T1 as at 
     } else {
       // A look at T1: no piece of its file; its record's boxes, in its far colours.
       assert.equal(e.triangles.far, undefined, `${key}: a look's file has no far form`);
-      assert.ok(!levels[1].some((t) => t.pieces.some((p) => p.triangles.every((tri) => tri.points.every(inBox(BOXES[key]))) && centreIn(BOXES[key])(p))), `${key}: a piece of its file at T1`);
+      assert.ok(!levels[1].some((t) => pieceTriangles(t, key).length), `${key}: a piece of its file at T1`);
       const boxes = levels[1].flatMap((t) => t.buildings).filter((b) => b.rings.every((r) => r.every(([x, z]) => inBox(BOXES[key])([x, 0, z]))));
       assert.ok(boxes.length > 0, `${key}: no box at T1`);
       for (const b of boxes) {

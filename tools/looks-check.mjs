@@ -7,17 +7,17 @@
 //    confidence, basis per answer: photo names, "none" exactly for cannot_tell, "same_as_body" exactly for it).
 // 2. The look: fixed.json (made by the bundle maker, never by the writer) + written (model as the writer states it: claimed,
 //    not returned by an API; date; this harness's catalogue; run_record = sha256 of the run record) + one part, read by readLook.
-// 3. A preview without a build: lookFacade on a massing made from the map (base 0 m marked guess, height from the map tag,
-//    the laser, or storeys at 3 m; streets within 60 m; neighbours with their map heights); its counts are reported.
+// 3. Run the build's fit and geometry on the joined map and selected survey. Batches have no graded terrain.
 // Writes <run>/check.json; with --write, a valid look and shows_building "yes", also bundles/<id>/look.json.
 // The catalogue and readers are this checkout's own.
-import { joinedBuildings } from "./lib/looks-map.mjs";
+import { previewLook } from "./lib/looks-geometry.mjs";
+import { readLook, CATALOGUE } from "../pipeline/lib/look-file.mjs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { catalogueMismatch, clearReference, writerPrompt } from "./lib/looks-prompt.mjs";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const args = process.argv.slice(2);
 const flag = args.includes("--write") ? "--write" : null;
@@ -30,15 +30,6 @@ const RUNS = `${ROOT}/bundles`;
 const dir = `${RUNS}/${id}/${run}`;
 const pkg = `${RUNS}/${id}`;
 if (!batchArg || !id || !run) throw new Error("usage: node tools/looks-check.mjs <batch folder> <id> <run-N> --model <writer model id> [--write]");
-const { ROAD_CLASSES } = await import(pathToFileURL(join(W, "pipeline/lib/classify.mjs")).href);
-const imp = (p) => import(pathToFileURL(join(W, p)).href);
-const { readLook, CATALOGUE } = await imp("pipeline/lib/look-file.mjs");
-const { lookFacade } = await imp("pipeline/lib/look-facade.mjs");
-const { createProjection } = await imp("pipeline/lib/projection.mjs");
-const { canonicalMultiPolygon } = await imp("pipeline/lib/geometry.mjs");
-const { outlineDigest } = await imp("pipeline/lib/roof-heights.mjs");
-const { chooseRoof, chooseLookRoof } = await imp("pipeline/lib/roof-shapes.mjs");
-const { readRoofShapes, scanTree } = await imp("pipeline/lib/world-tree.mjs");
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 const problems = [];
 const result = { id, run, problems };
@@ -165,67 +156,31 @@ if (answer?.answers && basis) {
 
 // Only a readable look with clear references needs a geometry preview.
 const clear = clearReference(result.shows_building?.answer);
-if (result.reads && clear) {
-  // The preview is made in the joined place's frame (the frame of the look's fit), outline = the package's joined ring.
-  const place = JSON.parse(readFileSync(`${ROOT}/inputs/joined-place.json`, "utf8"));
-  const proj = createProjection(place.origin);
-  const seq = (f) => readFileSync(f, "utf8").split("\n").map((l) => l.replace(/^\x1e/u, "").trim()).filter(Boolean).map((l) => JSON.parse(l));
-  const bld = seq(`${ROOT}/plan/osm/bld.geojsonseq`);
-  const hw = seq(`${ROOT}/plan/osm/hw.geojsonseq`);
-  const keyOf = (f) => `${f.properties["@type"][0]}${f.properties["@id"]}`;
-  const ringsOf = (f) => {
-    const g = f.geometry;
-    const polys = g.type === "Polygon" ? [g.coordinates] : g.coordinates;
-    if (polys.length !== 1) return {};
-    const [outline, ...courtyards] = polys[0].map(r => r.slice(0, -1).map(p => proj.toPlan(p)));
-    return { outline, courtyards };
-  };
-  const me = bld.find((f) => keyOf(f) === manifest.key);
-  const outline = JSON.parse(readFileSync(`${pkg}/joined-ring.json`, "utf8"));
-  const { stands_on, courtyards } = joinedBuildings(join(ROOT, "inputs"), proj)(manifest.key);
-  const cx = outline.reduce((s, p) => s + p[0], 0) / outline.length, cy = outline.reduce((s, p) => s + p[1], 0) / outline.length;
-  const near = (r, d) => r.some((p) => Math.hypot(p[0] - cx, p[1] - cy) < d);
-  const t = me.properties;
-  const h = t.height ? { m: Number.parseFloat(t.height), ev: "measured: the map's height tag" } : manifest.lidar_roof_m ? { m: manifest.lidar_roof_m, ev: "measured: the laser roof (roof-heights.json)" } : t["building:levels"] ? { m: 3 * Number(t["building:levels"]), ev: "inferred: the map's levels at 3 m" } : null;
-  const levels = t["building:levels"] && Number.isInteger(Number(t["building:levels"])) ? Number(t["building:levels"]) : null;
-  const members = new Set(manifest.members.map((m) => m.key));
-  const topOf = (p) => (p.height ? Number.parseFloat(p.height) : p["building:levels"] ? 3 * Number.parseFloat(p["building:levels"]) : 10);
-  const neighbours = bld.filter((f) => keyOf(f) !== manifest.key && !members.has(keyOf(f)) && !f.properties["building:part"] && f.properties.building !== "roof").map((f) => ({ id: keyOf(f), ...ringsOf(f), top_m: topOf(f.properties) })).filter((x) => x.outline && near(x.outline, 150));
-  const streets = hw.filter((f) => f.geometry.type === "LineString" && (Object.hasOwn(ROAD_CLASSES.vehicle, f.properties.highway) || f.properties.highway === "pedestrian") && !f.properties.bridge && !f.properties.tunnel && (f.properties.layer ?? "0") === "0").map((f) => ({ id: keyOf(f), line: f.geometry.coordinates.map((p) => proj.toPlan(p)) })).filter((s) => near(s.line, 200));
-  const preview = (nbs) => {
-    const massing = { map_id: manifest.key, snapshot: "unknown", outline, courtyards, base: { elevation_m: 0, ev: "guess: preview without a build, base at 0 m" }, height: h, levels, members: [], stands_on, neighbours: nbs, streets };
-    const model = readLook(look, id);
-    const key = manifest.key;
-    const footprint = canonicalMultiPolygon([[outline, ...courtyards]], { label: key, round: true, validate: true });
-    const digest = outlineDigest(footprint, proj);
-    // Older bundles may include only the height survey.
-    const world = join(ROOT, "inputs/place/world");
-    const shapes = existsSync(world) ? readRoofShapes(scanTree(world), place.id) : null;
-    if (shapes?.failures.length) throw new Error(shapes.failures.join("; "));
-    const measurement = shapes?.entries.get(key) ?? null;
-    const choice = chooseRoof({ key, tags: t, m: measurement, digest });
-    const { roof, decision } = chooseLookRoof({
-      key, choice, look: model, footprint, height: h.m, levels, parts: members.size > 0, changed: false, openings: false,
-      measurement: measurement?.outline_digest === digest ? measurement : null, tags: t,
-    });
-    const out = lookFacade(model, massing, { gable: roof });
+if (result.reads && clear && !problems.length) {
+  try {
+    const { generated: out, roof, ground } = previewLook(join(ROOT, "inputs"), manifest.key, look);
     const r = out.report;
-    return { roof: decision, counts: r.counts, tiers: r.tiers, openings: r.openings.length, triangles: r.triangles, storeys: r.storeys.length, honoured: r.honoured.length, honoured_by_rule: r.honoured.filter((x) => String(x.ev).startsWith("guess")).length, not_drawn: r.not_drawn.map((x) => `${x.param}${x.zone ? `.${x.zone}` : ""}=${x.value}`), listed: r.listed.map((x) => `${x.what}: ${x.reason}`.slice(0, 200)), volumes: out.solids.length };
-  };
-  if (!h) result.preview = { error: "no height in the map, the laser or the storeys: no preview" };
-  else {
-    result.preview_height = h;
-    try { result.preview = { with_neighbours: true, ...preview(neighbours) }; } catch (e) {
-      result.preview_refused_with_neighbours = e.message.slice(0, 400);
-      try { result.preview = { with_neighbours: false, ...preview([]) }; } catch (e2) { result.preview = { error: e2.message.slice(0, 400) }; }
-    }
+    const pieces = r.parts?.map(p => p.report) ?? [r];
+    const counts = {};
+    for (const piece of pieces) for (const [name, n] of Object.entries(piece.counts)) counts[name] = (counts[name] ?? 0) + n;
+    result.preview_height = out.massing.height;
+    result.preview = {
+      with_neighbours: true, roof, ground, counts, tiers: pieces.flatMap(p => p.tiers),
+      openings: r.openings.length, triangles: r.triangles, storeys: Math.max(...pieces.map(p => p.storeys.length)),
+      honoured: r.honoured.length, honoured_by_rule: r.honoured.filter(x => String(x.ev).startsWith("guess")).length,
+      not_drawn: r.not_drawn.map(x => `${x.param}${x.zone ? "." + x.zone : ""}=${x.value}`),
+      listed: r.listed.map(x => `${x.what}: ${x.reason}`.slice(0, 200)), volumes: out.solids.length,
+    };
+  } catch (e) {
+    // A writer can revise an answer, but cannot repair the map or the build.
+    result.preview = { error: e.message };
   }
 }
-result.valid = problems.length === 0;
+result.valid = problems.length === 0 && !result.preview?.error;
 writeFileSync(`${dir}/check.json`, `${JSON.stringify(result, null, 1)}\n`);
 if (flag === "--write" && result.valid && clear) {
   readLook(look, `${id}/look.json`);
   writeFileSync(`${RUNS}/${id}/look.json`, `${JSON.stringify(look, null, 1)}\n`);
   result.written = `${RUNS}/${id}/look.json`;
 }
-console.log(JSON.stringify({ id, run, valid: result.valid, reads: result.reads ?? false, shows: result.shows_building?.answer, refused_photos: result.refused_photos, answers: result.answers, preview: result.preview && { counts: result.preview.counts, openings: result.preview.openings, triangles: result.preview.triangles, error: result.preview.error, nb: result.preview.with_neighbours }, problems }));
+console.log(JSON.stringify({ id, run, valid: result.valid, reads: result.reads ?? false, shows: result.shows_building?.answer, refused_photos: result.refused_photos, answers: result.answers, preview: result.preview && { counts: result.preview.counts, openings: result.preview.openings, triangles: result.preview.triangles, ground: result.preview.ground, error: result.preview.error, nb: result.preview.with_neighbours }, problems }));

@@ -1,11 +1,11 @@
-// [Tests and the machine] The lock for heavy jobs on this machine: three at once.
+// [Tests and the machine] The lock for heavy jobs on this machine: five at once.
 //
 // The one lock for heavy jobs on this machine: a full suite, whole
-// `npm test`, a place's build. It has three equal slots: three heavy jobs may
+// `npm test`, a place's build. It has five equal slots: five heavy jobs may
 // run at once. Each slot is a file holding who has it:
 // {name, job, started, procs: [{pid, start}]}, its holder first. The slots'
 // files are slotFiles: WK_MACHINE_LOCK itself and its siblings
-// `<WK_MACHINE_LOCK>.second` and `.third`; a job takes the first free one,
+// `.second`, `.third`, `.fourth` and `.fifth`; a job takes the first free one,
 // in that order. No command line is matched.
 //
 //   node tools/machine-lock.mjs run --name=<who> [--max-wait-min=60] [--max-load-wait-min=60] -- <command…>
@@ -33,8 +33,8 @@
 // WK_MACHINE_LOCK_HELD in its environment; a take inside it is refused at
 // once (it would wait on its own holder). `status` prints each slot's holder.
 //
-// A heavy step refuses to run outside the lock: godot-tests, compare-builds
-// and picture-check call `refuseUnlessLocked` first; the build and the deck
+// A heavy step refuses to run outside the lock: compare-builds
+// calls `refuseUnlessLocked` first; the build and the deck
 // derive call it for a place with no MADE_UP marker beside its place.json
 // (a real place); whole `npm test` starts with `held -- npm test` and
 // `npm run sweep` with `held -- npm run sweep`. Under the lock means a
@@ -67,7 +67,7 @@ export const MADE_UP = "made-up";
 
 /** The slots' files, first to last: the lock's file (WK_MACHINE_LOCK) and
  * its two siblings; a job takes the first free one. */
-export const slotFiles = (file) => [file, `${file}.second`, `${file}.third`];
+export const slotFiles = (file) => [file, `${file}.second`, `${file}.third`, `${file}.fourth`, `${file}.fifth`];
 
 /** The lock's file from the environment (paths.local.sh). */
 export function lockPath(env = process.env) {

@@ -15,7 +15,7 @@ import { createProjection } from "../pipeline/lib/projection.mjs";
 import { createPlanLattice, tileBounds, tilesUnder } from "../pipeline/lib/quad-grid.mjs";
 import { tileGlb, writeWorld } from "../pipeline/lib/tiles3d-write.mjs";
 
-const MATERIALS = JSON.parse(readFileSync(new URL("../game/materials.json", import.meta.url), "utf8")).materials;
+const MATERIALS = JSON.parse(readFileSync(new URL("../assets/materials.json", import.meta.url), "utf8")).materials;
 const SCRATCH = mkdtempSync(join(tmpdir(), "worldkit-drive-tree-"));
 test.after(() => rmSync(SCRATCH, { recursive: true, force: true }));
 
@@ -27,7 +27,7 @@ const lattice = createPlanLattice(projection);
 const H = (e, n) => 20 + 0.02 * e - 0.01 * n; // made-up ground, metres
 const P = (e, n, up = 0) => [e, H(e, n) + up, -n]; // place frame: x east, y up, z south
 
-// A stage part from triangles given counter-clockwise from above (Godot's clockwise in the stage).
+// A stage part from triangles given counter-clockwise from above (clockwise in the stage).
 function part(node, feature, tris, { group = -1, skirt = false } = {}) {
   const positions = [];
   const normals = [];

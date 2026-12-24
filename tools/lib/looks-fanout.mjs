@@ -37,7 +37,7 @@ function runFx({ fx, batch, harness, model, id, run, env, prompt }) {
       if (existsSync(dir)) { writeFileSync(`${dir}/fx.json`, out); writeFileSync(`${dir}/fx.err.log`, err); }
       const check = existsSync(`${dir}/check.json`) ? JSON.parse(readFileSync(`${dir}/check.json`, "utf8")) : null;
       resolve({ id, run, model, exit: code, seconds: (Date.now() - t0) / 1000, usage: j?.usage ?? null, steps: j?.steps ?? null, provider: j?.resolved_provider ?? null,
-        valid: check?.valid ?? false, shows_building: check?.shows_building?.answer ?? null, problems: check ? check.problems : "no check.json (the agent did not run the check, or wrote nothing)",
+        valid: check?.valid ?? false, previewError: check?.preview?.error, shows_building: check?.shows_building?.answer ?? null, problems: check ? check.problems : "no check.json (the agent did not run the check, or wrote nothing)",
         error: j?.error ?? (code ? (err.split("\n").map((l) => l.trim()).filter(Boolean).slice(-2).join(" | ") || "no error text") : null) });
     });
   });
@@ -82,8 +82,12 @@ export async function fanOut({ batch, harness, fx, model, tag, ids, concurrency 
       const id = queue.shift();
       let r = await runFx({ fx, batch, harness, model, prompt, id, run: `run-fx-${tag}`, env });
       log(r);
-      let f = providerFault(r);
-      if (!f && !r.valid) { const r2 = await runFx({ fx, batch, harness, model, prompt, id, run: `run-fx-${tag}-2`, env }); log(r2, { retry_of: r.run }); r = r2; f = providerFault(r2); }
+      if (!r.valid && !r.previewError && !providerFault(r)) {
+        const retry_of = r.run;
+        r = await runFx({ fx, batch, harness, model, prompt, id, run: `run-fx-${tag}-2`, env });
+        log(r, { retry_of });
+      }
+      const f = r.previewError ? "preview: " + r.previewError : providerFault(r);
       results.push(r);
       if (f && !fault) { fault = `${id}: ${f}`; }
     }

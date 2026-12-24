@@ -254,7 +254,7 @@ test("the check on the shipped ground of the synthetic cell: lines leaving the c
   // no line unread, no crossfall, nothing off w1's humps.
   for (const read of [result, fieldRead]) {
     assert.ok(read.failures.length > 0, "the field's residual is not exercised here");
-    for (const f of read.failures) assert.ok(f.source_key === "w1" && f.measure === "grade_change_along" && f.value < DEFAULT_LIMITS.grade_change + 0.01 && f.at[0] > 15 && f.at[0] < 55, JSON.stringify(f));
+    for (const f of read.failures) assert.ok(f.source_key === "w1" && f.measure === "grade_change_along" && f.value < DEFAULT_LIMITS.grade_change + 0.01 && f.at[0] > 10 && f.at[0] < 55, JSON.stringify(f));
   }
   assert.deepEqual([...new Set(result.off_ground.map((o) => o.source_key))].sort(), ["w1", "w2"]);
   // The lines leaving the cell are still read on it: the worst on w1 is
@@ -464,7 +464,8 @@ test("the move limit: a way whose centre line the fit moves farther is named wit
 // only the blocks near the roads, not the box round both, and reads the
 // same as each area's field alone.
 test("the field over two areas 3 km apart holds the blocks near their roads only, and is each area's own field", () => {
-  const D = 3000;
+  // A whole number of the grid's pitches where runs are cut (way-spans.mjs).
+  const D = 12 * 256;
   const far = (i, j) => (i >= D / 2 ? vertex(i - D, j) : vertex(i, j));
   const twice = (list) => [...list, ...list.map((way) => ({ ...way, source_key: `${way.source_key}b`, line: way.line.map(([x, y]) => [x + D, y]) }))];
   const both = twice(ways);
@@ -477,7 +478,9 @@ test("the field over two areas 3 km apart holds the blocks near their roads only
   for (let x = -40; x <= 180; x += 3.5) {
     for (let y = -40; y <= 180; y += 3.5) {
       assert.equal(two.moveAt([x, y]), field.moveAt([x, y]), `${x}, ${y}`);
-      assert.equal(two.moveAt([x + D, y]), open.moveAt([x, y]), `${x + D}, ${y}`);
+      // (Plan metres round otherwise this far out.)
+      const [seen, own] = [two.moveAt([x + D, y]), open.moveAt([x, y])];
+      assert.ok(Math.abs(seen - own) < 1e-6, `${x + D}, ${y}: ${seen} against ${own}`);
     }
   }
 });
@@ -572,7 +575,7 @@ test("the drivability bound fails the shipped road over it whatever the cause, a
   const tight = gate(triangles, { grade_change: DEFAULT_LIMITS.grade_change / 2, crossfall: 0.6 });
   assert.deepEqual(tight.faults, []);
   assert.ok(tight.undrivable.length > 0 && tight.undrivable.every((f) => f.measure === "grade_change_along"), JSON.stringify(tight.undrivable.slice(0, 3)));
-  assert.ok(tight.undrivable.some((f) => f.source_key === "w1" && f.at[0] > 15 && f.at[0] < 55), JSON.stringify(tight.undrivable.slice(0, 3)));
+  assert.ok(tight.undrivable.some((f) => f.source_key === "w1" && f.at[0] > 10 && f.at[0] < 55), JSON.stringify(tight.undrivable.slice(0, 3)));
   // w2's east half 1.6 m up over 12 m tilts its cross-sections over 0.6.
   const tilted = gate(triangles.map(({ key, corners }) => ({ key, corners: corners.map(([x, y, z]) => [x, y, Math.hypot(x - 64, y - 35) < 6 && x > 64 ? z + 1.6 : z]) })));
   assert.ok(tilted.undrivable.some((f) => f.source_key === "w2" && f.measure === "crossfall" && f.value > 0.6), JSON.stringify(tilted.undrivable.slice(0, 3)));

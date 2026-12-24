@@ -28,6 +28,15 @@ test("a model with no price list is refused (the cost is never guessed), before 
   assert.equal(r.status, 2); assert.match(r.stderr, /vendor\/unknown-model: no price list/);
 });
 
+test("local authoring requires capture only at preparation and an explicit run and writer on resume", () => {
+  const prepare = run(["--prepare"], { WK_BB: "/x" });
+  assert.equal(prepare.status, 2); assert.match(prepare.stderr, /--build-refusals is required/);
+  const missing = run(["--from-run"]);
+  assert.equal(missing.status, 2); assert.match(missing.stderr, /--from-run/);
+  const resume = run(["--from-run", "run-local"]);
+  assert.equal(resume.status, 2); assert.match(resume.stderr, /--model/);
+});
+
 test("--to-places with a folder that is not a places folder is refused before anything runs", () => {
   const r = run(["--to-places", join(tmpdir(), "worldkit-no-such-places")], { WK_BB: "/x", AI_GATEWAY_API_KEY: "test" });
   assert.equal(r.status, 2); assert.match(r.stderr, /not a places folder/);

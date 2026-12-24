@@ -1,5 +1,5 @@
 // The heavy steps refuse to run outside the machine lock: whole `npm test`, `npm run sweep`,
-// tools/godot-tests.mjs, tools/compare-builds.mjs, and a
+// tools/compare-builds.mjs, and a
 // build or deck derive of a place with no `made-up` marker beside its
 // place.json (a real place). Run bare, each exits 2 before doing anything,
 // printing the command to run instead. Under the lock means a verified
@@ -19,7 +19,6 @@ import * as machineLock from "../tools/machine-lock.mjs";
 import { writeDeckPlace } from "./fixtures/deck-place.mjs";
 import { START_CELL, writeSliceSynthetic } from "./fixtures/slice-synthetic.mjs";
 import { ownEnv, ownLock } from "./own-env.mjs";
-import { setUpCopy } from "./fixtures/set-up-worktree.mjs";
 import { digest } from "../pipeline/lib/file-inventory.mjs";
 
 const { HELD_ENV, startTime, takeLock } = machineLock;
@@ -29,7 +28,6 @@ const lockRefusal = (cmd, env) => machineLock.lockRefusal(cmd, { env });
 const MADE_UP = "made-up";
 const ROOT = new URL("../", import.meta.url).pathname;
 const LOCK = join(ROOT, "tools/machine-lock.mjs");
-const FAKE = join(ROOT, "tests/fixtures/fake-godot.mjs");
 /** The line a refusal ends with: the command wrapped in the lock's run. */
 const wrapped = (cmd) => `node tools/machine-lock.mjs run --name=<who> -- ${cmd}`;
 
@@ -137,34 +135,21 @@ test("whole `npm test` and `npm run sweep` bare: refused before any test file ru
   const own = await ownLock(dir);
   const without = spawnSync("npm", ["test"], { cwd: dir, encoding: "utf8", env: npmEnv(own.env) });
   assert.equal(without.status, 2, without.stdout + without.stderr);
-  assert.match(without.stderr, /game\/trees\/made-up\.txt is not installed: run node tools\/world-assets\.mjs install/);
+  assert.match(without.stderr, /assets\/trees\/made-up\.txt is not installed: run node tools\/world-assets\.mjs install/);
   assert.equal(existsSync(ran), false, "a test file ran without the assets");
-  mkdirSync(join(dir, "game/trees"), { recursive: true });
-  writeFileSync(join(dir, "game/trees/made-up.txt"), "made up\n");
+  mkdirSync(join(dir, "assets/trees"), { recursive: true });
+  writeFileSync(join(dir, "assets/trees/made-up.txt"), "made up\n");
   const r = spawnSync("npm", ["test"], { cwd: dir, encoding: "utf8", env: npmEnv(own.env) });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.equal(existsSync(ran), true, r.stdout + r.stderr);
   own.release();
 }));
 
-test("tools/godot-tests.mjs and compare-builds.mjs bare: refused, nothing written to --out; godot-tests under the lock runs", () => scratch(async (dir) => {
+test("tools/compare-builds.mjs bare: refused, nothing written to --out", () => scratch(async (dir) => {
   const out = join(dir, "out");
-  // The one input the runner takes (--earth-real, PHP-218; was --tilesets and --place): lod_test needs none of it.
-  mkdirSync(join(dir, "tiles"));
-  writeFileSync(join(dir, "tiles", "tileset.json"), "{}");
-  const g = ["tools/godot-tests.mjs", `--godot=${FAKE}`, `--earth-real=${join(dir, "tiles", "tileset.json")}`, `--out=${out}`, "--only=lod_test"];
-  // godot-tests runs in a made-up set-up copy of this checkout (PHP-288: it refuses a worktree not set up first).
-  const wt = setUpCopy(join(dir, "wt"));
-  refused(spawnSync(process.execPath, g, { cwd: wt, encoding: "utf8", env: ownEnv() }), `node ${g.join(" ")}`);
-  assert.equal(existsSync(out), false);
   const c = ["tools/compare-builds.mjs", "--base=origin/main", "--head=HEAD", `--places=${join(dir, "places.json")}`, `--out=${out}`];
   refused(spawnSync(process.execPath, c, { cwd: ROOT, encoding: "utf8", env: ownEnv() }), `node ${c.join(" ")}`);
   assert.equal(existsSync(out), false);
-  const own = await ownLock(dir);
-  const r = spawnSync(process.execPath, g, { cwd: wt, encoding: "utf8", env: ownEnv({ ...own.env, FAKE_GODOT: "pass" }) });
-  own.release();
-  assert.equal(r.status, 3, r.stdout + r.stderr);
-  assert.ok(existsSync(out));
 }));
 
 test("a build of a place with no `made-up` marker beside its place.json (a real place) is refused bare; with the marker (a made-up place) it builds bare", () => scratch(async (dir) => {

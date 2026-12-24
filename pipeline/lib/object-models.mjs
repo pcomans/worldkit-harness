@@ -258,9 +258,9 @@ export function variantSolid(kind, variant) {
  * per kind with a model its index in the tiles, radius, tile levels, draw
  * range and shadow, and per variant (at its index) either its solid,
  * triangle count, form evidence, source and collision shape (the harness's
- * own models), or (the tree, drawn by the game's tree models:
- * docs/TREE_MODELS.md) its models, each the file the game reads from
- * res://trees with its bytes and SHA-256, its sizes and its collision (its
+ * own models), or (the tree, drawn by the player's tree models:
+ * docs/TREE_MODELS.md) its models, each the file the player reads
+ * with its bytes and SHA-256, its sizes and its collision (its
  * trunk: a cylinder of the model's trunk radius up to the crown's base or 3 m).
  * `treeModels`: Map variant -> models (tree-models.mjs readTreeModels).
  */

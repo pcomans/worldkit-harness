@@ -1,11 +1,11 @@
 // Compare the ordinary CLI to cold builds and an uncached mesher control.
 import assert from "node:assert/strict";
-import { appendFileSync, mkdirSync, mkdtempSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, constants, cpSync, mkdirSync, mkdtempSync, mkdtempDisposableSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { refuseUnlessLocked } from "../../tools/machine-lock.mjs";
 import { pathToFileURL } from "node:url";
 import { inventory } from "../../pipeline/lib/file-inventory.mjs";
-import { setUpCopy } from "../fixtures/set-up-worktree.mjs";
 import { windowSavings, buildDiagnostics, verifyColdWindows, fixtureReader, transferMs, usedWindows } from "./fixture-transfer.mjs";
 import { build, fixture } from "./incremental.mjs";
 
@@ -51,12 +51,23 @@ function local() {
   }
 }
 
+// This checkout's code and installed assets at `dir`, a repository of its own with nothing committed.
+function copyOfCheckout(dir) {
+  const own=new URL("../../",import.meta.url).pathname;
+  for (const name of ["tools","pipeline","tests","assets","player/streets","package.json","package-lock.json","assets.lock.json",".gitignore"])
+    cpSync(join(own,name),join(dir,name),{recursive:true,mode:constants.COPYFILE_FICLONE,
+      filter:path=>!/(^|\/)(node_modules|target)(\/|$)/.test(path.slice(own.length))});
+  symlinkSync(realpathSync(join(own,"node_modules")),join(dir,"node_modules"));
+  execFileSync("git",["init","-q"],{cwd:dir});
+  return dir;
+}
+
 // A seed producer, a contributor and an independent cold control. All
 // three use the same installed npm bytes but different source paths.
 async function compareCheckouts() {
   using copies = mkdtempDisposableSync(join(root,"copies-"));
   async function checkout(name) {
-    const path = setUpCopy(join(copies.path,name),{decoder:false,imported:false});
+    const path = copyOfCheckout(join(copies.path,name));
     return import(pathToFileURL(join(path,"tests/bench/incremental.mjs")));
   }
   const contributor = await checkout("contributor");

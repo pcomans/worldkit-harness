@@ -17,7 +17,7 @@ export const HARNESS = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
 
 // A capture can survive a partial bundle copy. Check the actual writer inputs,
 // including the marked JPEG rather than the original camera image.
-function checkBundle(batch, id, key) {
+function checkBundle(batch, id, key, fromRun) {
   const dir = join(batch, "bundles", id);
   const refuse = (why) => { throw new BatchRefusal(2, `${dir}: ${why}`); };
   const read = (name) => {
@@ -39,25 +39,44 @@ function checkBundle(batch, id, key) {
     if (typeof photo?.file !== "string" || !photo.file.endsWith(".jpg") || photo.file.includes("/") || photo.path !== `photos/${photo.file}`) refuse("invalid street photo path in manifest.json");
     check(photo.path, photo.mark?.marked_sha256);
   }
-  for (const name of ["aerial.jpg", "plan.png"]) check(name, manifest.files?.[name]);
+  for (const name of ["aerial.jpg", "plan.png", "fixed.json"]) check(name, manifest.files?.[name]);
+  if (fromRun && existsSync(join(dir, fromRun, "record.json"))) {
+    const record = JSON.parse(read(join(fromRun, "record.json")));
+    if (record.package_manifest_sha256 !== createHash("sha256").update(raw).digest("hex"))
+      refuse(`manifest.json changed since ${fromRun} was checked. Review the evidence and use a fresh run.`);
+  }
 }
 
 export function realSteps({ batch, bb, fx, model, tag, settleStreetMs, settleAerialMs, challengeMs, sessions = 5 }) {
+  function check(id, run, ...flags) {
+    const checked = execFileSync(process.execPath, [join(HARNESS, "tools/looks-check.mjs"), batch, id, run, "--model", model, ...flags], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
+    return JSON.parse(checked);
+  }
   return {
     capture: () => captureStreet({ batch, bb, settleMs: settleStreetMs, challengeMs, sessions }),
     aerial: (ids) => captureAerial({ batch, bb, settleMs: settleAerialMs, challengeMs, sessions, only: ids }),
-    bundles: async (ids) => {
+    bundles: async (ids, fromRun) => {
       const todo = ids.filter((id) => !existsSync(join(batch, "bundles", id, "manifest.json")) && !existsSync(join(batch, "bundles", id, "no-look.json")));
+      if (fromRun && todo.length) throw new BatchRefusal(2, `missing bundles for ${todo.join(", ")}: run --prepare first`);
       if (todo.length) execFileSync("node", [join(HARNESS, "tools/looks-make.mjs"), batch, ...todo], { stdio: "inherit" });
       const keys = new Map(readPlan(batch).map(({ id, key }) => [id, key]));
       for (const id of ids) {
-        if (!existsSync(join(batch, "bundles", id, "no-look.json"))) checkBundle(batch, id, keys.get(id));
+        if (!existsSync(join(batch, "bundles", id, "no-look.json"))) checkBundle(batch, id, keys.get(id), fromRun);
       }
     },
-    fanOut: (ids) => (model === lookModel().model ? gatewayFanOut : fanOut)({ batch, harness: HARNESS, fx, model, tag, ids }),
+    fanOut: (ids, run) => {
+      if (!run) return (model === lookModel().model ? gatewayFanOut : fanOut)({ batch, harness: HARNESS, fx, model, tag, ids });
+      const results = ids.map(id => {
+        const dir = join(batch, "bundles", id, run);
+        if (!existsSync(dir)) throw new BatchRefusal(2, `${dir}: no local answers`);
+        const { valid, problems, shows, preview } = check(id, run);
+        if (preview?.error) throw new BatchRefusal(2, `${id}: preview: ${preview.error}`);
+        return { id, run, valid, problems, shows_building: shows };
+      });
+      return { results };
+    },
     write: async (id, run) => {
-      const checked = execFileSync("node", [join(HARNESS, "tools/looks-check.mjs"), batch, id, run, "--model", model, "--write"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
-      const result = JSON.parse(checked);
+      const result = check(id, run, "--write");
       return { written: result.valid && clearReference(result.shows) && existsSync(join(batch, "bundles", id, "look.json")) };
     },
   };

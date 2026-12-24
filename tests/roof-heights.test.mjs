@@ -10,7 +10,7 @@
 
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -37,8 +37,8 @@ import { temporaryDir } from "./helpers.mjs";
 import { injectFaults } from "./fixtures/inject-tiles.mjs";
 import { treeTiles } from "./reader.mjs";
 
-const run = (script, args) => new Promise((done) => {
-  execFile(process.execPath, [fileURLToPath(new URL(`../pipeline/${script}`, import.meta.url)), ...args], { maxBuffer: 64 * 2 ** 20 }, (error, stdout, stderr) => done({ code: error ? error.code : 0, output: `${stdout}${stderr}` }));
+const run = (script, args, env = process.env) => new Promise((done) => {
+  execFile(process.execPath, [fileURLToPath(new URL(`../pipeline/${script}`, import.meta.url)), ...args], { env, maxBuffer: 64 * 2 ** 20 }, (error, stdout, stderr) => done({ code: error ? error.code : 0, output: `${stdout}${stderr}` }));
 });
 
 // --- Trust and precedence -----------------------------------------------------
@@ -354,6 +354,48 @@ const writeDeclaration = (root, cell, key, decision) => {
   mkdirSync(d, { recursive: true });
   writeFileSync(join(d, "decision.json"), JSON.stringify({ spot: `building_height:${key}`, ...decision }, null, 1));
 };
+
+test("first measurements initialize an empty or new local world, never repair a selection", async () => {
+  const dir = temporaryDir();
+  const { place, points, survey } = writeRoofPlace(dir);
+  const recipe = JSON.parse(readFileSync(place));
+  const expected = { format: "world-harness/world-frame", version: 1, place: recipe.id, origin: recipe.origin };
+  const measure = (args = [], shared = "") => run("derive-heights.mjs", [place, points, `--survey=${survey}`, ...args], { ...process.env, WK_WORLD_ROOT: shared });
+  const shared = join(dir, "shared");
+  mkdirSync(shared);
+  const link = join(dir, "link");
+  symlinkSync(shared, link);
+  for (const result of [await measure([`--world=${link}/`]), await measure([`--world=${shared}`], dir)]) {
+    assert.notEqual(result.code, 0, result.output);
+    assert.match(result.output, /no frame.json/u);
+    assert.deepEqual(readdirSync(shared), []);
+  }
+  for (const world of ["empty", "fresh"]) {
+    const root = join(dir, world);
+    if (world === "empty") mkdirSync(root);
+    writeFileSync(place, JSON.stringify({ ...recipe, world }));
+    const derived = await measure();
+    assert.equal(derived.code, 0, derived.output);
+    const selection = join(root, "selections", recipe.id);
+    const frame = join(selection, "frame.json");
+    assert.deepEqual(JSON.parse(readFileSync(frame)), expected);
+    assert.equal(heightsFiles(selection).length, 2);
+  }
+  const frame = join(dir, "fresh", "selections", recipe.id, "frame.json");
+  rmSync(frame);
+  const missing = await measure();
+  assert.notEqual(missing.code, 0);
+  assert.ok(missing.output.includes(JSON.stringify(expected)), missing.output);
+  assert.ok(!existsSync(frame));
+  for (const changed of [{ place: "another" }, { origin: { ...recipe.origin, lon: 1 } }]) {
+    const wrong = JSON.stringify({ ...expected, ...changed });
+    writeFileSync(frame, wrong);
+    const mismatch = await measure();
+    assert.notEqual(mismatch.code, 0);
+    assert.match(mismatch.output, /expected selection|is not the place's/u);
+    assert.equal(readFileSync(frame, "utf8"), wrong);
+  }
+});
 
 test("end to end: derived from LAS tiles and an EPT, the same bytes twice, filed by square; drawn by the precedence; listed on the console, in todo.json and the tree; the finder's three kinds", { timeout: 300_000 }, async () => {
   const dir = temporaryDir();

@@ -72,6 +72,13 @@ test("a structure way keeps its class's width, as before the lane rule, until PH
   assert.deepEqual(roadWidthsNotRead(odd, () => true, findStructures(odd)).map((m) => [m.key, m.not_read, m.width_m]), [["w6", ["width=wide"], 6]]);
 });
 
+test("a parking orientation on one side overrides both, independently of the lane tag", () => {
+  const tags = { highway: "residential", "parking:both": "lane", "parking:both:orientation": "parallel" };
+  assert.equal(width({ ...tags, "parking:right:orientation": "perpendicular" }), 15.2);
+  assert.equal(width({ ...tags, "parking:left:orientation": "diagonal" }), 14.7);
+  assert.equal(width({ highway: "residential", "parking:left": "lane", "parking:both:orientation": "perpendicular" }), 13);
+});
+
 test("a two-lane street with parking on both sides is two lanes, its edges and two parking lanes wide", () => {
   assert.equal(width({ highway: "residential", "parking:both": "lane", "parking:both:orientation": "parallel" }), 12.4);
   assert.equal(width({ highway: "residential", lanes: "2", "parking:lane:both": "parallel" }), 12.4);

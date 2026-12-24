@@ -17,7 +17,7 @@ import { contentUri, tileBounds } from "../pipeline/lib/quad-grid.mjs";
 import { tileStage } from "../pipeline/lib/tile-meshes.mjs";
 import { tileGlb } from "../pipeline/lib/tiles3d-write.mjs";
 
-const MATERIALS = JSON.parse(readFileSync(new URL("../game/materials.json", import.meta.url), "utf8")).materials;
+const MATERIALS = JSON.parse(readFileSync(new URL("../assets/materials.json", import.meta.url), "utf8")).materials;
 
 // A made-up T0 tile (grid level 18) in the east root, north of the equator,
 // and a projection at its middle.

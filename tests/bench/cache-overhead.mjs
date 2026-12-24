@@ -64,15 +64,15 @@ export function bufferedHash() {
 
 export const sources = new SourceFiles();
 export function profileCache(source) {
-  if (digest(source)!=="83c6e65290825e52e0f2e3442ee1610ec155fbc7d0debd9482ddacfe573c6c61")
+  if (digest(source)!=="bafcabd8f2dd4764c1ccf9a23a572c9613e59967db5b699c642959c94fdd4106")
     throw Error("Review solve-cache.mjs before profiling its checks");
   // The original control and candidate receive identical timer boundaries.
   const imports = 'import {sources,bufferedHash} from '+JSON.stringify(import.meta.url)
     +'; import {measure,fastCache} from '+JSON.stringify(new URL("./incremental-profile.mjs",import.meta.url).href)+';\n';
   return imports+source
     .replace("function installedSources(walls)", "function installedSources(walls,fast=false)")
-    .replace("hash(readFileSync(join(pipeline, path)))",
-      "(fast ? sources.hash(join(pipeline,path)) : hash(readFileSync(join(pipeline,path))))")
+    .replace("fileHash(join(pipeline, path))",
+      "(fast ? sources.hash(join(pipeline,path)) : fileHash(join(pipeline,path)))")
     .replace("installedSources(walls) !== loaded",
       'measure("sources."+stage,()=>installedSources(walls,fastCache(stage))) !== loaded')
     .replace('function fingerprint(inputs) {\n  const code = createHash("sha256");',

@@ -1,8 +1,8 @@
 # Terrain and ground contact
 
-For terrain and ground contact, start with `--hole-checker`. Add `--false-colors` to inspect unknown ground and trees.
-Include a matched clean copy with both flags omitted. Make both available to people and AI judges.
-Black and green squares show a downward view through to the background.
+For terrain and ground contact, take the view with the [player](../../../player/README.md#debug)'s `--debug holes`. Use `--debug holes,unknown` to inspect guessed ground and unknown trees too.
+Include a matched clean copy without `--debug`. Make both available to people and AI judges.
+Bright green shows where the ground is missing.
 Check the map boundary and loaded coverage before calling it a mesh hole.
-A pit with a floor or geometry behind a hole can hide the pattern.
-See [Matched views](../../../docs/SHOOTOUTS.md) for the separate back-face check.
+A pit with a floor or geometry behind a hole can hide the green.
+See [Matched views](../../../docs/SHOOTOUTS.md) for placing the camera.

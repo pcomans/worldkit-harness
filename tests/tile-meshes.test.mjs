@@ -47,7 +47,7 @@ const cloudRing = (cloud) => {
   return ring;
 };
 
-test("ground: one part per palette entry, world metres, Godot's clockwise winding, normals up", () => {
+test("ground: one part per palette entry, world metres, clockwise winding, normals up", () => {
   const stage = tileStage(square("terrain", "terrain", [1.23456, 1.23456, 1.23456, 1.23456]), opts(0));
   const ground = stage.parts.filter((p) => p.node === "ground" && !p.skirt);
   assert.equal(ground.length, 1);

@@ -92,6 +92,7 @@ if (Math.abs(world.coordinate_system.origin_lon - place.origin.lon) > 1e-12 || M
 if (!Array.isArray(world.cells) || world.cells.length === 0) throw new Error(`${buildDir}/world.json names no cells built (world.json cells): built before the build wrote them: build it again`);
 const todoText = readFileSync(join(buildDir, "todo.json"), "utf8");
 const todo = JSON.parse(todoText);
+if (todo.version !== 2) throw new Error(`${buildDir}/todo.json is version ${todo.version}, not 2: build it again`);
 // The build read, by its content (suspects.mjs buildIdentity).
 const build = buildIdentity(buildDir);
 // The hand work's cells the build built (world.json cells).

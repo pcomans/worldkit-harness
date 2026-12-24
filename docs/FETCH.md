@@ -71,9 +71,18 @@ node tools/fetch_place.mjs <place folder>/place.json --geofabrik <region id> --l
 # sets water_level_m, metres or none (PLACE.md); a new place records no
 # snapshot, so it says --latest-snapshot:
 node tools/fetch_place.mjs --new <id> --name "<display name>" \
-  --clip="<lon>,<lat> <lon>,<lat> ..." --water-level <metres|none> [--snap-to-cells] [--terrain-survey <survey>] \
+  --clip="<lon>,<lat> <lon>,<lat> ..." --water-level <metres|none> [--snap-to-cells] --terrain-survey <survey> \
   [--place-dir <place folder>] --geofabrik <region id> --latest-snapshot (--dry-run | --download --max-bytes <n>)
 ```
+
+The terrain raster and the optional lidar point cloud (`--ept`) can have
+different survey names. If you omit the terrain survey, the error includes
+a 3DEP catalog link for the provisional bounds before reading buildings.
+If the named survey misses, the fetcher lists rasters intersecting the
+requested bounds, with their catalog names, IDs, dates and vertical datums.
+Intersection alone does not guarantee usable pixels across the place.
+Choose the terrain survey by name with `--terrain-survey` for a new place
+or `terrain_survey` in an existing recipe.
 
 A new place is refused when its `place.json` exists already: fetch it as
 an existing place. A place's folder can live outside the repository (a
@@ -240,10 +249,11 @@ Paths in commands and in `sources.json` are relative to the repository root.
      match `_B23` for `_B2`), and the export gets a lock-raster mosaic rule
      (`mosaicRule={"mosaicMethod":"esriMosaicLockRaster","lockRasterIds":[...]}`).
      Raster ids are not stable, so they are looked up at every fetch and
-     never stored. No raster of that survey in the bbox stops the fetch,
-     and so does a response cut short by the service's record limit
-     (`exceededTransferLimit`): paging is not implemented, since a place's
-     bbox holds only a few rasters. Each raster's `VerticalDatum` (the
+     never stored. If no raster matches, one more catalog query without
+     the name filter lists intersections within the same byte budget and
+     the fetch stops. A truncated response (`exceededTransferLimit`)
+     also stops the fetch because paging is not implemented.
+     Each raster's `VerticalDatum` (the
      catalog's words, such as "North American Vertical Datum of 1988 (NAVD
      88)") is read as the datum module's code (`NAVD88`); a raster stating
      none, one the harness does not know, or two among the rasters stops
@@ -284,7 +294,9 @@ commit `place.json`, `sources.json`, `downloads.lock.json`, `ATTRIBUTION.md`
 and `catalog.json` with the place. A successful acquisition records the
 source file digest and each downloaded file's SHA-256. A configured
 [remote cache](WORLD_STORAGE.md#shared-build-cache) receives that snapshot
-after local metadata is written. Source fetches retain their byte limits.
+after local metadata is written. An optional
+[inputs backup](WORLD_STORAGE.md#backing-up-inputs) receives it too, with
+the regional map. Source fetches retain their byte limits.
 A build can restore missing pinned files independently of a source fetch.
 
 ## The map snapshot
@@ -300,8 +312,12 @@ a place that records one takes that file again:
   folder Geofabrik keeps the region's dated files in, wherever that is
   today), its `.md5` there required to be the recorded MD5, the download
   checked against it, and its snapshot time against the recorded one;
-- and when Geofabrik answers that it no longer has it (HTTP 404 or 410
-  for its `.md5`), the fetch is refused, naming the file, its MD5 and
+- else, when Geofabrik answers that it no longer has it (HTTP 404 or 410
+  for its `.md5`), from your own
+  [inputs backup](WORLD_STORAGE.md#backing-up-inputs), if you set one and
+  it holds the file: checked against the recorded MD5, and counted against
+  the byte limit;
+- and without such a copy, the fetch is refused, naming the file, its MD5 and
   time, and saying that a newer snapshot is taken only on request. Any
   other failure (a server error, a refusal such as 403, a busy reply or
   a cut connection still failing after the retries, the byte limit) is
@@ -344,6 +360,17 @@ A dry run is for knowing, before a download, what it would bring and how
 big it is: its total is a limit to give `--max-bytes`, never below what
 the download counts (`dryRunIo` in fetch-flow.mjs, the command line in
 fetch-command.mjs).
+
+On a first run without the regional map, the provisional terrain size
+covers chunks and cells. Whole buildings can extend beyond them, and
+buildings and decks determine which lidar nodes to fetch. The dry run
+names the missing cache file and prints the command to repeat once the
+dated map is there. A real fetch caches the map after checking its MD5,
+even if the remaining budget stops the fetch later.
+
+For a terrain download split across requests, each checked piece reports
+its number, pixel range and byte count. The join reports how many shared
+pixels it compared and the largest height difference.
 
 - **What it reads.** Local files: the cache's files by their real MD5 (a
   file there is the snapshot only if its own MD5 is), the region file's

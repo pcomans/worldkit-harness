@@ -36,6 +36,7 @@ function main() {
     process.stderr.write(`${problem}: run node tools/world-assets.mjs install (docs/PRACTICES.md, Setup)\n`);
     process.exit(2);
   }
+  process.env.WK_INPUTS_REMOTE = ""; // no test reaches this machine's own backup
   using cache = mkdtempDisposableSync(join(tmpdir(), "worldkit-suite-"));
   const env = { ...process.env, WK_CACHE_ROOT: cache.path, WK_CACHE_REMOTE: "", WK_WORLD_ROOT: "" };
   const r = spawnSync(process.execPath, ["--test", ...left.map((t) => `--test-skip-pattern=${exactly(t.name)}`), ...files], { env, stdio: "inherit" });

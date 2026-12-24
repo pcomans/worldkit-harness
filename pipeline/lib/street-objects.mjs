@@ -31,7 +31,7 @@ export const LAMP_ROAD_M = 50;
 // species study made outside the harness, studies/<species>), and for those
 // that do its footprint radius (metres, the position checks' disc), the tile
 // levels that show it, how far out the game draws it (metres; the earlier
-// ranges of treasure-island's street_furniture_kit.gd), whether it casts a
+// ranges of treasure-island's street furniture), whether it casts a
 // sun shadow (the tall ones) and its variants,
 // each with what selects it. A point of a kind without a model is listed by
 // kind and count; a point of no kind here is ignored.

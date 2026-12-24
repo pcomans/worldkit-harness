@@ -18,7 +18,7 @@ import { scanTree } from "../pipeline/lib/world-tree.mjs";
 import { lookOf, lookSet, memberPart } from "./fixtures/look-set.mjs";
 import { EAST_CELL, LOOK_RINGS, PROJECTION, squareDir, writeWorldPlace } from "./fixtures/world-place.mjs";
 import { temporaryDir } from "./helpers.mjs";
-import { treeTiles } from "./reader.mjs";
+import { pieceTriangles, treeTiles } from "./reader.mjs";
 
 const run = (args) => new Promise((done) => {
   execFile(process.execPath, [fileURLToPath(new URL("../pipeline/build-slice.mjs", import.meta.url)), ...args], { maxBuffer: 64 * 2 ** 20 }, (error, stdout, stderr) => done({ code: error ? error.code : 0, output: `${stdout}${stderr}` }));
@@ -101,10 +101,7 @@ test("end to end: looks dressed with the build's own shapes, drawn as building f
 
   const levels = tilesOf(outs.a);
   // T0: w300's solids in exactly one tile, their groups the look's swatches' colours, roughness and metallic.
-  const w300In = inBox(boxOf(LOOK_RINGS.w300));
-  // (The tile keeps a piece's triangles, not which solid each was: those wholly in w300's box are its solids.)
-  const solidIn = (t) => t.pieces.filter((p) => p.triangles.every((tri) => tri.points.every(w300In))).flatMap((p) => p.triangles);
-  const holding = levels[0].filter((t) => solidIn(t).length);
+  const holding = levels[0].filter((t) => pieceTriangles(t, "w300").length);
   assert.equal(holding.length, 1, "w300's solid in one T0 tile");
   // Two swatches may share a colour (a light frame and a pale stone): a triangle matches one of its colour's swatches.
   const swatches = Map.groupBy(PALETTE.swatches, (s) => s.colour);
@@ -115,7 +112,7 @@ test("end to end: looks dressed with the build's own shapes, drawn as building f
     assert.equal(t.colour, null, `${t.material}: no vertex colour`);
     return PALETTE.swatches.find((s) => s.id === id).colour;
   };
-  const near = solidIn(holding[0]);
+  const near = pieceTriangles(holding[0], "w300");
   assert.ok(near.some((t) => t.material.startsWith("swatch_")) && near.some((t) => t.material === "piece"), `w300 drawn textured and flat (glass, frames): ${[...new Set(near.map((t) => t.material))]}`);
   const groups = [...new Map(near.map((g) => [`${swatchColour(g)} ${g.roughness} ${g.metallic}`, { colour: swatchColour(g), roughness: g.roughness, metallic: g.metallic }])).values()];
   assert.ok(groups.some((g) => g.colour === "#9a4a36"), `the look's red brick drawn: ${groups.map((g) => g.colour)}`);
@@ -150,7 +147,7 @@ test("end to end: looks dressed with the build's own shapes, drawn as building f
           assert.ok(tri.colour && looks.get(key).colours.far.includes(hex(tri.colour)), `${key} at T${T}: a box triangle in ${tri.colour && hex(tri.colour)}, not one of its far colours ${looks.get(key).colours.far}`);
         }
       }
-      assert.ok(!levels[T].some((t) => t.pieces.some((p) => p.triangles.every((tri) => tri.points.every(inIt)))), `${key} at T${T}: a piece of its look's far form`);
+      assert.ok(!levels[T].some((t) => pieceTriangles(t, key).length), `${key} at T${T}: a piece of its look's far form`);
     }
     assert.ok(drawn > 0, `${key}: no box at T1 to T4`);
   }

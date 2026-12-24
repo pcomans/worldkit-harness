@@ -6,8 +6,7 @@
 // Cesium3DTilesetSpec.js, Cesium3DTileSpec.js; cesium-native v0.67.0
 // TestTilesetJsonLoader.cpp, TestTilesetReader.cpp, TestBoundingVolume.cpp,
 // TestTileBoundingVolumes.cpp): those rows are not translated here, since
-// nothing of ours reads a tileset.json on this side (the game's TreeSource
-// does: game/tests/cesium_tileset_test.gd). Every cell is made up.
+// nothing of the build's reads a tileset.json. Every cell is made up.
 
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -100,8 +99,7 @@ test("implicit.tree-from-availability (a contract test: the writer's availabilit
   // the root's 2 children and each L1 tile's 4, and no content above grid
   // level 14. Left out: Cesium's 0 children at L2 (there its subtree ends
   // and child subtrees begin; ours goes on, so each L2 tile has a child),
-  // and :519's content URIs (nothing of ours fills a template on this side:
-  // the game's uri.templates).
+  // and :519's content URIs (nothing of the build's fills a template).
   const w = writeCells("tree8", L2_CELLS);
   const s = readSubtree(w.read("w/s/0/0/0.subtree"));
   const got = preorder(s, 2);
@@ -126,9 +124,7 @@ test("implicit.child-subtrees (a contract test: the writer's child subtrees are 
   // each written at its root's subtree template, and no other level-7
   // subtree exists; both roots' level-0 subtrees are the templates at
   // (0, 0, 0). Left out: :242's child-subtree placeholders made only when
-  // asked for (readSubtree reads one file and makes no tiles; the game's
-  // TreeSource reads a child subtree when its parent's bit names it:
-  // tileset.implicit-roots-read).
+  // asked for (readSubtree reads one file and makes no tiles).
   const w = writeCells("children8", L2_CELLS);
   const t = w.tileset;
   for (const [k, p] of [[0, "w"], [1, "e"]]) {

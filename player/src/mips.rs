@@ -9,8 +9,15 @@ use std::path::Path;
 use crate::{
     release::{Error, failed},
     tile::Glb,
+    touch::fingers,
     work::{Job, plain},
 };
+
+/// Is an image's largest level left out? A phone draws too few dots for it, and has not the memory.
+/// Smaller textures stay whole.
+pub fn halved(fingers: bool, width: u32, levels: u32) -> bool {
+    fingers && width >= 1024 && levels > 1
+}
 
 /// Reads as `from` does, and prepares models on the way.
 pub struct Prepared {
@@ -23,7 +30,7 @@ impl Prepared {
         Self { from, pictures: false }
     }
 
-    /// Prepares PNGs with colour too. They come out as KTX2, which their loader must be told.
+    /// Prepares WebP pictures too. They come out as KTX2, which their loader must be told.
     pub fn models_and_pictures(from: Box<dyn ErasedAssetReader>) -> Self {
         Self { from, pictures: true }
     }
@@ -33,22 +40,27 @@ impl AssetReader for Prepared {
     async fn read<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
         let mut file = self.from.read(path).await?;
         let kind = path.extension().and_then(|e| e.to_str());
-        if kind != Some("glb") && !(self.pictures && kind == Some("png")) {
+        if kind != Some("glb") && !(self.pictures && kind == Some("webp")) {
             return Ok(file);
         }
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).await?;
-        if kind == Some("png") {
-            let made = picture(bytes).map_err(|e| failed(format!("picture {}: {e}", path.display())))?;
-            return Ok(Box::new(VecReader::new(made)));
-        }
-        let model = crate::work::run::<Prepare>(bytes)
-            .await
-            .map_err(|e| failed(format!("model {}: {e}", path.display())))?;
-        Ok(Box::new(VecReader::new(model.0)))
+        let made = if path.ends_with(crate::water::SHEET) {
+            crate::work::run::<Sheet>(bytes).await
+        } else if kind == Some("webp") {
+            crate::work::run::<Picture>(bytes).await
+        } else {
+            crate::work::run::<Prepare>(bytes).await
+        };
+        let made = made.map_err(|e| failed(format!("{}: {e}", path.display())))?;
+        Ok(Box::new(VecReader::new(made.0)))
     }
 
     async fn read_meta<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
+        // The street files have none: a page would ask its server for each in vain.
+        if self.pictures {
+            return Err(AssetReaderError::NotFound(path.to_owned()));
+        }
         self.from.read_meta(path).await
     }
 
@@ -62,7 +74,7 @@ impl AssetReader for Prepared {
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct Model(#[serde(with = "plain")] Vec<u8>);
+pub struct Bytes(#[serde(with = "plain")] pub Vec<u8>);
 
 /// Unpacks the images in a glTF binary and adds their smaller copies, as KTX2, which Bevy only copies.
 /// Leaves out what nothing reads.
@@ -70,9 +82,9 @@ pub struct Prepare;
 
 impl Job for Prepare {
     const NAME: &str = "model";
-    type Made = Model;
+    type Made = Bytes;
 
-    fn run(bytes: &[u8]) -> Result<Model, Error> {
+    fn run(bytes: &[u8]) -> Result<Bytes, Error> {
         let Glb { mut json, bin } = Glb::open(bytes)?;
         let mut bin = bin.to_vec();
         let index = |v: &Value| v.as_u64().map(|i| i as usize);
@@ -96,7 +108,7 @@ impl Job for Prepare {
             let image = image::load_from_memory(packed)?.into_rgba8();
             let (width, height) = image.dimensions();
             let (texels, levels) = chain(&image, width as usize, height as usize);
-            let file = ktx2(&texels, width, height, levels, colours.contains(&i));
+            let file = ktx2(&texels, width, height, levels, colours.contains(&i), fingers());
             bin.resize(bin.len().next_multiple_of(16), 0);
             let views = json["bufferViews"].as_array_mut().ok_or("no buffer views")?;
             views.push(json!({ "buffer": 0, "byteOffset": bin.len(), "byteLength": file.len() }));
@@ -117,7 +129,7 @@ impl Job for Prepare {
                 attributes.remove("TEXCOORD_1");
             }
         }
-        Ok(Model(glb(json, bin)?))
+        Ok(Bytes(glb(json, bin)?))
     }
 }
 
@@ -143,7 +155,11 @@ pub fn glb(mut json: Value, mut bin: Vec<u8>) -> Result<Vec<u8>, Error> {
 }
 
 /// A plain RGBA image and its smaller copies in a KTX2 file.
-fn ktx2(texels: &[u8], width: u32, height: u32, levels: u32, colour: bool) -> Vec<u8> {
+fn ktx2(mut texels: &[u8], mut width: u32, mut height: u32, mut levels: u32, colour: bool, fingers: bool) -> Vec<u8> {
+    if halved(fingers, width, levels) {
+        texels = &texels[(width * height * 4) as usize..];
+        (width, height, levels) = (width / 2, (height / 2).max(1), levels - 1);
+    }
     // The Vulkan names of RGBA8, bent to the eye and not.
     let format = if colour { 43 } else { 37 };
     let described = 80 + 24 * levels;
@@ -169,15 +185,38 @@ fn ktx2(texels: &[u8], width: u32, height: u32, levels: u32, colour: bool) -> Ve
     out
 }
 
-/// A PNG with colour and its smaller copies. One without is left as it is: it holds numbers that have no mean.
-fn picture(png: Vec<u8>) -> Result<Vec<u8>, Error> {
-    let image = image::load_from_memory(&png)?;
-    if !image.color().has_color() {
-        return Ok(png);
+/// Unpacks a picture and adds its smaller copies.
+pub struct Picture;
+
+impl Job for Picture {
+    const NAME: &str = "picture";
+    type Made = Bytes;
+
+    fn run(bytes: &[u8]) -> Result<Bytes, Error> {
+        Ok(Bytes(picture(bytes, false)?))
     }
-    let (width, height) = (image.width(), image.height());
-    let (texels, levels) = plain_chain(image.into_rgba8().into_raw(), width as usize, height as usize);
-    Ok(ktx2(&texels, width, height, levels, false))
+}
+
+/// Unpacks a picture that is cut up by the texel, which has to stay whole.
+pub struct Sheet;
+
+impl Job for Sheet {
+    const NAME: &str = "sheet";
+    type Made = Bytes;
+
+    fn run(bytes: &[u8]) -> Result<Bytes, Error> {
+        let image = image::load_from_memory(bytes)?.into_rgba8();
+        let (width, height) = image.dimensions();
+        Ok(Bytes(ktx2(&image, width, height, 1, false, fingers())))
+    }
+}
+
+/// A picture and its smaller copies in a KTX2 file.
+pub fn picture(bytes: &[u8], colour: bool) -> Result<Vec<u8>, Error> {
+    let image = image::load_from_memory(bytes)?.into_rgba8();
+    let (width, height) = image.dimensions();
+    let (texels, levels) = plain_chain(image.into_raw(), width as usize, height as usize);
+    Ok(ktx2(&texels, width, height, levels, colour, fingers()))
 }
 
 /// All levels of an image, largest first, each texel the mean of the four it covers.
@@ -258,6 +297,35 @@ mod tests {
     use bevy::{image::*, prelude::*, render::render_resource::TextureFormat};
 
     #[test]
+    fn only_a_large_texture_played_by_touch_loses_its_largest_level() {
+        for (fingers, width, levels, made) in [
+            (true, 1024, 11, (512, 10)),
+            (true, 512, 10, (512, 10)),
+            (true, 1024, 1, (1024, 1)),
+            (false, 1024, 11, (1024, 11)),
+        ] {
+            let level = |l: u32| vec![l as u8; (width >> l) as usize * 4];
+            let texels: Vec<u8> = (0..levels).flat_map(level).collect();
+            let file = ktx2(&texels, width, 1, levels, false, fingers);
+            let image = Image::from_buffer(
+                &file,
+                ImageType::MimeType("image/ktx2"),
+                CompressedImageFormats::NONE,
+                false,
+                ImageSampler::Default,
+                default(),
+            )
+            .unwrap();
+            assert_eq!((image.width(), image.texture_descriptor.mip_level_count), made);
+            assert_eq!(
+                image.data.unwrap()[0],
+                (width / made.0 - 1) as u8,
+                "the level it starts with"
+            );
+        }
+    }
+
+    #[test]
     fn a_prepared_model_has_every_image_with_its_smaller_copies() {
         let mut png = std::io::Cursor::new(Vec::new());
         let picture = image::RgbImage::from_pixel(4, 2, image::Rgb([90, 60, 30]));
@@ -316,21 +384,22 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_gets_smaller_copies_and_a_plan_of_directions_none() {
-        let png = |image: image::DynamicImage| {
-            let mut out = std::io::Cursor::new(Vec::new());
-            image.write_to(&mut out, image::ImageFormat::Png).unwrap();
-            out.into_inner()
-        };
-        let made = picture(png(image::RgbaImage::from_pixel(4, 2, image::Rgba([9, 8, 7, 0])).into())).unwrap();
+    fn a_picture_gets_its_smaller_copies() {
+        let mut file = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(4, 2, image::Rgba([9, 8, 7, 0]))
+            .write_to(&mut file, image::ImageFormat::WebP)
+            .unwrap();
+        let made = Picture::run(&file.into_inner()).unwrap().0;
         let read = ktx2_buffer_to_image(&made, CompressedImageFormats::NONE, false).unwrap();
         assert_eq!(
             (read.size(), read.texture_descriptor.mip_level_count),
             (UVec2::new(4, 2), 3)
         );
-        assert_eq!(read.data.unwrap(), [9, 8, 7, 0].repeat(8 + 2 + 1));
-        let plan = png(image::GrayImage::new(4, 2).into());
-        assert_eq!(picture(plan.clone()).unwrap(), plan);
+        assert_eq!(
+            read.data.unwrap(),
+            [9, 8, 7, 0].repeat(8 + 2 + 1),
+            "what is see-through too"
+        );
     }
 
     #[test]

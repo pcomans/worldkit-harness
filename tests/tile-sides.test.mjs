@@ -18,7 +18,7 @@ import { tileStage } from "../pipeline/lib/tile-meshes.mjs";
 import { keepOffMm, sideMismatches, tileGlb, tileLinesMm } from "../pipeline/lib/tiles3d-write.mjs";
 import { readFileSync } from "node:fs";
 
-const MATERIALS = JSON.parse(readFileSync(new URL("../game/materials.json", import.meta.url), "utf8")).materials;
+const MATERIALS = JSON.parse(readFileSync(new URL("../assets/materials.json", import.meta.url), "utf8")).materials;
 
 // Two made-up T3 tiles (grid level 15) side by side in the east root, north
 // of the equator: A, and B east of it. A T3 tile is about 600 m a side, so

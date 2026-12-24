@@ -1,0 +1,217 @@
+# The player in Safari and on an iPhone
+
+What is different there, how to find out what is wrong, and what misled us.
+Written after a day (2026-12-23) that took the Bevy player from dying 20 s
+into every load to playing for minutes on end. Unless an entry says
+otherwise it was **measured** on an iPhone 17 Pro with iOS 27.2, with Bevy
+0.20.1 and wgpu 30, by the author of the change. The marks are those of
+[LEARNINGS.md](LEARNINGS.md). iPads, other iPhones and Android: not tried.
+
+## What matters most
+
+1. A page has **2,048 MB for everything**, graphics included. Past it iOS
+   ends the page; the page hears nothing. The *peak* counts, not where it
+   settles.
+2. What you no longer use is still counted until the browser collects it.
+   Anything made anew each frame, or handed over and forgotten, is a leak in
+   practice. Destroy it, or do not make it.
+3. Safari does nothing else while it builds a large drawing program: 1 to 2 s
+   each on the phone. Their number and the sameness of their text decide how
+   loading and play feel.
+4. The Mac's Safari shows most of this and is far easier to look into. The
+   limit, the kills and the speed exist only on the phone.
+5. One good run proves nothing. Repeat, compare peaks, and check from a
+   picture that the run did what you think it did.
+
+## How memory is counted
+
+- **Kill line.** `memorystatus: com.apple.WebKit.WebContent [pid] exceeded
+  mem limit: ActiveHard 2048 MB (fatal)`, from the kernel. Safari then loads
+  the page once more, and after a second death says "A problem repeatedly
+  occurred".
+- **Graphics count against the page**, 400 MB for 400 MB, for textures and
+  for buffers that were written. An empty buffer, and program memory nobody
+  has written to, hardly count at all.
+- **The program costs several bytes for each of its own.** A build of 65 MB
+  took about 200 MB more than one of 44 MB. Hence `opt-level = "s"`, fat LTO
+  and one codegen unit in `[profile.web]`. Desktop Chrome pays about 8 % more
+  program time a frame for it (two noisy runs each).
+- **Growing the program's memory needs it twice.** Where Safari checks each
+  access itself, `Memory::grow` makes a new block, copies everything, then
+  lets go of the old one [read in WebKit's source]. With 320 MB in use one
+  late growth showed as a peak of 1,729 MB. The player takes 448 MB in one
+  piece first ([work.rs](../player/src/work.rs)). Of five loads each, three
+  passed 1,600 MB before and one after. WebAssembly never gives memory back.
+- **A page can start with the memory of the one before it.** Safari opens a
+  page in the process of the last one of the same site. A new player began
+  with 1,363 MB of the old one and was ended 20 s later. `pagehide` frees the
+  graphics, not the program's memory. Served with
+  `Cross-Origin-Opener-Policy: same-origin` it began in a new process at 8 MB
+  each of five times and never passed 1,473 MB. This is a setting of the host, so test with
+  a local server that sends it too, and check it at every address the page
+  answers to: on Vercel `/play/:path*` leaves out `/play/`, and `/play(/.*)?`
+  does not. A reload in place stays in the process even so.
+
+## What filled it, and what helped
+
+| What | How it was found | What was done |
+|---|---|---|
+| Five light cluster buffers made anew for every frame, 15 MB a second | 2,300 buffers without a name grew to 4,900 in 70 s; `createBuffer` counted by call stack | `bevy_pbr` pinned to 0.20.1 with bevyengine/bevy#25869: buffers stay at 355 MB |
+| Mesh blocks outgrown and left behind, more than were in use | blocks counted by label | one larger block size ([graphics.rs](../player/src/graphics.rs)) |
+| 68 blocks of 4 MB: 285 MB of Bevy's books, half of the program's memory, about 4 MB a block whatever its size | `heap` on the native player | fewer, larger blocks |
+| 400 MB of buffers that page and workers had both finished with | `heap` on a page stopped at its peak | `buffer.transfer(0)` frees one at once |
+| One shore of rock armour, 450 MB | every mesh over 4 MB named as it is made | shared corners, packed numbers, a coarser ball by touch |
+| Large textures | counted by format and size | largest level left out by touch ([mips.rs](../player/src/mips.rs)) |
+| Main-memory copies of models already uploaded | reading what Bevy keeps | dropped after upload |
+
+Bevy does not return the memory of a place that is left, so the largest
+place visited decides, not the sum or the average. Most of this helped the
+desktop too: about 350 MB less at the stone shore.
+
+## Drawing programs
+
+- **There is no shipping compiled ones.** WebGPU takes text, and every phone
+  builds it. What can be done: fewer variants, steady text, and building
+  behind the loading cover ([index.html](../player/web/index.html)).
+- **Safari keeps what it has built by the text.** wesl 0.6.0 joined a
+  shader's parts in the order of a hash map, so 44 of 69 texts differed at
+  each start: 26 s of standing still, every time. With the order fixed
+  (pinned in [Cargo.toml](../player/Cargo.toml)) the second start took 0.3 s.
+  Two runs on a Mac had compared equal: compare on the machine that shows the
+  fault.
+- **One at a time.** Asked for twenty at once, Safari did nothing else for
+  30 s and gave up on what was waiting. The page builds them one after
+  another with a frame between. Chrome does better with several.
+- **Not the compute programs in the background.** Bevy runs some of those
+  once only; skipped, what they would have copied is missing for good.
+- **A variant can hide in one flag.** The driven car had no visibility range
+  and the parked ones had: another shader, 2.3 s of standing still on getting
+  in. With the same range the longest frame is 27 ms.
+- **The prepass is dear.** TAA, SSAO and contact shadows need it, and it
+  accounted for up to 20 of 52 programs. By touch the camera uses FXAA instead
+  ([look.rs](../player/src/look.rs)). Films share that code: when the camera
+  was split for the phone, films lost their anti-aliasing and only a review
+  noticed.
+
+## Safari's own ways
+
+- WGSL in Safari has no `texture_and_sampler_let`, which Bevy's materials
+  use. The page rewrites the text until bevyengine/bevy#26780 is in our Bevy.
+- `window.open` works only during the click. Bevy acts a frame later, so the
+  page offers the refused address as a link.
+- `import("./player.js")` is resolved beside the page's address, not its
+  `<base>`. Give the full address.
+- WebGPU needs a secure context: a phone cannot use a plain `http://` address
+  of your Mac. Put HTTPS in front of the local server, with a certificate the
+  phone trusts: a tunnel service that issues one is the quick way.
+- An iPhone 17 Pro lists `texture-compression-bc` beside ETC2 and ASTC, so
+  the desktop's textures work there as they are.
+- Workers load the same module as the page and have no `window` or
+  `matchMedia`. Ask on the page and pass the answer along.
+- For a moment after a page that filled the graphics is left,
+  `requestAdapter` can return null; the page asks again for 5 s. Seen before
+  the header was in use; whether it still happens is **not known**.
+- About one load in a hundred ends at some 700 MB with nothing about memory
+  in the log. Two crash reports name Safari's own compiler
+  (`CalleeGroup::installOptimizedCallee` in `BBQPlan::work`). Safari loads
+  again and it runs. Read the crash report before blaming memory.
+
+## Finding out what is wrong
+
+### Ask the phone why the page died
+
+Over a cable, with the phone unlocked and in developer mode
+(`pymobiledevice3`, run with `uvx`; none of these needed root):
+
+- `syslog live`: filter for `exceeded mem`, `memory pressure`,
+  `phys_footprint`, `Dirty memory per VM tag` (what fills the page, by kind)
+  and `termination reported by launchd` (`(1, 7, 9)` was the memory kill). An end with `domain:jetsam(1)` need not be the
+  page you test: old background tabs are ended too. Match the pid.
+- `developer dvt sysmon process single -f name=com.apple.WebKit.WebContent
+  -k name -k pid -k physFootprint`: the real figure, one sample a call, about
+  3 s each. The most useful number of all: run it in a loop beside every test.
+- `crash ls` and `crash pull`: the crash reports.
+- `syslog collect`: the past, as a `.logarchive` for `/usr/bin/log show`. In
+  zsh plain `log` is another command and prints nothing.
+
+`xcrun devicectl device process launch --device <id> --payload-url <address>
+com.apple.mobilesafari` opens a page, and `xcrun devicectl device capture
+screenshot --device <id> --destination shot.png` takes a picture. They need
+full Xcode (`DEVELOPER_DIR`). Open `about:blank` first and wait 2 s, so that
+each load starts afresh. An `xctrace` recording of all
+processes works, but takes minutes to save and gigabytes in `$TMPDIR`.
+
+### Let the page report to the Mac while it lives
+
+After the death it is too late. A small script put before the player by a
+local server, sending a line of JSON a few times a second with
+`fetch(…, { keepalive: true })`, gave nearly every answer:
+
+- Wrap `createBuffer`, `createTexture`, their `destroy`, `createShaderModule`
+  and `create…Pipeline`. Keep counts and MB by label with digits removed, and
+  use a `FinalizationRegistry` for what is collected rather than destroyed.
+- For the one that grows, group `new Error().stack` by its WebAssembly
+  frames. A build with names (without `--remove-name-section`) makes them
+  readable.
+- Send the size of the program's memory, frame times, stalls over 400 ms with
+  the calls they were spent in, console output, errors, `device.lost`, a
+  random id for each load, and whether the loading cover is up.
+- To act as a **first visit**, change a digit deep in a constant such as pi in
+  every shader, anew for each load. Clearing Safari's data is slower and takes
+  the owner's data with it.
+- To **try a fix before building it**, fake it in the page: half-size
+  textures, a header, memory taken early. This settled several questions in a
+  minute each.
+
+### Drive it, and look
+
+- Nothing sends real touches to Safari over the cable. Send `PointerEvent`s
+  to the canvas and take orders from a small file the page polls. winit reads
+  `getCoalescedEvents()` and `offsetX`/`offsetY`, which a made-up event lacks:
+  define them. Without that a drag looks sent and does nothing.
+- Better still, Debug, Demo: the player walks, runs, drives and flies through
+  the listed places by itself, natively as well.
+- Send the player's position too. One "surviving" tour had never left its
+  first place; flat memory was the clue.
+- Test four things apart, because each failed when the others passed: a long
+  stay, travel between heavy places, leaving and coming back, and a first
+  visit.
+- It is somebody's phone. Say what it is about to do, keep it busy, hand it
+  back while something builds, and keep its screenshots private: they show
+  notifications.
+
+### Look inside on a Mac
+
+- Safari on a Mac: `footprint <pid>` for the kinds, `heap <pid>` for who holds
+  what, `sample <pid>` during a freeze. New page processes are those that were
+  not there before you opened the page. Stop the page at its peak first.
+- The program's own memory is easier to read natively: the same code, with
+  symbols. Fixes for it help both.
+
+### Build fast while searching
+
+`CARGO_PROFILE_WEB_LTO=off CARGO_PROFILE_WEB_CODEGEN_UNITS=16
+CARGO_PROFILE_WEB_INCREMENTAL=true` with a target folder of its own builds
+again in about 23 s instead of 13 minutes. The program is larger, so a run
+that survives is good news and a death may be the build's own. Judge memory on
+the full build. Keep a folder for each build, so that an old one can be run
+beside the new one.
+
+## What misled us
+
+- **Guessing by size.** Cliffs, trees, grass and textures were each blamed for
+  deaths that came from buffers made every frame and from the stones of one
+  shore. Name who makes the memory before changing anything.
+- **One good load.** The same page ended at 1,427 MB once and was killed an
+  hour later. Load five times before and after, and compare the peaks.
+- **Two tests at once.** They fight over the phone and both results are
+  worthless. One at a time.
+- **The test's own marks.** Our script emptied the page whenever it was
+  hidden, and a query named like one of the player's options stopped the
+  player. Suspect the harness when a fault is new and strange.
+- **Old binaries.** A build that never ran left the last program in place, and
+  it was nearly tested as the new one. Check the time of the file, or its hash.
+- **The published files are another build.** Crates taken from Git put this
+  machine's paths into the program until [build.sh](../player/web/build.sh)
+  renamed those too. Before publishing: `strings player_bg.wasm | grep -c
+  /Users/` must say 0.

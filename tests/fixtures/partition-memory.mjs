@@ -20,7 +20,11 @@ const hash = createHash("sha256");
 let count = 0;
 function record(index, meshes) {
   count++;
-  hash.update(JSON.stringify([index, meshes]));
+  // Every mesh lies within its bound; the hash is of the meshes themselves.
+  hash.update(JSON.stringify([index, meshes.map(({ beyond, ...mesh }) => {
+    if (beyond !== null) throw Error(`${mesh.name}: ${beyond?.text}`);
+    return mesh;
+  })]));
 }
 buildQuarters({
   quarters, groups, gridM: 1, surface: { vertexElevation: () => -4 },

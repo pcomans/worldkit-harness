@@ -17,7 +17,7 @@ import { groundCheck } from "../lib/ground-check.mjs";
 
 /** Prepare the levels, shared-side policy, materials and GLB writer. */
 export function createTileWriter({
-  site: { game, out, place, water, projection, lattice, keepOffOf },
+  site: { assets, out, place, water, projection, lattice, keepOffOf },
   plans: { materialOf },
   fit, observer,
 }) {
@@ -54,6 +54,14 @@ export function createTileWriter({
   // 4 the context cells' too.
   const checks = [groundCheck(), groundCheck(), groundCheck(), groundCheck(), groundCheck()];
   const worst = [0, 0, 0, 0, 0];
+  // The tiles whose land lies beyond the bound (docs/SHAPES.md, The bound):
+  // drawn as meshed, and each fails the build, said.
+  const beyondBound = [];
+  const judgeBound = ({ name, level, beyond }) => {
+    if (!beyond) return;
+    beyondBound.push(`level ${level}, tile ${name}: ${beyond.text}`);
+    console.log(`\n  fails the build: ${beyondBound.at(-1)}`);
+  };
   const meshSeconds = [];
   const levelSeconds = {};
   // The tiles written, for the world tree (tiles3d-write.mjs writeWorld).
@@ -62,7 +70,7 @@ export function createTileWriter({
   // Per tile level, the ground and water points kept off a tile's side (tile-sides.mjs offSides).
   const keptOffSides = [0, 0, 0, 0, 0];
   // The tiles' materials: the game's table and one per textured swatch (swatch-library.mjs).
-  const materials = tileMaterials(JSON.parse(readFileSync(new URL("../../game/materials.json", import.meta.url), "utf8")).materials, PALETTE, readSwatchLibrary(PALETTE, game ? join(game, "textures/swatches") : undefined));
+  const materials = tileMaterials(JSON.parse(readFileSync(new URL("../../assets/materials.json", import.meta.url), "utf8")).materials, PALETTE, readSwatchLibrary(PALETTE, assets ? join(assets, "textures/swatches") : undefined));
   // A tile at one level written (docs/TILES3D_FORMAT.md): its
   // meshes as drawn (tile-meshes.mjs tileStage), then its GLB (tiles3d-write.mjs
   // tileGlb) on its grid address and its plan rectangle; its row of stats.
@@ -77,6 +85,13 @@ export function createTileWriter({
     const kept = offSides(mesh, { rect, keepOff: keepOffOf(tile.L, tile.x, tile.y), verticalM: settings.vertical_tolerance_m, name: id });
     keptOffSides[settings.level] += kept.moved;
     const stage = tileStage(kept.mesh, { level: settings.level, rect, skirt_m: settings.skirt_m, name: id });
+    // A building can span materials, and a material can span buildings.
+    // Keep the owner on every part before the writer welds their vertices.
+    for (const part of stage.parts) {
+      if (part.node !== "pieces") continue;
+      const key = kept.mesh.pieces[part.group].source_key;
+      if (key !== undefined) part.feature = stage.palette.push([key, part.feature]) - 1;
+    }
     const glb = tileGlb(stage, { L: tile.L, x: tile.x, y: tile.y, rectMm: rect, projection, materials });
     const opts = { L: tile.L, x: tile.x, y: tile.y, rectMm: rect };
     if (fit) {
@@ -118,7 +133,7 @@ export function createTileWriter({
 
   return {
     windows: { lookup: meshSession(), observe: observer?.window },
-    fitting: !!fit, materials, L2, L3, L4, ALL_LEVELS, statsRows, checks, worst, meshSeconds, levelSeconds, worldTiles, waterCandidates, keptOffSides, writeTile, openGround,
+    fitting: !!fit, materials, L2, L3, L4, ALL_LEVELS, statsRows, checks, worst, beyondBound, judgeBound, meshSeconds, levelSeconds, worldTiles, waterCandidates, keptOffSides, writeTile, openGround,
   };
 }
 

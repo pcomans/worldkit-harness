@@ -20,10 +20,13 @@ import { T_LEVELS, tileBounds } from "../pipeline/lib/quad-grid.mjs";
 import { readSwatchLibrary, tileMaterials } from "../pipeline/lib/swatch-library.mjs";
 import { tileStage } from "../pipeline/lib/tile-meshes.mjs";
 import { tileGlb } from "../pipeline/lib/tiles3d-write.mjs";
+import { createTileWriter } from "../pipeline/steps/create-tile-writer.mjs";
+import { temporaryDir } from "./helpers.mjs";
 import { editGlb } from "./cesium/tileset-glb.mjs";
 import { wheelNow, wheelOnly } from "./fixtures/building-files.mjs";
+import { pieceTriangles, readTreeTile } from "./reader.mjs";
 
-const GAME = JSON.parse(readFileSync(new URL("../game/materials.json", import.meta.url), "utf8")).materials;
+const GAME = JSON.parse(readFileSync(new URL("../assets/materials.json", import.meta.url), "utf8")).materials;
 const MATERIALS = tileMaterials(GAME, PALETTE, readSwatchLibrary(PALETTE));
 const swatchOf = (id) => PALETTE.swatches.find((s) => s.id === id);
 
@@ -80,6 +83,38 @@ const B0 = tileBounds(T_LEVELS[0], X0, Y0);
 const projection = createProjection({ lon: (B0.west + B0.east) / 2, lat: (B0.south + B0.north) / 2 });
 const rectMm = [projection.toPlan([B0.west, 0])[0], projection.toPlan([0, B0.south])[1], projection.toPlan([B0.east, 0])[0], projection.toPlan([0, B0.north])[1]].map((v) => Math.round(v * 1000));
 const stageOf = (solid) => tileStage({ palette: [], vertices: [], triangles: [], buildings: [], barriers: [], pieces: [solid], decks: [], objects: [] }, { level: 0, rect: rectMm, skirt_m: 0.5, name: "made-up" });
+
+test("even coincident pieces with identical materials and colours keep their building keys through welding and a swatch edit", () => {
+  const draw = (map_id, hub, cars) => {
+    const file = wheel({ swatch: hub }, { swatch: cars });
+    file.key.map_id = map_id;
+    const building = read(file);
+    return buildingFileSolids(file, building, fitCheck(building, { ...wheelNow(), map_id })).near;
+  };
+  const first = draw("w900600", "brick.0", "glass.1");
+  const writer = createTileWriter({
+    site: { out: temporaryDir(), place: {}, projection, lattice: { rect: () => rectMm }, keepOffOf: () => [1, 1, 1, 1] },
+    plans: {}, observer: {},
+  });
+  const address = { L: T_LEVELS[0], x: X0, y: Y0 };
+  const decode = (second) => {
+    const mesh = { vertices: [], triangles: [], buildings: [], barriers: [], pieces: [first, second] };
+    writer.writeTile(address, mesh, writer.ALL_LEVELS[0]);
+    return readTreeTile(writer.worldTiles.at(-1).glb, { ...address, projection });
+  };
+  const before = decode(draw("w900601", "brick.0", "glass.1"));
+  const second = draw("w900601", "brick.1", "glass.2");
+  const after = decode(second);
+  const points = (tris) => tris.map((t) => t.points).sort();
+  const count = first.groups.reduce((n, group) => n + group.triangles.length, 0);
+  for (const key of ["w900600", "w900601"]) assert.equal(pieceTriangles(before, key).length, count, key);
+  assert.deepEqual(pieceTriangles(before, "w900600"), pieceTriangles(after, "w900600"));
+  const edited = pieceTriangles(after, "w900601");
+  assert.deepEqual(points(pieceTriangles(before, "w900601")), points(edited));
+  assert.equal(edited.filter((t) => t.material === "swatch_brick.1").length, 12);
+  const glass = second.groups.find((g) => g.swatch === "glass.2");
+  assert.deepEqual(edited.filter((t) => t.material === "glass").map((t) => t.colour), Array(144).fill(glass.colour));
+});
 
 test("in the tiles: a textured swatch's triangles are the material swatch_<id> (the palette's roughness and metallic, no COLOR_0); tinted panes use glass", () => {
   const building = read(wheel());
@@ -139,7 +174,7 @@ test("refused loudly: a pieces group in a swatch the palette lacks; a tile writt
   assert.throws(() => stageOf(near), /tile made-up: a pieces group in swatch brick\.9, which is not a swatch of pipeline\/kit\/palette\.json/u);
   // The writer refuses a material its table lacks (a tile written with the game's table alone).
   brick.swatch = "brick.0";
-  assert.throws(() => tileGlb(stageOf(near), { L: T_LEVELS[0], x: X0, y: Y0, rectMm, projection, materials: GAME }), /material "swatch_brick\.0" is not in game\/materials\.json/u);
+  assert.throws(() => tileGlb(stageOf(near), { L: T_LEVELS[0], x: X0, y: Y0, rectMm, projection, materials: GAME }), /material "swatch_brick\.0" is not in assets\/materials\.json/u);
 });
 
 test("a light at the origin travels through the stage once, malformed tile lights are refused", () => {

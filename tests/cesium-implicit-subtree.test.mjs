@@ -5,8 +5,7 @@
 // refusals, a JSON chunk missing what it needs, bitstreams of the wrong
 // length, views packed end to end, constants and bitstreams mixed, the
 // bits of tiles and child subtrees by their ids, availableCount, and what
-// the writer writes for constants and bitstreams. The game's reader has
-// the same tests (game/tests/cesium_implicit_test.gd).
+// the writer writes for constants and bitstreams.
 //
 // Where Cesium refuses a file, ours must refuse it by name when the file is
 // read; a crash or a wrong answer is no refusal. Where Cesium reads it,
@@ -229,8 +228,7 @@ cesiumTest("implicit-subtree.forms-refused", `${TSFR}:40,132,158,215,423; ${TSA}
   // refuses each by its header, "not a subtree
   // file (subt, version 1)": a deliberate difference (the contract's
   // subtrees are binary "subt" files: docs/TILES3D_FORMAT.md, Subtrees and
-  // Refused input). The game's TreeSource refuses them so
-  // (tileset.subtree-forms-refused). Left out: what Cesium reads from them.
+  // Refused input). Left out: what Cesium reads from them.
   const json = (o) => Buffer.from(JSON.stringify(o));
   const constants = { tileAvailability: { constant: 1 }, childSubtreeAvailability: { constant: 0 } };
   refuses(json(constants), /not a subtree file/, "a JSON subtree of constants");
@@ -287,8 +285,8 @@ cesiumTest("implicit-subtree.available-count", `${IAB}:71`, () => {
   // naming availableCount: a deliberate difference from Cesium (the
   // owner's ruling, 2026-12-03: every bitstream of ours carries its
   // availableCount, docs/TILES3D_FORMAT.md, Subtrees: "each a `constant` (0
-  // or 1) or a `bitstream` (...) with `availableCount`"). The game's reader
-  // refuses it so. Input: a seven-level subtree whose child bitstream starts
+  // or 1) or a `bitstream` (...) with `availableCount`").
+  // Input: a seven-level subtree whose child bitstream starts
   // FF 02 (bits 0 to 7 and 9 set), no availableCount anywhere. (Cesium's
   // :80, no count when counting is off, has no counterpart: ours has no
   // such switch.)
@@ -303,10 +301,8 @@ cesiumTest("implicit-subtree.exact-bytes", `${TSFR}:288`, () => {
   // bytes 0 and 1, one byte each (07 07: tiles 0/0/0, 1/0/0 and 1/1/0 of a
   // two-level subtree, available and with content). Ours refuses a buffer
   // view not on a multiple of 8 bytes, naming it: a deliberate difference
-  // from Cesium (the lead's ruling, 2026-12-03: one contract, refused by both
-  // readers; docs/TILES3D_FORMAT.md, Subtrees: "buffer views on multiples
-  // of 8 bytes"). The game's reader refuses it so
-  // (implicit-subtree.exact-bytes.game); the build's does not yet (PHP-255).
+  // from Cesium (the lead's ruling, 2026-12-03: one contract; docs/TILES3D_FORMAT.md, Subtrees: "buffer views on multiples
+  // of 8 bytes"). The build's reader does not refuse it yet (PHP-255).
   // Cesium's own file also has no availableCount and unpadded chunks, which
   // ours refuses on their own; here they are given (3, and padded), so the
   // views' offsets are all that is outside our contract. This replaces the

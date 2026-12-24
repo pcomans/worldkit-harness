@@ -27,10 +27,16 @@ const SOLID_REACH: f32 = 200.0;
 const HYSTERESIS: f32 = 1.125;
 /// Tiles are chosen for where the viewer will be as well as where they are.
 const LOOK_AHEAD_S: f32 = 2.0;
+/// So many tiles are on their way at once, from the first byte until they stand.
 const IN_FLIGHT: usize = 96;
+/// The same on a phone, where what is on its way must not add up: it takes several times the memory of
+/// what has arrived, and what the program once took it keeps.
+const IN_FLIGHT_PHONE: usize = 8;
 const SPAWNS_PER_FRAME: usize = 6;
 /// A tile outlives its last use by this long, so turning back is free.
 const KEEP_S: f32 = 8.0;
+/// The same on a phone, which has no room for the place one left beside the one one goes to.
+const KEEP_S_PHONE: f32 = 1.0;
 pub const RETRY_S: f32 = 5.0;
 /// The scene's origin follows the viewer beyond this distance.
 const REBASE: f32 = 2_000.0;
@@ -42,6 +48,8 @@ pub struct Viewer {
     pub velocity: Vec3,
     /// Pixels a radian of the view covers.
     pub sharpness: f32,
+    /// Offline frames can hold the finest geometry beyond its usual screen-space threshold.
+    pub detail_m: f32,
     /// The lowest ground of the tile below, and of all that are loaded.
     pub floor: f32,
     pub lowest: f32,
@@ -78,6 +86,8 @@ enum State {
 struct Node {
     state: State,
     used: f32,
+    /// Whether it is in the cut that is drawn now.
+    shown: bool,
     refined: bool,
     /// Whether paint or stones are still on their way to it.
     undressed: bool,
@@ -98,10 +108,18 @@ pub struct Streaming {
     nodes: HashMap<TileId, Node>,
     missing: usize,
     pages_pending: bool,
+    drawn: usize,
+    pub finest_drawn: usize,
     begun: bool,
 }
 
 impl Streaming {
+    /// Whether the current cut has tiles, excluding hidden ones kept for a return trip.
+    #[cfg(any(not(target_arch = "wasm32"), test))]
+    pub fn has_view(&self) -> bool {
+        self.drawn > 0
+    }
+
     pub fn settled(&self) -> bool {
         self.begun && self.missing == 0 && !self.pages_pending
     }
@@ -115,6 +133,30 @@ impl Streaming {
             .values()
             .filter(|n| matches!(n.state, State::Ready { .. }))
             .count()
+    }
+
+    pub fn failed(&self) -> usize {
+        self.nodes
+            .values()
+            .filter(|n| matches!(n.state, State::Failed { .. }))
+            .count()
+    }
+
+    /// The tiles seen now, each with the height of its lowest ground.
+    pub fn drawn(&self) -> impl Iterator<Item = (TileId, f32)> {
+        self.nodes.iter().filter_map(|(id, n)| match n.state {
+            State::Ready { floor, .. } if n.shown => Some((*id, floor)),
+            _ => None,
+        })
+    }
+
+    /// Lets every tile go, to be made again.
+    pub fn start_over(&mut self, commands: &mut Commands) {
+        for (_, node) in self.nodes.drain() {
+            if let State::Ready { root, .. } = node.state {
+                commands.entity(root).despawn();
+            }
+        }
     }
 
     /// Is there something to stand on at this spot, or certainly nothing there?
@@ -229,7 +271,9 @@ fn distance(id: TileId, frame: &Frame, viewer: &Viewer) -> f32 {
 /// The distance at which a level stops being good enough. Its geometric error halves with each level.
 fn refines_at(level: u8, viewer: &Viewer) -> f32 {
     let error_m = 26_214.4 / (1u32 << level) as f32;
-    (error_m * viewer.sharpness / MAX_ERROR_PX).max(SOLID_REACH)
+    (error_m * viewer.sharpness / MAX_ERROR_PX)
+        .max(SOLID_REACH)
+        .max(viewer.detail_m)
 }
 
 struct Cut<'a> {
@@ -368,11 +412,23 @@ fn stream(
         .values()
         .filter(|n| n.used == now && matches!(n.state, State::Loading(_)))
         .count();
+    let (most, keep_s) = if crate::touch::fingers() {
+        (IN_FLIGHT_PHONE, KEEP_S_PHONE)
+    } else {
+        (IN_FLIGHT, KEEP_S)
+    };
+    // A film holds its clock while loading. Batch more tiles per update when
+    // extending its detail radius, so the recorder renders fewer incomplete views.
+    let batch = if viewer.detail_m > SOLID_REACH {
+        64
+    } else {
+        SPAWNS_PER_FRAME
+    };
     let mut spawned = 0;
     for (_, id, content) in wanted {
         let node = streaming.nodes.get_mut(&id).unwrap();
         let next = match (&node.state, &content) {
-            (State::Wanted, Content::OpenWater) => {
+            (State::Wanted, Content::OpenWater) if streets.ready() => {
                 let (root, visual) = spawn_root(&mut commands, id, &frame);
                 let size = id.size_m().as_vec2();
                 let level = release.water_level.unwrap_or(0.0);
@@ -392,7 +448,7 @@ fn stream(
                     edged: false,
                 }
             }
-            (State::Wanted, Content::Glb(hash)) if in_flight < IN_FLIGHT => {
+            (State::Wanted, Content::Glb(hash)) if in_flight < most => {
                 in_flight += 1;
                 State::Loading(server.load(object(hash, "tile")))
             }
@@ -402,23 +458,36 @@ fn stream(
                     error!("tile {id:?} could not be loaded; asking again in {RETRY_S} s");
                     State::Failed { at: now }
                 } else if let Some(tile) = tiles.get(handle)
-                    && spawned < SPAWNS_PER_FRAME
+                    && spawned < batch
+                    && streets.ready()
                 {
                     if tile.id != id {
                         error!("tile {id:?} holds {:?} instead", tile.id);
+                        commands.trigger(crate::IncompleteScene);
                         State::Failed { at: now }
                     } else {
                         spawned += 1;
                         let (root, visual) = spawn_root(&mut commands, id, &frame);
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if let Some(geometry) = &tile.inspection {
+                            commands.entity(visual).insert(geometry.clone());
+                        }
                         for (mesh, bounds, surface) in &tile.parts {
-                            if !streets.spawn(&mut commands, visual, mesh, *bounds, surface, id, &server) {
-                                surfaces.spawn(&mut commands, visual, mesh, *bounds, surface, release, &server);
+                            let mut surface = surface.clone();
+                            if props.4 {
+                                crate::tile::mark(&mut surface);
+                            }
+                            if !streets.spawn(&mut commands, visual, mesh, *bounds, &surface, id, &server) {
+                                surfaces.spawn(&mut commands, visual, mesh, *bounds, &surface, release, &server);
                             }
                         }
                         for collider in &tile.colliders {
                             // The ground never moves: weighing it would be for nothing.
                             let weight = ColliderMassProperties::MassProperties(default());
                             commands.spawn((collider.clone(), weight, Transform::default(), ChildOf(root)));
+                        }
+                        for fixture in &tile.fixtures {
+                            crate::look::fixture(&mut commands, visual, fixture, id.size_m().as_vec2());
                         }
                         props.spawn(&mut commands, root, visual, tile, &server);
                         streets.furnish(&mut commands, visual, tile, &props);
@@ -439,11 +508,14 @@ fn stream(
     }
 
     // Draw the cut, hide the rest, and let go of what has not been used for a while.
+    streaming.drawn = drawn.len();
+    streaming.finest_drawn = drawn.iter().filter(|id| id.level == FINEST).count();
     let drawn: bevy::platform::collections::HashSet<_> = drawn.into_iter().collect();
     let below = TileId::containing(FINEST, frame.to_earth(viewer.position).0);
     let mut lowest = f32::MAX;
     streaming.nodes.retain(|id, node| {
-        let keep = now - node.used < KEEP_S;
+        let keep = now - node.used < keep_s;
+        node.shown = drawn.contains(id);
         if let State::Ready {
             root,
             visual,
@@ -570,5 +642,42 @@ mod tests {
         assert!(ready(false).complete());
         assert!(!ready(true).complete());
         assert!(!Node::default().complete());
+    }
+}
+
+#[test]
+fn a_cached_tile_alone_does_not_cover_the_current_view() {
+    let mut streaming = Streaming::default();
+    let id = TileId::containing(COARSEST, DVec2::ZERO);
+    streaming.nodes.insert(
+        id,
+        Node {
+            state: State::Ready {
+                root: Entity::PLACEHOLDER,
+                visual: Entity::PLACEHOLDER,
+                floor: 0.,
+                edged: true,
+            },
+            ..default()
+        },
+    );
+    assert_eq!(streaming.loaded(), 1);
+    assert!(!streaming.has_view());
+}
+
+#[test]
+fn detail_radius_only_extends_normal_refinement() {
+    let mut viewer = Viewer {
+        sharpness: 771.0,
+        ..default()
+    };
+    assert_eq!(refines_at(FINEST - 1, &viewer), SOLID_REACH);
+    let far = refines_at(COARSEST, &viewer);
+    viewer.detail_m = 900.0;
+    assert_eq!(refines_at(FINEST - 1, &viewer), 900.0);
+    assert_eq!(refines_at(COARSEST, &viewer), far);
+    viewer.detail_m = 2200.0;
+    for level in COARSEST..FINEST {
+        assert_eq!(refines_at(level, &viewer), 2200.0);
     }
 }

@@ -140,6 +140,8 @@ enum Source {
     },
 }
 
+const DRAWN: RenderAssetUsages = RenderAssetUsages::RENDER_WORLD;
+
 /// What a tree of unknown kind looks like in play: plain, green and close to the stand-in's height.
 const GENERIC: &str = "brisbane_box/";
 
@@ -153,6 +155,8 @@ pub struct Props(
     Vec<((usize, usize, usize), Handle<Gltf>, Option<f32>)>,
     /// The trees shown for those of unknown kind; none to show the plain stand-in.
     Vec<(usize, usize, usize)>,
+    /// In false colours: with the plain stand-ins, and with what was inferred in the build's orange.
+    pub bool,
 );
 
 /// Fills in a tree when its file arrives. The parts are taken out of the file, and the file let go:
@@ -164,10 +168,10 @@ pub fn arrive(
     files: Res<Assets<Gltf>>,
     gltf_meshes: Res<Assets<GltfMesh>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    images: Res<Assets<Image>>,
+    mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) -> Result {
-    let Props(sources, _, coming, _) = &mut *props;
+    let Props(sources, _, coming, ..) = &mut *props;
     let mut result = Ok(());
     coming.retain_mut(|(key, handle, failed)| {
         let Some(Source::Tree {
@@ -188,7 +192,9 @@ pub fn arrive(
                     let part = gltf.meshes.get(i).and_then(|m| gltf_meshes.get(m))?;
                     meshes.remove(&part.primitives.first()?.mesh)
                 };
-                let (trunk, crown) = (mesh(0).ok_or("it has no bark")?, mesh(1).ok_or("it has no leaves")?);
+                let (mut trunk, mut crown) = (mesh(0).ok_or("it has no bark")?, mesh(1).ok_or("it has no leaves")?);
+                // From here on it is only drawn: the graphics card's copy is enough.
+                (trunk.asset_usage, crown.asset_usage) = (DRAWN, DRAWN);
                 for (handle, (one_in, _)) in crowns[1..].iter().zip(THINNED) {
                     meshes.insert(handle, thinned(&crown, one_in)?)?;
                 }
@@ -210,6 +216,22 @@ pub fn arrive(
                         material.base_color = mean_colour(images.get(&bark).ok_or("its bark is gone")?)?;
                     }
                     materials.insert(colour, material)?;
+                }
+                for colour in &gltf.materials {
+                    let material = colour
+                        .path()
+                        .and_then(|p| server.get_handle(format!("{p}/std")))
+                        .and_then(|h| materials.get(&h))
+                        .ok_or("it lacks a material")?;
+                    let maps = [
+                        &material.base_color_texture,
+                        &material.normal_map_texture,
+                        &material.metallic_roughness_texture,
+                        &material.occlusion_texture,
+                    ];
+                    for map in maps.into_iter().flatten() {
+                        images.get_mut(map).ok_or("it lacks a texture")?.asset_usage = DRAWN;
+                    }
                 }
                 Ok(())
             };
@@ -427,7 +449,7 @@ impl Props {
         if any_unknown && generic.is_empty() && !show_unknown {
             return Err(format!("the release has no {GENERIC} tree to show for trees of unknown kind").into());
         }
-        Ok(Self(out, trunk, default(), generic))
+        Ok(Self(out, trunk, default(), generic, show_unknown))
     }
 
     /// How tall a placed object is if it is a tree.
@@ -463,6 +485,7 @@ impl Props {
                     "tile {:?} places object {}/{}/{}, which the release does not have",
                     tile.id, o.kind, o.variant, o.model
                 );
+                commands.trigger(crate::IncompleteScene);
                 continue;
             };
             let at = Vec3::new(o.at[0] * size.x, o.at[1], o.at[2] * size.y);
@@ -746,6 +769,9 @@ mod tests {
             .get(&colours[1])
             .unwrap();
         assert_eq!(leaves.alpha_mode, AlphaMode::Mask(0.4));
+        let map = leaves.base_color_texture.as_ref().unwrap();
+        let map = app.world().resource::<Assets<Image>>().get(map).unwrap();
+        assert_eq!(map.asset_usage, DRAWN, "the main memory keeps no copy");
         let trunk = app
             .world()
             .resource::<Assets<StandardMaterial>>()

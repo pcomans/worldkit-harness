@@ -1,6 +1,5 @@
 // Cesium's subtree-availability tests, translated to the build's own
-// subtree reader (pipeline/lib/glb-read.mjs readSubtree; the game's reader
-// has the same tests in game/tests/cesium_subtree_test.gd): bitstreams,
+// subtree reader (pipeline/lib/glb-read.mjs readSubtree): bitstreams,
 // constants, a shared view, the bit of a tile and of a child subtree, and
 // what a reader does with a tile outside the subtree. Subtree files are
 // made from Cesium's own descriptions (tests/cesium/subtree-bytes.mjs).
@@ -142,8 +141,7 @@ cesiumTest("subtree.missing-content-availability", `${IS}:633,1247,1295`, () => 
   // difference from Cesium (the owner's ruling, 2026-12-03; the contract
   // has one in every subtree, docs/TILES3D_FORMAT.md, Subtrees: "Each has
   // `tileAvailability`, `contentAvailability` (one) and
-  // `childSubtreeAvailability`"). The game's reader refuses them so
-  // ("contentAvailability is not a list of one"). Left out: :1247's second
+  // `childSubtreeAvailability`"). Left out: :1247's second
   // entry as a bitstream (10011) in an external buffer (an external buffer
   // is subtree.unused-external-buffer) and the legacy schema's keys.
   const desc = { tile: "11010", child: "1111000010100000", lengthTile: 5, lengthChild: 16 };
@@ -169,8 +167,7 @@ cesiumTest("subtree.legacy-buffer-view-refused", `${IS}:437`, () => {
   // 1111000010100000), with every bit as given. Ours refuses it, naming the
   // availability: a deliberate difference (the contract's availability is
   // a constant or a `bitstream`: docs/TILES3D_FORMAT.md, Subtrees and
-  // Refused input; the game's reader refuses it so, "<name>: no constant
-  // and no bitstream view"). The same subtree with `bitstream` reads.
+  // Refused input). The same subtree with `bitstream` reads.
   // Left out: the legacy schema's metadata keys (ours has no metadata in
   // subtrees).
   const legacy = (json) => {
@@ -196,9 +193,7 @@ cesiumTest("subtree.unused-external-buffer", `${IS}:325,555,591`, () => {
   // after one fetch (:325), and fetched because availability is in it
   // (:555). Ours refuses a subtree of more than one buffer,
   // or whose buffer is external, naming the buffers: a deliberate
-  // difference (docs/TILES3D_FORMAT.md, Refused input; the game's reader
-  // refuses them so, "buffers is not a list of at most one" and "buffer 0
-  // is not the internal buffer"). The subtree without the external buffer
+  // difference (docs/TILES3D_FORMAT.md, Refused input). The subtree without the external buffer
   // reads. Left out: :325's fetch count (ours fetches nothing).
   const desc = { tile: 1, content: "11000", child: "1111000010100000", lengthTile: 5, lengthChild: 16 };
   expectAvailability(readSubtree(subtreeFile(desc)), desc);

@@ -3,7 +3,7 @@
 // place's land, that the map's coastline says are water and that hold
 // nothing mapped but water and what may stand in the sea. Each is built as
 // the water at the water level at every tile level, its sides matching its
-// neighbours'; a shore, land, refused or undecided cell is not built. A
+// neighbours'; a shore cell that is mostly water is built as sea too; another shore cell, a land, refused or undecided one is not built. A
 // deck is planned anywhere in the place's grid cells, land or sea
 // (docs/DECKS.md, Where a deck is drawn): over the sea cells, and over the
 // part of a land cell outside the outline. A sea area whose map the extract
@@ -64,7 +64,7 @@ const inTriangle = (p, [a, b, c]) => {
 const middle = (tri) => [0, 1].map((k) => tri.mm.reduce((s, p) => s + p[k], 0) / 3000);
 // The places tried: the open row's sea area grown to take whole grid cells
 // in (shore cells at the island and the mainland, a refused cell at the
-// salt water), and the span between two shores.
+// water that is also a land use), and the span between two shores.
 const OPEN_GROWN = [[205, -400], [3350, -400], [3350, 700], [205, 700]].map(lonLat);
 const PLACES = {
   open: { layout: "open", fields: { sea_area: OPEN_GROWN } },
@@ -80,11 +80,11 @@ async function builtSea(dir, name, options) {
   return { out, result, todo, ...checkBuiltPlace(out, projection) };
 }
 
-test("a sea area's grid cells (T2, 16/<x>/<y>) are built as the water at the water level at every tile level, every side matching; shore, refused and undecided cells are not built (the open row and the span)", { timeout: 600_000 }, async () => {
+test("a sea area's grid cells (T2, 16/<x>/<y>) are built as the water at the water level at every tile level, every side matching, and so is a shore cell that is mostly water; other shore cells, refused and undecided ones are not built (the open row and the span)", { timeout: 600_000 }, async () => {
   const dir = temporaryDir();
   for (const [name, options] of Object.entries(PLACES)) {
     const { out, todo, report, problems, tiles, result, world } = await builtSea(dir, name, options);
-    const sea = todo.sea_area.sea;
+    const sea = [...todo.sea_area.sea, ...todo.sea_area.shore_built].sort();
     const stats = JSON.parse(readFileSync(join(out, "stats.json"))).tiles;
     assert(stats.some(t => t.open_water), name + ": no open water generated");
     for (const t of stats.filter(t => t.open_water)) {
@@ -97,9 +97,9 @@ test("a sea area's grid cells (T2, 16/<x>/<y>) are built as the water at the wat
     assert.ok(sea.length >= 6, `${name}: sea cells ${sea.join(", ")}`);
     assert.deepEqual(problems, [], name);
     assert.deepEqual(report.side_mismatches, { l0: 0, l1: 0, l2: 0, l3: 0, l4: 0 }, name);
-    const notBuilt = [...todo.sea_area.shore, ...todo.sea_area.land, ...todo.sea_area.refused.map((r) => r.code), ...todo.sea_area.undecided.map((u) => u.code)];
+    const notBuilt = [...todo.sea_area.shore.filter((id) => !sea.includes(id)), ...todo.sea_area.land, ...todo.sea_area.refused.map((r) => r.code), ...todo.sea_area.undecided.map((u) => u.code)];
     if (name === "open") {
-      assert.ok(todo.sea_area.shore.length >= 2 && todo.sea_area.refused.length >= 1, `${name}: shore ${todo.sea_area.shore.join(", ")}; refused ${todo.sea_area.refused.map((r) => r.code).join(", ")}`);
+      assert.ok(todo.sea_area.shore_built.length >= 1 && todo.sea_area.shore.length > todo.sea_area.shore_built.length && todo.sea_area.refused.length >= 1, `${name}: shore ${todo.sea_area.shore.join(", ")}; refused ${todo.sea_area.refused.map((r) => r.code).join(", ")}`);
     }
     const t2 = new Set(tiles.filter((t) => t.level === 2).map((t) => t.id));
     for (const id of sea) assert.ok(t2.has(id), `${name}: the sea cell ${id} has no T2 tile`);

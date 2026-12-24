@@ -19,7 +19,7 @@ import { createPlanLattice, tileBounds, tileSizeM, tilesUnder } from "../pipelin
 import { tileGlb, writeWorld } from "../pipeline/lib/tiles3d-write.mjs";
 import { treeTiles } from "./reader.mjs";
 
-const MATERIALS = JSON.parse(readFileSync(new URL("../game/materials.json", import.meta.url), "utf8")).materials;
+const MATERIALS = JSON.parse(readFileSync(new URL("../assets/materials.json", import.meta.url), "utf8")).materials;
 const SCRATCH = mkdtempSync(join(tmpdir(), "worldkit-readers-address-"));
 test.after(() => rmSync(SCRATCH, { recursive: true, force: true }));
 

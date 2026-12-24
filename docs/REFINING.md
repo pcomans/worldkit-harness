@@ -1,13 +1,5 @@
 # From a survey to a playable world
 
-A build on your own disk still opens in the [earlier player](../game/README.md);
-the [Bevy player](../player/README.md) opens published worlds only so far.
-
-For a pinned world (`WK_WORLD_ROOT`), launch the staged project with
-`godot --path "$OUT/player" -- --world=real --world-file="$OUT/tiles/tileset.json"`.
-Set `OUT` to an absolute build path. Commands using `--path game` below
-are for unpinned development builds only.
-
 Start with the [pipeline flowchart](PIPELINES.md). The base terrain should
 stand on public inputs alone. Use lower-cost agents for broad refinement
 and higher-cost agents for individual heroes. Both contribute inputs to
@@ -46,16 +38,16 @@ After [setup](PRACTICES.md) and [fetching the place](FETCH.md), set
 `PLACE` to the place directory and `OUT` to an absolute output directory.
 Surveyed places with mapped walls need the
 [solver dependencies](MAPPED_WALLS.md#running-a-surveyed-build).
-Run the build and open its tiles in the [earlier player](../game/README.md).
+Run the build and open its folder in the [Bevy player](../player/README.md).
 
 ```sh
 node tools/machine-lock.mjs run --name=place -- npm run build -- "$PLACE/place.json" "$OUT" --grade
-godot --path game -- --world=real --world-file="$OUT/tiles/tileset.json"
+(cd player && cargo run --release -- --world "$OUT")
 ```
 
 The builder updates the tree's lists. For an experiment, pass
 `--world="$COPY"` to the build to use a private copy of that tree. The
-player's `--world-file` always points at the resulting tileset. Read the
+player's `--world` always names the build's output folder. Read the
 build verdict even if the player opens. A failed build can leave a
 playable world for investigation.
 

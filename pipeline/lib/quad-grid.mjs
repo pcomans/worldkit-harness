@@ -164,8 +164,7 @@ export function createPlanLattice(projection) {
 }
 
 /**
- * The built band (docs/TILES3D_LOADER.md, Not built, and the band; the
- * game's EarthFrame ROW_MIN, ROW_MAX): whole cell rows (grid level 16)
+ * The built band (docs/TILES3D_FORMAT.md): whole cell rows (grid level 16)
  * [2185, 63351), about 84° S to 84° N. The world is built only there.
  */
 export const BAND_ROWS = Object.freeze([2185, 63351]);

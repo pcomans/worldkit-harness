@@ -75,14 +75,14 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cacheRoot, ensureDownloads, snapshotData } from "../pipeline/lib/shared-cache.mjs";
 import { fileDigest as fileHash } from "../pipeline/lib/file-inventory.mjs";
-import { inventory, verify } from "../pipeline/lib/file-inventory.mjs";
+import { inventory } from "../pipeline/lib/file-inventory.mjs";
 import { tmpdir } from "node:os";
-import { cpSync, mkdtempDisposableSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempDisposableSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { archive, buildResult, takeTree } from "./compare-builds.mjs";
-import { installTaken } from "./world-assets.mjs";
+import { installAssets } from "./world-assets.mjs";
 import { lockPath, running, startTime } from "./machine-lock.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
@@ -243,7 +243,7 @@ function buildOf(store, key, what) {
   if (live) throw new Error(`IN PROGRESS: ${what} (key ${key}) is being built in ${live.dir}; no other build stands in for it`);
   const last = all[0];
   if (last) throw new Error(`NOT COMPLETE: ${what} (key ${key}): ${last.failed || `its run died before finishing (${last.dir})`}; no other build stands in for it`);
-  throw new Error(`never built: ${what} (key ${key}) has no build in ${store}: node tools/main-build.mjs "\${WK_MAIN_BUILD_ARGS[@]}" builds main (game/README.md, Main builds)`);
+  throw new Error(`never built: ${what} (key ${key}) has no build in ${store}: node tools/main-build.mjs "\${WK_MAIN_BUILD_ARGS[@]}" builds main (docs/PRACTICES.md, Running the tests)`);
 }
 
 /** origin/main's commit of the repository at `repo`, fetched first. */
@@ -272,11 +272,8 @@ function keyed({ harness, harnessSha, placesSha, places, place, data, toolchain,
   }
   // Inspect the exact requested world commit, even in a dirty checkout.
   const git = (...args) => execFileSync("git", args, { cwd: places, maxBuffer: 64 << 20 });
+  const assets = git("ls-tree", "--name-only", placesSha, "assets.lock.json").length > 0;
   let downloads;
-  if (git("ls-tree","--name-only",placesSha,"assets.lock.json").length) {
-    const bin = join(harness,"game/addons/meshopt_decoder/bin");
-    toolchain = {...toolchain, target:process.platform + "/" + process.arch, decoder:inventory(bin)};
-  }
   const names = git("ls-tree", "--name-only", placesSha + ":" + place).toString().split("\n");
   if (names.includes("downloads.lock.json") && !names.includes("sources.json"))
     throw Error("downloads.lock.json requires sources.json in the same world revision");
@@ -293,7 +290,7 @@ function keyed({ harness, harnessSha, placesSha, places, place, data, toolchain,
     }
   }
   const inputs = { harness: harnessSha, places: placesSha, place, data: dataDigest(data), toolchain, flags: buildFlags(start) };
-  return { inputs, key: inputKey(inputs), downloads };
+  return { inputs, key: inputKey(inputs), downloads, assets };
 }
 
 /** The lookup (header): the line of the build of the current mains, or with
@@ -318,9 +315,9 @@ export function lookup({ harness = ROOT, places, place, data, store, start, forH
 export async function mainBuild({ harness = ROOT, places, place, data, store, start, env = process.env, command, captureMeshes = false, say = console.log, keep = KEEP, toolchain = toolchainNow(), wallToolchain = wallEnvironment }) {
   if (captureMeshes && [process.env,env].some(vars=>Object.keys(vars).some(k=>/BLOB_READ_WRITE_TOKEN|VERCEL_OIDC_TOKEN|VERCEL_TOKEN/.test(k))))
     throw Error("The capture job must not receive upload credentials");
-  const { inputs, key, downloads } = keyed({ harness, env, wallToolchain, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, start });
+  const { inputs, key, downloads, assets } = keyed({ harness, env, wallToolchain, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, start });
   if (captureMeshes) {
-    if (!downloads || !inputs.toolchain.decoder) throw Error("Mesh capture requires pinned downloads and assets");
+    if (!downloads || !assets) throw Error("Mesh capture requires pinned downloads and assets");
     if (existsSync(store) && readdirSync(store).length) throw Error("Mesh capture requires a fresh empty store. Refusing reuse.");
   }
   if (downloads) data = snapshotData(downloads);
@@ -360,19 +357,10 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
     // A world with no pin of its own is built with the assets the harness commit pins.
     if (!existsSync(pin)) {
       try {
-        installTaken(src, env.WK_ASSETS);
+        installAssets(src, env.WK_ASSETS);
       } catch (e) {
         return fail(`the assets of harness commit ${inputs.harness}: ${e.message}`);
       }
-    }
-    const decoder = "game/addons/meshopt_decoder";
-    // Archive excludes native build products. Carry over a local decoder
-    // only when the entire tracked extension matches this harness revision.
-    if (existsSync(pin) && existsSync(join(src,decoder))) {
-      const local = join(harness,decoder);
-      verify(local,inventory(join(src,decoder)),"bin");
-      cpSync(join(local,"bin"),join(src,decoder,"bin"),{recursive:true});
-      verify(join(src,decoder,"bin"),inputs.toolchain.decoder);
     }
     const out = join(runDir, "out");
     const cmd = (command ?? ((s, p, o, f) => lockedBuild(s, p, o, key.slice(0, 16), f, captureMeshes)))(src, join(placeDir, "place.json"), out, inputs.flags);
@@ -414,7 +402,7 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
       const {commit} = JSON.parse(readFileSync(pin));
       if (!/^[a-f0-9]{40}$/u.test(commit)) return fail("Invalid archived assets.lock.json commit");
       complete[r.verdict ? "previewInputs" : "release"] = { assets: commit, downloads, files: {
-        player: inventory(join(out,"player"),".godot"), tiles: inventory(join(out,"tiles")),
+        assets: inventory(join(out,"assets")), tiles: inventory(join(out,"tiles")),
       }};
     }
     if (captureMeshes) {

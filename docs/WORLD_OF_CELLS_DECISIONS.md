@@ -138,7 +138,7 @@ that distance:
   numbers, at 37.8°, 60° and 70° N.
 - A change of scale in the browser build: frame time, with a parked, a
   slow and a fast car.
-- Whether Godot's physics accepts the uneven scale on its shapes.
+- Whether the physics engine accepts the uneven scale on its shapes.
 - A synthetic place across the 180° line.
 - All of these tests also run at the equator and near the poles, at
   about 80 to 84°. The exclusion above about 85° is part of what the
@@ -154,8 +154,7 @@ to the tile. A change of the common scale happens only at an origin move
 (see point 2).
 
 **Why.** The game's numbers (32-bit floats) get coarser far from the
-origin. Godot's own documentation puts the limit for a third-person game
-at about 4–8 km.
+origin, so meshes shake and collision fails far from it.
 
 **Evidence** (measured, native and browser alike). A 103 m car drive,
 moved away from the origin:
@@ -283,54 +282,18 @@ simplified.
 
 Owner: approved 2026-11-18
 
-## 9. File format: own format for the game, 3D Tiles as a check
+## 9. File format: 3D Tiles
 
-**Decision.** The game keeps the harness's own tile format. The harness
-adds an export to OGC 3D Tiles 1.1 (an open standard for streaming 3D map
-tiles, with glTF meshes inside), checked with the official validator and
-viewed in a standard viewer as a second opinion. Adopt one finding now:
-ship ready-made normals and building meshes, which load about twice as
-fast.
+**Decision.** The world is one OGC 3D Tiles 1.1 tileset, an open standard
+for streaming 3D map tiles with glTF meshes inside. The official validator
+checks it and a general viewer can open it. It replaced the proposal of a
+format of our own (2026-11-19).
 
 **Why.** The owner said he "strongly prefer[s] using a battle-tested
-format". The measurements below are what that choice would cost today.
+format".
 
-**Evidence** (measured on the second place's 193 tiles).
-
-- **Valid.** The export passed the official validator in every variant: 0
-  errors, 0 warnings.
-- **Size.** Godot's built-in reader reads only the plain variant, which
-  is 2.3 times today's download: 26.75 vs 11.51 MB gzip.
-- **Smaller variants refused.** Quantized, meshopt and Draco (the
-  compressed glTF variants) fail to load in Godot on desktop and in the
-  browser. Two of them would be smaller than today: meshopt 10.13 MB,
-  Draco 6.11 MB gzip. The quantized one loads with a small add-on written in
-  GDScript, but its positions are then off by up to 3.5 mm.
-- **Exactness.** Read through the built-in reader, only 184 of 654,926
-  drawn vertices came back exact; the test run reported errors up to
-  2.7 mm, so shared tile borders no longer match bit for bit. Collision
-  ground from the physics variant did come back exact (11,223 of 11,223
-  faces).
-- **Lost.** Collision layers (water on its own layer) and the per-triangle
-  owner the car reads (which road or area it is on). Reported by the test
-  run.
-- **Speed.** Loading all tiles took 1766 ms as plain glTF vs 3084 ms in
-  today's format in the browser (1191 vs 2631 ms native); the gain comes
-  from the ready-made normals and building meshes, not the format. In the
-  browser the longest single step stayed the same (33 vs 34 ms), so no
-  less stutter there.
-- **The full 3D Tiles add-on** (C++) does not run in Godot's browser build
-  today.
-
-**Open.**
-
-- Whether to revisit if Godot's reader gains the compressed variants and
-  exact positions.
-- At the owner's request an experiment is planned to make Godot read the
-  standard's compressed variants on desktop and in the browser. This
-  decision is revisited on its result.
-
-Owner: approve / change
+The contract is [TILES3D_FORMAT.md](TILES3D_FORMAT.md); its reasons are in
+[TILES3D_DECISIONS.md](TILES3D_DECISIONS.md).
 
 ## 10. The tests: locality and shared borders
 

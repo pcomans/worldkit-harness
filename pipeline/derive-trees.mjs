@@ -21,11 +21,12 @@ import { mergeTrees, treeFiles } from "./lib/derive-trees.mjs";
 import { pointInMultiPolygon } from "./lib/geometry.mjs";
 import { readOsmFeatures } from "./lib/osm.mjs";
 import { buildInputs } from "./lib/shared-cache.mjs";
-import { placeOutlines, validatePlace } from "./lib/place.mjs";
+import { placeOutlines } from "./lib/place.mjs";
 import { placeLand } from "./lib/piers.mjs";
 import { createProjection } from "./lib/projection.mjs";
 import { TREE_INVENTORY_READERS, readTreeInventory } from "./lib/tree-inventory.mjs";
-import { cellsTouched, loadWorldTree, writeTreesFiles } from "./lib/world-tree.mjs";
+import { cellsTouched, writeTreesFiles } from "./lib/world-tree.mjs";
+import { measurementRoot, measurementTree } from "./lib/measurement-root.mjs";
 
 const args = process.argv.slice(2);
 const option = (name) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
@@ -39,14 +40,12 @@ if (!recipe || unknown.length || (option("inventory") == null) !== (option("read
 const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 using inputs = buildInputs();
 const { placePath, place, input } = inputs.recipe(recipe);
-validatePlace(place, { path: placePath });
+const root = measurementRoot({ recipe, placePath, place, world: option("world") });
 const projection = createProjection(place.origin);
 const features = [...readOsmFeatures(place.osm, projection)];
 const { land: clip, piers } = placeLand(place, projection, features, placePath);
-const root = option("world") ?? place.world;
-if (!root) throw new Error(`${placePath} has no world tree (its "world"), and no --world was given: the trees are written into the tree`);
 const placeCells = cellsTouched(projection, { rings: [...placeOutlines(place).map((ring) => ring.map((p) => projection.toPlan(p))), ...piers.land.flatMap((pier) => pier.area.flat())] });
-const tree = loadWorldTree(root, { origin: place.origin, placeId: place.id, placeCells });
+const tree = measurementTree(root, { origin: place.origin, placeId: place.id, placeCells });
 // The place's trees: those on its land (the land the build draws), from each source.
 const onLand = (plan) => pointInMultiPolygon(plan, clip);
 const mapTrees = features.filter((f) => f.point && f.tags.natural === "tree" && onLand(f.point))

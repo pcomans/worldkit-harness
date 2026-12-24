@@ -11,6 +11,8 @@ import { parseArgs } from "node:util";
 
 import { loadPlace, validatePlace } from "../../pipeline/lib/place.mjs";
 import { dryRunIo, fetchPlace, networkIo } from "./fetch-flow.mjs";
+import { backUpInputs } from "./inputs-backup.mjs";
+import { shellWord } from "./shell-word.mjs";
 import { skeletonPlace, snapToCells } from "./fetch-plan.mjs";
 
 // The most a dry run may read: indexes, checksums, EPT hierarchy files.
@@ -82,9 +84,10 @@ export async function fetchCommand(argv, { root, network = networkIo, log = cons
     : network({ root, maxBytes });
   const commit = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" });
   const harness = commit.status === 0 ? commit.stdout.trim() : null;
+  const cacheDir = values.cache ? resolve(values.cache) : join(cacheRoot(), "geofabrik");
   const run = (placePath,place) => fetchPlace({
     root, place, placePath, newPlace, region: values.geofabrik, latestSnapshot: Boolean(values["latest-snapshot"]), latestInventory: Boolean(values["latest-inventory"]), harness,
-    cacheDir: values.cache ? resolve(values.cache) : join(cacheRoot(), "geofabrik"),
+    cacheDir,
     eptUrl: values.ept ?? null,
   }, io);
   if (values.download) {
@@ -94,13 +97,16 @@ export async function fetchCommand(argv, { root, network = networkIo, log = cons
         terrain:resolve(dirname(staged),newPlace.terrain)} : loadPlace(staged);
       return run(staged,recipe);
     });
+    backUpInputs(placePath, cacheDir, log);
   } else await run(placePath,place);
   let last;
   if (values.download) last = `downloaded ${io.downloaded()} bytes of the ${maxBytes} this run allowed`;
   else {
     const plan = io.plan();
     if (plan.bytes == null) {
-      throw new Error(`the dry run has no byte total: ${plan.unplanned.length} steps not planned${plan.unplanned.length ? ` (${plan.unplanned.join("; ")})` : ""}, ${plan.unsized.length} of ${plan.files} downloads of unknown size${plan.unsized.length ? ` (e.g. ${plan.unsized.slice(0, 3).join(", ")})` : ""}`);
+      const why = [...plan.unplanned];
+      if (plan.unsized.length) why.push(`${plan.unsized.length} of ${plan.files} downloads of unknown size (e.g. ${plan.unsized.slice(0, 3).join(", ")})`);
+      throw new Error(`the dry run has no byte total:\n${why.join("\n")}\nRepeat the dry run with\nnode tools/fetch_place.mjs ${argv.map(shellWord).join(" ")}`);
     }
     last = `the dry run's total: ${plan.bytes} bytes against --max-bytes${plan.bound ? ", an upper bound" : ""}: ${plan.downloads} bytes in ${plan.files} downloads${plan.bound ? " (a terrain export counted at most, by its pixels in whole 256-pixel tiles and 64 KiB of header)" : ""} ` +
       `and ${plan.read} bytes of indexes, checksums and descriptions, which a download reads and counts again`;

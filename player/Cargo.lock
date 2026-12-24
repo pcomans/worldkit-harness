@@ -246,7 +246,7 @@ version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76a5cf9d05ffa9c878c447b33b069605e890ebcd36d2761f86367873c2ecaa7f"
 dependencies = [
- "windows-sys 0.101.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -257,7 +257,7 @@ checksum = "2c2d00c1b2d84cef823d89d4da02ad8ff1e76c969e029da990b40f16dc834221"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.101.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1396,8 +1396,7 @@ checksum = "bff34eb29ff4b8a8688bc7299f14fb6b597461ca80fec03ed7d22939ab33e48f"
 [[package]]
 name = "bevy_pbr"
 version = "0.20.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1138d6ed9bbcc43a4d83878062869c20d4292f1112b177acfc1a20cf6ae14f3e"
+source = "git+https://github.com/pcomans/bevy?rev=4d6c0fb3bdd45a8ed98c5296fcfef43235e2fd02#4d6c0fb3bdd45a8ed98c5296fcfef43235e2fd02"
 dependencies = [
  "arrayvec",
  "bevy_app",
@@ -1483,7 +1482,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-time",
- "windows-sys 0.101.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -4837,7 +4836,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54a351c59c9045dfd196da7bc84279dbe6d891c2fc0bb19b988de169dd60f1c9"
 dependencies = [
  "libc",
- "windows-sys 0.101.0",
+ "windows-sys 0.45.0",
 ]
 
 [[package]]
@@ -5528,7 +5527,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.101.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6833,8 +6832,7 @@ dependencies = [
 [[package]]
 name = "wesl"
 version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fdd8f9619baa4c7bde4df0899d6f626b70ee92d6e9c18c5f74473419b5bb6fa6"
+source = "git+https://github.com/webgpu-tools/wesl-rs?rev=7372b438f6ce67489c600abee84dc991c843ad97#7372b438f6ce67489c600abee84dc991c843ad97"
 dependencies = [
  "annotate-snippets",
  "anstream",
@@ -6855,14 +6853,12 @@ dependencies = [
 [[package]]
 name = "wesl-core"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84dd3e600497eda0b47afcd21bd84c8953a9dfce7e93ed27a38ba97ac0747e03"
+source = "git+https://github.com/webgpu-tools/wesl-rs?rev=7372b438f6ce67489c600abee84dc991c843ad97#7372b438f6ce67489c600abee84dc991c843ad97"
 
 [[package]]
 name = "wesl-macros"
 version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac8767ec26e75262a8e581d5f188b1f63a288baaf885bb33c9f4f73a693e06fc"
+source = "git+https://github.com/webgpu-tools/wesl-rs?rev=7372b438f6ce67489c600abee84dc991c843ad97#7372b438f6ce67489c600abee84dc991c843ad97"
 dependencies = [
  "itertools 0.15.0",
  "proc-macro2",
@@ -7046,8 +7042,7 @@ dependencies = [
 [[package]]
 name = "wgsl-parse"
 version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37cee524ba5cfabfd65d10a316b646f8a4c50f3663e7e787471f21b783261f47"
+source = "git+https://github.com/webgpu-tools/wesl-rs?rev=7372b438f6ce67489c600abee84dc991c843ad97#7372b438f6ce67489c600abee84dc991c843ad97"
 dependencies = [
  "annotate-snippets",
  "derive_more",
@@ -7062,8 +7057,7 @@ dependencies = [
 [[package]]
 name = "wgsl-types"
 version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e119dd12e57d937397535201959ddddb5dbf26505402db5ef305ebb1ca9a7e5f"
+source = "git+https://github.com/webgpu-tools/wesl-rs?rev=7372b438f6ce67489c600abee84dc991c843ad97#7372b438f6ce67489c600abee84dc991c843ad97"
 dependencies = [
  "half",
  "itertools 0.15.0",
@@ -7488,6 +7482,7 @@ dependencies = [
  "bytemuck",
  "image",
  "js-sys",
+ "ktx2",
  "libc",
  "postcard",
  "rapier3d",
@@ -7499,6 +7494,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "wgpu-types",
 ]
 
 [[package]]

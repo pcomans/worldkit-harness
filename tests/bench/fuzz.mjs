@@ -81,6 +81,7 @@ function meshChecks(label, { chunks }, g, S) {
     const [i0, j0] = [tile.x * cells, -(tile.z + 1) * cells];
     for (let j = 0; j <= cells; j += 1) for (let i = 0; i <= cells; i += 1) heights[j * (cells + 1) + i] = height(i0 + i, j0 + j);
     const mesh = meshTile({ tile, cells, G, isGround, keepsShape: () => false, survey: createSurvey(heights, cells, G), outlineMm: OUTLINE_MM, verticalM: 0.15 });
+    if (mesh.beyond) throw new Error(`${label} tile ${at}: ${mesh.beyond.text}`);
     // Areas (doubled mm²) and boundary lengths (mm) by owner, mesh and partition.
     const meshArea = new Map();
     const edges = new Map();

@@ -6,8 +6,7 @@
 // radius), east N(lat0)·cos(lat0)·Δlon (the prime-vertical radius times
 // cos(lat0)); metresPerDegree gives both, and every other place that turns
 // degrees into metres (tile sizes, pixel sizes, the view tools) calls it.
-// The game's EarthFrame.metres_per_degree is its one copy in GDScript; both
-// are held to one table (tests/fixtures/projection-cases.json).
+// Both are held to one table (tests/fixtures/projection-cases.json).
 //
 // It is true at the origin and drifts away from the origin's parallel:
 // east-west lengths at Δnorth from it come out too long by about
@@ -20,11 +19,11 @@
 // still self-consistent (OSM, terrain, clip polygon and typed content all go
 // through this one projection); typed metres fit the map best near the
 // origin.
-// World coordinates follow Godot: +X east, +Y up, -Z north, so world
+// World coordinates: +X east, +Y up, -Z north, so world
 // [x, z] = [east, -north].
 // Plan lives inside a build: what the harness stores or ships of a place on
 // the Earth (pieces, accepts' patches, the tree's lists, the roof heights'
-// outline digests, drive.json) is [lon, lat], read through this projection,
+// outline digests) is [lon, lat], read through this projection,
 // and its readers decode tiles by their address (quad-grid.mjs tileLonLat).
 // Not yet: decks.json's plan line digests and cells (docs/DECKS.md; its
 // method version names the frame they were measured in).

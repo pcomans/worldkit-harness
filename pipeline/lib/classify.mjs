@@ -461,7 +461,7 @@ function parkingSides(tags, notRead) {
     if (key) {
       const v = tags[key];
       if (v === "lane") {
-        const orientationKey = [`${key}:orientation`, `parking:${side}:orientation`, "parking:both:orientation"].find((k) => tags[k] != null);
+        const orientationKey = [`parking:${side}:orientation`, "parking:both:orientation"].find((k) => tags[k] != null);
         const orientation = orientationKey ? tags[orientationKey] : "parallel";
         if (PARKING_M[orientation] != null) sum += PARKING_M[orientation];
         else if (!notRead.includes(`${orientationKey}=${orientation}`)) notRead.push(`${orientationKey}=${orientation}`);

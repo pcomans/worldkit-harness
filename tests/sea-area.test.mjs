@@ -12,6 +12,7 @@ import test from "node:test";
 
 import { readOsmFeatures } from "../pipeline/lib/osm.mjs";
 import { loadPlace } from "../pipeline/lib/place.mjs";
+import { placeGridCells } from "../pipeline/lib/place-cells.mjs";
 import { cellBounds } from "../pipeline/lib/quad-grid.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
 import { nonPhysicalKey, seaAreaCells } from "../pipeline/lib/sea-area.mjs";
@@ -34,7 +35,7 @@ function classify(dir, options, codes) {
   const features = readOsmFeatures(place.osm, projection);
   const reach = clipGeoJson(place).features[0].geometry;
   const rings = reach.type === "Polygon" ? [reach.coordinates] : reach.coordinates;
-  return seaAreaCells({ cells: codes.map((code) => ({ code, rect: rectOf(code) })), features, reach: rings.map((polygon) => polygon.map(toPlan)) });
+  return seaAreaCells({ cells: codes.map((code) => ({ code, rect: rectOf(code) })), features, reach: rings.map((polygon) => polygon.map(toPlan)), within: () => true });
 }
 const at = (list) => list.map((k) => OPEN.cells[k]);
 
@@ -54,7 +55,7 @@ test("the open row: water two blocks from the land and an island's neighbours ar
   assert.deepEqual(found.land, at(OPEN.land).sort());
   assert.deepEqual(found.undecided, []);
   assert.deepEqual(found.refused.map((r) => r.code), at(OPEN.refused).sort());
-  assert.deepEqual(found.refused.map((r) => r.features.map((f) => `${f.key} ${f.kind}`)), [["w41 natural=water (salt)"]]);
+  assert.deepEqual(found.refused.map((r) => r.features.map((f) => `${f.key} ${f.kind}`)), [["w41 landuse=industrial + natural=water"]]);
   assert.deepEqual(found.standing.map((s) => s.code), at(OPEN.standing).sort());
   const kinds = Object.fromEntries(found.standing.map((s) => [s.code, s.features.map((f) => `${f.key} ${f.kind}`)]));
   assert.deepEqual(kinds[OPEN.cells[8]], ["w42 bridge=yes + highway=primary"]);
@@ -70,8 +71,8 @@ test("the open row: water two blocks from the land and an island's neighbours ar
 // or nothing physical, and its role (sea-area.mjs ROLES): what may STAND in
 // the sea (a bridge and what is on it, a tunnel or tube, a breakwater or
 // groyne, a seamark, buoy or lighthouse: the cell is sea, the object
-// listed); what REFUSES the cell (a pier or quay, the water itself with a
-// key not known, water with a hole in it); and LAND evidence, everything
+// listed); what REFUSES the cell (a pier or quay, water also mapped
+// as something else, water with a hole in it); and LAND evidence, everything
 // else physical (an islet, rock, a wetland, a land use, a building, a road
 // or path not on a bridge or in a tunnel, a power tower): the cell is
 // undecided. A boundary of any kind is a line on the map: nothing listed.
@@ -97,8 +98,6 @@ const LAND = {
   // A seamark's name alone still marks something in the water.
   seamark_named: { nodes: [{ id: 9011, point: [350, 60], tags: { "seamark:name": "a rock" } }], why: "seamark:name=a rock", role: "stands" },
   power_tower: { nodes: [{ id: 9007, point: [350, 60], tags: { power: "tower" } }], why: "power=tower", role: "land" },
-  // `type` is known on a relation only.
-  water_type_way: { ways: [{ id: 39, points: square(330, 150, 20), tags: { natural: "water", type: "multipolygon" } }], why: "type=multipolygon", role: "refuses" },
   bare_rock: { ways: [{ id: 15, points: square(330, 150, 20), tags: { natural: "bare_rock" } }], why: "natural=bare_rock", role: "land" },
   wetland: { ways: [{ id: 16, points: square(330, 150, 20), tags: { natural: "wetland" } }], why: "natural=wetland", role: "land" },
   pier: { ways: [{ id: 17, points: [[300, 60], [340, 60]], tags: { man_made: "pier" } }], why: "man_made=pier", role: "refuses" },
@@ -117,7 +116,6 @@ const LAND = {
   building_tunnel: { ways: [{ id: 33, points: square(300, 100, 10), tags: { building: "yes", tunnel: "yes" } }], why: "building=yes, tunnel=yes", role: "stands" },
   passage: { ways: [{ id: 34, points: [[300, 60], [340, 60]], tags: { highway: "footway", tunnel: "building_passage" } }], why: "highway=footway, tunnel=building_passage", role: "land" },
   water_building: { ways: [{ id: 35, points: square(300, 100, 20), tags: { building: "yes", water: "pond" } }], why: "building=yes", role: "refuses" },
-  water_depth: { ways: [{ id: 43, points: square(300, 100, 60), tags: { natural: "water", depth: "5", name: "deep water" } }], why: "depth=5", role: "refuses" },
   water_hole: {
     ways: [{ id: 37, points: [[205, -10], [440, -10], [440, 290], [205, 290], [205, -10]], tags: {} }, { id: 38, points: square(320, 120, 30), tags: {} }],
     relations: [{ id: 380, members: [["way", 37, "outer"], ["way", 38, "inner"]], tags: { type: "multipolygon", natural: "water" } }],
@@ -139,6 +137,15 @@ test("anything mapped in a water cell that is not known to be water or to descri
     if (role === "land") assert.match(found.undecided[0].why, new RegExp(`^land evidence in a water cell: ${source} \\(`, "u"), name);
     if (kind) assert.equal(listed.kind, kind, name);
   }
+});
+
+// A map import's own numbers, how salt or deep the water is: the water's own.
+test("a water body is water whatever else it says of itself; a tag naming another thing refuses the cell", () => {
+  const tags = { natural: "bay", "import:OBJECTID": "12", "import:SHAPE_AREA": "3.5", ele: "0", salt: "yes", tidal: "yes", depth: "5" };
+  const run = (extra) => classify(temporaryDir(), { layout: "beside", ways: [{ id: 43, points: square(300, 100, 60), tags: { ...tags, ...extra } }] }, [CELLS.E]);
+  assert.deepEqual(run({}).sea, [CELLS.E]);
+  assert.equal(run({ "disused:man_made": "pier" }).refused.length, 1);
+  assert.deepEqual(run({ embankment: "yes" }).refused[0].features[0].keys, ["embankment=yes"]);
 });
 
 // Labels and lines on the map, nothing built: a boundary of any kind, a
@@ -193,10 +200,10 @@ test("the side of the coastline is read at its nearest point, a corner too: E is
   const shore = classify(join(dir, "shore"), { layout: "beside", coast: [[[250, 400], [250, -100]]] }, [CELLS.E]);
   assert.deepEqual([shore.sea, shore.shore], [[], [CELLS.E]]);
   // Along its west side exactly (the line between SW and E).
-  const edge = seaAreaCells({ cells: [{ code: "CELL", rect: [100, 0, 300, 200] }], features: [{ source_key: "w1", tags: { natural: "coastline" }, point: null, line: [[100, 900], [100, -900]], area: null }], reach: [[[[-1000, -1000], [1000, -1000], [1000, 1000], [-1000, 1000]]]] });
+  const edge = seaAreaCells({ within: () => true, cells: [{ code: "CELL", rect: [100, 0, 300, 200] }], features: [{ source_key: "w1", tags: { natural: "coastline" }, point: null, line: [[100, 900], [100, -900]], area: null }], reach: [[[[-1000, -1000], [1000, -1000], [1000, 1000], [-1000, 1000]]]] });
   assert.deepEqual([edge.sea, edge.land, edge.shore], [[], [], ["CELL"]]);
   // And along its south side (which the cell's own rectangle misses).
-  const south = seaAreaCells({ cells: [{ code: "CELL", rect: [100, 0, 300, 200] }], features: [{ source_key: "w1", tags: { natural: "coastline" }, point: null, line: [[-900, 0], [900, 0]], area: null }], reach: [[[[-1000, -1000], [1000, -1000], [1000, 1000], [-1000, 1000]]]] });
+  const south = seaAreaCells({ within: () => true, cells: [{ code: "CELL", rect: [100, 0, 300, 200] }], features: [{ source_key: "w1", tags: { natural: "coastline" }, point: null, line: [[-900, 0], [900, 0]], area: null }], reach: [[[[-1000, -1000], [1000, -1000], [1000, 1000], [-1000, 1000]]]] });
   assert.deepEqual([south.sea, south.land, south.shore], [[], [], ["CELL"]]);
 });
 
@@ -233,10 +240,10 @@ test("a cell whose nearest coastline point is a node the segment's arithmetic do
   const coast = (line) => ({ source_key: "w1", tags: { natural: "coastline" }, point: null, line, area: null });
   const cells = [{ code: "CELL", rect: [100, 100, 300, 280] }];
   const reach = [[[[-300, 0], [400, 0], [400, 500], [-300, 500]]]];
-  const island = seaAreaCells({ cells, features: [coast(ring)], reach });
+  const island = seaAreaCells({ within: () => true, cells, features: [coast(ring)], reach });
   assert.deepEqual([island.sea, island.undecided], [["CELL"], []]);
   // Reversed, the ring is wound clockwise: a data error, undecided.
-  const lake = seaAreaCells({ cells, features: [coast([...ring].reverse())], reach });
+  const lake = seaAreaCells({ within: () => true, cells, features: [coast([...ring].reverse())], reach });
   assert.deepEqual([lake.land, lake.undecided.map((u) => u.code)], [[], ["CELL"]]);
 });
 
@@ -252,9 +259,9 @@ test("beyond the tip of a sharp turn of the coastline: water past a thin peninsu
   const reach = [[[[-600, -300], [400, -300], [400, 300], [-600, 300]]]];
   // Not water by the land's side of one segment alone: the middle (250, 100)
   // is left of the way back west and right of the way out east.
-  const water = seaAreaCells({ cells, features: [coast(peninsula)], reach });
+  const water = seaAreaCells({ within: () => true, cells, features: [coast(peninsula)], reach });
   assert.deepEqual([water.sea, water.undecided], [["CELL"], []]);
-  const land = seaAreaCells({ cells, features: [coast([...peninsula].reverse())], reach });
+  const land = seaAreaCells({ within: () => true, cells, features: [coast([...peninsula].reverse())], reach });
   assert.deepEqual([land.land, land.undecided], [["CELL"], []]);
 });
 
@@ -267,7 +274,7 @@ test("side-by-side cells the coastline puts on opposite sides, with no coastline
   const coast = (key, line) => ({ source_key: key, tags: { natural: "coastline" }, point: null, line, area: null });
   const reach = [[[[-5000, -5000], [5000, -5000], [5000, 5000], [-5000, 5000]]]];
   const cells = [{ code: "A", rect: [0, 0, 100, 100] }, { code: "B", rect: [100, 0, 200, 100] }];
-  const found = seaAreaCells({ cells, features: [coast("w1", [[-50, 900], [-50, -900]]), coast("w2", [[250, 900], [250, -900]])], reach });
+  const found = seaAreaCells({ within: () => true, cells, features: [coast("w1", [[-50, 900], [-50, -900]]), coast("w2", [[250, 900], [250, -900]])], reach });
   assert.deepEqual([found.sea, found.land, found.undecided.map((u) => u.code)], [[], [], ["A", "B"]]);
   assert.match(found.undecided[0].why, /^the coastline puts it on the land side and its neighbour B on the other, with no coastline in either: the coastline is wrong or missing between them$/u);
 });
@@ -278,7 +285,7 @@ test("a standing structure that runs past the extract's edge is marked so", () =
   // Land west of x −900 (the coast running north).
   const coast = { source_key: "w1", tags: { natural: "coastline" }, point: null, line: [[-900, -900], [-900, 900]], area: null };
   const bridge = { source_key: "w2", tags: { highway: "motorway", bridge: "yes" }, point: null, line: [[-500, 50], [2000, 50]], area: null };
-  const found = seaAreaCells({ cells: [{ code: "C", rect: [0, 0, 100, 100] }], features: [coast, bridge], reach: [[[[-1000, -1000], [1000, -1000], [1000, 1000], [-1000, 1000]]]] });
+  const found = seaAreaCells({ within: () => true, cells: [{ code: "C", rect: [0, 0, 100, 100] }], features: [coast, bridge], reach: [[[[-1000, -1000], [1000, -1000], [1000, 1000], [-1000, 1000]]]] });
   assert.deepEqual(found.sea, ["C"]);
   assert.equal(found.standing[0].features[0].leaves_extract, true);
 });
@@ -313,7 +320,7 @@ const BRIDGE = (() => {
   const box = (x0, y0, x1, y1) => [[[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]];
   const outline = { source_key: "w2", tags: { man_made: "bridge" }, point: null, line: null, area: box(-20, -2000, 20, -100) };
   const deckRoad = { source_key: "w3", tags: { highway: "primary", bridge: "yes", layer: "1" }, point: null, line: [[0, -2000], [0, -100]], area: null };
-  const run = (extra, bridge = [outline, deckRoad]) => seaAreaCells({ cells, features: [coast, ...bridge, { source_key: "w9", point: null, line: null, area: null, ...extra }], reach });
+  const run = (extra, bridge = [outline, deckRoad]) => seaAreaCells({ within: () => true, cells, features: [coast, ...bridge, { source_key: "w9", point: null, line: null, area: null, ...extra }], reach });
   const what = (r) => (r.sea.length ? "sea" : r.refused.length ? "refused" : r.undecided.length ? "undecided" : "?");
   const role = (r) => r.standing[0]?.features.find((f) => f.key === "w9")?.role;
   return { box, outline, deckRoad, run, what, role };
@@ -341,8 +348,8 @@ test("on the bridge is the bridge: whatever is mapped on or under a bridge's out
     assert.equal(what(r), "sea", `${name}: ${JSON.stringify(r)}`);
     assert.equal(role(r), "stands", name);
   }
-  // Water under the deck is still water: a water body carrying a key not known refuses the cell.
-  assert.equal(what(run({ tags: { natural: "water", salt: "yes" }, area: box(-15, -540, 15, -460) })), "refused");
+  // Water under the deck is still water: a water body also mapped as another thing refuses the cell.
+  assert.equal(what(run({ tags: { natural: "water", landuse: "industrial" }, area: box(-15, -540, 15, -460) })), "refused");
 });
 
 test("on the bridge: a pier area under a deck way, partly beyond its strip and with no bridge outline, stands; the cell is sea", () => {
@@ -413,4 +420,50 @@ test("off the bridge: the same pier area with no deck over it refuses its cell; 
   assert.equal(what(beside), "refused", JSON.stringify(beside));
   const station = run({ tags: { man_made: "monitoring_station" }, point: [15, -500] }, []);
   assert.equal(what(station), "undecided", JSON.stringify(station));
+});
+
+// A mainland east of a straight coast (its land on the left going north), over
+// squares 100 m a side; the sea area ends 20 m short of the first one's west side.
+test("a square the coastline runs through is built as sea when most of it is water inside the sea area, and only then", () => {
+  const coast = { source_key: "w1", tags: { natural: "coastline" }, line: [[230, 500], [230, 90], [170, 90], [170, -500]] };
+  const cell = (x, y, more) => ({ code: `${x},${y}`, rect: [x * 100, y * 100, x * 100 + 100, y * 100 + 100], ...more });
+  const run = (cells, west = -1000) => seaAreaCells({
+    cells, features: [coast], reach: [[[[-9000, -9000], [9000, -9000], [9000, 9000], [-9000, 9000]]]],
+    within: ([x]) => x > west,
+  });
+  const found = run([cell(0, 0), cell(1, 0), cell(2, 1), cell(3, 1)]);
+  assert.deepEqual([found.sea, found.shore, found.shore_built, found.land], [["0,0"], ["1,0", "2,1"], ["1,0"], ["3,1"]]);
+  // A square the sea area takes in only partly is read for its coast alone.
+  const partly = run([cell(0, 0, { partly: true }), cell(1, 0, { partly: true }), cell(3, 1, { partly: true })]);
+  assert.deepEqual([partly.sea, partly.shore, partly.shore_built, partly.land], [[], ["1,0"], ["1,0"], []]);
+  assert.deepEqual(run([cell(1, 0, { partly: true })], 160).shore_built, []);
+  // An island wound the wrong way says nothing about its cell's water.
+  const ring = [[210, 10], [290, 10], [290, 90], [210, 90], [210, 10]];
+  const island = (line) => seaAreaCells({
+    cells: [cell(2, 0)], features: [{ ...coast, line }], within: () => true, reach: [[[[-9000, -9000], [9000, -9000], [9000, 9000], [-9000, 9000]]]],
+  }).shore_built;
+  assert.deepEqual([island(ring), island([...ring].reverse())], [[], []]);
+});
+
+test("a mostly wet shore square the sea area's ring cuts is built, with no deck planned in it, unless the outline touches it", () => {
+  const [x, y] = CELLS.E.split("/").slice(1).map(Number);
+  // A plan point `u` squares east and `v` north of E's south-west corner.
+  const { west, south, east, north } = cellBounds(CELLS.E);
+  const lonLat = (u, v) => [west + u * (east - west), south + v * (north - south)];
+  const plan = (u, v) => projection.toPlan(lonLat(u, v));
+  const all = [[[[-9000, -9000], [9000, -9000], [9000, 9000], [-9000, 9000]]]];
+  // Sea west of a coast at u 1.8; the ring takes in E whole and the next square to u 1.7.
+  const run = (clip) => placeGridCells({
+    place: { sea_area: [lonLat(-0.1, -0.1), lonLat(1.7, -0.1), lonLat(1.7, 1.1), lonLat(-0.1, 1.1)] }, projection, seaRecord: all,
+    features: [{ source_key: "w1", tags: { natural: "coastline" }, point: null, area: null, line: [plan(1.8, 9), plan(1.8, -9)] }],
+    clip: [[clip]],
+  });
+  const box = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  const [shore, land] = [`16/${x + 1}/${y}`, `16/${x + 2}/${y}`];
+  const found = run(box(...plan(2.2, 0.2), ...plan(2.8, 0.8)));
+  assert.deepEqual([found.seaArea.sea, found.seaArea.shore_built, found.seaCodes], [[CELLS.E], [shore], [CELLS.E, shore]]);
+  assert.deepEqual([0.5, 1.5, 2.5].map((u) => found.deckInPlace(plan(u, 0.5))), [true, false, true]);
+  const [x0, y0, x1, y1] = found.lattice.rect(16, x + 2, y).map((v) => v / 1000);
+  const touched = run(box(x0, y0 + 50, x1, y1 - 50));
+  assert.deepEqual([touched.landGridCells.map((c) => c.id), touched.seaArea.touched, touched.seaCodes], [[land], [shore], [CELLS.E]]);
 });

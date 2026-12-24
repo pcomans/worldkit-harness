@@ -205,7 +205,7 @@ test("signal 5: the build's spots by their size, a decided one explained by its 
   const todo = {
     failing: [{ id: "retaining_wall:w9" }],
     items: [
-      { id: "retaining_wall:w9", kind: "retaining_wall", at: [10, -20], size_m: 3, did: "x", failing: "past the limit", view: { at: [10, 5, -20], player: "1,2,3,90" } },
+      { id: "retaining_wall:w9", kind: "retaining_wall", at: [10, -20], size_m: 3, did: "x", failing: "past the limit", view: { at: [10, 5, -20], from: [1, 3], heading: 90, player: "1.5,2.5,ground,90" } },
       { id: "bridge_end:w8", kind: "bridge_end", at: [0, 0], size_m: 1, did: "a gap" },
       { id: "tunnel_mouth:w7:end", kind: "tunnel_mouth", at: [5, 5], size_m: 0.01, size_before_piece_m: 8, did: "a piece", decision: { decision: "piece", piece: "p" } },
     ],

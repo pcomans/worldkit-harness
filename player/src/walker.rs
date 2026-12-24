@@ -1,5 +1,7 @@
 //! The person: walking, running, the jetpack, and the camera behind them.
 
+use std::f32::consts::{PI, TAU};
+
 use bevy::{
     animation::{AnimationTargetId, animated_field, animation_curves::AnimationCurve},
     input::mouse::AccumulatedMouseMotion,
@@ -11,6 +13,7 @@ use bevy_rapier3d::prelude::*;
 use crate::{
     car::Car,
     geo::Frame,
+    jetpack::{self, Flight},
     look,
     menu::Screen,
     options::{Options, Place},
@@ -31,7 +34,8 @@ const GRAVITY: f32 = 14.0;
 pub struct GoTo(pub Option<Place>);
 
 pub fn plugin(app: &mut App) {
-    app.init_resource::<Look>()
+    app.add_plugins(jetpack::plugin)
+        .init_resource::<Look>()
         .init_resource::<GoTo>()
         .add_systems(Startup, spawn)
         .add_systems(
@@ -78,6 +82,15 @@ pub struct Look {
     pub idle_s: f32,
 }
 
+impl Look {
+    /// Turns the view by so many radians to the right and down.
+    pub fn drag(&mut self, by: Vec2) {
+        self.idle_s = 0.0;
+        self.yaw -= by.x;
+        self.pitch = (self.pitch - by.y).clamp(-1.5, 1.5);
+    }
+}
+
 #[derive(Component)]
 struct Body;
 
@@ -87,7 +100,7 @@ struct Avatar(Handle<Gltf>);
 
 fn spawn(mut commands: Commands, server: Res<AssetServer>) {
     commands.insert_resource(Avatar(server.load("avatar.glb")));
-    commands.spawn((look::camera(), Carried));
+    look::spawn_camera(&mut commands, Carried);
     commands
         .spawn((
             Walker {
@@ -114,7 +127,12 @@ fn spawn(mut commands: Commands, server: Res<AssetServer>) {
                 ..default()
             },
         ))
-        .with_child((Body, Transform::from_xyz(0.0, -HALF_HEIGHT, 0.0), Visibility::default()));
+        .with_child((
+            Body,
+            Flight::default(),
+            Transform::from_xyz(0.0, -HALF_HEIGHT, 0.0),
+            Visibility::default(),
+        ));
 }
 
 /// Goes to the place asked for once the release says where the world begins.
@@ -138,7 +156,7 @@ fn enter(
         let Some(place) = go.0.take() else { return };
         place
     } else {
-        let place = options.at.unwrap_or(release.start());
+        let place = options.start(release);
         *frame = Frame::at(place.lonlat);
         place
     };
@@ -151,7 +169,7 @@ fn enter(
     look.yaw = -place.heading_deg.to_radians();
     look.pitch = place.pitch_deg.to_radians();
     // The avatar faces +Z, the camera -Z.
-    body.rotation = Quat::from_rotation_y(look.yaw + std::f32::consts::PI);
+    body.rotation = Quat::from_rotation_y(look.yaw + PI);
     look.fixed = options.shot.is_some() && options.at.is_some_and(|p| p.height.is_some());
     // Without a height, wait high up and come down on whatever is there.
     transform.translation = frame.to_scene(place.lonlat, place.height.unwrap_or(400.0) as f64)
@@ -173,9 +191,7 @@ fn turn(
         cursor.visible = false;
     }
     if cursor.grab_mode == CursorGrabMode::Locked && motion.delta != Vec2::ZERO {
-        look.idle_s = 0.0;
-        look.yaw -= motion.delta.x * 0.0025;
-        look.pitch = (look.pitch - motion.delta.y * 0.0025).clamp(-1.5, 1.5);
+        look.drag(motion.delta * 0.0025);
     }
 }
 
@@ -237,7 +253,11 @@ pub fn walk(
     };
     if walker.held.is_some() {
         if below == Ground::Solid
-            && let Some(y) = floor(transform.translation + Vec3::Y * 2000.0)
+            // Someone who stood here already stays under what is overhead.
+            && let Some(y) = (!walker.landing)
+                .then(|| floor(transform.translation + Vec3::Y * HALF_HEIGHT))
+                .flatten()
+                .or_else(|| floor(transform.translation + Vec3::Y * 2000.0))
         {
             if std::mem::take(&mut walker.landing) || transform.translation.y < y + HALF_HEIGHT {
                 transform.translation.y = y + HALF_HEIGHT + 0.05;
@@ -296,6 +316,7 @@ pub fn walk(
 pub fn follow(
     mut look: ResMut<Look>,
     mut viewer: ResMut<Viewer>,
+    debug: Res<crate::debug::Debug>,
     context: ReadRapierContext,
     walker: Single<(Entity, &Walker, &Transform), Without<Camera3d>>,
     car: Option<Single<Entity, With<Car>>>,
@@ -304,7 +325,7 @@ pub fn follow(
     let (entity, walker, at) = walker.into_inner();
     let (mut camera, view, projection) = camera.into_inner();
     if let (Some(size), Projection::Perspective(lens)) = (view.physical_viewport_size(), projection) {
-        viewer.sharpness = size.y as f32 / (2.0 * (lens.fov / 2.0).tan());
+        viewer.sharpness = size.y as f32 / (2.0 * (lens.fov / 2.0).tan()) * debug.detail as f32 / 100.0;
     }
     camera.rotation = Quat::from_rotation_y(look.yaw) * Quat::from_rotation_x(look.pitch);
     viewer.position = at.translation;
@@ -342,7 +363,6 @@ struct Clips {
     /// With the speed each was made for, m/s.
     walk: (AnimationNodeIndex, f32),
     run: (AnimationNodeIndex, f32),
-    hover: AnimationNodeIndex,
 }
 
 /// Puts the avatar on the person once it has arrived, then gives it clips of its own.
@@ -380,9 +400,9 @@ fn dress(
             .cloned()
             .ok_or(format!("the avatar has no clip {name:?}"))
     };
-    let [idle, mut walk, mut run, hover] = [clip("Idle")?, clip("Walk")?, clip("Run")?, clip("Hover")?];
+    let [idle, mut walk, mut run] = [clip("Idle")?, clip("Walk")?, clip("Run")?];
     let paces = (in_place(&mut walk, hips), in_place(&mut run, hips));
-    let (graph, nodes) = AnimationGraph::from_clips([idle, walk, run, hover].map(|c| clips.add(c)));
+    let (graph, nodes) = AnimationGraph::from_clips([idle, walk, run].map(|c| clips.add(c)));
     commands.entity(*player).insert((
         AnimationGraphHandle(graphs.add(graph)),
         AnimationTransitions::new(),
@@ -390,7 +410,6 @@ fn dress(
             idle: nodes[0],
             walk: (nodes[1], paces.0),
             run: (nodes[2], paces.1),
-            hover: nodes[3],
         },
     ));
     Ok(())
@@ -428,7 +447,7 @@ fn animate(
     time: Res<Time>,
     look: Res<Look>,
     walker: Single<(&Walker, Option<&KinematicCharacterControllerOutput>, &mut Visibility)>,
-    mut body: Single<&mut Transform, With<Body>>,
+    body: Single<(&mut Transform, &mut Flight), With<Body>>,
     avatar: Option<Single<(&mut AnimationPlayer, &mut AnimationTransitions, &Clips)>>,
     mut aloft_s: Local<f32>,
 ) {
@@ -447,20 +466,45 @@ fn animate(
         *aloft_s + time.delta_secs()
     };
     let aloft = *aloft_s > 0.12;
-    if speed > 0.3 {
-        let lean = if aloft {
-            (speed / 40.0).min(1.0) * 45.0
-        } else {
-            ((speed - WALK) / (RUN - WALK)).clamp(0.0, 1.0) * 8.0
-        };
-        // The avatar faces +Z.
-        let heading = Quat::from_rotation_y(across.x.atan2(across.z)) * Quat::from_rotation_x(lean.to_radians());
-        body.rotation = body.rotation.slerp(heading, 1.0 - (-10.0 * time.delta_secs()).exp());
+    let dt = time.delta_secs();
+    let toward = |now: &mut f32, target: f32, rate: f32| *now += (target - *now) * (1.0 - (-rate * dt).exp());
+    let (mut body, mut flight) = body.into_inner();
+    toward(&mut flight.aloft, aloft as u8 as f32, 8.0);
+    if !aloft && flight.aloft < 0.01 {
+        flight.aloft = 0.0;
     }
+    toward(&mut flight.ahead, (speed / JET).min(1.0), 4.0);
+    // Enough to hang in the air, more to climb or race, and little on the way down.
+    let push = if walker.flying {
+        (0.45 + 0.55 * (speed.max(walker.velocity.y) / JET) + 0.4 * (walker.velocity.y / JET).min(0.0)).clamp(0.1, 1.0)
+    } else {
+        0.0
+    };
+    toward(&mut flight.thrust, push, 12.0);
+
+    // The avatar faces +Z.
+    let faces = body.rotation * Vec3::Z;
+    let now = faces.x.atan2(faces.z);
+    let heading = if speed > 0.3 { across.x.atan2(across.z) } else { now };
+    let turn = (heading - now + PI).rem_euclid(TAU) - PI;
+    let (lean, bank) = if aloft {
+        // Into the turn.
+        ((speed / JET).min(1.0) * 55.0, (-turn * 0.5).clamp(-0.5, 0.5))
+    } else {
+        (((speed - WALK) / (RUN - WALK)).clamp(0.0, 1.0) * 8.0, 0.0)
+    };
+    let stance =
+        Quat::from_rotation_y(heading) * Quat::from_rotation_z(bank) * Quat::from_rotation_x(lean.to_radians());
+    let rate = if aloft { 5.0 } else { 10.0 };
+    body.rotation = body.rotation.slerp(stance, 1.0 - (-rate * dt).exp());
+    // On the ground the body tips about its feet, and in the air about the pack that carries it.
+    let pivot = Vec3::Y * 1.05 * flight.aloft;
+    body.translation = Vec3::NEG_Y * HALF_HEIGHT + pivot - body.rotation * pivot;
     let Some(avatar) = avatar else { return };
     let (mut player, mut transitions, clips) = avatar.into_inner();
     let (clip, rate) = match speed {
-        _ if aloft => (clips.hover, 1.0),
+        // The jetpack bends the body from here.
+        _ if aloft => (clips.idle, 1.0),
         // Beyond the clip's own pace, part of the speed comes from longer strides, as it does for real runners.
         s if s > 2.2 => (clips.run.0, (s / clips.run.1).min((s / clips.run.1).powf(0.7))),
         s if s > 0.3 => (clips.walk.0, s / clips.walk.1),

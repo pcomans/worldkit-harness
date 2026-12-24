@@ -2,7 +2,7 @@
 // palette swatch (`swatch`, pipeline/kit/palette.json) on a prism, a stack,
 // a stage or a solid, and on a free solid's named triangle ranges
 // (`parts`); a surface naming none is massing.default's (the rule plain
-// boxes take: game/materials.json building). A `colour`, `roughness` or
+// boxes take: assets/materials.json building). A `colour`, `roughness` or
 // `metallic` anywhere in the file is refused with its reason. Read and
 // refused failing closed, and carried by the build into the tiles' solid
 // section as one group per swatch, near and far. Made-up buildings only

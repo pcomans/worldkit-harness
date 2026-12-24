@@ -129,6 +129,20 @@ test("a road's dead end ends square at its mapped end: no anchor past it on the 
   assert.equal(field.kindAt([0, 19.5]), "fit");
 });
 
+test("a vehicle ribbon stops at steps or a footway, including where several paths meet", () => {
+  const street = way("w50", { highway: "residential" }, [[0, 0], [20, 0]]);
+  const steps = way("w51", { highway: "steps" }, [[-10, 0], [0, 0]]);
+  const path = way("w52", { highway: "footway" }, [[20, 0], [40, 0]]);
+  const fork = way("w53", { highway: "path" }, [[20, 0], [30, 10]]);
+  const features = [street, steps, path, fork];
+  const { capsOf } = findStructures(features);
+  const paved = ribbonParts(street.line, 8, street.source_key, { caps: capsOf(street) }).flat();
+  for (const x of [-3, 23]) assert.ok(!pointInMultiPolygon([x, 0], paved), `vehicle pavement extends to ${x}`);
+  assert.deepEqual(capsOf(path), [true, false]);
+  const crossing = way("w54", { highway: "service" }, [[20, -20], [20, 0], [20, 20]]);
+  assert.deepEqual(findStructures([...features, crossing]).capsOf(street), [false, true]);
+});
+
 // The map can say a dead end ends round: a node tagged highway=turning_circle
 // or turning_loop at the end (a real place, 2026-12-04: two such ends cut
 // square at their node). Such an end keeps its round cap, unless a

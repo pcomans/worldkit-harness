@@ -1,12 +1,10 @@
-// A tile's drawn meshes, made by the build (PHP-218: the build writes 3D
-// Tiles itself; the old tile file, its game reader and the converter are
-// deleted): ground, skirts, faces, buildings, barrier boxes and pieces, in
+// A tile's drawn meshes, made by the build (PHP-218): ground, skirts, faces, buildings, barrier boxes and pieces, in
 // one shape (the "stage": per tile its palette, its parts and at T0 its
 // convex collision), the input of the tile writer
 // (pipeline/lib/tiles3d-write.mjs tileGlb).
 //
-// One change from export.gd (owner, 2026-12-03; docs/TILES3D_FORMAT.md,
-// Node tree and placement): skirts hang under every ground and water edge
+// Skirts (owner, 2026-12-03; docs/TILES3D_FORMAT.md, Node tree and
+// placement) hang under every ground and water edge
 // on the tile's rectangle at every level, `skirt_m` deep, drawn and never
 // collided with.
 //
@@ -21,8 +19,8 @@
 // the writer unmoved however far the tile lies from the place's origin (a
 // 32-bit metre is 2 to 8 mm wide 16 to 131 km out; the writer decides a
 // side by the whole millimetre: tiles3d-write.mjs sideFractions,
-// docs/TILES3D_DECISIONS.md D25); triangles in Godot's winding
-// (clockwise seen from their front), as export.gd wrote them.
+// docs/TILES3D_DECISIONS.md D25); triangles
+// clockwise seen from their front.
 
 import earcut from "earcut";
 
@@ -35,14 +33,14 @@ import { MIN_EAVE_M, roofHeightAt } from "./roof-shapes.mjs";
 import { tileId } from "./quad-grid.mjs";
 import { FLAT_SWATCH_MATERIALS, swatchMaterial } from "./swatch-library.mjs";
 
-const MATERIALS = JSON.parse(readFileSync(new URL("../../game/materials.json", import.meta.url), "utf8")).materials;
+const MATERIALS = JSON.parse(readFileSync(new URL("../../assets/materials.json", import.meta.url), "utf8")).materials;
 export const BARRIER_CLASSES = Object.freeze(["fence", "wall", "retaining_wall", "hedge", "guard_rail"]);
 const HEIGHT_UNITS = 10_000;
 const KINDS = ["pieces", "decks"];
 // createTileWriter validates the texture set for the selected game.
 const SWATCH_MATERIAL = new Map(PALETTE.swatches.map((s) => [s.id, s.material]));
 
-/** Whether a tile level draws buildings' undersides (the game's rule, WorldLoader.draws_undersides). */
+/** Whether a tile level draws buildings' undersides (only where a player can stand under them). */
 export const drawsUndersides = (level) => level <= 1;
 
 const fail = (where, why) => {
@@ -88,7 +86,7 @@ export function tileStage(mesh, { level, rect, skirt_m, name }) {
   if (!Array.isArray(rect) || rect.length !== 4 || !rect.every(Number.isInteger) || !(rect[0] < rect[2] && rect[1] < rect[3])) fail(where, `rect ${JSON.stringify(rect)}: [west, south, east, north] in whole plan millimetres`);
   if (!(typeof skirt_m === "number" && skirt_m > 0)) fail(where, `skirt depth ${skirt_m}: skirts hang under every tile edge at every level, so it is a depth above 0 m`);
   const palette = mesh.palette.map(({ key, material }) => {
-    if (!MATERIALS[material]) fail(where, `palette key ${key}: material ${material} is not in game/materials.json`);
+    if (!MATERIALS[material]) fail(where, `palette key ${key}: material ${material} is not in assets/materials.json`);
     return [key, material];
   });
   const paletteOf = new Map(palette.map(([key], p) => [key, p]));
@@ -361,7 +359,7 @@ const apart = (lo1, hi1, lo2, hi2) => hi1 < lo2 || hi2 < lo1;
  *    separates), so every point of the water, its edges included, lies in
  *    a water texel. The triangles are the build's, before any skirt.
  * 2. Texels of grid cells (T2, grid level 16) the tile was not built for are 0:
- *    a tile's water lies only in its built cells (docs/TILES3D_LOADER.md),
+ *    a tile's water lies only in its built cells (docs/TILES3D_FORMAT.md),
  *    and water triangles cross a T3's or T4's cell lines by millimetres.
  *    256 texels a side line up with the cell lines at every tile level.
  *
@@ -726,7 +724,7 @@ export function slopedRoof(rings, planes, base, top, where) {
   return { at, cutsAlong, verts, normals, coords, sides, cut };
 }
 
-// A triangle facing n: Godot's front, clockwise seen from there.
+// A triangle facing n: clockwise seen from there.
 function tri(verts, normals, a, b, c, n) {
   if (dot(cross(sub(b, a), sub(c, a)), n) > 0) verts.push(a, c, b);
   else verts.push(a, b, c);
@@ -853,7 +851,7 @@ function barrierBoxes(barriers, where) {
 const apply = ({ basis: [X, Y, Z], origin }, [x, y, z]) => [0, 1, 2].map((k) => origin[k] + X[k] * x + Y[k] * y + Z[k] * z);
 const boxCorners = (t) => [-0.5, 0.5].flatMap((x) => [-0.5, 0.5].flatMap((y) => [-0.5, 0.5].map((z) => apply(t, [x, y, z]))));
 
-// A box as twelve triangles with face normals, outward, clockwise from outside (export.gd _box).
+// A box as twelve triangles with face normals, outward, clockwise from outside.
 function boxTriangles(t) {
   const c = boxCorners(t);
   const faces = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];

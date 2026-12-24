@@ -1,6 +1,6 @@
 # Tree models
 
-The files live in `worldkit-assets` under `trees/`. `game/trees/`
+The files live in `worldkit-assets` under `trees/`. `assets/trees/`
 is an installed copy that Git ignores. `tools/tree-models.mjs` writes to that copy:
 bring what it wrote to `worldkit-assets`, commit it there and write the
 pins again, as described in [world storage](WORLD_STORAGE.md#assets).
@@ -8,20 +8,17 @@ pins again, as described in [world storage](WORLD_STORAGE.md#assets).
 The game draws each tree the build places (docs/CHUNK_FORMAT.md, Street
 objects, Trees) with one of a few models of its species, exported from the
 species' study (`studies/<species>`, a seeded Blender generator). They live
-in the staged project under `trees/`. The build chooses models by
-variant. A [hosted player](PUBLISHING.md) retrieves the selected GLB on
-first use and verifies it against the object library. The asset index
-supplies the matching far-detail measurements.
+in the build's `assets/trees/`. The build chooses models by
+variant. The [player](../player/README.md) reads the chosen GLB on first use and
+checks its SHA-256.
 
-## What is in `game/trees/`
+## What is in `assets/trees/`
 
 ```
-game/trees/
+assets/trees/
   models.json             the list: format world-harness/tree-models, version 1
-  far.json                each model's far levels, measured: format world-harness/tree-far-levels, version 1
   <variant>/<i>.glb       a model: the i-th seed exported of that variant
   unknown/0.glb           the stand-in for a tree of no known species: magenta
-  .gdignore             keeps them out of Godot's texture import
 ```
 
 `models.json` has `variants`, one per tree variant of the kind table
@@ -56,13 +53,7 @@ foot at the origin:
 
 Both carry a second UV set, the wind: x the sway (growing with height above
 1 m), y the flutter (a card's corners away from where it is attached). The
-game draws them with the vegetation shaders (`game/shaders/vegetation_*`,
-`Vegetation` in `game/scripts/vegetation.gd`), lit like the world, swaying
-in the `vegetation_wind` global. `TreeModels` (`game/scripts/tree_models.gd`)
-reads a model and refuses one without exactly those two meshes, each one
-surface with its texture and the wind set, or with wind weights out of
-their range: sway 0 to 2 m, flutter none on the wood and at most 0.2 m on
-a card. (The glTF exporter writes a UV's v as 1 - v; the exporter stores
+player does not move trees in the wind yet, so it does not read this set. (The glTF exporter writes a UV's v as 1 - v; the exporter stores
 the wind's flutter flipped so the file holds it.)
 
 Unlit means each material's own colour, read through its graph: every
@@ -84,9 +75,7 @@ node tools/tree-models.mjs [--species=<variant>,...] [--seeds=1,2,3] [--reuse]
 
 For each variant named (all by default) it grows each seed with the study's
 own `render.py`, exports it with `tools/lib/tree_export.py`, copies the
-model in, then writes `models.json` and reads it back, and has the game
-measure every model's far levels into `far.json` (below, In the game; a
-real window, `$WH_GODOT`, under the lock). Blender runs as a
+model in, then writes `models.json` and reads it back. Blender runs as a
 separate program (`$WK_PYTHON`, Python with the `bpy` module, SciPy and
 scikit-image, which some studies use; paths.example.sh), each run under
 the machine lock, three at once. Scenes and exports stay in
@@ -115,51 +104,28 @@ three models (height ∝ dbh^b, least squares in logs: the curve each study
 grew its seeds on, b from about 0.3 to 0.8), and the chosen model is scaled
 by (dbh / model's dbh)^b. A tree without a trunk size is drawn at its
 model's own size varied by its id within ±15 % (`evidence.size` `guess`,
-flag 4). The player displays the stand-in with brown bark and green foliage. Use `--false-colors` to see the magenta source materials. The stand-in has no size of its own: with a trunk size it
+flag 4). The player draws such a tree as a generic street tree. `--debug unknown` shows a plain ball for each instead. The stand-in has no size of its own: with a trunk size it
 is drawn at the height that trunk gives on every species model together, a
 guess. A scale outside ×0.6 to ×1.6 (a trunk far from every model's, or an
 inventory's slip) is drawn at the range's end, a guess, and `model_from`
-says what the trunk asked. The game scales the model, its wind (the shader
-divides by the scale) and its collision.
+says what the trunk asked. The player scales the model and its collision.
 
-## In the game
+## In the player
 
-- **Levels of detail.** Made as a model is read (`TreeModels`), chosen by
-  the renderer by the tree's size on screen: the bark's three from Godot's
-  simplifier; the foliage's keep one card in 3, 8 and 20, each kept card
-  grown about its middle and its crown shade scaled by that model's own
-  growth and shade for the level, from `far.json`. They start at about 45,
-  110 and 220 m in a 1000-pixel-high view. Five trees at 20 to 300 m:
-  328,000 triangles to 172,000. Reading a model takes 0.05 to 0.35 s.
-- **Far levels, measured.** `game/tools/tree_far_levels.gd` (run by the
-  export) draws each level at the middle of its range as the game lights
-  it (sun and shadows, SSAO, SSIL, fog) beside the whole model drawn at
-  four times the resolution (`TreeFarLevels`), and steps the level's
-  growth and shade until its cover and brightness match. Leaves sit in
-  clusters that overlap, so how far fewer cards must grow differs from tree
-  to tree: from 0.56 to 1.0 of the square root of the cards left out
-  (the rule used before, which made sparse crowns up to twice as full at
-  300 m); and a crown of fewer cards shades itself less within the sun's
-  shadow range, so the first two levels are darkened by 0 to 26 %. The
-  game refuses a model `far.json` does not list as that file (SHA-256) or
-  lists for other levels. `far.json` has `levels` (`[[keep one card in,
-  from metres], ...]`) and `models`, by file: `sha256` and `far`, a
-  `[growth, shade]` per level.
-- **Checked.** `tree_far_levels_test` (a window test) draws every model so:
-  each level's cover and brightness within 20 % of the whole model's. On
-  the models and rule before (2026-12-21) 87 of 90 levels were outside;
-  now cover is 0.96 to 1.13 and brightness 0.88 to 1.02.
-- **Far leaves.** The foliage shader raises a leaf's alpha by a quarter
-  per mip level, so a far crown keeps its coverage: a fig at 100 to 300 m
-  no longer thins to bare branches.
-- **Collision.** At level 0 each tree has its trunk cylinder from the
-  library at its scale, on the world layer (a car or a walker stops at
-  it), left out of the ground's ray as a building is.
+`player/src/props.rs` draws the trees.
+
+- **Levels of detail.** Full leaves to 30 m, then one card in 4 to 80 m and
+  one in 16 beyond. The cards kept grow so that they cover what the whole
+  crown did, but no leaf grows past two fifths of the crown, and a crown of
+  under 1,000 cards is never thinned. The full bark is drawn to 25 m, and
+  beyond it a plain trunk in the bark's mean colour.
+- **Far leaves.** Each smaller size of a leaf texture raises its alpha
+  (`player/src/mips.rs`), so a far crown does not thin to bare branches.
+- **Collision.** Each tree has its trunk cylinder from the library at its
+  scale: a car or a walker stops at it.
 
 ## Not yet
 
-- A far level brighter than the whole model cannot be darkened past its
-  shade and one darker cannot be lightened (a vertex colour only darkens):
-  the darkest now, 0.88, is a level past the sun's shadow range.
-- Some real trees are wider than their model at any scale: the Bryant St
-  figs' crowns meet over the sidewalk; the fig model's crown is narrower.
+- Trees do not move in the wind.
+- Some real trees are wider than their model at any scale: a fig whose crown
+  meets the next one's over the sidewalk is drawn narrower.

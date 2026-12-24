@@ -50,6 +50,8 @@ test("the build's other checks fail it: the ground check, the gate's faults or u
   assert.deepEqual(verdict({ ...clean, checked: [{ level: 0, failures: [] }], gate: { faults: [], undrivable: [] } }).failures, []);
   // A drawn building box resting on nothing (rests-on.mjs, PHP-317): each one a failure, as said.
   assert.deepEqual(verdict({ ...clean, boxes: ["the building w1: a box rests on nothing"] }).failures, ["the building w1: a box rests on nothing"]);
+  // A tile whose land lies beyond its level's bound (far-mesh.mjs, beyond): drawn, and a failure, as said.
+  assert.deepEqual(verdict({ ...clean, tiles: ["level 1, tile a: off the survey"] }).failures, ["level 1, tile a: off the survey"]);
 });
 
 test("a skirt too deep is gone (skirts hang at each level's own depth, PHP-218): deepSkirts is refused by name", () => {

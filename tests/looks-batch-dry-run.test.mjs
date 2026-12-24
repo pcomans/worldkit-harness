@@ -3,12 +3,18 @@ import { createHash } from "node:crypto";
 // check, write) with a fake Browserbase wrapper and a fake fx writer. No real place, no network, no model call.
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createProjection } from "../pipeline/lib/projection.mjs";
+import { HEIGHTS_FORMAT, HEIGHTS_VERSION, METHOD_VERSION, outlineDigest } from "../pipeline/lib/roof-heights.mjs";
+import { prepareLook } from "../pipeline/lib/look-facade.mjs";
+import { readLook } from "../pipeline/lib/look-file.mjs";
+import { previewLook } from "../tools/lib/looks-geometry.mjs";
+import { writeHeightsFiles } from "../pipeline/lib/world-tree.mjs";
 import { BatchRefusal, runBatch } from "../tools/lib/looks-batch.mjs";
+import { gatewayFanOut } from "../tools/lib/looks-gateway.mjs";
 import { readLookPrompt } from "../tools/lib/looks-prompt.mjs";
 import { realSteps, HARNESS } from "../tools/lib/looks-steps.mjs";
 import { FAKE_BB, FAKE_FX } from "./looks-fakes.mjs";
@@ -51,6 +57,72 @@ function madeUpBatch(n, { thin = [], piers = [] } = {}) { // thin: building numb
 const PRICES = { input: 2, output: 10, cache_read: 0.2, source: "made-up list price" };
 const NONE = new Map();
 const steps = (m) => realSteps({ batch: m.batch, bb: m.bb, fx: m.fx, model: "vendor/kimi-test", tag: "k", settleStreetMs: 0, settleAerialMs: 0, challengeMs: 0, sessions: 1 });
+
+test("a photo refusal must belong to the planned map key on resume", async () => {
+  const m = madeUpBatch(1);
+  const dir = join(m.batch, "bundles/t1");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "no-look.json"), JSON.stringify({ id: "t1", key: "w9999", no_look: "edge-on" }));
+  await assert.rejects(runBatch({ batch: m.batch, steps: steps(m), refused: NONE, fromRun: "run-local" }), /no-look.json.*w1000/);
+});
+
+test("local authoring pauses at checked evidence and delivers only the validated map IDs without dispatch", async () => {
+  const m = madeUpBatch(2);
+  const { prepared } = await runBatch({ batch: m.batch, steps: steps(m), refused: NONE, prepare: true });
+  assert.deepEqual(prepared, ["t1", "t2"]);
+  assert.ok(!existsSync(join(m.batch, "report.json")));
+  const log = join(m.batch, "build.log");
+  const places = join(m.batch, "places");
+  mkdirSync(join(places, "world/world"), { recursive: true });
+  writeFileSync(join(places, "world/place.json"), JSON.stringify({ origin: ORIGIN }));
+  const resume = () => spawnSync(process.execPath, [
+    join(HARNESS, "tools/looks-batch.mjs"), m.batch, "--build-refusals", log,
+    "--from-run", "run-local", "--model", "local/writer", "--to-places", places,
+  ], { encoding: "utf8", env: { PATH: process.env.PATH, TMPDIR: tmpdir() } });
+  for (const id of prepared) {
+    const dir = join(m.batch, "bundles", id);
+    const fill = (file, value) => JSON.parse(readFileSync(join(dir, file + "-skeleton.json"), "utf8").replaceAll("FILL", value));
+    const answer = fill("answer", "cannot_tell"), basis = fill("basis", "none");
+    answer.shows_building = { answer: id === "t1" ? "yes" : "no", why: "synthetic" };
+    answer.confidence = "low";
+    answer.summary = "Seen in: none. Too little visible.";
+    if (id === "t1") {
+      answer.summary = "Seen in: t1-s1.jpg. Brick block with a cornice.";
+      answer.answers.family.pick = ["masonry_block"];
+      basis.family = "t1-s1.jpg";
+    }
+    answer.photos = { [id + "-s1.jpg"]: id === "t1" ? "usable" : "too_little" };
+    mkdirSync(join(dir, "run-local"));
+    writeFileSync(join(dir, "run-local/answer.json"), JSON.stringify(answer));
+    writeFileSync(join(dir, "run-local/basis.json"), JSON.stringify(basis));
+  }
+  writeFileSync(log, "no building is drawn from its map box in their place:\n  w1000: stale fit\n");
+  assert.match(resume().stderr, /w1000.*stale fit/);
+  writeFileSync(log, "ground check, level 0\n");
+  const done = resume();
+  assert.equal(done.status, 0, done.stderr);
+  assert.match(done.stdout, /w1000\/look.json/);
+  assert.ok(!existsSync(join(m.batch, "bundles/t2/look.json")));
+  const look = JSON.parse(readFileSync(join(m.batch, "bundles/t1/look.json")));
+  assert.equal(look.key.map_id, "w1000");
+  assert.deepEqual(look.parts[0].answers.family.pick, ["masonry_block"]);
+  assert.equal(look.written.model, "local/writer");
+  const report = JSON.parse(readFileSync(join(m.batch, "report.json")));
+  assert.deepEqual([report.written, report.no_look, report.cost, report.tokens], [1, 1, null, null]);
+  // Rebuilding a bundle keeps its run folders. A reused plan ID can now name another building.
+  for (const name of ["plan/batch.json", "plan/osm/bld.geojsonseq", "inputs/osm/world.geojsonseq"]) {
+    const file = join(m.batch, name);
+    writeFileSync(file, readFileSync(file, "utf8").replace("w1000", "w1700").replace('"@id":1000', '"@id":1700'));
+  }
+  const rebuilt = spawnSync(process.execPath, [join(HARNESS, "tools/looks-make.mjs"), m.batch, "t1"], { encoding: "utf8" });
+  assert.equal(rebuilt.status, 0, rebuilt.stderr);
+  const stale = resume();
+  assert.equal(stale.status, 2, stale.stdout);
+  assert.match(stale.stderr, /manifest\.json.*fresh run/);
+  assert.deepEqual(globSync("**/buildings/w1700/look.json", { cwd: places }), []);
+  writeFileSync(join(m.batch, "bundles/t1/plan.png"), "changed");
+  assert.match(resume().stderr, /plan.png does not match/);
+});
 
 test("a made-up batch goes from plan to one look per building, with every step real and Google and the model faked", async () => {
   const m = madeUpBatch(2);
@@ -102,6 +174,10 @@ const pier = (id) => ({ type: "Feature", properties: { "@type": "relation", "@id
 
 test("the joined map supplies the pier for the look and its preview, leaving the other building on ground", async () => {
   const m = madeUpBatch(2, { piers: [pier(7)] });
+  // The first building stands beyond the clip on its mapped pier.
+  writeFileSync(join(m.batch, "inputs/joined-place.json"), JSON.stringify({
+    origin: ORIGIN, clip_polygon: [[0.5004, 0.499], [0.504, 0.499], [0.504, 0.501], [0.5004, 0.501]],
+  }));
   await runBatch({ batch: m.batch, steps: steps(m), prices: PRICES, refused: NONE });
   for (const [id, support] of [["t1", "r7"], ["t2", "ground"]]) {
     const read = (file) => JSON.parse(readFileSync(join(m.batch, "bundles", id, file), "utf8"));
@@ -118,8 +194,85 @@ test("the preview catches a ground fit that is stale against the joined map", as
   await runBatch({ batch: m.batch, steps: real, prices: PRICES, refused: NONE });
   appendFileSync(join(m.batch, "inputs/osm/world.geojsonseq"), seq([pier(7)]));
   await real.write("t1", "run-fx-k");
-  const { preview } = JSON.parse(readFileSync(join(m.batch, "bundles/t1/run-fx-k/check.json"), "utf8"));
+  const { preview, valid } = JSON.parse(readFileSync(join(m.batch, "bundles/t1/run-fx-k/check.json"), "utf8"));
   assert.match(preview.error, /stands on r7.*standing on ground/);
+  assert.equal(valid, false);
+});
+
+test("a missing preview map stops both writers locally without a paid retry", async t => {
+  const m = madeUpBatch(1);
+  const real = steps(m);
+  await real.capture();
+  await real.aerial(["t1"]);
+  await real.bundles(["t1"]);
+  unlinkSync(join(m.batch, "inputs/osm/world.geojsonseq"));
+  const fx = await real.fanOut(["t1"]);
+  const read = name => JSON.parse(readFileSync(join(m.batch, "bundles/t1/run-fx-k", name + ".json")));
+  const content = JSON.stringify({ answer: read("answer"), basis: read("basis") });
+  const old = process.env.AI_GATEWAY_API_KEY;
+  t.after(() => {
+    if (old === undefined) delete process.env.AI_GATEWAY_API_KEY;
+    else process.env.AI_GATEWAY_API_KEY = old;
+  });
+  process.env.AI_GATEWAY_API_KEY = "unused";
+  const requests = [];
+  const gateway = await gatewayFanOut({
+    batch: m.batch, harness: HARNESS, ids: ["t1"], tag: "test",
+    fetchImpl: async (_, { body }) => {
+      requests.push(body);
+      return Response.json({ model: JSON.parse(body).model, id: "mock",
+        choices: [{ finish_reason: "stop", message: { content } }],
+        usage: { prompt_tokens: 1, completion_tokens: 1, cost: "0.10" } });
+    },
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(readFileSync(process.env.FAKE_FX_LOG, "utf8").trim().split("\n").length, 1);
+  assert.deepEqual(read("check").problems, []);
+  for (const run of [fx, gateway]) assert.match(run.fault, /world\.geojsonseq/);
+});
+
+test("the checker uses joined parts and the selected survey, even with a mapped height", async () => {
+  const m = madeUpBatch(1);
+  const inputs = join(m.batch, "inputs");
+  const project = createProjection(ORIGIN);
+  const part = RING.map(([x, y]) => [(x + ORIGIN.lon) / 2, y]);
+  appendFileSync(join(inputs, "osm/world.geojsonseq"), seq([feature(1234, part, { "building:part": "yes", height: "21" })]));
+  writeFileSync(join(inputs, "place/place.json"), JSON.stringify({ id: "preview", origin: ORIGIN }));
+  const measure = {
+    source_key: "w1000", outline_digest: outlineDigest([[RING.slice(0, -1).map(p => project.toPlan(p))]], project),
+    outline_m2: 740, shrink_m: 1, cells: 500, ground_m: 10, points: 1000, roof_points: 900, ground_share: 0.1,
+    roof_cells: 470, roof_m: 15, roof_high_m: 15.3, middle_spread_m: 0.2, top_m: 15.4, spread_m: 0.5,
+    low_level_m: 14.8, unchecked_sources: [], flags: [],
+  };
+  const selection = join(inputs, "place/world/selections/preview");
+  mkdirSync(selection, { recursive: true });
+  const body = {
+    place: "preview", square: "", format: HEIGHTS_FORMAT, version: HEIGHTS_VERSION, method: { version: METHOD_VERSION },
+    survey: { id: "test", flown: "2025-01-02", vertical_datum: "NAVD88", credit: "made up" }, buildings: [measure],
+  };
+  body.buildings.push({
+    ...measure, source_key: "w2000", ground_m: 18,
+    outline_digest: outlineDigest([[NEIGHBOUR.slice(0, -1).map(p => project.toPlan(p))]], project),
+  });
+  assert.deepEqual(writeHeightsFiles(selection, [body], { placeSquares: new Set([""]) }).failures, []);
+  await runBatch({ batch: m.batch, steps: steps(m), prices: PRICES, refused: NONE });
+  const { preview_height, preview } = JSON.parse(readFileSync(join(m.batch, "bundles/t1/run-fx-k/check.json"), "utf8"));
+  assert.equal(preview_height?.m, 15, JSON.stringify(preview));
+  assert.match(preview.ground, /guess.*10 m/);
+  assert.match(readFileSync(join(m.batch, "bundles/t1/facts.txt"), "utf8"), /Laser survey \(2025-01-02\)/);
+  const raw = JSON.parse(readFileSync(join(m.batch, "bundles/t1/look.json"), "utf8"));
+  const { generated } = previewLook(inputs, "w1000", raw);
+  assert.equal(generated.massing.neighbours[0].top_m, 33);
+  const member = {
+    id: "w1234", outline: part.slice(0, -1).map(p => project.toPlan(p).map(n => +n.toFixed(3))), lo_m: 0, hi_m: 21,
+    levels: null, ev: "measured: the map's height tag",
+  };
+  const expected = prepareLook(readLook(raw, "w1000"), {
+    ...generated.massing, members: [member], height: { m: 15, ev: "measured: survey" },
+  }, { mapMembers: ["w1234"] });
+  assert.deepEqual(generated.massing.members, [member]);
+  assert.deepEqual(generated.solids, expected.generated.solids);
+  assert.equal(preview.triangles, expected.generated.report.triangles);
 });
 
 test("two mapped piers under one centroid refuse the bundle before the writer", async () => {

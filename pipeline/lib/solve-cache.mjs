@@ -2,7 +2,7 @@
 // validation belong to the current invocation.
 import { grading, fitting, meshing } from "./solver-sources.mjs";
 import { createHash } from "node:crypto";
-import { globSync, linkSync, lstatSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from "node:fs";
+import { globSync, linkSync, lstatSync, mkdirSync, mkdtempDisposableSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { cacheRoot, restoreSolution, publishSolution } from "./shared-cache.mjs";
 import { dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -14,7 +14,7 @@ const pipeline = resolve(import.meta.dirname, "..");
 // V8 may encode the same coordinate as either an integer or a double.
 // Hash values in traversal order, independent of array storage or shared
 // references. Keep the binary serializer for the actual solved arrays.
-function fingerprint(inputs) {
+export function fingerprint(inputs) {
   const code = createHash("sha256");
   function visit(v) {
     if (v instanceof Map) {
@@ -41,6 +41,26 @@ function fingerprint(inputs) {
   return code.digest("hex");
 }
 
+// The checkout is checked several times for each of a hundred thousand
+// terrain windows: a file is read again only when the file system says it
+// is another one (its device, inode, size, or a time of its change), and
+// the folders are listed again only when one of them changed.
+const seen = new Map();
+const stateOf = (path) => {
+  const s = statSync(path, { bigint: true, throwIfNoEntry: false });
+  return s && `${s.dev} ${s.ino} ${s.size} ${s.mtimeNs} ${s.ctimeNs}`;
+};
+function unlessChanged(id, state, look) {
+  if (seen.get(id)?.state !== state) seen.set(id, { state, value: look() });
+  return seen.get(id).value;
+}
+const fileHash = (path) => unlessChanged(path, stateOf(path), () => hash(readFileSync(path)));
+function sourcesIn(patterns) {
+  const folders = [...new Set(patterns.map((p) => dirname(p)))];
+  return unlessChanged(patterns.join("\n"), folders.map((f) => stateOf(join(pipeline, f))).join("\n"),
+    () => globSync(patterns, { cwd: pipeline }).sort());
+}
+
 // Pin the checkout when the builder loads. A long wall solve may separate
 // loading the JS solver from its first call. Never publish an old solver's
 // output under the fingerprint of a later edit.
@@ -50,8 +70,8 @@ function installedSources(walls) {
       "walls/transfer/{source.mjs,survey-plan.mjs,observe.py}", "steps/fit-mapped-walls.mjs"]
     : ["steps/{read-site,map-layers,grade-ground}.mjs"];
   const code = createHash("sha256").update(fingerprint([process.version, process.platform, process.arch]));
-  for (const path of globSync(["lib/*.mjs", ...inputs], { cwd: pipeline }).sort())
-    code.update(path).update(hash(readFileSync(join(pipeline, path))));
+  for (const path of sourcesIn(["lib/*.mjs", ...inputs]))
+    code.update(path).update(fileHash(join(pipeline, path)));
   if (walls) code.update(readFileSync(join(pipeline, "../tools/lib/point-cloud-fetch.mjs")));
   code.update(readFileSync(join(pipeline, "../package-lock.json")));
   return code.digest("hex");
@@ -61,6 +81,10 @@ const gradingSources = installedSources(false);
 const wallSources = installedSources(true);
 
 export function solverVersion(stage) {
+  // A road section is one of a thousand in a solve: its code is named as it
+  // was when the builder loaded, and the roads stage round them all checks
+  // that it still is.
+  if (stage === "run") return fingerprint([grading.version, stage]);
   const walls = stage === "walls";
   const loaded = walls ? wallSources : gradingSources;
   if (installedSources(walls) !== loaded)
@@ -134,8 +158,8 @@ export function stageCache(place, stage, inputs) {
     const temp = join(transaction.path, stage);
     const local = load(file);
     // Remote synchronization is for regional solves. Avoid a remote
-    // listing and upload per terrain window.
-    const localOnly = stage === "window";
+    // listing and upload per road section or terrain window.
+    const localOnly = stage === "window" || stage === "run";
     const restored = !local && !localOnly && restoreSolution(stage, key, temp);
     const data = restored ? temp : local;
     let result = data ? decode(data) : solve();
@@ -164,7 +188,7 @@ export function stageCache(place, stage, inputs) {
       }
     }
     if (!localOnly && !restored) publishSolution(stage, key, file);
-    console.log(`${data ? "Reused" : "Saved"} ${stage} solution ${key.slice(0, 12)}`);
+    if (stage !== "run") console.log(`${data ? "Reused" : "Saved"} ${stage} solution ${key.slice(0, 12)}`);
     return result;
   }
   return { key, read };

@@ -6,6 +6,10 @@
 //
 // - shore: a coastline (natural=coastline) runs into the cell or along its
 //   side (a line with length in it grown by a millimetre): land and water.
+//   It is built as sea when most of it is water inside the sea area (of the
+//   middles of its sixteen parts, at least half), so that the sea reaches the
+//   coast (`shore_built`); what stands in it is not drawn. A cell the sea
+//   area takes in only partly is read for this alone.
 // - Otherwise the cell lies on one side of every coastline: land or water.
 //   OpenStreetMap draws the coastline with the land on its left. The side is
 //   read at the coastline nearest the cell's middle: the straight way from
@@ -25,8 +29,8 @@
 //   below): what may STAND in the sea (owner, 2026-11-25: "sea, plus what
 //   stands on it": a structure over or under the water is one object for
 //   the whole place, never the cell's ground), what REFUSES the cell (a
-//   pier, jetty or quay without coverage, the water body
-//   itself carrying a key not known; water with a hole in it),
+//   pier, jetty or quay without coverage, a water
+//   body also mapped as something else; water with a hole in it),
 //   and everything else physical, LAND EVIDENCE (an islet, a beach, a land
 //   use, a building, a road not on a bridge: most likely reclaimed land or
 //   an islet whose coastline is missing or wrong; a kind not in the table
@@ -62,7 +66,8 @@ import { compareSourceKeys } from "./util.mjs";
 
 // Keys known in a water cell, with the values allowed (true: any value; an
 // array: those values; a function: those it accepts), besides the
-// non-physical ones (nonPhysicalKey) and a ferry route's own (notSeaTags).
+// non-physical ones (nonPhysicalKey) and a ferry route's or a water body's
+// own (notSeaTags).
 export const SEA_KEYS = {
   // Water.
   natural: ["water", "bay", "strait"], water: true, landuse: ["basin", "reservoir"],
@@ -96,7 +101,7 @@ export const ROLES = [
   // Resolved decks already have coverage. Missing structures cannot be open water.
   ["refuses", "an unresolved pier, jetty or quay (see todo.json piers.refused)", (t) => pierTag(t) != null],
   // Refuses: the water body itself says more is there than water.
-  ["refuses", "the water itself carrying a key not known", (t) => isWater(t)],
+  ["refuses", "the water itself also mapped as something else", (t) => isWater(t)],
   // May stand in the sea.
   ["stands", "a bridge, its supports and anchorages, and what is on its deck", (t) => (hasKey(t, "bridge") && t.bridge !== "no") || t.man_made === "bridge" || ["bridge", "anchorage"].includes(t.building)],
   ["stands", "a tunnel or a tube", (t) => (t.tunnel != null && !["no", "building_passage"].includes(t.tunnel)) || t.man_made === "tunnel"],
@@ -133,9 +138,11 @@ export const nonPhysicalKey = (key) => {
 // its timetable, who may board) but one of OpenStreetMap's main feature
 // keys or of their families (MAIN_KEYS, `building:part`: a ferry mapped on
 // a road is still a road) and the ground's own (`embankment`, `cutting`).
+// A water body's tags are read the same way: how salt or deep it is and a map
+// import's own numbers say nothing against it being water.
 export const notSeaTags = ({ source_key: key, tags }) => Object.entries(tags).filter(([k, v]) => {
   if (nonPhysicalKey(k) || (k === "type" && key.startsWith("r"))) return false;
-  if (tags.route === "ferry" && k !== "route" && !MAIN_KEYS.includes(k.split(":")[0]) && !["embankment", "cutting"].includes(k)) return false;
+  if ((isWater(tags) || (tags.route === "ferry" && k !== "route")) && !k.split(":").some((part) => MAIN_KEYS.includes(part)) && !["embankment", "cutting"].includes(k)) return false;
   return !knownValue(SEA_KEYS[k], v);
 }).map(([k, v]) => `${k}=${v}`).sort();
 
@@ -145,7 +152,7 @@ const MAIN_KEYS = ["aerialway", "aeroway", "amenity", "barrier", "boundary", "br
 // A listed feature's kind, for counting (todo.json sea_area): what
 // it is, its tags of main feature keys, joined with " + " (known ones too:
 // "natural=water"); where none of its not-known keys is one of those, the
-// not-known keys follow in brackets ("natural=water (salt)"); with no main
+// not-known keys follow in brackets ("natural=water (embankment)"); with no main
 // key at all, its not-known tags. Only for the list: what a refused cell
 // becomes is the owner's decision.
 const keyOf = (kv) => kv.slice(0, kv.indexOf("="));
@@ -232,16 +239,17 @@ function clockwiseRings(coast) {
 }
 
 /**
- * cells: [{ code, rect: [west, south, east, north] }] in plan metres, the
- * sea area's cells off the outline; features: osm.mjs readOsmFeatures;
+ * cells: [{ code, rect: [west, south, east, north], partly? }] in plan metres,
+ * the sea area's cells off the outline (partly: not wholly in it); within(p):
+ * whether a plan point is in the sea area; features: osm.mjs readOsmFeatures;
  * reach: the extract's polygon in plan metres (a multipolygon). Returns
- * { sea, shore, land, undecided: [{ code, why, features? }], refused and
+ * { sea, shore, shore_built (the shore cells built as sea), land, undecided: [{ code, why, features? }], refused and
  * standing: [{ code, features: [{ key, keys | why, kind, role,
  * leaves_extract? }] }], clockwise_rings: [[way keys]] }, each sorted by
  * code (standing: sea cells with objects in them). Throws when there are
  * cells and the map has no coastline at all.
  */
-export function seaAreaCells({ cells, features, reach }) {
+export function seaAreaCells({ cells, features, reach, within }) {
   const coast = features.filter((f) => f.tags.natural === "coastline" && f.line?.length >= 2);
   if (cells.length && !coast.length) throw new Error("sea area: the map has no coastline (natural=coastline) to tell its cells' water from land: cut the extract to take in the coast round the sea area (tools/fetch_place.mjs)");
   const segments = coast.flatMap((f) => f.line.slice(1).map((b, k) => [f.line[k], b, f.source_key]));
@@ -260,32 +268,40 @@ export function seaAreaCells({ cells, features, reach }) {
     const w = d.width_m;
     return { line: d.feature.line, box, strip: ribbonParts(d.feature.line, w, d.key), strip_box: { min_x: box.min_x - w, min_y: box.min_y - w, max_x: box.max_x + w, max_y: box.max_y + w } };
   });
+  // Which side of the coastline a point lies on: { land } or
+  // { why }, the reason it cannot be told.
+  const decide = (p) => {
+    const side = sideOf(p, segments);
+    if (side.refused) return { why: side.refused };
+    const ring = side.ways.split(", ").map((key) => wrongWay.get(key)).find(Boolean);
+    if (ring) return { why: `the coastline nearest its middle (${side.ways}) is a closed ring wound clockwise (${ring.join(", ")}): water inside, land outside, a data error in the map` };
+    const way = [p, side.q];
+    if (lineLength(way) > 0 && Math.abs(clipLine(way, reach).reduce((sum, piece) => sum + lineLength(piece), 0) - lineLength(way)) > 1e-6) {
+      return { why: `the coastline nearest its middle (${side.ways}, ${Math.round(lineLength(way))} m off) lies past the map extract's edge on the way there, so a coastline the extract left out could be nearer` };
+    }
+    return { land: side.land };
+  };
+  // Whether most of a cell the coastline runs through is water inside the sea area.
+  const mostlySea = ([x0, y0, x1, y1]) => {
+    const middles = [1, 3, 5, 7].flatMap((u) => [1, 3, 5, 7].map((v) => [x0 + (u / 8) * (x1 - x0), y0 + (v / 8) * (y1 - y0)]));
+    return middles.filter((p) => within(p) && decide(p).land === false).length >= 8;
+  };
   const result = new Map(); // code -> { what, why?, features?, side }
   const sorted = [...cells].sort((a, b) => compareSourceKeys(a.code, b.code));
-  for (const { code, rect: [x0, y0, x1, y1] } of sorted) {
+  for (const { code, partly, rect: [x0, y0, x1, y1] } of sorted) {
     const rect = rectangle(x0, y0, x1, y1);
     const box = { min_x: x0, min_y: y0, max_x: x1, max_y: y1 };
     const crosses = (line, r = rect, b = box) => boundsOverlap(bounds([[line]]), b) && clipLine(line, r).some((piece) => lineLength(piece) > 0);
     // A coastline along the cell's side is shore too: the cell grown by a millimetre.
     const grown = rectangle(x0 - 0.001, y0 - 0.001, x1 + 0.001, y1 + 0.001);
     if (coast.some((f) => crosses(f.line, grown, { min_x: x0 - 0.001, min_y: y0 - 0.001, max_x: x1 + 0.001, max_y: y1 + 0.001 }))) {
-      result.set(code, { what: "shore" });
+      result.set(code, { what: "shore", built: mostlySea([x0, y0, x1, y1]) });
       continue;
     }
-    const middle = [(x0 + x1) / 2, (y0 + y1) / 2];
-    const side = sideOf(middle, segments);
-    if (side.refused) {
-      result.set(code, { what: "undecided", why: side.refused });
-      continue;
-    }
-    const ring = side.ways.split(", ").map((key) => wrongWay.get(key)).find(Boolean);
-    if (ring) {
-      result.set(code, { what: "undecided", why: `the coastline nearest its middle (${side.ways}) is a closed ring wound clockwise (${ring.join(", ")}): water inside, land outside, a data error in the map` });
-      continue;
-    }
-    const way = [middle, side.q];
-    if (lineLength(way) > 0 && Math.abs(clipLine(way, reach).reduce((sum, piece) => sum + lineLength(piece), 0) - lineLength(way)) > 1e-6) {
-      result.set(code, { what: "undecided", why: `the coastline nearest its middle (${side.ways}, ${Math.round(lineLength(way))} m off) lies past the map extract's edge on the way there, so a coastline the extract left out could be nearer` });
+    if (partly) continue;
+    const side = decide([(x0 + x1) / 2, (y0 + y1) / 2]);
+    if (side.why) {
+      result.set(code, { what: "undecided", why: side.why });
       continue;
     }
     if (side.land) {
@@ -355,9 +371,11 @@ export function seaAreaCells({ cells, features, reach }) {
     const r = result.get(code);
     result.set(code, { what: "undecided", why: `the coastline puts it on the ${r.side} side and its neighbour ${others.join(", ")} on the other, with no coastline in either: the coastline is wrong or missing between them` });
   }
-  const out = { sea: [], shore: [], land: [], undecided: [], refused: [], standing: [], clockwise_rings: rings };
+  const out = { sea: [], shore: [], shore_built: [], land: [], undecided: [], refused: [], standing: [], clockwise_rings: rings };
   for (const { code } of sorted) {
     const r = result.get(code);
+    if (!r) continue;
+    if (r.built) out.shore_built.push(code);
     if (r.what === "undecided") out.undecided.push({ code, why: r.why, ...(r.features ? { features: r.features } : {}) });
     else if (r.what === "refused") out.refused.push({ code, features: r.features });
     else out[r.what].push(code);

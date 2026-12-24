@@ -3,8 +3,9 @@
 The build (`pipeline/build-slice.mjs`) writes the world as one OGC 3D Tiles
 1.1 tileset: a `tileset.json`, subtree files and one GLB (glTF 2.0 binary)
 per tile with content, on the halving grid (WorldCRS84Quad). It is the only tile format:
-the game reads it (docs/TILES3D_LOADER.md), the build's own checks and tests
-read it (`pipeline/lib/glb-read.mjs`), and a general 3D Tiles viewer can
+the [player](../player/README.md) reads it (`player/src/tile.rs`,
+`player/src/release.rs`), the build's own checks and tests read it
+(`pipeline/lib/glb-read.mjs`), and a general 3D Tiles viewer can
 open it. This document is the contract between the writer
 (`pipeline/lib/tiles3d-write.mjs`) and every reader: everything a reader must
 handle is here, and nothing else occurs in the files.
@@ -71,8 +72,7 @@ TileMatrix counts rows from the north). Its id is `L/x/y`.
 | T0 (the sixteenth) | 18 | 60 x 76 m |
 
 **No shared step.** Points are not stored as whole steps of a world step
-(PHP-223, owner 2026-12-03: D5's exact shared points and the 2^23 float32
-steps are retired). Each mesh is quantized over its own tile's rectangle
+(PHP-223, owner 2026-12-03; docs/TILES3D_DECISIONS.md D22). Each mesh is quantized over its own tile's rectangle
 (Positions), so two tiles of one level hold the same horizontal position
 for a point on their shared side, and heights may differ between them by
 under half of either tile's height step (at most 0.36 mm at T0, measured in
@@ -113,8 +113,7 @@ or T4 side (four) the points are identical on each stretch where the cell on
 each side is built, a stretch's ends included (a point within one 16-bit
 step of a cell line lies on both stretches beside it). Beside a cell not
 built, a tile's side is the edge of the built world: its skirt hangs there
-and the game draws unknown ground over that cell at every distance
-(TILES3D_LOADER.md, Unknown is drawn loud), as beside a T0 to T2 tile with
+and nothing is known of that cell at any distance, as beside a T0 to T2 tile with
 no neighbour. A point on a side over its own tile's cells not built is
 refused.
 
@@ -173,7 +172,7 @@ tileset.json as they are; files are never named by the grid's x.
   2026-12-02).
 - **geometricError** halves per level (3D Tiles' implicit rule): 26214.4 m
   at L0, so 1.6 m at T4, 0.8, 0.4, 0.2 and 0.1 m at T0. In metres: there is
-  no transform anywhere in the tileset. The game's selection error of a
+  no transform anywhere in the tileset. The player's selection error of a
   tile at grid level L is the root's geometricError / 2^L.
 - No other top-level field occurs (no `extensions`, `extensionsUsed`,
   `properties`, `groups`, `statistics`).
@@ -251,8 +250,8 @@ view on a multiple of 8 bytes; codecs `0xA0` (attributes), `0xE1`
   `EXT_meshopt_compression`, `EXT_structural_metadata`,
   `KHR_mesh_quantization`, and `KHR_physics_rigid_bodies` in a T0 tile
   with a collider (every T0 tile with a mesh).
-- **asset.extras**: `{ "tile": "L/x/y" }`, the tile's own address. A reader
-  refuses a tile whose address is not the one it asked for.
+- **asset.extras**: `{ "tile": "L/x/y" }`, the tile's own address. The
+  build's reader refuses a tile whose address is not the one it asked for.
 
 ### Node tree and placement
 
@@ -279,10 +278,10 @@ tile's width W at its middle latitude by its height H (below): a viewer sees
 a T4 tile's far (south-east) corner about 0.2 m off its true WGS84 point
 (measured, 2026-12-05: 0.234 m at the equator, 0.211 m at 37.8° N, 0.186 m
 at 60° N; the projection-ellipsoid record's probe; from curvature and the
-narrowing toward the pole, which the flat rectangle leaves out). **The game does not use it**:
-it decodes positions from the tile's address and the mesh nodes'
-quantization (Positions) and checks only that the matrix is 16 finite
-numbers.
+narrowing toward the pole, which the flat rectangle leaves out). **The player does not use it**:
+it places the tile's frame on the ellipsoid from the tile's address
+(`player/src/geo.rs`) and decodes positions with the mesh nodes'
+quantization (Positions).
 
 **Kind nodes** under `placement`, those the tile has, in this order:
 `ground`, `water`, `buildings`, `barriers_fence`, `barriers_wall`,
@@ -315,8 +314,8 @@ to the tile's frame (x = t_x + s_x·q_x, likewise y and z), the standard
   height in metres (N and M the WGS84 ellipsoid's prime-vertical and
   meridional radii of curvature, φ_mid the tile's middle latitude, Δλ = Δφ =
   π/2^L the tile's side in radians; `metresPerDegree` in
-  pipeline/lib/projection.mjs, `EarthFrame.metres_per_degree` in the game,
-  both held to tests/fixtures/projection-cases.json), s_x = (2n+1)·W/65535, t_x = −n·W, s_z =
+  pipeline/lib/projection.mjs, held to tests/fixtures/projection-cases.json,
+  and `metres_per_degree` in player/src/geo.rs), s_x = (2n+1)·W/65535, t_x = −n·W, s_z =
   (2n+1)·H/65535, t_z = −n·H, for a whole n ≥ 0: the quantization covers the
   tile's rectangle grown by n whole tiles on every side. **Ground, water
   and decks have n = 0** (they are cut on the tile's sides; the writer
@@ -361,6 +360,8 @@ welding, winding counter-clockwise from the front, the feature table with
 
 - one primitive per **material**, a material being a name with its
   roughness and metallic;
+- in `pieces`, a [building's triangles](BUILDINGS.md#in-the-build) carry
+  its map ID in the feature table's `key`. Several buildings can share a primitive.
 - a convex hull's points are render vertices, as stored (quantized as its
   mesh node).
 - **ground and water collide without their skirts**: a T0 tile's ground and
@@ -398,40 +399,35 @@ tile coordinates as a light's [east fraction u, height in metres, south
 fraction v], standing on the ground that level's mesh draws. The reader
 turns the model -heading about +Y, scales it by `scale` in metres (not by
 the tile's frame) and places it at `at`; at level 0 it gives it the
-library's collision shape at that scale. The game refuses an entry with
-other keys, a number not whole, a heading over 65535, a scale not positive,
-or a kind, variant or model the library does not have, naming the tile and
-the entry.
+library's collision shape at that scale. The writer refuses an entry with
+other keys, a number not whole, a heading over 65535 or a
+scale not positive, naming the tile and the entry.
 
 ### Materials
 
 One glTF material per (name, roughness, metallic) the tile uses, `name` the
-game's material key (`terrain`, `area_*`, `road_vehicle`,
+material key (`terrain`, `area_*`, `road_vehicle`,
 `road_pedestrian`, `water`, `skirt`, `building`, the barrier classes,
 `piece`, `glass`, `glass_clear`, and `swatch_<id>` for each textured swatch:
 pipeline/lib/swatch-library.mjs tileMaterials), `pbrMetallicRoughness` with
-`baseColorFactor` (the linear form of the colour in `game/materials.json`,
+`baseColorFactor` (the linear form of the colour in `assets/materials.json`,
 or the swatch's palette colour, alpha 1, white for materials with
 vertex colours), `metallicFactor` and `roughnessFactor`: a piece's or deck's
 group's own, or a coloured building box's own, where it sets one, else the
-material's in `game/materials.json` (a swatch's: the palette's). A reader
+material's in `assets/materials.json` (a swatch's: the palette's). A reader
 maps the name to its own material and takes roughness and metallic from
 the factors.
 
 **Swatch materials** (PHP-318; docs/LOOKS.md, Textures): a building file's
 part in a textured swatch is a `pieces` primitive in `swatch_<id>`, without
-`COLOR_0`. The tile carries no texture, image or UV for it: the game holds
-the texture set and maps it face-aligned from the positions and normals.
-The game draws the set's roughness map as it is and refuses a factor more
-than 0.01 from the map's mean ("material swatch_<id>: roughness …; the game
-draws its texture set's roughness map, mean …"), and a `swatch_<id>` it
-has no set for ("material swatch_<id> is not one of the game's"). The
-plain boxes' `building` is drawn in `massing.default`'s set, checked the
-same way.
+`COLOR_0`. The tile carries no texture, image or UV for it: the release
+holds the texture set and the player maps it face-aligned from the
+positions and normals. The player draws the set's roughness map as it is.
+A `swatch_<id>` the release has no set for is drawn magenta. The plain
+boxes' `building` is drawn in `massing.default`'s set.
 
 **Glass** uses two entries in the material table, both confined to
-`pieces`. The game draws `glass` with a dark backing and `glass_clear`
-without one. The name determines the treatment. A viewer using only glTF
+`pieces`. The player draws `glass` darker and more opaque than `glass_clear`. The name determines the treatment. A viewer using only glTF
 factors sees opaque colours. These materials use the existing vertex
 attributes and collision shapes. Rebuild tiles to pick up the distinction,
 as a previously built `piece` has no record of which faces were panes.
@@ -450,15 +446,14 @@ as every node, has one primitive per material (name, roughness, metallic).
 `piece` on any other node kind, `COLOR_0` on a primitive in another
 material, and a vertex-coloured primitive without it are refused by the writer, by
 the build's reader ("a <kind> primitive in material <m> has COLOR_0", "…
-has no COLOR_0") and by the game ("attributes [...] in material <m>, not
-POSITION, NORMAL, _FEATURE_ID_0[ and COLOR_0]").
+has no COLOR_0").
 
 ### The water mask
 
 The water node goes in P3 (the water design): until then the build still
 writes water as the `water` node above and writes no mask (NOT YET BUILT:
 the raster, `pipeline/lib/tile-meshes.mjs` waterMask, is not called yet),
-and the game reads none (it refuses every texture until P3). The writer and
+and the player reads none. The writer and
 the build's reader (`pipeline/lib/glb-read.mjs`) handle masks now.
 
 A tile that holds water carries a **water mask**, and only such a tile: a
@@ -538,180 +533,125 @@ The writer refuses a tile with neither a mesh nor a mask.
 
 ## Refused input (deliberate differences from Cesium)
 
-The owner ruled on this list on 2026-12-03 (PHP-241). Our writer never
-writes any input below. Our readers refuse each one loudly, with the named
-error given here; they never read it by another route. Some of these inputs
-are valid 3D Tiles or glTF that Cesium reads; for others Cesium reports an
-error too. Each test's comment says which.
+The owner ruled on this list on 2026-12-03 (PHP-241). Our writer never writes
+any input below. The build's reader is to refuse each one loudly, with the
+named error given here, and never read it by another route. Some of these
+inputs are valid 3D Tiles or glTF that Cesium reads; for others Cesium reports
+an error too. Each test's comment says which.
 
 Each item has a test in the translated Cesium tests (docs/CESIUM_TESTS.md),
-named by its id. Where a reader does not yet refuse by name, the test is a
-known red on the ticket named.
+named by its id. Where it does not yet refuse by name, the test is a known red
+on the ticket named.
 
-The build's readers are pipeline/lib/glb-read.mjs (readSubtree, readTile).
-The game's readers are Tiles3DSubtree, Tiles3DGlb and TreeSource.
+The build's reader is pipeline/lib/glb-read.mjs (readSubtree, readTile). The
+player is no validator. It refuses a world of another `format_version` or
+without a start, a subtree or GLB that is not one or is cut short, and an
+accessor of another component type (`player/src/release.rs`,
+`player/src/tile.rs`); of the rest it relies on the writer.
 
 **Subtrees**
-- **No `contentAvailability`, or more than one entry in it.** Game:
-  "contentAvailability is not a list of one". Build: NOT YET (PHP-275; it
-  reads the subtree as if no tile had content, or reads the first entry).
-  Test: subtree.missing-content-availability.
-- **A bitstream without `availableCount`.** Game: "<name>: availableCount
-  <null>, <n> bits set". Build: NOT YET (PHP-275). Test:
+- **No `contentAvailability`, or more than one entry in it.** Build: NOT YET
+  (PHP-275; it reads the subtree as if no tile had content, or reads the first
+  entry). Test: subtree.missing-content-availability.
+- **A bitstream without `availableCount`.** Build: NOT YET (PHP-275). Test:
   implicit-subtree.available-count.
-- **A buffer view not on a multiple of 8 bytes.** Game: "a buffer view at
-  <o> of <n> bytes: not on a multiple of 8, or past the buffer's <b>".
-  Build: NOT YET (PHP-255; it reads it). Tests:
-  implicit-subtree.exact-bytes.game, implicit-subtree.exact-bytes.
-- **More than one buffer, even one no availability uses, or an external
-  buffer (one with a `uri`).** Game: "buffers is not a list of at most
-  one", "buffer 0 is not the internal buffer with a byteLength within the
-  body (<n> bytes)". Build: NOT YET (PHP-275; it reads it). Tests: subtree.unused-external-buffer.game,
+- **A buffer view not on a multiple of 8 bytes.** Build: NOT YET (PHP-255; it
+  reads it). Test: implicit-subtree.exact-bytes.
+- **More than one buffer, even one no availability uses, or an external buffer
+  (one with a `uri`).** Build: NOT YET (PHP-275; it reads it). Test:
   subtree.unused-external-buffer.
-- **A version other than 1.** Build: "not a subtree file (subt, version
-  1)". Game: "subtree version <v>, not 1". Tests:
-  implicit-subtree.header-refused; game/tests/world_tree_test.gd.
+- **A version other than 1.** Build: "not a subtree file (subt, version 1)".
+  Test: implicit-subtree.header-refused.
 - **Availability in the legacy schema: a bitstream named by `bufferView`
-  instead of `bitstream`.** Game: "<name>: no constant and no bitstream
-  view". Build: NOT YET (PHP-275; it crashes with an unnamed TypeError).
-  Test: subtree.legacy-buffer-view-refused.
-- **A subtree that is not a binary "subt" file: JSON, or a glTF.** Build:
-  "not a subtree file (subt, version 1)". Game: "not a subtree file (no
-  "subt" header)". Tests: implicit-subtree.forms-refused,
-  tileset.subtree-forms-refused.
+  instead of `bitstream`.** Build: NOT YET (PHP-275; it crashes with an
+  unnamed TypeError). Test: subtree.legacy-buffer-view-refused.
+- **A subtree that is not a binary "subt" file: JSON, or a glTF.** Build: "not
+  a subtree file (subt, version 1)". Test: implicit-subtree.forms-refused.
 
-**tileset.json** (the game's TreeSource)
-- **An asset.version other than "1.1"** (1.0, 0.0, 2.0, a number, none).
-  "asset.version is not 1.1 (a 3D Tiles 1.1 tileset)". Test:
-  tileset.version-refused.
-- **Top-level extension fields** (`extensions`, `extensionsUsed`,
-  `extensionsRequired`). NOT YET (PHP-262; read quietly). Test:
-  tileset.extension-required-refused.
-- **A root that is not the contract's: a tileset root with content or
-  implicit tiling of its own, or not two children.** "the root is not the
-  contract's: no content, two children (the grid's west and east level-0
-  tiles)". Test: tileset.octree-refused.
-- **A root without its geometric error or refine, or a refine other than
-  REPLACE exactly (ADD, "add" and "replace" too).** "root <name>:
-  geometricError <v>, refine <r>: not <e>, REPLACE". Tests:
-  tileset.geometric-error-from-parent, tileset.refine-refused.
-- **A root without content, a content without a uri, or a uri "".**
-  "root <name>: no content or subtrees uri template", "uri template <t>:
-  …". Test: tileset.root-content-refused.
-- **Contents as a `contents` array or in 3DTILES_multiple_contents (of one
-  content or more).** NOT YET by name (PHP-275; refused as a root without
-  content, "no content or subtrees uri template", naming neither). Test:
-  tileset.multiple-contents-refused.
-- **Implicit tiling other than QUADTREE, subtreeLevels 7 and
-  availableLevels 19, or in the legacy 3DTILES_implicit_tiling extension.** "root <name>: implicitTiling is not QUADTREE,
-  subtreeLevels 7, availableLevels 19, with subtrees". Tests:
-  tileset.octree-refused, tileset.implicit-levels-refused,
-  tileset.version-refused.
-- **A root whose bounding volume is not a region: none, empty, a sphere, a
-  box, an S2 cell, a cylinder.** NOT YET (PHP-262; read quietly). Test:
-  tileset.bounding-volume-refused.
-- **A `transform`.** NOT YET (PHP-275; read quietly). Test:
-  tileset.transform.
-- **A uri template that is absolute or rooted.** "uri template <t>: not
-  relative to tileset.json with {level}, {x} and {y}". Test:
-  uri.resolve-absolute.
-- **A uri template with another placeholder, a stray brace or a percent
-  sign.** NOT YET (PHP-275; read quietly). Test: uri.template-unknown.
+**tileset.json.** The build has no reader of it, so no test here asks what one
+refuses. Its writer's form is the contract (tileset.json, above): version
+"1.1", no top-level extensions, no `transform`, regions only, REPLACE, and
+QUADTREE with 7 subtree levels and 19 available levels.
 
 **A tile's GLB**
-- **Content of another kind: b3dm, i3dm, pnts or cmpt (its magic).**
-  Build: "not a glTF 2 binary". Game: "not a glTF 2 binary (<n> bytes)".
-  Tests: format.magic, glb.magic-and-chunks.
-- **A glTF extension outside the contract's list (The tiles:
-  extensionsUsed and extensionsRequired), used or required.** Game: "an
-  unknown extension <e>", "requires extension <e>, which this loader does
-  not read". Build: NOT YET (PHP-263; it reads them). Test:
-  glb.required-extension-refused.
-- **Bytes after the GLB's stated length.** Build: "GLB length does not
-  match". Test: glb.trailing-bytes-refused.
+- **Content of another kind: b3dm, i3dm, pnts or cmpt (its magic).** Build:
+  "not a glTF 2 binary". Test: format.magic.
+- **A glTF extension outside the contract's list (The tiles: extensionsUsed
+  and extensionsRequired), used or required.** Build: NOT YET (PHP-263; it
+  reads them). Test: glb.required-extension-refused.
+- **Bytes after the GLB's stated length.** Build: "GLB length does not match".
+  Test: glb.trailing-bytes-refused.
 - **Node 0 not the placement with 16 finite numbers, or a mesh node with a
-  `matrix` or `rotation`.** Build: "node 0 is not the placement with 16
-  finite numbers", "<kind>'s mesh node is not <kind>_0 with a mesh and no
-  matrix or rotation". Tests: glb.transform-extras-and-trs,
-  glb.transform-16-numbers.
-- **A BIN chunk with more than 3 bytes of padding.** Game: "buffer 0 has <b>
-  bytes, the BIN chunk <n>". Build: NOT YET (PHP-275; it reads it). Tests:
-  glb.bin-padding-read, glb.bin-padding-refused.
-- **`CESIUM_RTC`.** Build: NOT YET (PHP-275; it reads the tile and ignores
-  the centre). The game's reader: no test. Test: gltf.cesium-rtc-refused.
+  `matrix` or `rotation`.** Build: "node 0 is not the placement with 16 finite
+  numbers", "<kind>'s mesh node is not <kind>_0 with a mesh and no matrix or
+  rotation". Tests: glb.transform-extras-and-trs, glb.transform-16-numbers.
+- **A BIN chunk with more than 3 bytes of padding.** Build: NOT YET (PHP-275;
+  it reads it). Test: glb.bin-padding-refused.
+- **`CESIUM_RTC`.** Build: NOT YET (PHP-275; it reads the tile and ignores the
+  centre). Test: gltf.cesium-rtc-refused.
 - **An attribute the contract does not have, or of another type:** `NORMAL`
-  other than normalized BYTE (BYTE not normalized too), `COLOR_0` other than normalized
-  UNSIGNED_SHORT, any `TEXCOORD_n`; feature ids not a scalar UNSIGNED_BYTE
-  or UNSIGNED_SHORT, normalized, or naming an attribute the primitive does
-  not have. Build: NOT YET (PHP-267; it reads them). The game's reader: no
-  test. Tests: quant.attribute-types-refused, metadata.feature-id-sets.
+  other than normalized BYTE (BYTE not normalized too), `COLOR_0` other than
+  normalized UNSIGNED_SHORT, any `TEXCOORD_n`; feature ids not a scalar
+  UNSIGNED_BYTE or UNSIGNED_SHORT, normalized, or naming an attribute the
+  primitive does not have. Build: NOT YET (PHP-267; it reads them). Tests:
+  quant.attribute-types-refused, metadata.feature-id-sets.
 - **Metadata the contract does not have:** feature ids in a texture, a
   property attribute, a property of a type the schema does not name; feature
-  ids or property attributes without `EXT_structural_metadata`. Build:
-  "mesh <m> primitive <p>: feature ids in a texture (feature id set <k>):
-  the format's feature ids are the vertex attribute _FEATURE_ID_0" (also
-  when the tile carries a water mask); the rest NOT YET (PHP-275 and
-  PHP-270; it reads them). The game's reader: no test.
-  Tests: metadata.feature-id-texture-invalid, metadata.property-type-names,
-  metadata.view-without-extension, metadata.table-without-extension.
-- **Any property texture other than the water mask** (another class,
-  index, `texCoord` or channels; a second property texture; a texture,
-  sampler or image other than the mask's; an image other than a whole
-  256 × 256 8-bit grey PNG without interlace). Cesium reads any property
-  texture. Reason: the mask is the format's only texture (The water mask).
-  Build: "property texture <i>: not the water mask (<what differs>)",
-  "property textures: <n>, not the water mask alone", "schema class
-  water_mask: not the water mask's", "textures, samplers and images: not
-  the water mask's alone", and for the image "water mask: the PNG is <w> ×
-  <h>, bit depth <b>, colour type <c>, …: not 256 × 256, 8-bit grey …",
-  "water mask: the PNG's data does not inflate", "water mask: the PNG's
-  <type> chunk: bad CRC" and the rest of the PNG's (truncated, chunks out
-  of order, no IEND, a row filter other than 0 to 4, the image's view off 8
-  bytes). Game: NOT YET (P3; it refuses every texture). Tests:
-  tests/tiles3d-write.test.mjs, "the reader refuses a mask that is not the
-  format's, each by name".
+  ids or property attributes without `EXT_structural_metadata`. Build: "mesh
+  <m> primitive <p>: feature ids in a texture (feature id set <k>): the
+  format's feature ids are the vertex attribute _FEATURE_ID_0" (also when the
+  tile carries a water mask); the rest NOT YET (PHP-275 and PHP-270; it reads
+  them). Tests: metadata.feature-id-texture-invalid,
+  metadata.property-type-names, metadata.view-without-extension,
+  metadata.table-without-extension.
+- **Any property texture other than the water mask** (another class, index,
+  `texCoord` or channels; a second property texture; a texture, sampler or
+  image other than the mask's; an image other than a whole 256 × 256 8-bit
+  grey PNG without interlace). Cesium reads any property texture. Reason: the
+  mask is the format's only texture (The water mask). Build: "property texture
+  <i>: not the water mask (<what differs>)", "property textures: <n>, not the
+  water mask alone", "schema class water_mask: not the water mask's",
+  "textures, samplers and images: not the water mask's alone", and for the
+  image "water mask: the PNG is <w> × <h>, bit depth <b>, colour type <c>, …:
+  not 256 × 256, 8-bit grey …", "water mask: the PNG's data does not inflate",
+  "water mask: the PNG's <type> chunk: bad CRC" and the rest of the PNG's
+  (truncated, chunks out of order, no IEND, a row filter other than 0 to 4,
+  the image's view off 8 bytes). Tests: tests/tiles3d-write.test.mjs, "the
+  reader refuses a mask that is not the format's, each by name".
 - **Mask values other than 0 and 255.** quantized-mesh allows values in
-  between for anti-aliasing. Reason: the game draws a binary mask. Build
-  (reader and writer): "water mask: value <v> at column <c>, row <r>, not 0
-  or 255"; and a mask with no 255 (a tile without water carries none):
-  "water mask: no water texel (255): a tile without water carries no
-  mask". Game: NOT YET (P3). Tests: tests/tiles3d-write.test.mjs, the
-  reader's and the writer's refusals.
-- **A meshopt view whose count × stride is not its length, or whose data
-  lies outside the BIN chunk.** Game: "buffer view <i>: meshopt count <c> ×
-  stride <s> is not its <n> bytes", "buffer view <i>: meshopt data outside
-  the BIN chunk". Build: NOT YET for some (PHP-265; a RangeError naming
-  nothing). Tests: glb.meshopt-malformed-kept, meshopt.malformed-kept.
-- **A POSITION accessor whose count, offset or view does not fit.** Game:
-  "node <n>: attribute POSITION has <c> elements, the primitive's others
-  <k>", "POSITION accessor 0: …", "buffer view 0: …". Build: NOT YET for
-  some (PHP-265; a RangeError naming nothing). Tests:
-  glb.quantization-malformed-kept, quant.malformed-accessor-kept.
+  between for anti-aliasing. Reason: the mask is binary. Build (reader and
+  writer): "water mask: value <v> at column <c>, row <r>, not 0 or 255"; and a
+  mask with no 255 (a tile without water carries none): "water mask: no water
+  texel (255): a tile without water carries no mask". Tests:
+  tests/tiles3d-write.test.mjs, the reader's and the writer's refusals.
+- **A meshopt view whose count × stride is not its length, or whose data lies
+  outside the BIN chunk.** Build: NOT YET for some (PHP-265; a RangeError
+  naming nothing). Test: meshopt.malformed-kept.
+- **A POSITION accessor whose count, offset or view does not fit.** Build: NOT
+  YET for some (PHP-265; a RangeError naming nothing). Tests:
+  quant.malformed-accessor-kept.
 - **A drawn primitive without indices, or whose index accessor has no
-  bufferView.** Build: NOT YET (PHP-275; it throws an unnamed TypeError). Test: glb.primitive-without-indices.
+  bufferView.** Build: NOT YET (PHP-275; it throws an unnamed TypeError).
+  Test: glb.primitive-without-indices.
 - **A `POSITION` other than VEC3 UNSIGNED_SHORT, not normalized** (FLOAT,
   normalized UNSIGNED_BYTE, BYTE or SHORT). Build: "POSITION is not VEC3
-  UNSIGNED_SHORT, not normalized". The game's reader: no test. Test:
-  quant.position-type-refused.
-- **A drawn primitive that is not triangles** (points, lines, line loops
-  or strips, triangle strips or fans). Build: "a drawn primitive that is
-  not triangles". The game's reader: no test. Test:
-  glb.non-triangles-refused.
+  UNSIGNED_SHORT, not normalized". Test: quant.position-type-refused.
+- **A drawn primitive that is not triangles** (points, lines, line loops or
+  strips, triangle strips or fans). Build: "a drawn primitive that is not
+  triangles". Test: glb.non-triangles-refused.
 - **Indices typed other than a scalar, of a signed type, or normalized.**
-  Build: NOT YET (PHP-267; it reads them). The game's reader: no test.
-  Test: quant.index-types-refused.
+  Build: NOT YET (PHP-267; it reads them). Test: quant.index-types-refused.
 - **An index past the primitive's vertices.** Build: NOT YET (PHP-265; it
-  reads a corner of no numbers). The game's reader: no test. Test:
-  quant.index-out-of-range-refused.
+  reads a corner of no numbers). Test: quant.index-out-of-range-refused.
 - **A feature table's string offsets of a type other than UINT32, not
-  ascending, or past their values.** Build: NOT YET (PHP-265; it reads
-  them). The game's reader: no test. Test: metadata.string-offsets-refused.
+  ascending, or past their values.** Build: NOT YET (PHP-265; it reads them).
+  Test: metadata.string-offsets-refused.
 
 ## Not handled
 
 - UVs and tangents: none; one texture, the water mask.
 - Tight bounding boxes for viewers (`TILE_BOUNDING_BOX`): not written. A
   viewer culls by the derived regions; content overhanging its tile may pop
-  at a view's edge in a viewer (exp-implicit). The game selects by the
-  tile's rectangle and never culls by box.
+  at a view's edge in a viewer (exp-implicit). The player selects by the
+  tile's rectangle.
 - Context cells are unsupported.

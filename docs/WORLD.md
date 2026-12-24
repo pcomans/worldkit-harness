@@ -25,7 +25,7 @@ from source geometry before rounding local mesh coordinates.
 | Build a subset | `--cells=16/54614/47442,16/54615/47442` |
 | Choose a car start during build | `--start=16/54614/47442` selects a built land cell with a usable vehicle road |
 | Inspect the build | `world.json.grid_cells` includes accepted sea cells. `world.json.cells` is the sorted land subset used for review lists. |
-| Select a position in the player | `--at <lat,lon>` starts at a point. The [earlier player](../game/README.md) also takes `--at-cell=16/54614/47442`. |
+| Select a position in the player | `--at <lat,lon>` starts at a point. |
 | Locate a tile on disk | For an address with content use [contentUri](../pipeline/lib/quad-grid.mjs). The east subtree subtracts `2^L` from global x for storage. Built open water has no file. |
 
 ## The authored tree
@@ -101,6 +101,12 @@ No image anywhere in the tree.
 
 Each `selections/<id>/frame.json` records the build origin for that
 selection. The place ID and origin must match the recipe exactly.
+
+In a standalone place with `WK_WORLD_ROOT` unset, the first derivation
+of heights, decks, roof shapes or trees writes this frame if the selected
+world is a new or empty directory beside `place.json`. Choose the directory
+with `world` or `--world`. The download directory `data/` and symbolic
+links are excluded. An existing tree still needs its original frame.
 
 ```json
 {"format":"world-harness/world-frame","version":1,"place":"coast","origin":{"lon":-30,"lat":40}}
@@ -497,10 +503,8 @@ again, since its sizes and patches were for the old geometry.
 
 ## The Earth in the game
 
-The [Bevy player](../player/README.md) opens a published world. A build on disk opens in
-the [earlier player](../game/README.md) with
-`--world=real --world-file=<output>/tiles/tileset.json`.
-Its [loader](TILES3D_LOADER.md) reads the [tile tree](TILES3D_FORMAT.md)
+The [Bevy player](../player/README.md) opens a published world, or a build on disk with
+`--world <output>`. It reads the [tile tree](TILES3D_FORMAT.md)
 and its sibling `library.json`, checks the packaged models and streams
 tiles by global address. The player's local origin can move without
 changing those addresses. Uncovered ground remains unknown. The game
@@ -512,13 +516,10 @@ The rule and its reason are in AGENTS.md (Guardrails); this says what it
 covers. Real map data there is a real map id, a real cell ID, a
 real coordinate, or an extract of a survey or a map; made-up ids, codes and
 open-sea coordinates stand in for them. A test that needs a real place reads
-it by argument from outside the repository (game/README.md, Tests). Review
-enforces the rule; no
-test does. Two exceptions on
-main are open: the real survey crop
+it by argument from outside the repository. Review enforces the rule; no test
+does. One exception on main is open: the real survey crop
 `tests/fixtures/3dep/real-crop.tif` (it checks the raster reader against what
-the real producer writes) and the declared red in `tools/godot-tests.mjs`,
-which names a vertex in the test place's frame (PHP-173, PHP-87).
+the real producer writes).
 
 ## Limits
 

@@ -1,9 +1,6 @@
 # Model shootouts: roadmap
 
-For a pinned world (`WK_WORLD_ROOT`), launch the staged project with
-`godot --path "$OUT/player" -- --world=real --world-file="$OUT/tiles/tileset.json"`.
-Set `OUT` to an absolute build path. Commands using `--path game` below
-are for unpinned development builds only.
+To look at a build, open its folder in the [player](../player/README.md).
 
 Drafted 2026-11-14. Model names, ids and prices were checked on 2026-11-14 on the pages listed under Sources. Prices change often. Check them again before each run.
 
@@ -49,7 +46,7 @@ None of these measures our jobs directly. They help pick the field, not the winn
 
 | Benchmark | What it measures | Date | Headline | Fit to our jobs |
 |---|---|---|---|---|
-| BlenderWorld (arXiv 2610.23986, Qwen team) | Agents building editable Blender scenes from text, images, video and specs; 223 tasks; renders scored against 2,651 yes/no rubric items plus overall visual quality | 14 Oct 2026 | GPT-6-Astra 79.9, Opus-5 73.0, GPT-5.6-Sol 67.7 (fused score; 13 models) | Closest to landmarks. Not Godot, not real-place fidelity at play distance. Opus 5.5 and GPT-6.1 Sol are not in the headline. |
+| BlenderWorld (arXiv 2610.23986, Qwen team) | Agents building editable Blender scenes from text, images, video and specs; 223 tasks; renders scored against 2,651 yes/no rubric items plus overall visual quality | 14 Oct 2026 | GPT-6-Astra 79.9, Opus-5 73.0, GPT-5.6-Sol 67.7 (fused score; 13 models) | Closest to landmarks. Not a game engine, not real-place fidelity at play distance. Opus 5.5 and GPT-6.1 Sol are not in the headline. |
 | Frontier3DBench (Einsia AI, arXiv 2611.09017 per project page) | Coding agents making Blender and Unreal objects, scenes and small open worlds; 145 tasks; scores out of 100 | Nov 2026 (page shows no exact date) | GPT-6.1 Sol 66.0, GPT-6 Astra 63.9, Claude Opus 5.5 62.3, DeepSeek V4.1 Flash 57.5, Kimi K3.1 Pro 56.0, GPT-6 Luna 48.6. Opus 5.5 led spec-driven text-to-object (84.05). The page names Luna, DeepSeek and Sol as the cost-quality frontier. | Closest to ordinary buildings (spec-driven) and terrain pieces (structure). Real-photo reconstruction was weaker than free creation for all models. |
 | 3DCodeBench (arXiv 2606.01057) | Agents writing Blender Python for single objects from text and images; human pairwise ranking (3DCodeArena) | 31 May 2026 | No scores on the abstract page. A third-party aggregator claims Grok 4.6 leads at 54.0%; not verified on a primary source. | Weak fit. Finding worth keeping: most failures were API mismatches, and renders that "worked" still had floating, disconnected parts. That argues for program checks before any visual judging. |
 | DesignArena (designarena.ai) | Blind human pairwise votes. Has a "3D Design (HTML, non-agentic)" board and a "Blender" board marked preliminary | Board updated 14 Nov 2026 | Blender board: Claude Opus 5.5 (max) 1410, GPT-6 Astra (max) 1410, GPT-6.1 Sol (max) 1382, Gemini 4 Argon 1376, Meshy 7.1 1365, Claude Sonnet 5.5 1266. I could not read the 3D Design board's table. | Taste of strangers on generic prompts. Note that a dedicated 3D generator (Meshy 7.1) sits among the top LLMs on the Blender board. |
@@ -381,113 +378,14 @@ Every sub-job below receives the declared stage with its views (rule 9) and is j
 
 Added 2026-11-14 after the owner labelled the first set: a third of its pairs could not be compared because the game view and the photo did not show the same view.
 
-**A matched view** is a game screenshot taken from the photo's own camera: its latitude and longitude, its height, its heading, its pitch and its field of view. The game takes it natively, from the command line, with no player figure, no cars, no debug text and no buttons in the picture (the picture is drawn by a viewport of its own). Take it with the shot tool:
+**A matched view** is a game screenshot taken from the photo's own camera: its latitude and longitude, its height, its heading, its pitch and its field of view. The player takes it from the command line, in `player/`:
 
-```
-node tools/shot.mjs --godot=<Godot.app> -- --world=real --world-file=<world>/tiles/tileset.json \
-  --view=lat=<deg>,lon=<deg>,ground=<m>,heading=<deg>,pitch=<deg>,hfov=<deg> \
-  --size=1280x800 --shot=<file.png>
-```
-
-**On macOS the tool starts Godot in the background**, and the focus is kept where it is as far as it can be. Godot started directly takes the keyboard focus, and a stray keypress that then went to the game's window once changed a shot (it toggled how much detail was drawn). The tool runs `open -g -j -n -W --stdout <log> --stderr <log> -a <Godot.app> --args --path <game> -- <the game's arguments> --quit`: in the background, hidden, a new instance, waiting for it to quit, the game's output in `<file>.log` beside the picture (`--log=` elsewhere). Godot is `--godot=` (its `.app` on macOS) or the environment variable `WH_GODOT`; the harness names no install of its own. The game's file arguments `--shot=` and `--marks=` are made absolute, since a game started through `open` does not run in this directory, and `--quit` is added; give `--world-file=` as an absolute path (the tool does not make it absolute). Nor does the game get this shell's environment, so the world must be given in the arguments.
-
-**The focus, as measured.** Even started with `open -g`, Godot asks macOS to make it the front app when its window opens (its macOS code calls `activateIgnoringOtherApps` when it shows the main window, and sets itself a regular app at start, whatever the app bundle says). Whether macOS lets it varies. Measured on 2026-11-15, polling the front app every 0.1 s through the whole shot, all pictures the same byte for byte:
-
-| launch | app in front | Godot in front | picture identical |
-|---|---|---|---|
-| `open -g -j -n -W` | the agent's app (it runs the tool) | about 1.8 s (18 of the samples), until the shot ended | yes |
-| `open -g -j -n -W` | another app (twice) | 0 s | yes |
-| `open -g -j -n -W`, the shot handing the focus back | another app | about 0.2 s (2 samples) | yes |
-| `--embedded` (Godot's mode for drawing inside its editor) | another app | (crashed at start, no picture) | no |
-
-So the tool passes the app in front at its start to the game (`--give-focus-to=<its bundle id>`), and a shot whose window has the focus hands it straight back to that app (`open -b`, from the game: the front app may bring another app forward, a tool in the background may not; macOS refused this tool's own `open -b` while another app was in front). It does so at its first frame, about 0.6 s after the start, at most three times. The tool says on its console how long Godot was in front (it polls every 50 ms) and whether the focus was handed back; `--keep-godot-in-front` turns the handing back off. A bundle id that is not letters, digits, dots and dashes (or none) is not passed, and the game skips one it would not take: either way the shot goes on without the hand-back and says so in one line, never failing over it. Not measured: the handing back while the agent's app is in front (the case that took 1.8 s). Not tried: an app bundle copy marked as a background app (`LSBackgroundOnly`, `LSUIElement`): Godot sets itself a regular app at start whatever its `Info.plist` says, and changing the signed bundle breaks its signature. **What holds either way: the shot ignores the keyboard and the mouse** (below), so keys that reach Godot while it is in front change nothing in the picture.
-
-**A time limit and Ctrl-C.** Past `--timeout=` (default the game's own `--view-timeout`, 300 s, + 60 s), and on Ctrl-C, the tool ends the Godot it started, found by its process id (the process running this Godot with this shot's own `--shot=` path, not running before the launch; never by its name), and the process it spawned, and fails (exit 3; 130 for Ctrl-C).
-
-**Success is read from the picture and its sidecar**, never from an exit code: `open`'s exit code is its own, not the game's. The tool removes the picture and the sidecar before it starts (an old picture is never taken for this shot's), then exits 0 when the picture is a PNG and its sidecar has no `failure`; 4 when the sidecar says the camera's point is outside the place's data; 3 otherwise (no picture, no sidecar, or a failure in it), printing why and the game's `VIEW FAILED` lines from the log; 2 for a wrong command.
-
-**Directly**, for other platforms and for debugging (the game's output on the console; on macOS it can take the focus): `node tools/shot.mjs --direct --godot=<binary or .app> -- <the game's arguments>`, the tool's default off macOS, or Godot itself:
-
-```
-godot --path game -- --world=real --world-file=<world>/tiles/tileset.json \
-  --view=lat=<deg>,lon=<deg>,ground=<m>,heading=<deg>,pitch=<deg>,hfov=<deg> \
-  --size=1280x800 --shot=<file.png> --quit
+```sh
+cargo run --release -- --world "$OUT" \
+  --at <lat>,<lon>,<height>,<heading>,<pitch> --size 1280x800 --shot <file.png>
 ```
 
-**A shot takes no keyboard or mouse input.** From its first frame until it is saved, the game's window passes no key, click or mouse movement on (`ViewShot.hold_input`), so the drawing toggles (O all level 0, L the level tint, P the hole view, `[ ] - =` the distances) and the mouse capture cannot change a picture. Without `--quit` the game takes input again once the shot is done.
-
-**Tested without a display**: `tests/shot-launch.test.mjs` (in `npm test`) checks the command the tool builds on macOS and elsewhere (without `--give-focus-to=` for a bundle id the game would not take), the paths it makes absolute, and the outcome read from a picture and sidecar, and runs the tool end to end with a stand-in for Godot (saved; a failure in the sidecar; nothing written though the run exits 0, the old picture removed first). `game/tests/shot_input_test.gd` (headless, game/README.md) checks that input held reaches no node, and, given a built place and a view, that the game in shot mode holds it from its first frame and its drawing toggles do not change. Not tested automatically: the launch through `open` itself and the focus (they need a desktop session; measured by hand, above). Also tested: the process found as the tool's own Godot, and a stand-in that never ends, ended by its process id past the time limit and on Ctrl-C.
-
-- `ground=` is metres above the ground under the camera; `alt=` instead puts the camera at that height in the world's frame (the heights of the survey the place was built from).
-- `heading` is degrees clockwise from north (0 north, 90 east); `pitch` degrees up from level (-90 looks straight down); no roll, so the horizon is level.
-- `hfov` is the field of view across the picture's width; `vfov` instead, across its height.
-- The loader streams round the camera's point and the picture is taken once nothing wanted is still loading. There is no all L0 (it is not available in the Earth): `--lod` is no option of the game, refused at the start as any unknown option.
-- **One time limit** covers the whole shot, from the start of loading to the saved picture: `--view-timeout=<seconds>`, 300 by default. A shot never waits for ever (a damaged tile under the camera once made it wait without end).
-- **Exit codes** with `--quit`: 0 the picture and its sidecar are saved; 2 the request is wrong (nothing is loaded); 3 the shot failed or ran out of time (a picture taken by then is still saved, and its sidecar's `failure` says why; a failed tile above T0 is such a time-out, below); 3 also when the game's lighting differs from the capture profile (nothing saved); 4 the picture is saved, but the camera's point lies outside every cell of the place's data, so it shows little or none of the place (`failure` says so). Every failure is also printed as one `VIEW FAILED: ...` line. `ground=` over open water fails (3) and says so: give `alt=` there.
-- `--measure` does not run in a shot with `--quit`, and never writes its window picture over the shot. Without `--quit` the game goes on after the shot: the player stands on the ground under the camera's point (in the air there over water), and the cars are parked again at the car start once the ground there has loaded. If the time limit ran out before the ground under the camera was in, the game simply starts as usual, the player beside the cars.
-
-**From above**: an orthographic view straight down, north up, east right, of a rectangle `width` metres across centred on a point (its height in metres follows the picture's shape), without haze:
-
-```
-node tools/shot.mjs --godot=<Godot.app> -- --world=real --world-file=<world>/tiles/tileset.json --top=lat=<deg>,lon=<deg>,width=<m> --size=1024x768 --shot=<file.png>
-```
-
-**The sidecar.** Beside each picture goes `<file>.json`: the camera exactly as used (its point in the world's frame, the ground under it, both fields of view, and the pixel model: focal length and centre, enough to project any point into the picture), the request as given, the world (its tileset.json's path, the frame, a short hash of the tileset.json; the subtrees and tiles are not hashed), the build line, the game's commit (`game_commit`), the renderer, the loader's detail and drawing settings, whether loading had settled (below), the capture profile as applied (`capture`, below), and what was in view: the cell, quarter and detail level under the camera, and the cells and levels hit by a 32 × 20 grid of rays through the picture (rays hit only what collides, which is T0 round the camera). For the top view, the rectangle in the world's frame and metres per pixel.
-
-**The capture profile.** The game's base look is stated once, in `ViewShot.CAPTURE` (`game/scripts/view_shot.gd`), and both the player's view and every view shot are drawn by it:
-- **The environment and sky:** Filmic tonemap at exposure 1, ambient light at 0.9 and sky reflections, depth haze out to the 10 km draw distance. Volumetric fog, glow and adjustments stay off.
-- **The ambient light, white-balanced (`view-shot-5`):** as a camera balances daylight, the sky's own colours give 0.3 of the ambient light (`SKY_SHARE`) and a neutral grey as bright as the horizon the rest (`NEUTRAL_AMBIENT`). The sky alone drew a neutral grey wall +25 blue over red in sun and +49 in shade; matched Street View photos of grey siding show about +14. The sky is drawn in its colours as before. `view_capture_test` (neutral) checks a neutral grey wall in sun, one in shade and a roof.
-- **Native Forward+ lighting (since `view-shot-4`):** SSAO, screen-space reflections and SSIL are on. SDFGI is off. For a local comparison toggle `ssao_enabled`, `ssr_enabled`, `ssil_enabled` or `sdfgi_enabled` in `ViewShot.CAPTURE.environment` and relaunch. Each switch applies to both gameplay and shots. The sidecar records the applied values. Compatibility keeps these four effects off.
-- **The camera attributes:** depth of field and auto exposure off.
-- **The viewport:** MSAA 4×, no FXAA, no TAA, 3D scale 1.0 bilinear, no debanding.
-- **The sun:** its direction, energy, dynamic bake mode, shadows on out to 250 m, pancake 200 m (20 m in `view-shot-2`), everything else Godot's default.
-- **Two project shadow settings:** the directional shadow atlas 4096, soft shadow filter quality 2.
-
-`main.gd` builds the player's environment, sun and 3D view from it and adds only the player's own extras on top:
-- the web build's lower ambient (0.35) and sun (0.5);
-- the draw distance the player changes (its haze end);
-- the hole view;
-- later: depth of field, TAA, a scale.
-
-A shot does not share the player's objects:
-- **The camera's own:** it has its own environment and sky, its own camera attributes and its own viewport values, so nothing set on the player's (a `WorldEnvironment.camera_attributes`, the window's TAA) reaches it.
-- **The lighting, checked:** the lighting is shared and cannot be the shot's own. The shot compares every stored property of the game's sun with a fresh one made from the profile (its direction by its global basis, so a turned parent counts), checks all other lights against their T0 tile fixtures and compares the two project shadow settings. The local lights must match their tile in type, placement, visibility and stored light properties. Unowned lights are refused. A difference is refused, naming it (exit 3, nothing saved), when the camera is made. The shot checks local lights again at save because tiles can finish streaming after the camera starts. Native shots explicitly refuse the Compatibility renderer because it lacks the profile's screen-space lighting.
-- **Refused options:** shot mode refuses `--draw=` and `--rings=` other than the profile's (10000 m, 1), which change what is loaded and the haze.
-- **Exposed background, `--hole-checker`**. View and top shots omit the checkerboard
-  by default. Add `--hole-checker` for a diagnostic copy at a distinct path. The sidecar records `hole_checker`.
-  Downward rays reaching the far plane show unlit black and green squares.
-  The sky above the horizon stays visible. This is a visual aid only.
-  Open tile edges, unloaded ground and transparent surfaces can expose the
-  background too. A floor or any nearer opaque surface can hide a hole.
-  Match camera, dimensions and build. The `--pink` pixel counter uses green,
-  so a request for both modes fails. Use `--false-colors` to highlight unknown ground and stand-in trees in magenta. The sidecar records `loader.false_colors` and `loader.unknown_ground`.
-- **The flag mode, `--pink`** (the picture check, `tools/picture-check.mjs`; the harness plan, item 2, 2026-12-11): the ground's and the water's back faces drawn in the flag colour, pure green (`ViewShot.FLAG_COLOR`; magenta marks unknown ground in diagnostic views), unshaded and without haze, the shot's own sky untouched (the hole view's flat background belongs to the player's environment, which a shot does not use). A back face seen from where a player stands is the inside of something. The shot counts the pixels within 24 of (0, 255, 0) in every channel into the sidecar's `flag` and fails on any (exit 3, the sidecar's `failure` naming the picture and the count). `tools/picture-check.mjs` shoots a build's views this way (the owner's, and in and out at each tube level's ends and each bridge end, 40 in all) into one contact sheet and one pass/fail line, after a control from 1.5 m under the car start looking up, which must be flagged (else the check fails: the flag mode drew nothing). **What it cannot see:** a camera inside a building sees the city through its walls and passes (only the ground and the water get the back-face pass); a hole with nothing behind it shows the shot's own sky, not green (only the interactive view paints its background green). A view that cannot be shot is a FAIL by name, never a pass.
-
-**A change to the base look is a change to `CAPTURE` under a new profile `name`**, on purpose. It moves the player's look and every QA picture together, and the name tells old shots from new ones. Before 2026-11-29 the look was set in `main.gd` alone and borrowed by the shot (PHP-36).
-- After `main.gd` was changed to read it from `CAPTURE`, the pictures did not change (measured, byte for byte):
-  - 11 of 12 shot views on two places (the one-wall place and the made-up context place) were the same; the 12th is the view that flips run to run (below);
-  - a fixed camera in the player's own 3D view on both places was the same.
-- The capture-settings trial's table gave MSAA 2×; the project shipped 4× (`msaa_3d=2`), which the byte comparison caught.
-
-**What two shots must agree on to be compared.** A comparison of two shots must find these sidecar fields equal and refuse the pair otherwise:
-- `capture`: the profile's name and every value of it as applied, read back from the shot's objects, the sun and the project settings;
-- `loader`'s settings: `draw_m`, `ring_scale`, `tint` (`--tint`), `force_level1` (`--force-level1=`), `unknown_ground` (`--unknown-ground=`), not its `summary`;
-- `renderer`;
-- `game_commit`: the commit of the game's directory and whether it had uncommitted changes, or why that is not known (an export, not a git checkout, a game folder whose `project.godot` the repository around it does not track); `build` beside it.
-
-It must also refuse a shot whose sidecar has a `failure`. No tool in the harness compares two shots yet (2026-11-29).
-
-**Repeat shots.** When enabled, SDFGI accumulates light across frames. Even two identical cameras drawn at the same time can differ slightly on static geometry. Measure a repeat control when comparing pixels. With the previous profile, one view of the one-wall place 300 m up looking out (`aerial_far`) also gave one of two pictures (about 1 in 10 runs the other: 1.7 % of the pixels, in one region; PHP-164).
-
-**Loading not finished.** The picture is taken once T0 and T1 are in round the camera and nothing wanted has been loading for 30 rendered frames in a row (`settled: true`; `false` only when the shot timed out). When enabled, the player’s SDFGI starts at the loader's `loaded` signal, including on a restart. The shot starts its own bake on the first settled draw and starts again if more tiles arrive during those 30 frames. This keeps the initial bake from recording a half-loaded place.
-- A tile that fails does not reach the picture (measured on broken copies of a place):
-  - a failed T0 tile stops the place at once (exit 3, no picture);
-  - a failed tile above T0 (T1 to T4) makes the shot wait out `--view-timeout` at "waiting for levels 0 and 1 round the camera", then fail (exit 3) with no picture and no sidecar.
-- The failure does not name the tile: a fault (PHP-163).
-
-**From a 3D-globe view's address** (for example a Google Earth web address, `@<lat>,<lon>,<alt>a,<range>d,<fov>y,<heading>h,<tilt>t,<roll>r`): `node tools/view-camera.mjs globe '<address>'` prints the `--view=` request. The address names the point looked at, not the camera: the camera is `range` metres from it along the line of sight, that is `range × sin(tilt)` back horizontally (against the heading) and `range × cos(tilt)` higher; pitch is tilt − 90. Two limits, said by the tool too: the game's camera has no roll, so a view with a roll other than 0 is refused (exit 1; `--ignore-roll` converts it anyway and still warns on stderr); and the address's altitude, metres above sea level as the globe reports it, is passed unchanged as `alt=`, a height in the survey's datum, assuming the two agree (they may differ by about a metre). Its `fov` is the vertical field of view of the whole drawing area, not of a cropped screenshot: shoot at the drawing area's size (the first set's captures were 1280 × 800) and crop the game picture exactly as the photo was cropped (the first set's: rows 86 to 689).
-
-**Checking the camera's maths without looking.** `--marks=<file.json>` (a list of `{"name", "lat", "lon", "ground"}` or `"alt"`) draws a small magenta ball at each point, on top of everything, and records where Godot projects it. `node tools/view-camera.mjs check <file.png>` then finds each ball in the picture and compares it with the tool's own projection of the point's latitude, longitude and height, written apart from the game's (`tools/lib/view-camera.mjs`, tested in `tests/view-camera.test.mjs`); it fails when either is more than 2 pixels off, or when no mark could be checked. Each ball is looked for only within 2.5 times its radius of where the maths puts it; marks closer together than twice that are listed as "too close" (their balls merge, so they are not searched for, but the pixel Godot projected each to is still held to the maths), and marks behind the camera, past the picture's edge or not placed by the game (no ground there) are listed and not checked either. On a real build of the first test place (2026-11-14): six road-centreline vertices from the map, seen from a photo's camera 35 m up, landed 0.1 to 0.3 px from the maths; seen from above, 0.0 to 0.1 px; a point 100 m north landed in the middle of the picture at heading 0, one 100 m east in the middle at heading 90, and points south and west where the maths put them at heading 225. In the top view the road vertices sit on the game's roads.
+`--at` places the camera itself; its height is metres above the WGS84 ellipsoid. The picture is taken once everything in view has loaded. A view that does not settle in 90 seconds is saved with an error in the log; do not judge that one. Keep the window uncovered, since a covered one is not drawn. The field of view is fixed at 70° vertical and the camera has no roll, so crop the photo to match, or choose another. Record the build and the whole command with each picture. The `camera` part of the [Debug menu](../player/README.md#debug) prints the view on screen as `--at` takes it.
 
 **What a photo must carry for a good match.** A position or heading error moves things in the picture by roughly the focal length in pixels times the angle: at a 90° field of view across 1280 pixels the focal length is 640 px, so
 

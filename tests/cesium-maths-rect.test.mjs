@@ -8,8 +8,7 @@
 // whole T2 cells from points (tools/lib/fetch-plan.mjs snapToCells:
 // fromCartographicArray), the writer's rectangle checks (pipeline/lib/
 // tiles3d-write.mjs tileGlb: the tile's rectangle, ground on it) and the place
-// projection (pipeline/lib/projection.mjs). The game's side (the frame
-// across 180°, a place's box) is game/tests/cesium_maths_test.gd. Cesium's
+// projection (pipeline/lib/projection.mjs). Cesium's
 // radians are made-up numbers and are kept (as degrees or metres where
 // ours takes those); every place is made up, on the edge lines (the 180°
 // line, the prime meridian, the equator).
@@ -62,8 +61,7 @@ cesiumTest("maths.rect-size", `${RS}:34,45`, () => {
   // in metres (tileSizeM, the writer's) is those degrees times the metres a
   // degree east and north at its middle latitude, on the edge tiles: the first and last
   // columns (on the 180° line), either side of the prime meridian and of
-  // the equator. (Across 180° the width is the game's frame's job:
-  // game/tests/cesium_maths_test.gd maths.rect-width-across-180.)
+  // the equator. (No tile lies across 180°, so that width is not asked.)
   for (const L of [14, 16, 18]) {
     const cols = 2 ** (L + 1);
     const rows = 2 ** L;

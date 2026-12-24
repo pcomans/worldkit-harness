@@ -130,7 +130,9 @@ export function cleanPolygons(multiPolygon) {
       const outers = loops.filter((ring) => Math.sign(signedRingArea(ring)) === sign);
       const holes = loops.filter((ring) => Math.sign(signedRingArea(ring)) !== sign);
       for (const outer of outers) {
-        const own = holes.filter((h) => pointInRing(centroid([[h]]), outer) && outers.every((o) => o === outer || !pointInRing(centroid([[h]]), o) || area([[o]]) > area([[outer]])));
+        // A concave hole's centroid may fall outside even its enclosing wall.
+        // Locate the ring itself, then reject touching rings below.
+        const own = holes.filter((h) => pointInRing(h[0], outer) && outers.every((o) => o === outer || !pointInRing(h[0], o) || area([[o]]) > area([[outer]])));
         // A hole touching its outer ring, or another hole (within CLEAN_M /
         // 2), cannot be drawn (the game cuts a roof's holes in by slits):
         // refused, as a ring that is not simple is.

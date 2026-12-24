@@ -84,7 +84,7 @@ test("documented signing arguments reach trust verification, preview and meshes 
   const args=run("sign-meshes",root,approval,out);
   assert.equal(args.status,0,args.stderr);
   assert.equal(checkPackage(root,out,pin).files.size,2);
-  const mixed=run("publish",root,"store","game","new","--preview=example","--meshes="+out);
+  const mixed=run("publish",root,"store","new","--preview=example","--meshes="+out);
   assert.match(mixed.stderr,/either --preview/);
 });
 

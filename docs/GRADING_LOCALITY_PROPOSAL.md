@@ -2,6 +2,8 @@
 
 **Reviewed proposal · Gate 0 measured. No solver change approved.** Keep the current mathematical objective, road order and checks. Defer numerical reuse until representative measurements justify it. Consider a change to solver semantics only if measurement shows that exact reuse is insufficient.
 
+**What followed.** Independence, not speed, was the reason to go on: roads are now fitted in sections, and what an edit can change is named before the solve. See [PARALLEL_TERRAIN.md](PARALLEL_TERRAIN.md). The rest of this page is the earlier study.
+
 **The guarantee we want.** For a frozen revision, selection, frame, inputs and toolchain, a warm build must produce the same world and same verdict as a clean build. Any edit with an unknown dependency costs more computation. No fixed distance is promised for an arbitrary edit.
 
 ## Grading Gate 0 results

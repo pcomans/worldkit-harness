@@ -22,7 +22,7 @@ test("readTreeTile: ground in the place frame with its key and material, the ski
       assert.ok(Math.abs(y - height(Math.round(e), Math.round(n))) < 0.001, `height ${y} at ${e}, ${n}`);
     }
   }
-  // Counter-clockwise from their front (the old tiles' winding; the file's is Godot's clockwise): the ground faces up.
+  // Counter-clockwise from their front (the old tiles' winding; the file's is clockwise): the ground faces up.
   for (const { points: [a, b, c] } of ground) assert.ok((b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]) > 0, "faces up");
   // Skirts: both faces of a quad under each of the four sides (two triangles a face).
   const skirts = read.triangles.filter((t) => t.skirt);
@@ -71,7 +71,7 @@ test("readTreeTile: a building, a fence and a deck as solids: plan points, base 
   assert.ok(Math.abs(read.decks[0].top_m - 15) < 0.001 && Math.abs(read.decks[0].base_m - 14.5) < 0.001);
   assert.equal(read.decks[0].triangles.length, 12);
   assert.ok(read.decks[0].triangles.every((t) => t.colour.join() === "120,120,120"), "each triangle its group's colour (sRGB bytes)");
-  const piece = JSON.parse(readFileSync(new URL("../game/materials.json", import.meta.url), "utf8")).materials.piece;
+  const piece = JSON.parse(readFileSync(new URL("../assets/materials.json", import.meta.url), "utf8")).materials.piece;
   assert.ok(read.decks[0].triangles.every((t) => t.roughness === piece.roughness && t.metallic === piece.metallic), "no surface of its own: the piece material's roughness and metallic");
   const up = read.decks[0].triangles.filter(({ points: [a, b, c] }) => (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]) > 1e-9);
   assert.ok(up.length === 2 && up.every((t) => t.points.every((p) => Math.abs(p[1] - 15) < 0.001)), "the slab's top faces up");

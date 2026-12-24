@@ -47,15 +47,23 @@ signing account is needed. Keep the place and output outside the harness.
 For a new standalone place leave `WK_WORLD_ROOT` and `WK_CACHE_REMOTE`
 unset.
 
-Install Node 26.9+ and osmium-tool, run `npm ci` in the harness and
+Install Node 26.9+, osmium-tool and [Rust](https://rustup.rs), run `npm ci` in the harness and
 [set the local paths](PRACTICES.md#setup), including `WK_MACHINE_LOCK` and
 `WK_ASSETS`. Run `node tools/world-assets.mjs install` for the tree models
 and textures.
-The Bevy player [opens published worlds only](../player/README.md#what-still-needs-godot)
-so far, so a local preview uses the earlier player. Build its [native mesh decoder](../game/addons/meshopt_decoder/README.md#build)
-for your platform. Set `WH_GODOT` to the Godot 4.7.2 executable.
 The [fetch plan](FETCH.md) supports `--new` and a dry run before you
 commit to a download.
+
+For [measured roof heights](HEIGHTS.md#deriving-the-heights), include
+`--ept <URL of ept.json>` in the fetch and set `"world": "world"` in
+`place.json`. Run the measurement before building. It creates the
+[selection frame](WORLD.md#coordinate-frames) in that new or empty
+directory. For a basic preview without measurements, omit `world`.
+
+To add [street paint](../tools/street-study/README.md#standalone-place),
+use the installed assets and the new place's map. For building details,
+you can [author looks locally](LOOKS.md#local-authoring) from prepared
+evidence and check them with the batch validator.
 
 From the repository root, with absolute paths in `PLACE` and `OUT`,
 this builds a basic place and opens it from disk. Use a fresh output
@@ -64,14 +72,13 @@ is required for hand-built pieces.
 
 ```sh
 node tools/machine-lock.mjs run --name=hometown -- npm run build -- "$PLACE/place.json" "$OUT" &&
-node tools/machine-lock.mjs run --name=import -- "$WH_GODOT" --headless --editor --import --path game &&
-"$WH_GODOT" --path game -- --world=real --world-file="$OUT/tiles/tileset.json"
+(cd player && cargo run --release -- --world "$OUT")
 ```
 
-The last line reopens the preview. For a [pinned world](WORLD_STORAGE.md#assets),
-use `"$OUT/player"` in place of `game` for both import and launch. The
-project supplies the installed tree models and texture swatches. The downloadable
-streaming app expects those assets on the world server.
+The last line reopens the preview in the [Bevy player](../player/README.md). The
+first time, it also compiles the player. A [pinned world](WORLD_STORAGE.md#assets)
+brings its own tree models and textures in `"$OUT/assets"`, and the player
+uses those.
 
 A preview can expose a problem even when the build fails. [Open an
 issue](https://github.com/pcomans/worldkit-harness/issues) with the verdict

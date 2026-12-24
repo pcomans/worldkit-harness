@@ -16,7 +16,7 @@ import { T_LEVELS, childTiles, contentUri, subtreeUri, tileBounds, tileLonLat, t
 import { sideMismatches, tileGlb, writeWorld } from "../pipeline/lib/tiles3d-write.mjs";
 import { editGlb, extendGlb, splitGlb } from "./cesium/tileset-glb.mjs";
 
-const MATERIALS = JSON.parse(readFileSync(new URL("../game/materials.json", import.meta.url), "utf8")).materials;
+const MATERIALS = JSON.parse(readFileSync(new URL("../assets/materials.json", import.meta.url), "utf8")).materials;
 const SCRATCH = mkdtempSync(join(tmpdir(), "worldkit-tiles3d-write-"));
 test.after(() => rmSync(SCRATCH, { recursive: true, force: true }));
 
@@ -34,7 +34,7 @@ const RECT = rectOf(L, X, Y);
 const H0 = (east, north) => 10 + 0.05 * east + 0.01 * north; // a made-up slope, metres
 
 // Stage parts are in the place frame (x east, y up, z south, metres), with
-// Godot's clockwise front faces: (a, b, c) given here counter-clockwise from
+// clockwise front faces: (a, b, c) given here counter-clockwise from
 // above becomes (a, c, b).
 function part(node, feature, tris, { normal = null, skirt = false, group = -1, extra = {} } = {}) {
   const positions = [];
@@ -298,7 +298,7 @@ test("materials: the game's colour (linear), roughness and metallic; a piece's o
   assert.equal(road.pbrMetallicRoughness.metallicFactor, MATERIALS.road_vehicle.metallic);
   const pieces = mats.filter((m) => m.name === "piece").map((m) => [m.pbrMetallicRoughness.roughnessFactor, m.pbrMetallicRoughness.metallicFactor]);
   assert.deepEqual(pieces.sort(), [[0.4, 0.6], [MATERIALS.piece.roughness, MATERIALS.piece.metallic]].sort());
-  assert.throws(() => write({ ...T0_TILE(), palette: [["road:x", "no_such_material"]] }), /no_such_material.*game\/materials.json/);
+  assert.throws(() => write({ ...T0_TILE(), palette: [["road:x", "no_such_material"]] }), /no_such_material.*assets\/materials.json/);
 });
 
 test("T0 collision: ground without its skirts, hulls on render vertices, KHR_physics_rigid_bodies", () => {
@@ -476,7 +476,7 @@ test("refused by name: a point above or below the world's heights (−4096 to 12
 });
 
 // PHP-250: the world is built only within the band of whole cell rows
-// 2185 to 63350 (about 84° S to 84° N; the game's EarthFrame); a tile
+// 2185 to 63350 (about 84° S to 84° N); a tile
 // outside it (a pole row is millimetres wide) is refused by name.
 test("refused by name: a tile outside the built band (about 84° S to 84° N); its edge rows inside it, and a T3 or T4 tile straddling its edge, are written", () => {
   const at = (l, x, y) => {
@@ -722,35 +722,26 @@ test("street objects: a T0 or T1 tile carries them in asset.extras.objects, each
   assert.throws(() => write({ ...T0_TILE(), objects: [noModel] }), /objects\[0\]: keys/);
 });
 
-test("pair two tile releases with the matching player, verify before switching and roll back", async () => {
-  const { publish, activate, current, openSession } = await import("../tools/world-release.mjs");
+test("pack a build with its models, check every byte, and refuse what is damaged or incomplete", async () => {
+  const { publish } = await import("../tools/world-release.mjs");
   const { digest } = await import("../pipeline/lib/file-inventory.mjs");
   const store = join(SCRATCH,"releases");
   const build = join(SCRATCH,"ready");
-  const tiles = join(build,"tiles"), player = join(build,"player");
+  const tiles = join(build,"tiles"), assets = join(build,"assets");
   mkdirSync(tiles,{recursive:true});
-  mkdirSync(join(player,"trees/test"),{recursive:true});
-  mkdirSync(join(player,"scripts/tiles3d"),{recursive:true});
-  writeFileSync(join(player,"project.godot"),'run/main_scene="res://main.tscn"');
-  writeFileSync(join(player,"main.tscn"),"fixture");
-  writeFileSync(join(player,"scripts/tiles3d/tree_source.gd"),"const FORMAT_VERSION := 8\n");
+  mkdirSync(join(assets,"trees/test"),{recursive:true});
+  writeFileSync(join(assets,"materials.json"),"{}");
   const x = X >> 4, y = Y >> 4;
   writeWorld({out:tiles, tiles:[{L:14,x,y,glb:glbOf(14,x,y)}, {L:15,x:X>>3,y:Y>>3,glb:glbOf(15,X>>3,Y>>3)}, ...cellTiles(X>>2,Y>>2).map(t => t.L === 16 ? {L:t.L,x:t.x,y:t.y,openWater:true} : t)], metadata:META});
   const meta = {world:"a".repeat(40),harness:"b".repeat(40),assets:"c".repeat(40),downloads:"d".repeat(64),
     toolchain:{node:process.version},flags:["--grade"]};
   const model = "trees/test/0.glb";
   const make = value => {
-    writeFileSync(join(player,model),value);
+    writeFileSync(join(assets,model),value);
     writeFileSync(join(tiles,"library.json"),JSON.stringify({format:"world-harness/object-library",version:2,
       kinds:[{index:0,draw_m:10,variants:[{index:0,name:"test",models:[{file:"test/0.glb",sha256:digest(value)}]}]}]}));
     return publish(build,store,meta);
   };
-  assert.throws(() => make("A"),/decoder/);
-  const folder = join(player,"addons/meshopt_decoder");
-  mkdirSync(join(folder,"bin"),{recursive:true});
-  const target = process.platform === "darwin" ? "macos.debug" : "linux.debug.x86_64";
-  writeFileSync(join(folder,"meshopt_decoder.gdextension"),target+' = "res://addons/meshopt_decoder/bin/fixture"');
-  writeFileSync(join(folder,"bin/fixture"),"fixture");
   const index = join(tiles,"tileset.json");
   const original = readFileSync(index);
   const invalid = JSON.parse(original);
@@ -764,7 +755,7 @@ test("pair two tile releases with the matching player, verify before switching a
   const {cpSync} = await import("node:fs");
   const receipt = {harness:meta.harness, places:meta.world, data:{files:1,sha256:digest("input\t"+digest("source"))}, place:"demo",
     flags:meta.flags, toolchain:meta.toolchain, verdict:"", release:{assets:meta.assets,
-      files:JSON.parse(readFileSync(join(store,a,"release.json"))).files}};
+      files:JSON.parse(readFileSync(join(a,"release.json"))).files}};
   receipt.key = inputKey(receipt);
   const joined = join(SCRATCH,receipt.key);
   cpSync(build,join(joined,"out"),{recursive:true});
@@ -774,7 +765,7 @@ test("pair two tile releases with the matching player, verify before switching a
   receipt.release.downloads = meta.downloads;
   save();
   const packed = pack(joined,store);
-  assert.equal(JSON.parse(readFileSync(join(store,packed,"release.json"))).downloads,meta.downloads);
+  assert.equal(JSON.parse(readFileSync(join(packed,"release.json"))).downloads,meta.downloads);
   const {previewId} = await import("../tools/world-release.mjs");
   const place = join(joined,"places/demo");
   mkdirSync(join(place,"data"),{recursive:true});
@@ -784,8 +775,8 @@ test("pair two tile releases with the matching player, verify before switching a
   writeFileSync(join(place,"downloads.lock.json"),JSON.stringify(pin));
   const assetFile = join(joined,"places/assets.lock.json");
   const assetPin = {commit:meta.assets,files:{[model]:digest("A"),"textures/test.png":digest("test")}};
-  mkdirSync(join(joined,"out/player/textures"));
-  writeFileSync(join(joined,"out/player/textures/test.png"),"test");
+  mkdirSync(join(joined,"out/assets/textures"));
+  writeFileSync(join(joined,"out/assets/textures/test.png"),"test");
   writeFileSync(assetFile,JSON.stringify(assetPin));
   const verdict = "the build fails: 1 reason (above)";
   const originalReceipt = receipt.release;
@@ -799,36 +790,29 @@ test("pair two tile releases with the matching player, verify before switching a
   assert.throws(()=>pack(joined,store,"--preview="+proof),/preview/i);
   writeFileSync(assetFile,JSON.stringify(assetPin));
   const candidate = pack(joined,store,"--preview="+proof);
-  assert.equal(JSON.parse(readFileSync(join(store,candidate,"release.json"))).preview.verdict,verdict);
-  writeFileSync(join(joined,"out/player/main.tscn"),"edited");
+  assert.equal(JSON.parse(readFileSync(join(candidate,"release.json"))).preview.verdict,verdict);
+  writeFileSync(join(joined,"out/assets/materials.json"),"edited");
   assert.throws(()=>pack(joined,store,"--preview="+proof),/preview/i);
-  writeFileSync(join(joined,"out/player/main.tscn"),"fixture");
+  writeFileSync(join(joined,"out/assets/materials.json"),"{}");
   writeFileSync(join(joined,"build.out.log"),"crash");
   assert.throws(()=>previewId(joined),/verdict/);
   receipt.verdict = "";
-  rmSync(join(joined,"out/player/textures"),{recursive:true});
+  rmSync(join(joined,"out/assets/textures"),{recursive:true});
   receipt.release = originalReceipt;
   save();
-  writeFileSync(join(joined,"out/player",model),"unexpected");
+  writeFileSync(join(joined,"out/assets",model),"unexpected");
   assert.throws(() => pack(joined,store),/Changed file/);
   const library = JSON.parse(readFileSync(join(tiles,"library.json")));
   delete library.kinds[0].draw_m;
   writeFileSync(join(tiles,"library.json"),JSON.stringify(library));
   assert.throws(() => publish(build,store,meta),/draw_m/);
-  activate(store,a);
-  const client = current(store);
-  const session = openSession(store, join(SCRATCH,"session"));
-  mkdirSync(join(session.player,".godot"));
   const b = make("B");
-  activate(store,b);
-  assert.equal(readFileSync(join(session.player,model),"utf8"),"A");
-  assert.equal(readFileSync(join(current(store),"player",model),"utf8"),"B");
-  activate(store,a);
-  assert.equal(current(store), client);
-  rmSync(join(store,b,"tiles/library.json"));
-  assert.throws(() => activate(store,b), /library.json/);
-  assert.equal(current(store),client);
-  writeFileSync(join(player,model),"changed");
+  assert.notEqual(b,a);
+  assert.equal(readFileSync(join(a,"assets",model),"utf8"),"A");
+  assert.equal(readFileSync(join(b,"assets",model),"utf8"),"B");
+  rmSync(join(b,"tiles/library.json"));
+  assert.throws(() => make("B"), /library.json/);
+  writeFileSync(join(assets,model),"changed");
   assert.throws(() => publish(build,store,meta),/0.glb/);
   rmSync(join(tiles,"w/s/0/0/0.subtree"));
   assert.throws(() => make("C"), /subtree/);

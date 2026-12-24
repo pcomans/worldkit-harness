@@ -12,22 +12,22 @@ and [migration checks](WORLD_STORAGE.md) describe different stages of work.
 | Keep one local cache per machine and automatically synchronize with private B2. | Separate scratch directories prevented reuse and alternating revisions could evict each other. A remote-only cache would redownload gigabytes. Shared storage needs immutable identities and trusted writers. | Disable remote access at the machine boundary. Preserve original survey inputs and receipts. Recompute disposable stages if necessary. |
 | Archive completed jobs by explicit output list. Give private references a separate root and bucket. | Scratch can contain credentials, unfinished writes and private evidence. Deduplicate within each access boundary. Completion requires identifying safe files. | Retain originals until a verified restore. Restore by manifest into a new directory. |
 | Use JPEG only for historical viewing copies. | JPEG is lossy. Preserve transparency, exact-pixel evidence, build inputs and linked originals. Filename patterns cannot prove disuse. | Recover the PNG from retained originals. JPEG cannot reconstruct it. |
-| Release the player, assets, model library and tiles together. | A player can reject an older tile format or model hash. Retaining compatible bundles costs storage. | Switch new sessions back to the prior verified bundle and keep existing sessions on their selected revision. |
+| Release the assets, model library and tiles together. | The player refuses another tile format or a tree model whose hash differs. Retaining whole releases costs storage. | Switch new sessions back to the prior verified bundle and keep existing sessions on their selected revision. |
 
 ## Publishing direction
 
-[Publishing WorldKit](PUBLISHING.md) describes the publisher, player
-staging and release checks.
+[Publishing WorldKit](PUBLISHING.md) describes the publisher and the
+release checks.
 
 | Decision | Reason and tradeoff | Recovery |
 | --- | --- | --- |
 | Version the installed player and compiled world independently. Pin compatible revisions in one release. | Reusing the signed player avoids downloads and repeat notarization. A new format or bundled model may require a coordinated release. Check bundled model hashes before activation. | Reject incompatible pairs before activation. Restore the previous compatible release for new sessions. |
 | Keep geography out of GitHub downloads. Serve immutable world data from public object storage. | Players fetch nearby data. Sharing unchanged objects reduces uploads but requires a mapping from grid addresses to hashes. | Retain objects referenced by supported releases and active sessions. Roll back the release pointer without rewriting tiles. |
-| Use Godot’s built-in `HTTPClient`, with connections kept open between files. | No new networking dependency. `HTTPRequest` opens a connection for every file: a downtown load from an empty cache took about 61 s, and 19 s with connections kept open. HTTP/2 through the system's URLSession took 18 s (December 2026, M1 Pro). | Revisit the transport if streaming problems arise. Keep the published world format stable. |
+| Fetch over one HTTP/2 connection in the desktop player. | A connection per file is slow: a downtown load from an empty cache took about 61 s that way, 19 s with connections kept open and 18 s over HTTP/2 (December 2026, M1 Pro). | Revisit the transport if streaming problems arise. Keep the published world format stable. |
 | Put sparse content references in one page per subtree. | Reuse unchanged geometry without downloading a global tile list. A changed tile rewrites its ancestor pages. | Reopen the prior release by its immutable ID. |
-| Stream reusable models and imported texture maps from a separate asset index. | Keep the application small. Store both GPU variants and one shared lossless roughness map. A first visit needs network access. | Retain compatible imports and the pinned model revision. |
+| Stream reusable models and compressed texture maps from a separate asset index. | Keep the application small. Publishing compresses the maps once, so the player only uploads them. A first visit needs network access. | Retain the objects of supported releases and the pinned model revision. |
 | Activate through a conditional Blob channel write. | A concurrent publisher cannot silently replace a newer release. CDN propagation delays visibility. | Verify the public reference and switch to a retained release using its ID. |
-| Keep verified objects across launches with no disk limit. | Revisiting a location reuses unchanged downloads. Disk use grows with distinct content. Startup reads only the objects needed for the session. | Remove damaged objects and verify the new bytes before use. |
+| Keep verified objects across launches, up to 4 GB. | Revisiting a location reuses unchanged downloads. What was used longest ago goes first. | Remove damaged objects and verify the new bytes before use. |
 
 ## Implementation choices
 
@@ -41,9 +41,9 @@ staging and release checks.
   each other. Multiple revisions consume more disk. Discard only results
   that can be rebuilt. Keep these files private to trusted builders.
 - **Asset staging.** Read the files from the pinned commit, verify their
-  digests, then stage a fresh Godot project for each output. This costs a copy but
+  digests, then stage a fresh folder for each output. This costs a copy but
   prevents a failed update from changing another build's models. A repeat
-  may reuse an identical project. Never overwrite edited files.
+  may reuse an identical folder. Never overwrite edited files.
 - **Scope of verification.** Synthetic fixtures and isolated rclone remotes
   test the implementation. They cannot establish live B2 performance,
   redistribution rights or visual correctness. A live migration needs
@@ -57,11 +57,9 @@ staging and release checks.
   formula matched all seven old copies to one existing version 2 record,
   with every field equal. This demonstrates one distinct piece. Preserve
   unresolved revisions and stop on conflicting versions of the same ID.
-- **Release isolation.** Select an immutable directory once per session.
-  Import a separate copy of its player because Godot writes project state.
-  This costs local disk but preserves rollback and the original hashes.
-  The initial target is a desktop Godot project with its native decoder.
-  A web export still needs separate verification.
+- **Release isolation.** The player selects one immutable release per
+  session and never writes to it. This preserves rollback and the original
+  hashes.
 - **Wall reviews.** Version 3 shares geographic endpoints and a
   fingerprint of the mapped evidence. Hash equality alone lost a valid
   label in a synthetic reprojection after solver rounding. Compare every
@@ -69,10 +67,8 @@ staging and release checks.
   positions rounded to 0.1 mm per axis. Reject ambiguous matches. Old
   hashes require their source reports. Keep the original records until
   migration has been reconciled. Use one global registry and filter reviews by geographic coverage.
-- **Build identity.** Include the host target and local decoder hashes
-  before comparing joined-build keys. Verify the staged binaries against
-  that inventory. A rebuilt native extension can change the player with
-  identical Git revisions. Record the acquisition digest separately from
+- **Build identity.** Include the host target in the joined-build key.
+  Record the acquisition digest separately from
   the digest of the full local data folder. Every release requires an acquisition receipt.
 - **Early previews.** Require an explicit reviewed ID to publish a completed
   full graded build with known geometry failures. Bind the failed verdict to
@@ -132,9 +128,8 @@ coverage check and keeps ownership stable across selection boundaries.
 
 The selection ID owns its projection, derived measurements and lists.
 Changing a frame requires regenerating these products. A partial run
-may refresh only its selection. The player accepts a T2 address for a
-cell and latitude and longitude for a point. Rebuild both player and
-tiles for the migration and keep the old pair for rollback.
+may refresh only its selection. The player starts at a latitude and
+longitude.
 
 ## Integration review
 

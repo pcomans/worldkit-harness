@@ -1,23 +1,32 @@
 //! How the world looks: sun, sky, air, camera and the materials of its surfaces.
 
 use bevy::{
-    anti_alias::taa::TemporalAntiAliasing,
+    anti_alias::{fxaa::Fxaa, taa::TemporalAntiAliasing},
     asset::AssetId,
     camera::visibility::RenderLayers,
-    camera::{Exposure, primitives::Aabb, visibility::NoAutoAabb},
+    camera::{Exposure, ShadowLodOrigin, primitives::Aabb, visibility::NoAutoAabb},
     core_pipeline::tonemapping::Tonemapping,
     ecs::system::SystemParam,
     light::{
         Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfigBuilder, SunDisk, atmosphere::ScatteringMedium,
         light_consts::lux,
     },
-    pbr::{AtmosphereSettings, ContactShadows, ScreenSpaceAmbientOcclusion},
+    material::OpaqueRendererMethod,
+    pbr::{AtmosphereSettings, ContactShadows, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections},
     platform::collections::HashMap,
     post_process::bloom::Bloom,
     prelude::*,
-    render::view::{ColorGrading, ColorGradingGlobal},
+    render::{
+        Render, RenderApp,
+        render_resource::PipelineCache,
+        view::{ColorGrading, ColorGradingGlobal},
+    },
 };
 use bevy_rapier3d::prelude::Collider;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU32, Ordering::Relaxed},
+};
 
 use crate::{
     release::{Release, object},
@@ -35,7 +44,13 @@ pub fn plugin(app: &mut App) {
             ..default()
         })
         .add_systems(Startup, sky)
-        .add_systems(Update, keep_sky_light);
+        .add_systems(PreUpdate, reflections)
+        .add_systems(Update, (keep_sky_light, fade_fixtures));
+    let drawn = SkyDrawn::default();
+    app.insert_resource(drawn.clone());
+    app.sub_app_mut(RenderApp)
+        .insert_resource(drawn)
+        .add_systems(Render, count_ready);
 }
 
 /// The layer of things the sun sees and the camera does not.
@@ -77,10 +92,12 @@ fn sky(mut commands: Commands, mut media: ResMut<Assets<ScatteringMedium>>) {
     ));
 }
 
-/// Everything a camera needs to see the world as intended.
-pub fn camera() -> impl Bundle {
-    (
+/// A camera with all it needs to see the world as intended, and what its owner adds.
+pub fn spawn_camera(commands: &mut Commands, own: impl Bundle) {
+    let mut camera = commands.spawn((
+        own,
         Camera3d::default(),
+        ShadowLodOrigin,
         Projection::Perspective(PerspectiveProjection {
             fov: 70f32.to_radians(),
             near: 0.1,
@@ -112,16 +129,26 @@ pub fn camera() -> impl Bundle {
             ..Bloom::NATURAL
         },
         Msaa::Off,
-        TemporalAntiAliasing::default(),
-        ScreenSpaceAmbientOcclusion::default(),
-        ContactShadows::default(),
-    )
+    ));
+    // Smooth edges, and shade where things meet. Both read depth and motion, for which everything is
+    // drawn once more with programs of its own: on a phone each of those holds up the picture for two
+    // seconds when it is first needed. There edges are smoothed on the finished picture alone.
+    if crate::touch::fingers() {
+        camera.insert(Fxaa::default());
+    } else {
+        camera.insert((
+            TemporalAntiAliasing::default(),
+            ScreenSpaceAmbientOcclusion::default(),
+            ContactShadows::default(),
+        ));
+    }
 }
 
 /// Materials in use, so that equal surfaces share one. A material leaves with its last tile.
 #[derive(Resource, Default)]
 struct Palette {
     known: HashMap<Surface, AssetId<StandardMaterial>>,
+    deferred: bool,
     water: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
 }
 
@@ -149,7 +176,11 @@ impl Surfaces<'_> {
             .get(surface)
             .and_then(|id| self.materials.get_strong_handle(*id));
         let material = kept.unwrap_or_else(|| {
-            let made = self.materials.add(material(surface, release, server));
+            let mut paint = material(surface, release, server, commands);
+            if self.palette.deferred && architecture(surface) {
+                paint.opaque_render_method = OpaqueRendererMethod::Deferred;
+            }
+            let made = self.materials.add(paint);
             self.palette.known.insert(surface.clone(), made.id());
             made
         });
@@ -204,6 +235,48 @@ impl Surfaces<'_> {
     }
 }
 
+// SSR runs between the deferred and forward passes. Draw opaque building
+// finishes together so a window can reflect the wall across the passage.
+// Transparent panes, water, foliage and street shaders stay forward.
+pub fn architecture(surface: &Surface) -> bool {
+    matches!(surface.name.as_str(), "glass" | "piece" | "building") || surface.name.starts_with("swatch_")
+}
+
+fn reflections(
+    mut commands: Commands,
+    debug: Res<crate::debug::Debug>,
+    camera: Single<(Entity, Has<ScreenSpaceReflections>), With<Camera3d>>,
+    mut palette: ResMut<Palette>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let (entity, enabled) = *camera;
+    if enabled == debug.reflections {
+        return;
+    }
+    if !debug.reflections {
+        // Keep the G-buffer for materials already queued by the render world.
+        // Removing their prepass would make them disappear.
+        commands.entity(entity).remove::<ScreenSpaceReflections>();
+        return;
+    }
+    commands.entity(entity).insert(ScreenSpaceReflections {
+        // Backed windows are at 0.06. Fade out before matte stone and brick.
+        min_perceptual_roughness: 0.01..0.05,
+        max_perceptual_roughness: 0.44..0.54,
+        ..default()
+    });
+    if !palette.deferred {
+        for (surface, id) in &palette.known {
+            if architecture(surface)
+                && let Some(mut paint) = materials.get_mut(*id)
+            {
+                paint.opaque_render_method = OpaqueRendererMethod::Deferred;
+            }
+        }
+        palette.deferred = true;
+    }
+}
+
 fn water() -> StandardMaterial {
     StandardMaterial {
         base_color: Color::linear_rgb(0.012, 0.035, 0.045),
@@ -213,7 +286,7 @@ fn water() -> StandardMaterial {
     }
 }
 
-fn material(surface: &Surface, release: &Release, server: &AssetServer) -> StandardMaterial {
+fn material(surface: &Surface, release: &Release, server: &AssetServer, commands: &mut Commands) -> StandardMaterial {
     let [r, g, b, roughness, metallic] = surface.values.map(|v| v as f32 / 65535.0);
     let plain = StandardMaterial {
         base_color: Color::linear_rgb(r, g, b),
@@ -229,17 +302,18 @@ fn material(surface: &Surface, release: &Release, server: &AssetServer) -> Stand
     if let Some(name) = swatch {
         let Some(swatch) = release.swatches.get(name) else {
             error!("the release has no material {name}");
+            commands.trigger(crate::IncompleteScene);
             return StandardMaterial {
                 base_color: Color::srgb(1.0, 0.0, 1.0),
                 ..plain
             };
         };
-        let map = |hash: &str| Some(server.load(object(hash, "ctex")));
+        let map = |hash: &str| Some(server.load(object(hash, crate::texture::MAP)));
         return StandardMaterial {
             base_color: Color::WHITE,
-            base_color_texture: map(&swatch.s3tc.basecolor),
-            normal_map_texture: map(&swatch.s3tc.normal),
-            metallic_roughness_texture: map(&swatch.s3tc.roughness),
+            base_color_texture: map(&swatch.basecolor),
+            normal_map_texture: map(&swatch.normal),
+            metallic_roughness_texture: map(&swatch.roughness),
             perceptual_roughness: 1.0,
             metallic: 0.0,
             uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(1.0 / swatch.tile_m)),
@@ -270,19 +344,129 @@ fn material(surface: &Surface, release: &Release, server: &AssetServer) -> Stand
     }
 }
 
+/// Frames drawn with every program built that was asked for, the sky's among them from the start.
+#[derive(Resource, Clone, Default)]
+struct SkyDrawn(Arc<AtomicU32>);
+
+fn count_ready(programs: Res<PipelineCache>, drawn: Res<SkyDrawn>) {
+    if programs.waiting_pipelines().next().is_none() {
+        drawn.0.fetch_add(1, Relaxed);
+    }
+}
+
 /// Bevy works out the sky's light again every frame, at a third of the frame's cost here. The sun stands
-/// still, so once is enough; the first seconds leave time for its shaders to load.
+/// still, so once is enough, when its programs are built. That takes long on a first launch.
 fn keep_sky_light(
     mut commands: Commands,
-    time: Res<Time<Real>>,
+    drawn: Res<SkyDrawn>,
     skies: Query<(Entity, &EnvironmentMapLight), With<AtmosphereEnvironmentMapLight>>,
 ) {
-    if time.elapsed_secs() > 5.0 {
+    if drawn.0.load(Relaxed) > 30 {
         for (sky, light) in &skies {
             commands
                 .entity(sky)
                 .remove::<AtmosphereEnvironmentMapLight>()
                 .insert(light.clone());
         }
+    }
+}
+
+/// The world specifies relative energy. Scale for the outdoor EV13 camera,
+/// with a short throw and no shadow maps, as for the original fixtures.
+#[derive(Component)]
+struct Lamp(f32);
+
+pub fn fixture(commands: &mut Commands, parent: Entity, spec: &crate::tile::Fixture, size: Vec2) {
+    let [u, height, v] = spec.at;
+    let [r, g, b] = spec.rgb;
+    let color = Color::srgb_u8(r, g, b);
+    let at = Transform::from_xyz(u * size.x, height, v * size.y);
+    let lamp = Lamp(18_000.0 * spec.energy);
+    if let Some(angle) = spec.cone_deg {
+        commands.spawn((
+            SpotLight {
+                color,
+                intensity: 0.0,
+                range: spec.range_m,
+                outer_angle: angle.to_radians(),
+                inner_angle: angle.to_radians() * 0.55,
+                ..default()
+            },
+            at.looking_to(Vec3::NEG_Y, Vec3::Z),
+            lamp,
+            ChildOf(parent),
+        ));
+    } else {
+        commands.spawn((
+            PointLight {
+                color,
+                intensity: 0.0,
+                range: spec.range_m,
+                ..default()
+            },
+            at,
+            lamp,
+            ChildOf(parent),
+        ));
+    }
+}
+
+fn fade_fixtures(
+    camera: Single<&GlobalTransform, With<Camera3d>>,
+    mut lights: Query<(
+        &Lamp,
+        &GlobalTransform,
+        &mut Visibility,
+        Option<&mut PointLight>,
+        Option<&mut SpotLight>,
+    )>,
+) {
+    for (lamp, at, mut visibility, point, spot) in &mut lights {
+        let distance = camera.translation().distance(at.translation());
+        let fade = ((80.0 - distance) / 30.0).clamp(0.0, 1.0);
+        visibility.set_if_neq(if fade > 0.0 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        let intensity = lamp.0 * fade;
+        if let Some(mut point) = point
+            && point.intensity != intensity
+        {
+            point.intensity = intensity;
+        }
+        if let Some(mut spot) = spot
+            && spot.intensity != intensity
+        {
+            spot.intensity = intensity;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sky_is_worked_out_until_its_programs_are_built() {
+        let mut app = App::new();
+        app.init_resource::<SkyDrawn>().add_systems(Update, keep_sky_light);
+        let light = EnvironmentMapLight {
+            diffuse_map: default(),
+            specular_map: default(),
+            intensity: 1.0,
+            rotation: Quat::IDENTITY,
+            affects_lightmapped_mesh_diffuse: true,
+        };
+        let sky = app
+            .world_mut()
+            .spawn((AtmosphereEnvironmentMapLight::default(), light))
+            .id();
+        app.update();
+        assert!(app.world().entity(sky).contains::<AtmosphereEnvironmentMapLight>());
+        app.world().resource::<SkyDrawn>().0.store(31, Relaxed);
+        app.update();
+        assert!(!app.world().entity(sky).contains::<AtmosphereEnvironmentMapLight>());
+        assert!(app.world().entity(sky).contains::<EnvironmentMapLight>());
     }
 }

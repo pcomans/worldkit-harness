@@ -26,11 +26,11 @@ changes.
 | Files | Where they come from | Terms |
 | --- | --- | --- |
 | `models/car-*.glb` | the street car kit of `pcomans/treasure-island`, written out by `tools/street-study/cars.mjs` | CC BY 4.0, see below |
-| `boulder.png` | `boulder_albedo.png` of `pcomans/treasure-island`, generated there from a text prompt with Codex image generation; unchanged | CC BY 4.0, see below |
+| `boulder.webp` | `boulder_albedo.png` of `pcomans/treasure-island`, generated there from a text prompt with Codex image generation; compressed | CC BY 4.0, see below |
 | other `models/*.glb` | street furniture written by our own scripts, with the mesh helpers of that car kit | © 2026 Philipp Comans, CC BY 4.0 |
-| `ground_*.png` | generated from text prompts with fal's PATINA by `tools/street-study/ground.py`. fal marks the model for commercial use and claims no rights in what it makes | CC BY 4.0, to the extent we hold rights in them |
-| `<level>_<x>_<y>*.png`, `objects.json`, `rocks.json`, `index.json` | drawn from map data, with inferred wear, parking and stones | © OpenStreetMap contributors, ODbL, <https://www.openstreetmap.org/copyright> |
-| `waves.png` | computed by `tools/street-study/waves.mjs` | MIT, as this repository |
+| `ground_*.webp` | generated from text prompts with fal's PATINA by `tools/street-study/ground.py`. fal marks the model for commercial use and claims no rights in what it makes | CC BY 4.0, to the extent we hold rights in them |
+| `<level>_<x>_<y>.webp`, `.dir.png`, `objects.json`, `rocks.json`, `index.json` | drawn from map data, with inferred wear, parking and stones | © OpenStreetMap contributors, ODbL, <https://www.openstreetmap.org/copyright> |
+| `waves.webp` | computed by `tools/street-study/waves.mjs` | MIT, as this repository |
 
 Credit for the files from `pcomans/treasure-island`: "Grand Treasure Island by Philipp Comans
 (<https://grandtreasureisland.vercel.app/>), licensed under CC BY 4.0
@@ -51,10 +51,10 @@ is adapted from it:
 ## Not covered
 
 - The tree models and material textures the harness installs into
-  `game/trees/` and `game/textures/swatches/` come from
+  `assets/trees/` and `assets/textures/swatches/` come from
   [worldkit-assets](https://github.com/pcomans/worldkit-assets), whose
   README states their licence.
-- `game/textures/player/avatar.glb` adapts [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox/tree/0943055db6ec570bcef9f2c8b41c9e5467c808f9),
+- `player/assets/avatar.glb` adapts [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox/tree/0943055db6ec570bcef9f2c8b41c9e5467c808f9),
   copyright (c) 2020 Microsoft, under the [MIT licence](LICENSE).
   The model uses Male_Adult_16 with vertex colors, a black shirt and the
   WorldKit wordmark. The retargeted clips are m_idle_neutral_01,

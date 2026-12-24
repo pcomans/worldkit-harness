@@ -194,6 +194,7 @@ export async function gatewayFanOut({ batch, harness, ids, tag, fetchImpl = fetc
           stdio: ["ignore", "ignore", "inherit"],
         });
         check = read(join(dir, "check.json"));
+        if (check.preview?.error) throw Error("preview: " + check.preview.error);
       }
       problems = check?.problems ?? ["Expected complete answer and basis objects, finish reason " + r.finish];
       if (check?.valid || attempt === 2) {

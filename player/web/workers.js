@@ -4,9 +4,9 @@ const waiting = [];
 const idle = [];
 let hired = 0;
 
-export function away(program, job, bytes) {
+export function away(program, job, bytes, fingers) {
   return new Promise((done, failed) => {
-    waiting.push({ job, bytes, done, failed });
+    waiting.push({ job, bytes, fingers, done, failed });
     if (!idle.length && hired < HANDS) hire(program);
     share();
   });
@@ -19,7 +19,13 @@ function hire(program) {
     if (data.made) hand.task.done(data.made);
     else if (data.why) hand.task.failed(data.why);
     hand.task = null;
-    idle.push(hand);
+    // A program never gives memory back, and a page on a phone gets little: one large tile would hold
+    // on to it for good. The next worker starts small.
+    if (data.full) {
+      hired--;
+      hand.terminate();
+      if (waiting.length) hire(program);
+    } else idle.push(hand);
     share();
   };
   // It never started, or broke down: the work it held is asked for again by whoever wanted it.
@@ -37,7 +43,7 @@ function hire(program) {
 function share() {
   while (waiting.length && idle.length) {
     const hand = idle.pop();
-    const { job, bytes } = (hand.task = waiting.shift());
-    hand.postMessage({ job, bytes }, [bytes.buffer]);
+    const { job, bytes, fingers } = (hand.task = waiting.shift());
+    hand.postMessage({ job, bytes, fingers }, [bytes.buffer]);
   }
 }

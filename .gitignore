@@ -3,8 +3,7 @@ build/
 tests/fixtures/synthetic/terrain.tif
 cache/
 places/*/data/
-game/.godot/
-game/export/
+tools/bake/target/
 .DS_Store
 paths.local.sh
 .env
@@ -14,5 +13,6 @@ paths.local.sh
 /.claude/skills/browser
 
 # Installed from worldkit-assets at assets.lock.json (node tools/world-assets.mjs install)
-/game/trees/
-/game/textures/swatches/
+/assets/trees/
+/assets/textures/swatches/
+/player/streets/

@@ -16,7 +16,7 @@ import { tileStage } from "../pipeline/lib/tile-meshes.mjs";
 import { colorShort, tileGlb } from "../pipeline/lib/tiles3d-write.mjs";
 import { editGlb } from "./cesium/tileset-glb.mjs";
 
-const MATERIALS = JSON.parse(readFileSync(new URL("../game/materials.json", import.meta.url), "utf8")).materials;
+const MATERIALS = JSON.parse(readFileSync(new URL("../assets/materials.json", import.meta.url), "utf8")).materials;
 const L = 18;
 const X = 2 ** 18 + 100_000;
 const Y = 2 ** 17 + 30_000;

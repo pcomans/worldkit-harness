@@ -6,13 +6,106 @@ import { round3, stableJson } from "../lib/util.mjs";
 import { DEFAULT_LIMITS, pavementWays } from "../lib/pavement-ways.mjs";
 import { fitWays } from "../lib/way-fit.mjs";
 import { DRIVABLE, MAX_MOVE_M, movesOverLimit } from "../lib/way-check.mjs";
-import { coveredElevation, coveredProblem, coveredStretches } from "../lib/covered.mjs";
+import { coveredElevation, coveredProblem, coveredReads, coveredStretches } from "../lib/covered.mjs";
 import { stageCache } from "../lib/solve-cache.mjs";
 import { gradedField } from "../lib/ground-field.mjs";
 import { suspectedWalls } from "../lib/wall-steps.mjs";
 import { JOIN_SLOPE, MOVE_TOLERANCE_M, STEP_SLOPE } from "../lib/pieces.mjs";
 import { groundedRuns, profileGroundOf } from "../lib/deck-profile.mjs";
 import { deckWays, roadPieces, stationsOf } from "../lib/decks.mjs";
+
+// The water inside the place's outline, everywhere in it.
+function seaOf({ place, water, surface, terrainClip: clip }, whole) {
+  const level1 = farLevelSettings(place.far_levels, 0);
+  return water == null ? [] : [...levelSea(surface, clip, place.terrain_grid_m, water, 4 * level1.outline_tolerance_m, level1, level1.tile_chunks * place.chunk_size_m).bands]
+    .flatMap((band) => band.parts.flat()).filter((polygon) => boundsOverlap(bounds([polygon]), whole));
+}
+
+/** Everything the road fit and the ground's field read, before either is
+ * solved: the graded roads (`ways`), the ground each reads (`ground`, and
+ * `groundOf`, what makes a road's own differ from the survey), the settings
+ * and the field's polygons. What an edit can change is read off two of
+ * these (lib/ground-scope.mjs). */
+export function groundInputs({
+  site: { place, water, surface, terrainClip: clip },
+  layers: { all, surveyHeight, features, passageGround, deckEntries, decksOverPassages, structures, aboveGroundKeys },
+}, sea) {
+  // The survey the fit and its checks read: surveyHeight (the mesher's
+  // triangles), null off the survey (read as nothing, never as 0 m: a way
+  // running on past the survey's edge is left out there, listed).
+  const G = place.terrain_grid_m;
+  const survey = ([x, y]) => surveyHeight(x, y);
+  // (A way rule f cuts inside a building is not graded: listed with its reason.)
+  const { ways: placeWays, skipped } = pavementWays(features, place.graded_road_classes, aboveGroundKeys.size ? new Map([...structures.ways, ...[...aboveGroundKeys].map((k) => [k, "above the ground inside a building (rule f)"])]) : structures.ways);
+  // The place's own grading settings (docs/PLACE.md, grading) over the defaults.
+  const { max_move_m: maxMove, drivable_grade_change: drivableGrade, drivable_crossfall: drivableCrossfall, ...limits } = place.grading ?? {};
+  const moveLimit = maxMove ?? MAX_MOVE_M;
+  // A ground road with a hand profile, on the ground at an end (docs/DECKS.md,
+  // A ground road under a deck; deck-profile.mjs groundedRuns): graded there,
+  // its ground the profile (as a covered road's is its own grade), so the
+  // ground in its room stands at it. Its deck is drawn as before, on that
+  // ground; no ribbon is drawn for it. A ground road in the map: no bridge
+  // or tunnel tag, not raised inside a bridge outline (findStructures'
+  // "profile", or "approach" with a profile read: a ground way running onto
+  // a structure).
+  const profiledRuns = [...structures.ways].filter(([key, why]) => why === "profile" || (why === "approach" && deckEntries.get(key)?.profile)).flatMap(([key]) => {
+    const [way] = pavementWays(features.filter((f) => f.source_key === key), place.graded_road_classes).ways;
+    if (!way || !way.line.some((p) => pointInMultiPolygon(p, clip))) return [];
+    const stations = deckEntries.get(key)?.profile?.stations;
+    if (!stations) throw new Error(`${key}: a ground road with a hand profile (structures "profile") with no profile read (deck-profile.mjs applyDeckProfiles)`);
+    // (Its ribbon is round at the way's own ends, as before, and square where
+    // the run ends inside the way: past there the road is its deck, not
+    // ground, and a round cap held the run's end height half its width on,
+    // where the survey may stand past the move limit the run stops at.)
+    const length = stationsOf(way.line).at(-1).s;
+    return groundedRuns({ key, line: way.line, stations, surveyAt: survey, moveLimit }).map((r) => ({ ...r, way: { ...way, line: roadPieces(way.line, [{ from_m: 0, to_m: r.from_m }, { from_m: r.to_m, to_m: Infinity }])[0].line }, ground: profileGroundOf(way.line, stations), profile: [way.line, stations], caps: [r.from_m === 0, r.to_m === length] }));
+  });
+  const profiledKeys = new Set(profiledRuns.map((r) => r.way.source_key));
+  const ways = [...placeWays.filter((way) => way.line.some((p) => pointInMultiPolygon(p, clip))), ...profiledRuns.map((r) => r.way)];
+  const drivable = { grade_change: drivableGrade ?? DRIVABLE.grade_change, crossfall: drivableCrossfall ?? DRIVABLE.crossfall };
+  const settings = { gridM: G, limits: { ...DEFAULT_LIMITS, ...limits }, surveyM: G, noiseM: 0.02 };
+  // Where a ground road's survey is not its ground (covered.mjs): under a
+  // structure and at a tunnel's mouth the fit reads the road's own grade.
+  // (Covered only by what is drawn: not by a deck decided above not to be.)
+  // A structure way's width: its deck's (decks.mjs deckWays: its class's
+  // width by classify.mjs structureWidth, until PHP-141; a structure the
+  // build does not draw, a railway's, deckWays' stated 6 m), the one table
+  // the decks read too.
+  const deckWidths = new Map(deckWays(features, structures).map((d) => [d.key, d.width_m]));
+  const widthOfDeck = (f) => {
+    if (!deckWidths.has(f.source_key)) throw new Error(`${f.source_key}: a structure way covering a ground road with no deck width (decks.mjs deckWays)`);
+    return deckWidths.get(f.source_key);
+  };
+  const covered = coveredStretches(ways.filter((w) => !profiledKeys.has(w.source_key)), features.filter((f) => !decksOverPassages.notDrawn.has(f.source_key)), structures, widthOfDeck, (x, y) => survey([x, y]), settings.limits);
+  const coveredGround = new Map([...covered].map(([key, stretches]) => [key, coveredElevation(ways.find((w) => w.source_key === key).line, stretches, (x, y) => survey([x, y]))]));
+  // A drawn passage's ground inside its building (rule d): its portals'
+  // survey, interpolated along the passages; elsewhere as before.
+  const profileGround = new Map(profiledRuns.map((r) => [r.way.source_key, r.ground]));
+  const ground = (x, y, key) => profileGround.get(key)?.(x, y) ?? passageGround.groundOf.get(key)?.(x, y) ?? (coveredGround.get(key) ?? ((a, b) => survey([a, b])))(x, y);
+  const readsOf = (key) => {
+    const { line, width_m } = ways.find((w) => w.source_key === key);
+    return coveredReads(line, covered.get(key), width_m, G, (x, y) => survey([x, y]));
+  };
+  const own = new Map([...covered, ...passageGround.profiles].map(([key]) => [key, [covered.has(key) ? [covered.get(key), readsOf(key)] : null, passageGround.profiles.get(key) ?? null]]));
+  for (const r of profiledRuns) own.set(r.way.source_key, r.profile);
+  const fieldArgs = {
+    gridM: G, clip, sea, lines: Object.fromEntries(ways.map((way) => [way.source_key, way.line])),
+    // (A graded run of a ground road with a hand profile is road to the field too, its ribbon's outline: none is drawn.)
+    roads: [...all.roads.filter((road) => road.road_class === "vehicle").flatMap((road) => road.parts.flat()), ...profiledRuns.flatMap((r) => ribbonParts(r.way.line, r.way.width_m, r.way.source_key, { caps: r.caps }).flat())],
+    water: all.areas.filter((entry) => entry.material === "area_water").map((entry) => ({ source_key: entry.feature.source_key, shape: entry.shape })),
+  };
+  return { ways, skipped, settings, drivable, moveLimit, survey, ground, groundOf: (key) => own.get(key) ?? null, covered, profiledRuns, profiledKeys, fieldArgs };
+}
+
+/** groundInputs of a place read from its files, with the pieces' ground,
+ * the mapped buildings and the survey, for lib/ground-scope.mjs. */
+export function scopeInputs({ site, world, layers }) {
+  return {
+    ...groundInputs({ site, layers }, seaOf(site, world.whole)),
+    origin: site.place.origin, surface: site.surface, terrainHashes: site.terrainHashes, lattice: site.lattice,
+    buildings: layers.allBuildings.map(({ footprint }) => footprint), pieces: world.pieces.map(({ ground, piece }) => ({ footprint: ground.footprint, piece })),
+  };
+}
 
 /** Measure the survey and construct the elevation field read by every level. */
 export function gradeGround({
@@ -23,9 +116,7 @@ export function gradeGround({
     mappedBuildings, allBuildings,
   },
 }) {
-  const level1 = farLevelSettings(place.far_levels, 0);
-  const allSea = water == null ? [] : [...levelSea(surface, clip, place.terrain_grid_m, water, 4 * level1.outline_tolerance_m, level1, level1.tile_chunks * place.chunk_size_m).bands]
-    .flatMap((band) => band.parts.flat()).filter((polygon) => boundsOverlap(bounds([polygon]), whole));
+  const allSea = seaOf({ place, water, surface, terrainClip: clip }, whole);
   const sea = allSea.filter((polygon) => boundsOverlap(bounds([polygon]), near));
   const sourcesRead = performance.now();
 
@@ -43,58 +134,7 @@ export function gradeGround({
   const tolerances = {};
   let graded = null; // { fit, field, settings, report } with --grade
   if (tolerance != null) {
-    // The survey the fit and its checks read: surveyHeight (the mesher's
-    // triangles), null off the survey (read as nothing, never as 0 m: a way
-    // running on past the survey's edge is left out there, listed).
-    const G = place.terrain_grid_m;
-    const survey = ([x, y]) => surveyHeight(x, y);
-    // (A way rule f cuts inside a building is not graded: listed with its reason.)
-    const { ways: placeWays, skipped } = pavementWays(features, place.graded_road_classes, aboveGroundKeys.size ? new Map([...structures.ways, ...[...aboveGroundKeys].map((k) => [k, "above the ground inside a building (rule f)"])]) : structures.ways);
-    // The place's own grading settings (docs/PLACE.md, grading) over the defaults.
-    const { max_move_m: maxMove, drivable_grade_change: drivableGrade, drivable_crossfall: drivableCrossfall, ...limits } = place.grading ?? {};
-    const moveLimit = maxMove ?? MAX_MOVE_M;
-    // A ground road with a hand profile, on the ground at an end (docs/DECKS.md,
-    // A ground road under a deck; deck-profile.mjs groundedRuns): graded there,
-    // its ground the profile (as a covered road's is its own grade), so the
-    // ground in its room stands at it. Its deck is drawn as before, on that
-    // ground; no ribbon is drawn for it. A ground road in the map: no bridge
-    // or tunnel tag, not raised inside a bridge outline (findStructures'
-    // "profile", or "approach" with a profile read: a ground way running onto
-    // a structure).
-    const profiledRuns = [...structures.ways].filter(([key, why]) => why === "profile" || (why === "approach" && deckEntries.get(key)?.profile)).flatMap(([key]) => {
-      const [way] = pavementWays(features.filter((f) => f.source_key === key), place.graded_road_classes).ways;
-      if (!way || !way.line.some((p) => pointInMultiPolygon(p, clip))) return [];
-      const stations = deckEntries.get(key)?.profile?.stations;
-      if (!stations) throw new Error(`${key}: a ground road with a hand profile (structures "profile") with no profile read (deck-profile.mjs applyDeckProfiles)`);
-      // (Its ribbon is round at the way's own ends, as before, and square where
-      // the run ends inside the way: past there the road is its deck, not
-      // ground, and a round cap held the run's end height half its width on,
-      // where the survey may stand past the move limit the run stops at.)
-      const length = stationsOf(way.line).at(-1).s;
-      return groundedRuns({ key, line: way.line, stations, surveyAt: survey, moveLimit }).map((r) => ({ ...r, way: { ...way, line: roadPieces(way.line, [{ from_m: 0, to_m: r.from_m }, { from_m: r.to_m, to_m: Infinity }])[0].line }, ground: profileGroundOf(way.line, stations), profile: [way.line, stations], caps: [r.from_m === 0, r.to_m === length] }));
-    });
-    const profiledKeys = new Set(profiledRuns.map((r) => r.way.source_key));
-    const ways = [...placeWays.filter((way) => way.line.some((p) => pointInMultiPolygon(p, clip))), ...profiledRuns.map((r) => r.way)];
-    const drivable = { grade_change: drivableGrade ?? DRIVABLE.grade_change, crossfall: drivableCrossfall ?? DRIVABLE.crossfall };
-    const settings = { gridM: G, limits: { ...DEFAULT_LIMITS, ...limits }, surveyM: G, noiseM: 0.02 };
-    // Where a ground road's survey is not its ground (covered.mjs): under a
-    // structure and at a tunnel's mouth the fit reads the road's own grade.
-    // (Covered only by what is drawn: not by a deck decided above not to be.)
-    // A structure way's width: its deck's (decks.mjs deckWays: its class's
-    // width by classify.mjs structureWidth, until PHP-141; a structure the
-    // build does not draw, a railway's, deckWays' stated 6 m), the one table
-    // the decks read too.
-    const deckWidths = new Map(deckWays(features, structures).map((d) => [d.key, d.width_m]));
-    const widthOfDeck = (f) => {
-      if (!deckWidths.has(f.source_key)) throw new Error(`${f.source_key}: a structure way covering a ground road with no deck width (decks.mjs deckWays)`);
-      return deckWidths.get(f.source_key);
-    };
-    const covered = coveredStretches(ways.filter((w) => !profiledKeys.has(w.source_key)), features.filter((f) => !decksOverPassages.notDrawn.has(f.source_key)), structures, widthOfDeck, (x, y) => survey([x, y]), settings.limits);
-    const coveredGround = new Map([...covered].map(([key, stretches]) => [key, coveredElevation(ways.find((w) => w.source_key === key).line, stretches, (x, y) => survey([x, y]))]));
-    // A drawn passage's ground inside its building (rule d): its portals'
-    // survey, interpolated along the passages; elsewhere as before.
-    const profileGround = new Map(profiledRuns.map((r) => [r.way.source_key, r.ground]));
-    const ground = (x, y, key) => profileGround.get(key)?.(x, y) ?? passageGround.groundOf.get(key)?.(x, y) ?? (coveredGround.get(key) ?? ((a, b) => survey([a, b])))(x, y);
+    const { ways, skipped, settings, drivable, moveLimit, survey, ground, groundOf, covered, profiledRuns, profiledKeys, fieldArgs } = groundInputs({ site: { place, water, surface, terrainClip: clip }, layers: { all, surveyHeight, features, passageGround, deckEntries, decksOverPassages, structures, aboveGroundKeys } }, allSea);
     const fitStarted = performance.now();
     // These are the inputs to the elevation functions above. A measured
     // passage or authored profile can change without moving a road in plan.
@@ -102,15 +142,24 @@ export function gradeGround({
       ways, settings, origin: place.origin, water, terrainHashes, covered,
       passages: passageGround.profiles, profiles: profiledRuns.map(r => r.profile),
     });
-    const fit = fitWays(ways, ground, settings, roads.read);
+    // The whole place's fit where nothing changed. Otherwise each section
+    // whose own inputs did not change is reused, whichever build solved it.
+    const counted = { solved: 0, reused: 0 };
+    const fit = fitWays(ways, ground, settings, {
+      whole: roads.read,
+      groundOf,
+      reuse: (inputs, solve) => {
+        counted.reused += 1;
+        return stageCache(place, "run", inputs()).read(() => {
+          counted.solved += 1;
+          counted.reused -= 1;
+          return solve();
+        });
+      },
+    });
+    if (counted.solved + counted.reused) console.log(`road sections: ${counted.solved} solved, ${counted.reused} reused`);
     const fitSeconds = round3((performance.now() - fitStarted) / 1000);
     const fieldStarted = performance.now();
-    const fieldArgs = {
-      gridM: G, clip, sea: allSea, lines: Object.fromEntries(ways.map((way) => [way.source_key, way.line])),
-      // (A graded run of a ground road with a hand profile is road to the field too, its ribbon's outline: none is drawn.)
-      roads: [...all.roads.filter((road) => road.road_class === "vehicle").flatMap((road) => road.parts.flat()), ...profiledRuns.flatMap((r) => ribbonParts(r.way.line, r.way.width_m, r.way.source_key, { caps: r.caps }).flat())],
-      water: all.areas.filter((entry) => entry.material === "area_water").map((entry) => ({ source_key: entry.feature.source_key, shape: entry.shape })),
-    };
     const solveField = (name, buildings, authored) => {
       const args = { ...fieldArgs, buildings: buildings.map(b => b.footprint) };
       // Piece solids include functions. Bind their original inputs and

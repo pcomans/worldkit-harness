@@ -5,7 +5,7 @@ use std::sync::Arc;
 use bevy::{
     asset::{AssetLoader, LoadContext, RenderAssetUsages, io::Reader},
     camera::primitives::Aabb,
-    mesh::{Indices, PrimitiveTopology},
+    mesh::{AttributeQuantization, Indices, MeshAttributeCompressionFlags, MeshCompressionArgs, PrimitiveTopology},
     platform::collections::{HashMap, HashSet},
     prelude::*,
 };
@@ -43,13 +43,50 @@ pub struct StreetObject {
     pub at: [f32; 3],
 }
 
+/// Architectural lights live with the near tile. Like buildings their
+/// horizontal coordinates can extend beyond the tile that owns them.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fixture {
+    pub at: [f32; 3],
+    pub rgb: [u8; 3],
+    pub energy: f32,
+    pub range_m: f32,
+    pub cone_deg: Option<f32>,
+}
+
+fn fixtures(extras: &Value, id: TileId) -> Result<Vec<Fixture>, Error> {
+    let Some(value) = extras.get("lights") else {
+        return Ok(vec![]);
+    };
+    let lights: Vec<Fixture> = serde_json::from_value(value.clone()).map_err(|e| format!("{id:?}: lights: {e}"))?;
+    if id.level != FINEST || lights.is_empty() {
+        return Err(format!("{id:?}: lights require a nonempty array on a finest tile").into());
+    }
+    for (i, light) in lights.iter().enumerate() {
+        let positive = |n: f32| n.is_finite() && n > 0.0;
+        if !light.at.iter().all(|n| n.is_finite())
+            || !positive(light.energy)
+            || !positive(light.range_m)
+            || light.cone_deg.is_some_and(|a| !positive(a) || a >= 90.0)
+            || value[i].get("cone_deg").is_some_and(Value::is_null)
+        {
+            return Err(format!("{id:?}: invalid position, energy, range or cone at lights[{i}]").into());
+        }
+    }
+    Ok(lights)
+}
+
 /// A decoded tile, in metres east, up and south of its north-west corner.
 #[derive(Asset, TypePath)]
 pub struct Tile {
     pub id: TileId,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub inspection: Option<crate::film::Geometry>,
     /// Each with the box it fills, so that Bevy need not go through its points again.
     pub parts: Vec<(Handle<Mesh>, Aabb, Surface)>,
     pub colliders: Vec<Collider>,
+    pub fixtures: Vec<Fixture>,
     pub objects: Vec<StreetObject>,
     /// The open ground, for standing things on it.
     pub ground: Arc<Vec<Triangle>>,
@@ -65,10 +102,10 @@ pub struct Tile {
 
 #[derive(Default, TypePath)]
 pub struct TileLoader {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub inspect_camera: bool,
     /// Whether things will stand and grow on the ground, and tall steep banks get rock faces.
     pub streets: bool,
-    /// Whether to leave what was inferred in the build's orange.
-    pub unknown: bool,
 }
 
 impl AssetLoader for TileLoader {
@@ -104,11 +141,14 @@ impl AssetLoader for TileLoader {
                     .collect();
             }
         }
-        if self.unknown {
-            for (surface, _) in &mut parts {
-                mark(surface);
-            }
-        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let inspection = self.inspect_camera.then(|| {
+            crate::film::Geometry::new(
+                parts
+                    .iter()
+                    .map(|(s, p)| (s, p.positions.as_slice(), p.indices.as_slice())),
+            )
+        });
         let parts: Vec<_> = parts
             .into_iter()
             .enumerate()
@@ -120,6 +160,8 @@ impl AssetLoader for TileLoader {
         let floor = parts.iter().map(|(_, bounds, _)| bounds.min().y).reduce(f32::min);
         Ok(Tile {
             id,
+            #[cfg(not(target_arch = "wasm32"))]
+            inspection,
             ground: ground.into(),
             shore: shore.into(),
             grass,
@@ -127,6 +169,7 @@ impl AssetLoader for TileLoader {
             floor: floor.unwrap_or_default(),
             parts,
             colliders: tile.colliders.into_iter().map(Collider::from).collect(),
+            fixtures: tile.fixtures,
             objects: tile.objects,
         })
     }
@@ -142,6 +185,7 @@ pub struct Unpacked {
     id: TileId,
     parts: Vec<(Surface, Part)>,
     colliders: Vec<SharedShape>,
+    fixtures: Vec<Fixture>,
     objects: Vec<StreetObject>,
 }
 
@@ -199,6 +243,7 @@ impl Job for Unpack {
             id,
             parts: parts.into_iter().collect(),
             colliders,
+            fixtures: fixtures(extras, id)?,
             objects: if extras["objects"].is_null() {
                 vec![]
             } else {
@@ -268,7 +313,7 @@ fn inferred(parts: &mut HashMap<Surface, Part>, ground: &[Triangle]) {
 }
 
 /// Gives what was inferred its orange back, under a name that no material claims.
-fn mark(surface: &mut Surface) {
+pub fn mark(surface: &mut Surface) {
     if [INFERRED_WALK, INFERRED_CONCRETE, INFERRED_CLIFF].contains(&surface.name.as_str()) {
         let [r, g, b] = INFERRED;
         *surface = Surface {
@@ -390,8 +435,23 @@ impl Part {
         if !self.colours.is_empty() {
             mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.colours);
         }
-        mesh
+        pack(mesh)
     }
+}
+
+/// Half the size for nothing that shows. Positions keep every digit: rounded, the edges of two surfaces
+/// would no longer meet.
+pub fn pack(mut mesh: Mesh) -> Mesh {
+    let small = MeshCompressionArgs {
+        compress_indices: true,
+        // As fine as a tile has them.
+        quantize_attributes: (&[(Mesh::ATTRIBUTE_COLOR.id, AttributeQuantization::Unorm16)]).into(),
+        compress_attributes: MeshAttributeCompressionFlags::COMPRESS_NORMAL
+            | MeshAttributeCompressionFlags::COMPRESS_TANGENT,
+    };
+    mesh.compress_mesh(&small)
+        .expect("a mesh has the numbers it was made with");
+    mesh
 }
 
 /// Texture coordinates in metres and their tangent: along a wall, or over the plan of a level surface.
@@ -610,6 +670,28 @@ mod tests {
     }
 
     #[test]
+    fn a_mesh_is_half_its_size_and_every_corner_stays_put() {
+        let corners = [
+            Vec3::new(0.1, 0.2, 0.3),
+            Vec3::new(511.7, 3.0, 0.7),
+            Vec3::new(1.0, 99.9, 1023.3),
+        ];
+        let part = Part {
+            positions: corners.to_vec(),
+            normals: vec![Vec3::Y; 3],
+            uvs: vec![Vec2::ZERO; 3],
+            tangents: vec![Vec4::new(1.0, 0.0, 0.0, -1.0); 3],
+            colours: vec![[0.25, 0.5, 0.75, 1.0]; 3],
+            indices: vec![0, 1, 2],
+        };
+        let mesh = part.mesh();
+        assert_eq!(mesh.get_vertex_size(), 36, "it was 64");
+        assert!(matches!(mesh.indices(), Some(Indices::U16(_))));
+        let kept = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
+        assert_eq!(kept, corners.map(|c| c.to_array()));
+    }
+
+    #[test]
     fn what_was_inferred_can_be_shown_in_orange() {
         let named = |name: &str| Surface {
             name: name.into(),
@@ -689,8 +771,18 @@ mod tests {
     #[test]
     fn a_tile_comes_back_from_a_worker_as_it_left() {
         let points = vec![Vec3::ZERO, Vec3::X, Vec3::Z, Vec3::new(1.0, 0.5, 1.0)];
+        let id = TileId {
+            level: FINEST,
+            x: 1,
+            y: 2,
+        };
+        let mut extras = serde_json::json!({"lights": [
+            {"at":[-0.1, 3.0, 1.2], "rgb":[230, 200, 125], "energy":2, "range_m":4},
+            {"at":[0.5, 1.0, 0.4], "rgb":[220, 150, 100], "energy":1.5, "range_m":6, "cone_deg":35}
+        ]});
         let tile = Unpacked {
-            id: TileId { level: 3, x: 1, y: 2 },
+            id,
+            fixtures: fixtures(&extras, id).unwrap(),
             parts: vec![(
                 Surface {
                     name: "slate".into(),
@@ -709,6 +801,21 @@ mod tests {
         let back: Unpacked = postcard::from_bytes(&postcard::to_stdvec(&tile).unwrap()).unwrap();
         let ((surface, part), (was, sent)) = (&back.parts[0], &tile.parts[0]);
         assert_eq!((back.id, surface), (tile.id, was));
+        assert_eq!(back.fixtures[0].at, [-0.1, 3.0, 1.2]);
+        assert_eq!(back.fixtures[0].cone_deg, None);
+        assert_eq!(back.fixtures[1].cone_deg, Some(35.0));
+        assert!(
+            fixtures(
+                &extras,
+                TileId {
+                    level: FINEST - 1,
+                    ..id
+                }
+            )
+            .is_err()
+        );
+        extras["lights"][1]["cone_deg"] = 90.into();
+        assert!(fixtures(&extras, id).is_err());
         assert_eq!(part.positions, sent.positions);
         assert_eq!((&part.colours, &part.indices), (&sent.colours, &sent.indices));
         let (a, b) = (

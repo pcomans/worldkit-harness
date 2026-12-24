@@ -27,7 +27,7 @@
 //   water two blocks from the land and off the raster (it ends at x 480);
 //   an island in cells[5]; a mainland coast through cells[12], land east
 //   of it (cells[13]); a water area over cells[2] and [3] with keys that
-//   describe nothing physical; water with an unknown physical key (salt)
+//   describe nothing physical; water also mapped as a land use
 //   in cells[7] (refused); a bridge over cells[8] and [9] and a buoy in
 //   cells[10] (sea, the objects standing in it listed).
 // - "span": two shores 1.3 km apart (two areas, SPAN_AREAS), the sea area
@@ -78,7 +78,7 @@ export const OPEN = {
   cells: Array.from({ length: 14 }, (_, k) => cellAt([CELL_W * k + 100, 100])),
   // What each cell of the row is (docs/PLACE.md, sea_area).
   // Sea: open water; the bridge's cells and the buoy's (objects standing
-  // in the sea, listed); refused: water with a key not known.
+  // in the sea, listed); refused: water also mapped as a land use.
   sea: [1, 2, 3, 4, 6, 8, 9, 10, 11], standing: [8, 9, 10], shore: [5, 12], land: [13], refused: [7],
 };
 // The open row's east end: cells[13]'s east line, in plan metres.
@@ -94,8 +94,8 @@ const OPEN_MAP = {
   ways: [
     // Water whose keys beyond the water's describe nothing physical.
     { id: 40, points: ccw(2 * CELL_W - 10, -20, 4 * CELL_W + 10, 300), tags: { natural: "water", water: "bay", name: "a bay", "name:es": "una bahía", alt_name: "the bay", "gnis:feature_id": "0", wikimedia_commons: "Category:A bay", wikidata: "Q0" } },
-    // Water with a key that is physical and not known (salt water).
-    { id: 41, points: ccw(7 * CELL_W + 50, 100, 7 * CELL_W + 110, 160), tags: { natural: "water", salt: "yes" } },
+    // Water also mapped as a land use.
+    { id: 41, points: ccw(7 * CELL_W + 50, 100, 7 * CELL_W + 110, 160), tags: { natural: "water", landuse: "industrial" } },
     // A bridge over cells[8] and [9].
     { id: 42, points: [[8 * CELL_W + 100, 60], [9 * CELL_W + 100, 60]], tags: { highway: "primary", bridge: "yes", layer: "1", name: "a bridge" } },
   ],

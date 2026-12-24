@@ -322,7 +322,7 @@ and 1, and in that cell's tile at level 2, drawn whole by whichever of them
 is drawn, as a building is. Levels 3 and 4 draw only the piece's ground:
 a few hundred triangles of grey box at 900 m are a pixel or two, and a
 coarse tile cannot hold a solid that crosses its skirts honestly. The game
-(Tiles3DBuild) draws them flat-shaded with their colours and, at level 0,
+draws them flat-shaded with their colours and, at level 0,
 collides with the very same triangles (a concave shape, both faces), so
 what collides is what is drawn.
 
@@ -373,41 +373,9 @@ A piece's folder in the world tree, its evidence labels and photos
 needed: `tests/world-tree.test.mjs`; a piece in a tree built end to end by
 build-slice.mjs: `tests/world-build.test.mjs` (docs/WORLD.md, Tests).
 
-`game/tests/piece_test.gd` (on a build with a piece): the triangles of the
-tile's pieces section, read from the decoded file, are as a set the drawn
-triangles and the collision faces (the loader builds both from one list,
-so this guards the reading, not the agreement); the real check is a ray
-down onto every upward drawn triangle hitting the physics world at its
-height. It finds the place's pieces in its own level-0 tiles. Both cars
-are driven at each at 5 and 15 m/s and must neither fall through, be
-thrown up, turn over, nor pass the stop point, and must stop at it (the
-front within 1.5 m). A piece's own drive is not in the place's data (the
-piece file has no field for it), so the drive is either the caller's
-(`--drive=<x>,<z>,<x>,<z>`) or one chosen by rule: from 40 m out on open
-ground, the flattest of 16 headings along which rays 0.6 and 1.2 m over
-the ground meet one upright face of the piece within 15° of head on, that
-face the stop point (a car meeting a face at a slant slides along it, past
-a stop across its heading: measured from 22.5° on). And by rule a slanted
-drive, 45° (give or take 11.25°) off the face's normal, where the cars
-glance off and slide: no stop is judged, but no corner of the car's
-footprint may reach more than 0.1 m past the face's plane, all along, besides not falling through, being thrown up or turning over.
-A piece with no head-on or no slanted drive by rule fails the test, named.
-A rule's drives only test meeting an upright face, never driving onto a
-drivable piece (a ramp, a deck); the output says which drives were used.
-The slanted check judges the face's whole plane: a car that slides past
-the face's end and drifts behind its line would fail it (not seen on the
-fixture's piece, the only one measured). 0.1 m was measured on one piece only (the fixture's mouth wall at 45°),
-with green runs up to 0.056 m. It misses an entry under 0.1 m (a deliberate
-break at 5 m/s went 0.071 m in). Re-measure at the next piece, where a real
-place gives one with a drive.
-
-Proposed, not implemented: an optional `drives` list in the piece file,
-each drive's points `[lon, lat]` as the footprint's:
-`"drives": [{"from": [lon, lat], "stop": [lon, lat], "note": "free text"}]`,
-checked by the build (both points given, `stop` inside the footprint),
-carried into the built place with the piece (for example in `fit.json`'s
-`pieces`), and driven by the test in place of the rule's drive. A list,
-so a second approach to the same piece needs no change of format.
+Drive at a new piece yourself, at 5 and at 15 m/s, head on and at a slant:
+no test here does. The car must not fall through it, be thrown up, turn over
+or pass the face it meets.
 
 ## What a piece cannot do yet
 

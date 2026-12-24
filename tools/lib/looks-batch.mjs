@@ -88,39 +88,51 @@ export function costOf(tokens, prices) {
 }
 const sum = (rs, k) => rs.reduce((s, r) => s + (r.usage?.[k] ?? 0), 0);
 
-/**
- * @param {{batch:string, refused:Map<string,string>, prices:{input:number, output:number, cache_read:number, source:string}, steps:{capture:Function, aerial:Function, bundles:Function, fanOut:Function, write:Function}}} o
- * steps.capture() and steps.aerial(ids) resolve { stopped }; steps.bundles(ids) throws on failure; steps.fanOut(ids)
- * resolves { fault, results:[{id, run, valid, shows_building, problems, usage}] }; steps.write(id, run) resolves { written }.
- */
-export async function runBatch({ batch, steps, prices, refused }) {
-  if (!(refused instanceof Map)) refuse(2, "no build refusals: pass the last build's refusals (readBuildRefusals); a plan is never checked against nothing");
-  if (!prices || ![prices.input, prices.output, prices.cache_read].every(Number.isFinite) || !prices.source) refuse(2, "no prices (input, output, cache_read in USD per million tokens, and their source): the report's cost is never guessed");
-  const t0 = Date.now();
-  const plan = readPlan(batch);
-  const again = plan.filter((b) => refused.has(b.key));
-  if (again.length) refuse(2, `the plan lists ${again.length} building${again.length > 1 ? "s" : ""} refused by the last build:\n  ${again.map((b) => `${b.id} (${b.key}): ${refused.get(b.key)}`).join("\n  ")}\nremove them from plan/batch.json and rerun`);
+async function captureEvidence(batch, steps, ids) {
   const cap = await steps.capture();
   if (cap.stopped) refuse(3, `capture stopped: ${cap.stopped}`);
   if (cap.failed_views?.length) refuse(3, `capture failed (every try of these views failed; nothing is dropped silently):\n  ${cap.failed_views.map((v) => `${v.view}: ${v.reasons.join(" | ")}`).join("\n  ")}\nremove the views or buildings from plan/batch.json, or fix them, and rerun`);
-  const noPhoto = plan.filter((b) => !usableViews(batch, b.id).length).map((b) => b.id);
-  if (noPhoto.length) refuse(2, `no usable photo: ${list(noPhoto)} (${noPhoto.length} of ${plan.length}); remove them from plan/batch.json and rerun, nothing is dropped silently`);
-  const ids = plan.map((b) => b.id);
+  const noPhoto = ids.filter((id) => !usableViews(batch, id).length);
+  if (noPhoto.length) refuse(2, `no usable photo: ${list(noPhoto)} (${noPhoto.length} of ${ids.length}); remove them from plan/batch.json and rerun, nothing is dropped silently`);
   const aer = await steps.aerial(ids);
   if (aer.stopped) refuse(3, `aerial capture stopped: ${aer.stopped}`);
   const noAerial = ids.filter((id) => !existsSync(join(batch, "captures", id, "aerial.jpg")));
   if (noAerial.length) refuse(3, `no aerial.jpg: ${list(noAerial)}; rerun to capture them`);
-  await steps.bundles(ids);
+}
+
+/**
+ * @param {{batch:string, refused:Map<string,string>, prepare?:boolean, fromRun?:string, prices?:{input:number, output:number, cache_read:number, source:string}, steps:{capture:Function, aerial:Function, bundles:Function, fanOut:Function, write:Function}}} o
+ * steps.capture() and steps.aerial(ids) resolve { stopped }; steps.bundles(ids, fromRun) checks the evidence.
+ * steps.fanOut(ids, fromRun) validates local answers when given a run name, otherwise dispatches the writer. It
+ * resolves { fault, results:[{id, run, valid, shows_building, problems, usage}] }; steps.write(id, run) resolves { written }.
+ */
+export async function runBatch({ batch, steps, prices, refused, prepare, fromRun }) {
+  if (!(refused instanceof Map)) refuse(2, "no build refusals: pass the last build's refusals (readBuildRefusals); a plan is never checked against nothing");
+  if (!prepare && !fromRun && (!prices || ![prices.input, prices.output, prices.cache_read].every(Number.isFinite) || !prices.source)) refuse(2, "no prices (input, output, cache_read in USD per million tokens, and their source): the report's cost is never guessed");
+  const t0 = Date.now();
+  const plan = readPlan(batch);
+  const again = plan.filter((b) => refused.has(b.key));
+  if (again.length) refuse(2, `the plan lists ${again.length} building${again.length > 1 ? "s" : ""} refused by the last build:\n  ${again.map((b) => `${b.id} (${b.key}): ${refused.get(b.key)}`).join("\n  ")}\nremove them from plan/batch.json and rerun`);
+  const ids = plan.map((b) => b.id);
+  if (!fromRun) await captureEvidence(batch, steps, ids);
+  await steps.bundles(ids, fromRun);
   // A building whose every photo was dropped as too thin a marked section (PHP-373) has no bundle, only no-look.json from the
   // bundle maker: the writer is not asked, and the report names it.
-  const noLookFromPhotos = ids.filter((id) => existsSync(join(batch, "bundles", id, "no-look.json"))).map((id) => ({ id, why: JSON.parse(readFileSync(join(batch, "bundles", id, "no-look.json"), "utf8")).no_look }));
-  const fan = ids.filter((id) => !noLookFromPhotos.some((x) => x.id === id));
-  const { fault, results } = fan.length ? await steps.fanOut(fan) : { fault: null, results: [] };
+  const noLookFromPhotos = [], fan = [];
+  for (const { id, key } of plan) {
+    const file = join(batch, "bundles", id, "no-look.json");
+    if (!existsSync(file)) { fan.push(id); continue; }
+    const dropped = JSON.parse(readFileSync(file, "utf8"));
+    if (dropped.id !== id || dropped.key !== key) refuse(2, `${file} does not match the plan for ${id} (${key})`);
+    noLookFromPhotos.push({ id, why: dropped.no_look });
+  }
+  if (prepare) return { prepared: fan, no_look_from_photos: noLookFromPhotos };
+  const { fault, results } = fan.length ? await steps.fanOut(fan, fromRun) : { fault: null, results: [] };
   if (fault) refuse(2, `fan-out stopped: ${fault}; no other provider or model is tried`);
   if (results.length !== fan.length) refuse(2, `the fan-out returned ${results.length} results for ${fan.length} buildings`);
   const invalid = results.filter((r) => !r.valid);
   if (invalid.length * 10 > fan.length) {
-    refuse(2, `${invalid.length} of ${fan.length} invalid after the retry: more than 10%, no look written\n  ${invalid.map((r) => `${r.id}: ${[].concat(r.problems ?? "no problems recorded").join(" | ")}`).join("\n  ")}`);
+    refuse(2, `${invalid.length} of ${fan.length} invalid${fromRun ? "" : " after the retry"}: more than 10%, no look written\n  ${invalid.map((r) => `${r.id}: ${[].concat(r.problems ?? "no problems recorded").join(" | ")}`).join("\n  ")}`);
   }
   const written = [];
   let noLook = 0;
@@ -137,11 +149,11 @@ export async function runBatch({ batch, steps, prices, refused }) {
     buildings: ids.length, written: written.length, no_look: noLook, no_look_from_photos: noLookFromPhotos,
     invalid: invalid.map((r) => ({ id: r.id, problems: r.problems })),
     shows_building: shows,
-    tokens: { input: sum(results, "input_tokens"), output: sum(results, "output_tokens"), cache_read: sum(results, "cache_read_tokens"), measured_from: "the last run of each building (a retried building's first run is in fx-bench.jsonl)" },
+    tokens: fromRun ? null : { input: sum(results, "input_tokens"), output: sum(results, "output_tokens"), cache_read: sum(results, "cache_read_tokens"), measured_from: "the last run of each building (a retried building's first run is in fx-bench.jsonl)" },
     cost: null,
     wall_seconds: Math.round((Date.now() - t0) / 1000),
   };
-  report.cost = costOf(report.tokens, prices);
+  if (!fromRun) report.cost = costOf(report.tokens, prices);
   if (results.length && results.every(r => Number.isFinite(r.gateway_usd))) {
     report.cost.gateway_usd = results.reduce((sum,r) => sum+r.gateway_usd, 0);
     report.tokens.measured_from = "last response per building; gateway_usd includes retries and previously paid resumed responses";

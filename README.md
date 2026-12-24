@@ -39,9 +39,8 @@ Elevation: USGS 3D Elevation Program.*
 
 Start with a short walk you know by heart. You'll need
 [Node 26.9+](https://nodejs.org), `osmium-tool`
-(`brew install osmium-tool` on macOS) and, for now, Godot 4.7.2 to open
-your build: the Bevy player
-[opens published worlds only](player/README.md#what-still-needs-godot) so far.
+(`brew install osmium-tool` on macOS) and [Rust](https://rustup.rs) for the
+[player](player/README.md).
 
 ```sh
 git clone https://github.com/pcomans/worldkit-harness.git
@@ -85,10 +84,8 @@ WorldKit is pre-alpha, and its file formats still change.
 - **Survey data:** the fetcher gets elevation for places covered by
   [USGS 3DEP](docs/FETCH.md) in the United States. Elsewhere you need to
   supply a [local elevation raster](docs/PLACE.md).
-- **Setup:** opening your own build still uses our earlier player, which
-  needs a
-  [native mesh decoder](game/addons/meshopt_decoder/README.md#build) that
-  you compile yourself.
+- **Setup:** we have tried the player on Apple Silicon Macs only. It is
+  compiled on your computer the first time, which takes a few minutes.
 - **Walls:** the [wall solver](docs/MAPPED_WALLS.md) has been tested on
   Linux only. A basic build doesn't use it.
 - **Looks:** ordinary buildings start as plain shapes. Street furniture and

@@ -22,7 +22,7 @@ import { tileGlb } from "../pipeline/lib/tiles3d-write.mjs";
 import { placed } from "./fixtures/building-files.mjs";
 
 // The tiles' material table as the build writes it: the game's and each textured swatch's (swatch-library.mjs tileMaterials).
-const MATERIALS = tileMaterials(JSON.parse(readFileSync(new URL("../game/materials.json", import.meta.url), "utf8")).materials, PALETTE, readSwatchLibrary(PALETTE));
+const MATERIALS = tileMaterials(JSON.parse(readFileSync(new URL("../assets/materials.json", import.meta.url), "utf8")).materials, PALETTE, readSwatchLibrary(PALETTE));
 
 // A made-up T0 tile and its parent at T1, the place's origin at the T0
 // tile's middle, so a building near plan 0, 0 lies inside both.

@@ -6,8 +6,7 @@ import { createProjection, metresPerDegree } from "../pipeline/lib/projection.mj
 
 // The pinned table (tests/fixtures/projection-cases.json): metres a degree
 // east and north on WGS84 at made-up latitudes, each checked against
-// GeographicLib where it was written. The game's EarthFrame is checked
-// against the same table (game/tests/world_tree_test.gd, frame).
+// GeographicLib where it was written.
 const TABLE = JSON.parse(readFileSync(new URL("./fixtures/projection-cases.json", import.meta.url), "utf8")).metres_per_degree;
 const near = (got, want, what) => assert.ok(Math.abs(got / want - 1) <= 1e-12, `${what}: ${got}, the table's ${want} (${(got / want - 1).toExponential(2)})`);
 // Offsets of 2^-10 degree from origins exact in binary, so the degrees themselves carry no rounding:

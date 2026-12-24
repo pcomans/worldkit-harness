@@ -2,23 +2,22 @@
 
 Cesium's tests of externally visible behaviour, translated and run against
 our 3D Tiles writer (pipeline/lib/tiles3d-write.mjs, quad-grid.mjs,
-projection.mjs, fetch-plan), the build's reader (glb-read.mjs), and the
-game's readers and loader (EarthFrame, TreeSource, Tiles3DSubtree,
-Tiles3DGlb, EarthLoader). Only behaviour is translated, not Cesium's
-internals. Sources: CesiumJS 1.148 and cesium-native v0.67.0, Apache
-License 2.0. The licence text and attribution are in tests/cesium/LICENSE,
-and each file's header lists its changes. Every coordinate is made up, of
-the same edge-case kind as Cesium's: on the 180° line, the prime meridian
-(where the two roots meet), the equator, the poles and the built band's
-84° edges.
+projection.mjs, tools/lib/fetch-plan.mjs) and the build's reader
+(pipeline/lib/glb-read.mjs). The player's own readers are not run against
+them; its tests are `cargo test` in player/. Only behaviour is translated,
+not Cesium's internals. Sources: CesiumJS 1.148 and cesium-native v0.67.0,
+Apache License 2.0. The licence text and attribution are in
+tests/cesium/LICENSE, and each file's header lists its changes. Every
+coordinate is made up, of the same edge-case kind as Cesium's: on the 180°
+line, the prime meridian (where the two roots meet), the equator, the poles
+and the built band's 84° edges.
 
 ## What runs, and what is only listed
 
 A test is translated when it checks, against our code, the same behaviour
 as the Cesium test it cites, with Cesium's cases and values. Each test
-names what it translates: a node test in its `cesiumTest(id, from, …)`
-call, a Godot section in the comment beside it. Cases a test leaves out
-are named in a comment, with the reason.
+names what it translates in its `cesiumTest(id, from, …)` call. Cases a test
+leaves out are named in a comment, with the reason.
 
 A translated test runs only where our format or contract promises the
 behaviour (docs/TILES3D_FORMAT.md). Where ours does not do it yet, the test
@@ -26,7 +25,7 @@ is a known red on the ticket that fixes it. There are two kinds of
 deliberate difference:
 - inputs our contract refuses (docs/TILES3D_FORMAT.md, "Refused input"):
   the test checks the named refusal;
-- game behaviour we chose (Conventions below): the test checks ours.
+- a rule of our own (Conventions below): the test checks ours.
 
 Each says so in a comment, with what Cesium does. Where Cesium itself
 refuses an input or reports an error, a test expecting ours to refuse it is
@@ -38,7 +37,7 @@ is an inventory row (below), "inventory, no test", with the ticket that
 covers the feature (PHP-268 Earth-centred to geodetic conversion, PHP-271
 other grids and volumes, PHP-272 tileset and subtree forms our writer never
 writes, PHP-273 content and glTF features we do not use, PHP-274 terrain),
-and screen-space-error selection (on the engine-trial roadmap; Conventions).
+and screen-space-error selection, which is the player's.
 
 A contract test checks our writer or contract against itself. It is named
 "(a contract test: …)", cites no Cesium test, and the Cesium test it
@@ -46,20 +45,10 @@ resembles is marked untranslated.
 
 ## Running them
 
-- Node: `node --test tests/cesium*.test.mjs tests/tiles3d-write-tree.test.mjs`.
+- `node --test tests/cesium*.test.mjs tests/tiles3d-write-tree.test.mjs`.
   A known red is node's own todo, `KNOWN RED <ticket>`, which does not
   fail the run.
-- Godot: one file at a time, through the entries in tools/godot-tests.mjs:
-  `cesium_subtree_test`, `cesium_maths_test`, `cesium_implicit_test`,
-  `cesium_tileset_test` and `cesium_earth_test`. Each entry's `before`
-  writes the made-up worlds the test reads, with the build's writer
-  (tests/cesium/make-worlds.mjs, tests/cesium/tileset-worlds.mjs). A
-  file's known reds are its entry's `red`, built with redOf: each failure
-  line with its own ticket, judged by judgeRed. maskRed drops script line
-  numbers and out-of-bounds indexes before failures are compared, and each
-  failure is counted.
-- tests/declared.mjs is the one list of node known reds (and skips:
-  none).
+- tests/declared.mjs is the one list of known reds (and skips: none).
 - The validators: write the six edge worlds with
   tests/cesium/make-worlds.mjs and run tools/validate/validate.mjs on each
   (3d-tiles-validator, gltf-validator).
@@ -74,27 +63,8 @@ resembles is marked untranslated.
 - **Longitude 180°.** It is column 0 here (−180), and the projection
   gives longitudes in [−180, 180) (PHP-251). Cesium clamps it to the last
   column, and its negativePiToPi keeps +π.
-- **A rectangle wider than half the circle.** Ours measures longitudes the
-  shortest way round (EarthFrame), and takes the widest gap between built
-  columns as outside (TreeSource.built_cells_box). No place of ours is
-  wider than the lattice's reach. Cesium measures and centres the long way
-  round. Tests: rect.normalized-wide-across-180, rect.center-wide-across-180.
-- **A tile that fails to load.** The game keeps its parent drawn over its
-  area and marks the failure. Cesium leaves a hole. Test:
-  selection.failed-child-hole.
-- **The selection's distance is on the ground.** This is what
-  WorldLoader._dist does today: it measures from the focus (x, z) to a
-  tile's rectangle, and heights are no part of it. It stays our convention
-  until screen-space-error selection is planned (it is on the engine-trial
-  roadmap): the lead's decision of 2026-12-03, recording what the code
-  does. Cesium's screen-space-error and frustum tests are inventory
-  rows until then. Cesium measures to the region's volume. Cesium's cases
-  with a camera above or below a region are asked as that point on the
-  ground, expecting 0. Tests: selection.distance-boundaries,
-  selection.region-distance.
 - **availableCount.** The subtree builders of the tests
-  (tests/cesium/subtree-bytes.mjs, game/tests/support/tree_fixture.gd) give
-  every constant and bitstream its availableCount, as our writer writes
+  (tests/cesium/subtree-bytes.mjs) give every constant and bitstream its availableCount, as our writer writes
   them and the contract asks. Cesium's test helper leaves it out unless
   asked; a test that needs it left out says so.
 
@@ -105,17 +75,16 @@ a comment.
 
 One row per Cesium test that a translated test cites, or that an inventory
 pass looked at. The "here" column says, per row:
-- translated: the tests citing it, marked `(Godot)` for a Godot section,
-  and `[KNOWN RED <ticket>]`;
+- translated: the tests citing it, and `[KNOWN RED <ticket>]`;
 - inventory, no test: a feature we have no plan for, its ticket;
-- untranslated: why no test of ours can ask it;
+- untranslated: why no test of ours can ask it, or that none asks it now;
 - internal, not translated: Cesium's internals;
 - grouped row: a TEST_CASE container, whose own cases have rows.
 
 Counts:
-- translated: 355 rows;
+- translated: 243 rows;
 - inventory, no test: 93;
-- untranslated, with the reason: 55;
+- untranslated: 167, of which 112 have no test now;
 - internal, not translated: 331;
 - grouped (a TEST_CASE container): 15.
 
@@ -140,7 +109,7 @@ test (read from Cesium's source, not each re-checked):
   945, 1048, 1133, 1742; TestTilesetSelectionAlgorithm 1267, 1421.
 - **Inputs the contract refuses**, whose refusal a test of ours asks
   without citing them: ImplicitSubtreeSpec's glTF and GLB subtrees
-  (implicit-subtree.forms-refused, tileset.subtree-forms-refused); GltfLoaderSpec
+  (implicit-subtree.forms-refused); GltfLoaderSpec
   4566–4638 (EXT_mesh_primitive_restart over strips, fans and loops:
   glb.non-triangles-refused).
 
@@ -254,8 +223,8 @@ test (read from Cesium's source, not each re-checked):
 | 452 |  | internal, not translated: plumbing / JS arg checks |
 | 570 |  | internal, not translated: not used |
 | 722 |  | internal, not translated: a JS argument check (getLocalCurvature without a position) |
-| 728 | (0°,0°) → (1/a, a/b²), EPSILON8 | untranslated: no code of ours returns a curvature; the frame uses these radii as metres a degree (pipeline/lib/projection.mjs metresPerDegree, EarthFrame.metres_per_degree, held to tests/fixtures/projection-cases.json), and selection.region-distance asks the distance they give |
-| 742 | (0°,90°) → (b/a², b/a²), EPSILON8 | untranslated: no code of ours returns a curvature; the frame uses these radii as metres a degree (pipeline/lib/projection.mjs metresPerDegree, EarthFrame.metres_per_degree, held to tests/fixtures/projection-cases.json), and selection.region-distance asks the distance they give |
+| 728 | (0°,0°) → (1/a, a/b²), EPSILON8 | untranslated: no code of ours returns a curvature; the frame uses these radii as metres a degree (pipeline/lib/projection.mjs metresPerDegree, held to tests/fixtures/projection-cases.json) |
+| 742 | (0°,90°) → (b/a², b/a²), EPSILON8 | untranslated: no code of ours returns a curvature; the frame uses these radii as metres a degree (pipeline/lib/projection.mjs metresPerDegree, held to tests/fixtures/projection-cases.json) |
 | 758 |  | internal, not translated: private field |
 | 766 |  | internal, not translated: a JS argument check (surfaceArea without a rectangle) |
 | 772 | full-globe rectangle on (4,4,3) and (3,3,4), closed forms, EPSILON3 | internal, not translated: cond.: translate if we compute region areas |
@@ -295,14 +264,14 @@ test (read from Cesium's source, not each re-checked):
 |---|---|---|
 | 146 | 360 → exactly 2π | translated: maths.to-radians |
 | 156 | π → exactly 180 | translated: maths.to-degrees |
-| 166 | 3π/2 → -π/2, EPSILON16 | translated: maths.lon-convert-range, maths.lon-range-godot (Godot) |
-| 172 | -π → -π | translated: maths.lon-convert-range, maths.lon-range-godot (Godot) |
-| 179 | **+π → -π** (differs from negativePiToPi!) | translated: maths.lon-convert-range, maths.lon-range-godot (Godot) |
+| 166 | 3π/2 → -π/2, EPSILON16 | translated: maths.lon-convert-range |
+| 172 | -π → -π | translated: maths.lon-convert-range |
+| 179 | **+π → -π** (differs from negativePiToPi!) | translated: maths.lon-convert-range |
 | 192 | π → π/2 | internal, not translated: quiet clamp; our boundary refuses out-of-range latitude |
 | 198 | -π → -π/2 | internal, not translated: as above |
-| 210 | 0→0; **+π→+π; -π→-π**; π±1, π±0.1 unchanged; π+0.1 → -π+0.1 and -π-0.1 → π-0.1 (EPSILON15); ±2π→0; ±3π→**+π**; ±4π→0; ±5π→π; ±6π→0 (exact) | translated: math.longitude-range (Godot) |
-| 245 | 0→0, π→π, -π→π, ±2π→2π, ±3π→π, ... (EPSILON15 on non-exact) | translated: maths.lon-zero-to-two-pi, maths.lon-range-godot (Godot) |
-| 283 | sign follows divisor: mod(-0.1,1)=0.9, mod(0.1,-1)=-0.9, ... EPSILON15 | translated: maths.lon-mod, maths.lon-range-godot (Godot) |
+| 210 | 0→0; **+π→+π; -π→-π**; π±1, π±0.1 unchanged; π+0.1 → -π+0.1 and -π-0.1 → π-0.1 (EPSILON15); ±2π→0; ±3π→**+π**; ±4π→0; ±5π→π; ±6π→0 (exact) | untranslated: no test of ours asks this now |
+| 245 | 0→0, π→π, -π→π, ±2π→2π, ±3π→π, ... (EPSILON15 on non-exact) | translated: maths.lon-zero-to-two-pi |
+| 283 | sign follows divisor: mod(-0.1,1)=0.9, mod(0.1,-1)=-0.9, ... EPSILON15 | translated: maths.lon-mod |
 | 321 | (1, 1+1e-7, eps 1e-7) true, eps 1e-9 false; (3e6, 3e6+0.2, 1e-7) **true (relative)**, 1e-9 false | untranslated: equalsEpsilon is a Cesium utility. No code of ours compares numbers that way; the old test only checked the test's own matcher. |
 
 ### CesiumJS 1.148: packages/core/Specs/OrientedBoundingBoxSpec.js
@@ -321,14 +290,14 @@ test (read from Cesium's source, not each re-checked):
 |---|---|---|
 | 18 |  | internal, not translated: ctor |
 | 26 |  | internal, not translated: ctor |
-| 34 | (-0.9,0.5,1.4,1.0) → 2.3 exact; **(2,-1,-2,1) (west>east, crosses antimeridian) → -2-2+2π exact** | translated: maths.projection-rect-across-180, maths.rect-size, maths.rect-width-across-180 (Godot) |
-| 45 | → north-south = 0.5 exact | translated: maths.rect-size, maths.rect-width-across-180 (Godot) |
+| 34 | (-0.9,0.5,1.4,1.0) → 2.3 exact; **(2,-1,-2,1) (west>east, crosses antimeridian) → -2-2+2π exact** | translated: maths.projection-rect-across-180, maths.rect-size |
+| 45 | → north-south = 0.5 exact | translated: maths.rect-size |
 | 52 | (-10,-20,10,20)° → each exactly toRadians(v) | untranslated: fromDegrees: degrees to radians of a Cesium Rectangle. No code of ours holds a rectangle in radians (the tileset's regions are written as constants). The writer's conversion inside its placement is checked against the reference by maths.geo-* and placement.*. |
 | 65 |  | internal, not translated: result plumbing |
 | 80 |  | internal, not translated: ctor |
 | 93 |  | internal, not translated: ctor |
 | 108 | points (-0.1,0.3),(0,-0.2),(0.3,-0.1),(0.2,0.4) → (-0.1,-0.2,0.3,0.4) exact | translated: maths.rect-from-points |
-| 126 | points at lon -178,-179,178,179 (lat 3,-4,3,4) → west=178°, east=-178°, south=-4°, north=4° (exact) | translated: maths.rect-points-across-180 [KNOWN RED PHP-260], rect.box-across-180 (Godot) |
+| 126 | points at lon -178,-179,178,179 (lat 3,-4,3,4) → west=178°, east=-178°, south=-4°, north=4° (exact) | translated: maths.rect-points-across-180 [KNOWN RED PHP-260] |
 | 144 |  | internal, not translated: result plumbing |
 | 162 | same points via ECEF, EPSILON15 | inventory, no test (no plan: PHP-268) |
 | 192 | same as :126 via ECEF round trip, exact toEqual | inventory, no test (no plan: PHP-268) |
@@ -337,62 +306,62 @@ test (read from Cesium's source, not each re-checked):
 | 402 |  | internal, not translated: JS arg check |
 | 408 |  | internal, not translated: JS arg check |
 | 414 |  | internal, not translated: JS undefined checks |
-| 452 | west = 2π → throws (valid range [-π,π]) | translated: maths.rect-out-of-range-refused [KNOWN RED PHP-259], maths.rect-out-of-range-refused-godot (Godot) |
-| 460 | south = 2π → throws ([-π/2,π/2]) | translated: maths.rect-out-of-range-refused [KNOWN RED PHP-259], maths.rect-out-of-range-refused-godot (Godot) |
-| 468 | east = 2π → throws | translated: maths.rect-out-of-range-refused [KNOWN RED PHP-259], maths.rect-out-of-range-refused-godot (Godot) |
-| 476 | north = 2π → throws | translated: maths.rect-out-of-range-refused [KNOWN RED PHP-259], maths.rect-out-of-range-refused-godot (Godot) |
-| 484 | → (west, south) | translated: maths.rect-corners (Godot) |
+| 452 | west = 2π → throws (valid range [-π,π]) | translated: maths.rect-out-of-range-refused [KNOWN RED PHP-259] |
+| 460 | south = 2π → throws ([-π/2,π/2]) | translated: maths.rect-out-of-range-refused [KNOWN RED PHP-259] |
+| 468 | east = 2π → throws | translated: maths.rect-out-of-range-refused [KNOWN RED PHP-259] |
+| 476 | north = 2π → throws | translated: maths.rect-out-of-range-refused [KNOWN RED PHP-259] |
+| 484 | → (west, south) | untranslated: no test of ours asks this now |
 | 491 |  | internal, not translated: plumbing |
-| 506 | → (west, north) | translated: maths.rect-corners (Godot) |
-| 528 | → (east, north) | translated: maths.rect-corners (Godot) |
-| 550 | → (east, south) | translated: maths.rect-corners (Godot) |
-| 572 | (-0.9,0.5,1.4,1.0) → ((w+e)/2,(s+n)/2) = (0.25, 0.75), absolute EPSILON11 | translated: maths.rect-centre (Godot) |
+| 506 | → (west, north) | untranslated: no test of ours asks this now |
+| 528 | → (east, north) | untranslated: no test of ours asks this now |
+| 550 | → (east, south) | untranslated: no test of ours asks this now |
+| 572 | (-0.9,0.5,1.4,1.0) → ((w+e)/2,(s+n)/2) = (0.25, 0.75), absolute EPSILON11 | untranslated: no test of ours asks this now |
 | 578 |  | internal, not translated: result plumbing |
-| 586 | fromDegrees: (170,0,-170,0) → (180°,0); (160,0,-170,0) → (175°,0); (170,0,-160,0) → (-175°,0); **(160,0,140,0) → (-30°,0)** (west>east = 340° wide); absolute EPSILON11 rad. Note expected 180° → +π (negativePiToPi keeps + | translated: rect.center-across-180 (Godot), rect.center-wide-across-180 (Godot) |
+| 586 | fromDegrees: (170,0,-170,0) → (180°,0); (160,0,-170,0) → (175°,0); (170,0,-160,0) → (-175°,0); **(160,0,140,0) → (-30°,0)** (west>east = 340° wide); absolute EPSILON11 rad. Note expected 180° → +π (negativePiToPi keeps + | untranslated: no test of ours asks this now |
 | 616 |  | internal, not translated: a JS argument check (center without a rectangle) |
 | 622 | (0.5,0.1,0.75,0.9) ∩ (0,0.25,1,0.8) → (0.5,0.25,0.75,0.8) exact | translated: maths.rect-intersection |
 | 630 |  | internal, not translated: result plumbing |
-| 644 | deg (170,-10,-170,10) ∩ (-175,5,-160,15) → (-175,5,-170,10); both orders; exact toEqual | translated: maths.projection-rect-across-180, maths.rect-intersection-across-180 (Godot) |
-| 652 | (170,-10,-170,10) ∩ (160,5,175,15) → (170,5,175,10); both orders | translated: maths.projection-rect-across-180, maths.rect-intersection-across-180 (Godot) |
-| 660 | (170,-10,-170,10) ∩ (175,5,-175,15) → (175,5,-175,10) (result still crosses); both orders | translated: maths.projection-rect-across-180, maths.rect-intersection-across-180 (Godot) |
-| 668 | tile (-π, -45°, -90°, 45°) ∩ (170,-10,-170,10)° → (-180°,-10°,-170°,10°) exactly, both orders (fix: west +π normalised to -π) | translated: maths.projection-rect-across-180, maths.rect-intersection-across-180 (Godot) |
+| 644 | deg (170,-10,-170,10) ∩ (-175,5,-160,15) → (-175,5,-170,10); both orders; exact toEqual | translated: maths.projection-rect-across-180 |
+| 652 | (170,-10,-170,10) ∩ (160,5,175,15) → (170,5,175,10); both orders | translated: maths.projection-rect-across-180 |
+| 660 | (170,-10,-170,10) ∩ (175,5,-175,15) → (175,5,-175,10) (result still crosses); both orders | translated: maths.projection-rect-across-180 |
+| 668 | tile (-π, -45°, -90°, 45°) ∩ (170,-10,-170,10)° → (-180°,-10°,-170°,10°) exactly, both orders (fix: west +π normalised to -π) | translated: maths.projection-rect-across-180 |
 | 692 | rectangles touching at one corner → undefined, both orders | translated: maths.rect-intersection |
 | 699 | share north edge → undefined | translated: maths.rect-intersection |
 | 706 | inverted (south+0.1 > south) degenerate → undefined | translated: maths.rect-intersection |
 | 713 | share east edge → undefined | translated: maths.rect-intersection |
 | 720 | share west edge → undefined | translated: maths.rect-intersection |
-| 727 | IDL rect (170,-10,-170,10)° vs rect starting at its east edge → undefined | translated: maths.projection-rect-across-180, maths.rect-intersection-across-180 (Godot) |
-| 739 | IDL rect vs rect ending at its west edge → undefined | translated: maths.projection-rect-across-180, maths.rect-intersection-across-180 (Godot) |
+| 727 | IDL rect (170,-10,-170,10)° vs rect starting at its east edge → undefined | translated: maths.projection-rect-across-180 |
+| 739 | IDL rect vs rect ending at its west edge → undefined | translated: maths.projection-rect-across-180 |
 | 751 | disjoint in latitude → undefined | translated: maths.rect-intersection |
 | 758 | disjoint in longitude → undefined | translated: maths.rect-intersection |
 | 765 | (0.5,0.1,0.75,0.9) ∪ (0.4,0,0.85,0.8) → (0.4,0,0.85,0.9) exact | translated: maths.rect-union |
 | 773 |  | internal, not translated: result plumbing |
-| 783 | (0.5,0.1,-0.5,0.9) ∪ (-0.85,0,-0.4,0.8) → (0.5,0,-0.4,0.9), EPSILON15 | translated: maths.projection-rect-across-180, maths.rect-union-across-180 (Godot) |
-| 791 | (0.5,0.1,0.75,0.9) ∪ (0.6,0,-0.2,0.8) → (0.5,0,-0.2,0.9), EPSILON15 | translated: maths.projection-rect-across-180, maths.rect-union-across-180 (Godot) |
-| 799 | (0.5,0.1,-0.4,0.9) ∪ (0.4,0,-0.5,0.8) → (0.4,0,-0.4,0.9), EPSILON15 | translated: maths.projection-rect-across-180, maths.rect-union-across-180 (Godot) |
+| 783 | (0.5,0.1,-0.5,0.9) ∪ (-0.85,0,-0.4,0.8) → (0.5,0,-0.4,0.9), EPSILON15 | translated: maths.projection-rect-across-180 |
+| 791 | (0.5,0.1,0.75,0.9) ∪ (0.6,0,-0.2,0.8) → (0.5,0,-0.2,0.9), EPSILON15 | translated: maths.projection-rect-across-180 |
+| 799 | (0.5,0.1,-0.4,0.9) ∪ (0.4,0,-0.5,0.8) → (0.4,0,-0.4,0.9), EPSILON15 | translated: maths.projection-rect-across-180 |
 | 807 | (-π,-π/2,π,0) ∪ (-π,0,π,π/2) → (-π,-π/2,π,π/2), EPSILON15 | translated: maths.rect-union-globe |
-| 830 | rectangle grows to include a cartographic | untranslated: Rectangle.expand by a point: ours grows no rectangle point by point (a place's rectangle is its built cells, TreeSource.built_cells_box) |
-| 838 | expand | untranslated: as :830: Rectangle.expand by a point: ours grows no rectangle point by point (a place's rectangle is its built cells, TreeSource.built_cells_box) |
-| 846 | expand | untranslated: as :830: Rectangle.expand by a point: ours grows no rectangle point by point (a place's rectangle is its built cells, TreeSource.built_cells_box) |
-| 854 | expand | untranslated: as :830: Rectangle.expand by a point: ours grows no rectangle point by point (a place's rectangle is its built cells, TreeSource.built_cells_box) |
-| 862 | expand | untranslated: as :830: Rectangle.expand by a point: ours grows no rectangle point by point (a place's rectangle is its built cells, TreeSource.built_cells_box) |
-| 870 | expand | untranslated: as :830: Rectangle.expand by a point: ours grows no rectangle point by point (a place's rectangle is its built cells, TreeSource.built_cells_box) |
-| 880 | (-0.9,0.5,1.4,1.0): all four corners and centre → true (edges inclusive); each corner pushed out by 0.1 rad in one axis → false | translated: maths.rect-contains, maths.rect-contains-godot (Godot) |
-| 911 | (170°,-10°,-170°,10°): corners + centre true; west-0.1, north+0.1, south-0.1, east+0.1 → false | translated: rect.contains-across-180 (Godot) |
+| 830 | rectangle grows to include a cartographic | untranslated: Rectangle.expand by a point: ours grows no rectangle point by point (a place's rectangle is its built cells) |
+| 838 | expand | untranslated: as :830: Rectangle.expand by a point: ours grows no rectangle point by point (a place's rectangle is its built cells) |
+| 846 | expand | untranslated: as :830: Rectangle.expand by a point: ours grows no rectangle point by point (a place's rectangle is its built cells) |
+| 854 | expand | untranslated: as :830: Rectangle.expand by a point: ours grows no rectangle point by point (a place's rectangle is its built cells) |
+| 862 | expand | untranslated: as :830: Rectangle.expand by a point: ours grows no rectangle point by point (a place's rectangle is its built cells) |
+| 870 | expand | untranslated: as :830: Rectangle.expand by a point: ours grows no rectangle point by point (a place's rectangle is its built cells) |
+| 880 | (-0.9,0.5,1.4,1.0): all four corners and centre → true (edges inclusive); each corner pushed out by 0.1 rad in one axis → false | translated: maths.rect-contains |
+| 911 | (170°,-10°,-170°,10°): corners + centre true; west-0.1, north+0.1, south-0.1, east+0.1 → false | untranslated: no test of ours asks this now |
 | 947 | (0.1,-0.3,0.2,-0.4) → [NW,NE,SE,SW] ECEF exact (note north<south fixture) | internal, not translated: bounding-volume helper |
 | 962 |  | internal, not translated: a result-parameter variant of subsample |
 | 986 | (0.1,0.3,0.2,0.4) → 4 corners | internal, not translated: bounding-volume helper |
 | 1001 | (0.1,-0.1,0.2,0.0) → 6 points: 4 corners + (west,0) and (east,0) on equator; lat exactly 0, lon EPSILON16 | internal, not translated: cond.: equator-straddling tiles need extra equator points for tight bounds — translate if we build bounds from corner sets. **No pole subsample test exists in 1.148.** |
 | 1035 | 4 corners at h=100000 | internal, not translated: bounding-volume helper |
 | 1065 |  | internal, not translated: a JS argument check (subsample without a rectangle) |
-| 1071 | (0,0,0.5,0.5), lerps w=0.25,s=0.25,e=0.75,n=0.75 → (0.125,0.125,0.375,0.375) exact | translated: maths.rect-subsection, maths.rect-subsection-godot (Godot) |
+| 1071 | (0,0,0.5,0.5), lerps w=0.25,s=0.25,e=0.75,n=0.75 → (0.125,0.125,0.375,0.375) exact | translated: maths.rect-subsection |
 | 1108 | same | internal, not translated: duplicate |
-| 1142 | all lerps 0 → (w,s,w,s) | translated: maths.rect-subsection, maths.rect-subsection-godot (Godot) |
-| 1176 | (0.1,0.1,0.9,0.9), lerps 0/1 → unchanged | translated: maths.rect-subsection, maths.rect-subsection-godot (Godot) |
+| 1142 | all lerps 0 → (w,s,w,s) | translated: maths.rect-subsection |
+| 1176 | (0.1,0.1,0.9,0.9), lerps 0/1 → unchanged | translated: maths.rect-subsection |
 | 1210 | (0.1,0.1,0.1,0.1) any lerps → unchanged | untranslated: A zero-area rectangle's subsection: no tile of ours has zero area. |
-| 1246 | (45°,-90°,-45°,90°) [270° wide], w=0.25,e=0.75 → (112.5°,-90°,-112.5°,90°), EPSILON14 | translated: maths.projection-rect-across-180, maths.rect-subsection-godot (Godot) |
-| 1280 | w=0.75,e=1 → (-112.5°,-90°,-45°,90°), EPSILON14 | translated: maths.projection-rect-across-180, maths.rect-subsection-godot (Godot) |
-| 1314 | 0..1 → unchanged, EPSILON14 | translated: maths.projection-rect-across-180, maths.rect-subsection-godot (Godot) |
+| 1246 | (45°,-90°,-45°,90°) [270° wide], w=0.25,e=0.75 → (112.5°,-90°,-112.5°,90°), EPSILON14 | translated: maths.projection-rect-across-180 |
+| 1280 | w=0.75,e=1 → (-112.5°,-90°,-45°,90°), EPSILON14 | translated: maths.projection-rect-across-180 |
+| 1314 | 0..1 → unchanged, EPSILON14 | translated: maths.projection-rect-across-180 |
 | 1348 |  | internal, not translated: arg validation of a helper (cond.: translate the out-of-range refusals if our subsection takes fractions) |
 | 1426 |  | internal, not translated: JS arg checks |
 | 1472 | → MAX_VALUE | internal, not translated: Rectangle.fromBoundingSphere, a Cesium helper ours has no counterpart of (no bounding spheres in the contract) |
@@ -407,17 +376,17 @@ test (read from Cesium's source, not each re-checked):
 | line | what it checks | here |
 |---|---|---|
 | 11 |  | internal, not translated: interface |
-| 16 | 1×1 scheme, (0,0,0) → (-π,-π/2,π,π/2), EPSILON10 | translated: tiling.roots-cover-world, maths.tiling-scheme-godot (Godot) |
+| 16 | 1×1 scheme, (0,0,0) → (-π,-π/2,π,π/2), EPSILON10 | translated: tiling.roots-cover-world |
 | 41 |  | internal, not translated: a result parameter (Cesium's API) |
-| 68 | 2×2 scheme L1: (0,0)=NW,(1,0)=NE,(1,1)=SE,(0,1)=SW; rows share north/south, columns share west/east; NE.north > SE.north etc. | translated: tiling.numbered-from-southwest, maths.tiling-scheme-godot (Godot) |
-| 99 | shared edges equal within EPSILON15 | translated: tiling.adjacent-share-sides, loader.180 (Godot), loader.180-equator (Godot), loader.equator (Godot), loader.meridian (Godot), loader.north-band (Godot), loader.south-band (Godot), tiling.cells-on-lines (Godot) |
+| 68 | 2×2 scheme L1: (0,0)=NW,(1,0)=NE,(1,1)=SE,(0,1)=SW; rows share north/south, columns share west/east; NE.north > SE.north etc. | translated: tiling.numbered-from-southwest |
+| 99 | shared edges equal within EPSILON15 | translated: tiling.adjacent-share-sides |
 | 129 |  | internal, not translated: the scheme's projection object |
 | 135 | (0.1,0.2,0.3,0.4) rad → ×180/π, EPSILON13 | translated: maths.to-degrees |
 | 158 |  | internal, not translated: a result parameter (Cesium's API) |
-| 187 | scheme rect (0.1,0.2,0.3,0.4): (0.05,0.3),(0.2,0.1),(0.4,0.3),(0.2,0.5) → undefined | translated: tiling.outside-refused, maths.tiling-scheme-godot (Godot) |
-| 202 | default 2×1: (-π/2, 0) L0 → (0,0); **(3π/4, π/2 = north pole) L1 → Cesium (3,0) = ours (3,1)** | translated: tiling.tile-of-tile-centre, maths.tiling-scheme-godot (Godot) |
-| 222 | (0,0) L1 → Cesium (2,1) = **ours (2,1)** too: Cesium's southeast tile, counted from the north, is ours east and north, counted from the south | translated: tiling.point-on-line, loader.180 (Godot), loader.180-equator (Godot), loader.equator (Godot), loader.meridian (Godot), loader.north-band (Godot), loader.south-band (Godot), rect.contains-across-180 (Godot) |
-| 231 | (π, -π/2) [antimeridian, south pole] L0 → (1,0) (clamped) | translated: tiling.corner-in-range, maths.tiling-scheme-godot (Godot) |
+| 187 | scheme rect (0.1,0.2,0.3,0.4): (0.05,0.3),(0.2,0.1),(0.4,0.3),(0.2,0.5) → undefined | translated: tiling.outside-refused |
+| 202 | default 2×1: (-π/2, 0) L0 → (0,0); **(3π/4, π/2 = north pole) L1 → Cesium (3,0) = ours (3,1)** | translated: tiling.tile-of-tile-centre |
+| 222 | (0,0) L1 → Cesium (2,1) = **ours (2,1)** too: Cesium's southeast tile, counted from the north, is ours east and north, counted from the south | translated: tiling.point-on-line |
+| 231 | (π, -π/2) [antimeridian, south pole] L0 → (1,0) (clamped) | translated: tiling.corner-in-range |
 | 240 |  | internal, not translated: a result parameter (Cesium's API) |
 
 ### CesiumJS 1.148: packages/engine/Specs/Core/MortonOrderSpec.js
@@ -425,12 +394,12 @@ test (read from Cesium's source, not each re-checked):
 | line | what it checks | here |
 |---|---|---|
 | 4 |  | internal, not translated: JS arg check |
-| 13 | x or y = -1 or 65536 → throws | translated: implicit-subtree.outside-refused [KNOWN RED PHP-246], implicit-subtree.outside-refused (Godot) [KNOWN RED PHP-248] |
-| 28 | (0,0)=0,(1,0)=1,(0,1)=2,(1,1)=3,(2,0)=4,(3,0)=5,(2,1)=6,(3,1)=7,(7,5)=55,(65535,65535)=4294967295,(65535,0)=1431655765,(0,65535)=2863311530 | translated: coords.morton-and-tile-index-in-written-subtrees, morton.encode (Godot) |
+| 13 | x or y = -1 or 65536 → throws | translated: implicit-subtree.outside-refused [KNOWN RED PHP-246] |
+| 28 | (0,0)=0,(1,0)=1,(0,1)=2,(1,1)=3,(2,0)=4,(3,0)=5,(2,1)=6,(3,1)=7,(7,5)=55,(65535,65535)=4294967295,(65535,0)=1431655765,(0,65535)=2863311530 | translated: coords.morton-and-tile-index-in-written-subtrees |
 | 46 |  | internal, not translated: a JS argument check (decode2D without input) |
-| 52 | -1, 2^32 → throws | translated: implicit.decode-within-bits (Godot) [KNOWN RED PHP-248] |
+| 52 | -1, 2^32 → throws | untranslated: no test of ours asks this now |
 | 61 |  | internal, not translated: a result-parameter variant of decode2D |
-| 67 | inverse of :28 (e.g. 55 → [7,5]) | translated: morton.decode (Godot) |
+| 67 | inverse of :28 (e.g. 55 → [7,5]) | untranslated: no test of ours asks this now |
 | 85 | encode3D throws for undefined inputs | internal, not translated: a JS argument check (encode3D without inputs) |
 
 ### CesiumJS 1.148: packages/engine/Specs/Scene/Cesium3DTileSpec.js
@@ -438,74 +407,74 @@ test (read from Cesium's source, not each re-checked):
 | line | what it checks | here |
 |---|---|---|
 | 149 |  | internal, not translated: a tile object's destroy (memory lifecycle) |
-| 161 | → RuntimeError | translated: tileset.bounding-volume-refused (Godot) [KNOWN RED PHP-262] |
-| 174 | → RuntimeError | translated: tileset.bounding-volume-refused (Godot) [KNOWN RED PHP-262] |
-| 187 | "replace" accepted with warning | translated: tileset.refine-refused (Godot) |
-| 201 | content uri "" → an empty tile, with a deprecation warning | translated: tileset.root-content-refused (Godot) |
-| 215 | inherits parent's / tileset's | translated: tileset.geometric-error-from-parent (Godot) |
+| 161 | → RuntimeError | untranslated: no test of ours asks this now |
+| 174 | → RuntimeError | untranslated: no test of ours asks this now |
+| 187 | "replace" accepted with warning | untranslated: no test of ours asks this now |
+| 201 | content uri "" → an empty tile, with a deprecation warning | untranslated: no test of ours asks this now |
+| 215 | inherits parent's / tileset's | untranslated: no test of ours asks this now |
 | 249 |  | internal, not translated: a content bounding volume falling back to the tile's (ours has no content bounding volumes: the contract writes none) |
-| 260 | a bounding sphere | translated: tileset.bounding-volume-refused (Godot) [KNOWN RED PHP-262] |
+| 260 | a bounding sphere | untranslated: no test of ours asks this now |
 | 275 |  | inventory, no test (no plan: PHP-271) |
 | 293 | region [-1.2,-1.2,0,0, **-34,-30**] → rectangle (-1.2,-1.2,0,0), min -34, max -30 | untranslated: tileset.tree-from-writer is a contract test of ours, not its translation |
 | 313 | content region [-1.2,-1.2,0,0,-30,-34] (min>max!) accepted silently | inventory, no test (no plan: PHP-271) |
-| 331 | an oriented bounding box | translated: tileset.bounding-volume-refused (Godot) [KNOWN RED PHP-262] |
-| 408 | a tile transform moves its bounding sphere | translated: tileset.transform (Godot) [KNOWN RED PHP-275] |
+| 331 | an oriented bounding box | untranslated: no test of ours asks this now |
+| 408 | a tile transform moves its bounding sphere | untranslated: no test of ours asks this now |
 | 542 |  | inventory, no test (no plan: PHP-272) |
 | 591 |  | internal, not translated: rendering |
 | 735 |  | internal, not translated: debug |
 | 792 |  | internal, not translated: request scheduling |
-| 864 | a tile transform scales its geometric error | translated: tileset.transform (Godot) [KNOWN RED PHP-275] |
+| 864 | a tile transform scales its geometric error | untranslated: no test of ours asks this now |
 
 ### CesiumJS 1.148: packages/engine/Specs/Scene/Cesium3DTilesetSpec.js
 
 | line | what it checks | here |
 |---|---|---|
-| 341 | asset.version "2.0" → RuntimeError "The tileset must be 3D Tiles version 0.0, 1.0, or 1.1" | translated: tileset.version-refused (Godot) |
-| 355 | extensionsRequired ["unsupported_extension"] → RuntimeError "Unsupported 3D Tiles Extension: unsupported_extension" | translated: tileset.extension-required-refused (Godot) [KNOWN RED PHP-262] |
-| 371 |  | translated: tileset.bad-json-refused (Godot) |
-| 405 | tileset JSON 1.0 with properties loaded | untranslated: a 3D Tiles 1.0 tileset with properties, forms the contract does not have (1.0 refused: tileset.version-refused); ours reading its own tileset is tileset.implicit-roots-read |
-| 492 | content with magic "xxxx" → tileFailed "Invalid tile content.", contentFailed | translated: format.magic, glb.magic-and-chunks (Godot) |
-| 524 | 404 → contentFailed, error surfaced, no pending counters | translated: selection.failed-far-tile (Godot) |
-| 558 | a tile whose content fails to process (b3dm version 0) → contentFailed, tileFailed | untranslated: b3dm content, which ours has not; a tile file that fails is selection.failed-far-tile (a missing file), a GLB that fails to read glb.magic-and-chunks |
-| 681 | root without content: visited 5, drawn 4 | translated: tileset.empty-tiles (Godot) |
+| 341 | asset.version "2.0" → RuntimeError "The tileset must be 3D Tiles version 0.0, 1.0, or 1.1" | untranslated: no test of ours asks this now |
+| 355 | extensionsRequired ["unsupported_extension"] → RuntimeError "Unsupported 3D Tiles Extension: unsupported_extension" | untranslated: no test of ours asks this now |
+| 371 |  | untranslated: no test of ours asks this now |
+| 405 | tileset JSON 1.0 with properties loaded | untranslated: a 3D Tiles 1.0 tileset with properties, forms the contract does not have |
+| 492 | content with magic "xxxx" → tileFailed "Invalid tile content.", contentFailed | translated: format.magic |
+| 524 | 404 → contentFailed, error surfaced, no pending counters | untranslated: no test of ours asks this now |
+| 558 | a tile whose content fails to process (b3dm version 0) → contentFailed, tileFailed | untranslated: b3dm content, which ours has not; a GLB of another kind is format.magic |
+| 681 | root without content: visited 5, drawn 4 | untranslated: no test of ours asks this now |
 | 1074 | screen-space error not met → nothing visited | inventory, no test (screen-space-error selection: on the engine-trial roadmap, no ticket yet; ours selects by distance on the ground, Conventions; the lead's decision of 2026-12-03) |
-| 1087 | outside the view frustum → nothing selected | untranslated: frustum culling; the game never culls by box (docs/TILES3D_FORMAT.md, Not handled: it selects by the tile's rectangle) |
-| 1261 | additive refinement: root selected when its screen-space error is met | translated: tileset.refine-refused (Godot) |
-| 1312 | root + 4 children, REPLACE; root suffices → visited 1, drawn 1 | translated: selection.coarse-and-near (Godot) |
-| 1324 | visited 5, drawn 4 (root not drawn) | translated: selection.coarse-and-near (Godot) |
-| 1335 | children wanted but loading → root still drawn (1), 4 pending | translated: selection.parent-until-children-ready (Godot) |
+| 1087 | outside the view frustum → nothing selected | untranslated: frustum culling; the player selects by distance (docs/TILES3D_FORMAT.md, Not handled: it selects by the tile's rectangle) |
+| 1261 | additive refinement: root selected when its screen-space error is met | untranslated: no test of ours asks this now |
+| 1312 | root + 4 children, REPLACE; root suffices → visited 1, drawn 1 | untranslated: no test of ours asks this now |
+| 1324 | visited 5, drawn 4 (root not drawn) | untranslated: no test of ours asks this now |
+| 1335 | children wanted but loading → root still drawn (1), 4 pending | untranslated: no test of ours asks this now |
 | 1353 |  | inventory, no test (no plan: PHP-271) |
-| 1379 | C / E E / C C C C: root drawn until the 4 grandchildren load, then 4 drawn | translated: selection.parent-until-children-ready (Godot) |
-| 1404 | C / E / C E / C: after zoom, 2 content tiles drawn | translated: selection.parent-until-children-ready (Godot) |
+| 1379 | C / E E / C C C C: root drawn until the 4 grandchildren load, then 4 drawn | untranslated: no test of ours asks this now |
+| 1404 | C / E / C E / C: after zoom, 2 content tiles drawn | untranslated: no test of ours asks this now |
 | 1428 |  | inventory, no test (no plan: PHP-272) |
-| 1464 | REPLACE root, 4 children, child 3 content removed → 3 drawn (empty leaf does not block refinement) | translated: selection.empty-leaf-refines (Godot, WorldKit generates water at the content-free addresses) |
+| 1464 | REPLACE root, 4 children, child 3 content removed → 3 drawn (empty leaf does not block refinement) | untranslated: no test of ours asks this now |
 | 1488 |  | inventory, no test (no plan: PHP-272) |
-| 1537 | a tileset of REPLACE and ADD tiles drawn | translated: tileset.refine-refused (Godot) |
+| 1537 | a tileset of REPLACE and ADD tiles drawn | untranslated: no test of ours asks this now |
 | 1552 |  | internal, not translated: frustum/request-volume culling |
-| 2343 | a tile request failing (404) raises tileFailed | translated: selection.failed-far-tile (Godot) |
+| 2343 | a tile request failing (404) raises tileFailed | untranslated: no test of ours asks this now |
 | 3648 |  | internal, not translated: cache |
-| 3765 | a tile transform propagated down the tree | translated: tileset.transform (Godot) [KNOWN RED PHP-275] |
+| 3765 | a tile transform propagated down the tree | untranslated: no test of ours asks this now |
 | 4045 |  | internal, not translated: skipLevelOfDetail traversal |
-| 5429 | implicit fixture (ADD, region root, subtreeLevels 2): visited 6, drawn 5 | translated: tileset.implicit-levels-refused (Godot); its ADD: tileset.refine-refused (Godot) |
-| 5441 | a tileset with a JSON subtree drawn | translated: tileset.subtree-forms-refused (Godot) |
-| 5453 | the tileset's root itself implicit (an octree: subtrees/0/0/0/0.subtree) | translated: tileset.octree-refused (Godot) |
-| 5474 | REPLACE root with one child carrying implicitTiling (QUADTREE, subtreeLevels 3): child content URL ends "subtrees/0/0/0.subtree", coords L0 (0,0) | translated: tileset.implicit-roots-read (Godot) |
+| 5429 | implicit fixture (ADD, region root, subtreeLevels 2): visited 6, drawn 5 | untranslated: no test of ours asks this now |
+| 5441 | a tileset with a JSON subtree drawn | untranslated: no test of ours asks this now |
+| 5453 | the tileset's root itself implicit (an octree: subtrees/0/0/0/0.subtree) | untranslated: no test of ours asks this now |
+| 5474 | REPLACE root with one child carrying implicitTiling (QUADTREE, subtreeLevels 3): child content URL ends "subtrees/0/0/0.subtree", coords L0 (0,0) | untranslated: no test of ours asks this now |
 | 5492 |  | internal, not translated: debug labels |
-| 5530 | a 1.0 tileset in the legacy 3DTILES_implicit_tiling extension drawn | translated: tileset.version-refused (Godot) |
+| 5530 | a 1.0 tileset in the legacy 3DTILES_implicit_tiling extension drawn | untranslated: no test of ours asks this now |
 
 ### CesiumJS 1.148: packages/engine/Specs/Scene/GltfBufferViewLoaderSpec.js
 
 | line | what it checks | here |
 |---|---|---|
 | 331 | bufferView 0: EXT_meshopt_compression {byteLength 124, byteStride 8, mode ATTRIBUTES, count 24} over the base64 at :155 → decoded 192 bytes byte-identical to base64 `fallbackPositionBufferBase64` at :153 | translated: meshopt.attributes-byte-exact |
-| 356 | same vectors under KHR name | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
-| 381 | KHR_meshopt_compression colours decoded | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
+| 356 | same vectors under KHR name | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
+| 381 | KHR_meshopt_compression colours decoded | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
 
 ### CesiumJS 1.148: packages/engine/Specs/Scene/GltfJsonLoaderSpec.js
 
 | line | what it checks | here |
 |---|---|---|
-| 600 | load throws if an unsupported extension is required (a cited line the inventory did not list) | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
+| 600 | load throws if an unsupported extension is required (a cited line the inventory did not list) | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
 
 ### CesiumJS 1.148: packages/engine/Specs/Scene/GltfLoaderSpec.js
 
@@ -516,19 +485,19 @@ test (read from Cesium's source, not each re-checked):
 | 1185 | TriangleWithoutIndices loaded | translated: glb.primitive-without-indices [KNOWN RED PHP-275] |
 | 3211 | CESIUM_RTC → the model translated by its centre | translated: gltf.cesium-rtc-refused [KNOWN RED PHP-275] |
 | 3221 | KHR_mesh_quantization, normalized UNSIGNED_BYTE POSITION, byteStride 4: accessor max 127 → loader min (0,0,0), **max dequantized to 127/255** each; normal min/max undefined | translated: quant.position-type-refused |
-| 3257 | WEB3D_quantized_attributes loaded | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
+| 3257 | WEB3D_quantized_attributes loaded | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
 
 ### CesiumJS 1.148: packages/engine/Specs/Scene/Implicit3DTileContentSpec.js
 
 | line | what it checks | here |
 |---|---|---|
-| 184 | a JSON subtree loaded | translated: implicit-subtree.forms-refused, tileset.subtree-forms-refused (Godot) |
+| 184 | a JSON subtree loaded | translated: implicit-subtree.forms-refused |
 | 202 | preorder child counts [2,4,0,0,0,0,4,0,0,0,0]: root has 2 children (L1 (0,0),(0,1)); each has 4 child-subtree placeholders | untranslated: implicit.tree-from-availability is a contract test of ours, not its translation |
 | 222 |  | internal, not translated: lazy construction |
-| 242 | placeholder subtree URLs = template({level,x,y}) | translated: uri.templates (Godot) |
+| 242 | placeholder subtree URLs = template({level,x,y}) | untranslated: no test of ours asks this now |
 | 271 |  | internal, not translated: lifecycle |
 | 285 | preorder coords [L,x,y]: [0,0,0],[1,0,0],[2,0,0],[2,1,0],[2,0,1],[2,1,1],[1,0,1],[2,0,2],[2,1,2],[2,0,3],[2,1,3] | untranslated: implicit.tree-from-availability is a contract test of ours, not its translation |
-| 323 | subtree root at L2 (2,1): its geometricError = root/4, its child (L3 (4,2)) = root/8; refine propagated | translated: implicit-loader.deeper-subtrees (Godot) |
+| 323 | subtree root at L2 (2,1): its geometricError = root/4, its child (L3 (4,2)) = root/8; refine propagated | untranslated: no test of ours asks this now |
 | 383 |  | internal, not translated: Cesium's placeholder tile, a tree object ours has not |
 | 395 |  | inventory, no test (no plan: PHP-272) |
 | 412 |  | internal, not translated: tile extras kept on Cesium's tile objects; ours writes no extras on tiles |
@@ -536,26 +505,26 @@ test (read from Cesium's source, not each re-checked):
 | 446 |  | internal, not translated: no subtree reference on placeholder tiles (Cesium's objects) |
 | 466 |  | internal, not translated: the content object destroyed |
 | 484 |  | internal, not translated: Cesium3DTileContent's default properties |
-| 507 | root subtree → "https://example.com/0/0/0.subtree" | translated: uri.templates (Godot) |
+| 507 | root subtree → "https://example.com/0/0/0.subtree" | untranslated: no test of ours asks this now |
 | 519 | L0 (0,0) has no content (no URL); L1 (0,0) and (0,1) get template URLs | untranslated: implicit.tree-from-availability is a contract test of ours, not its translation |
 | 559 | 8 placeholders at L2: (0,0),(1,0),(0,1),(1,1),(0,2),(1,2),(0,3),(1,3) (= child bits 0-3 and 8-11), URLs from subtree template | untranslated: implicit.child-subtrees is a contract test of ours, not its translation |
-| 677 | a glTF JSON subtree loaded | translated: implicit-subtree.forms-refused, tileset.subtree-forms-refused (Godot) |
-| 697 | a GLB subtree loaded | translated: implicit-subtree.forms-refused, tileset.subtree-forms-refused (Godot) |
-| 713 | every implicit tile gets the root refine | translated: selection.coarse-and-near (Godot) |
-| 734 | geometricError(L) = root/2^L exactly | translated: implicit-loader.deeper-subtrees (Godot) |
-| 755 | box subdivision | translated: tileset.bounding-volume-refused (Godot) [KNOWN RED PHP-262] |
-| 802 | an implicit root's transform given to its tiles | translated: tileset.transform (Godot) [KNOWN RED PHP-275] |
+| 677 | a glTF JSON subtree loaded | translated: implicit-subtree.forms-refused |
+| 697 | a GLB subtree loaded | translated: implicit-subtree.forms-refused |
+| 713 | every implicit tile gets the root refine | untranslated: no test of ours asks this now |
+| 734 | geometricError(L) = root/2^L exactly | untranslated: no test of ours asks this now |
+| 755 | box subdivision | untranslated: no test of ours asks this now |
+| 802 | an implicit root's transform given to its tiles | untranslated: no test of ours asks this now |
 | 837 |  | untranslated: an argument check of Cesium's deriveBoundingVolumeS2 (parentIsPlaceholderTile undefined): no function of ours takes that argument. Deriving S2 cells is an inventory row (TestImplicitQuadtreeLoader.cpp:521) on PHP-271 (it cites :843, the parent tile's check). |
 | 843 | throws if parentTile is undefined (a cited line the inventory did not list) | internal, not translated: a JS argument check (no parent tile given) |
 | 896 | subdivides correctly using QUADTREE (a cited line the inventory did not list) | inventory, no test (no plan: PHP-271) |
-| 930 | subdivides correctly using OCTREE (a cited line the inventory did not list) | translated: tileset.octree-refused (Godot) |
+| 930 | subdivides correctly using OCTREE (a cited line the inventory did not list) | untranslated: no test of ours asks this now |
 | 979 | throws if rootBox is undefined | internal, not translated: a JS argument check (no root box given) |
 | 1035 |  | internal, not translated: JS arg checks |
 | 1077 | root (-1°,-2°,3°,2°, h 0..20), L2 x=1 **y=3** → (0°,1°,1°,2°, 0..20) [y=3 is the northmost row], EPSILON9 abs | translated: region.implicit-subdivision-is-the-grid |
 | 1087 |  | inventory, no test (no plan: PHP-271) |
 | 1097 | root (90°,-45°,-90°,45°, 0..20) [crosses antimeridian], L1 x=1 y=0 → (**180°**,-45°,-90°,0°, 0..20), EPSILON9 | inventory, no test (no plan: PHP-271) |
 | 1119 |  | internal, not translated: cache trimming |
-| 1181 | 3DTILES_multiple_contents of one content transcoded as a regular tile | translated: tileset.multiple-contents-refused (Godot) [KNOWN RED PHP-275] |
+| 1181 | 3DTILES_multiple_contents of one content transcoded as a regular tile | untranslated: no test of ours asks this now |
 | 1416 |  | inventory, no test (no plan: PHP-272) |
 | 1428 | group metadata gets transcoded correctly (a cited line the inventory did not list) | inventory, no test (no plan: PHP-272) |
 
@@ -564,12 +533,12 @@ test (read from Cesium's source, not each re-checked):
 | line | what it checks | here |
 |---|---|---|
 | 5 |  | internal, not translated: ctor |
-| 11 | lengthBits 17 with 2 bytes → RuntimeError | translated: implicit-subtree.bitstream-length [KNOWN RED PHP-255], implicit-subtree.bitstream-length (Godot) |
+| 11 | lengthBits 17 with 2 bytes → RuntimeError | translated: implicit-subtree.bitstream-length [KNOWN RED PHP-255] |
 | 20 | constant true, 21 bits → all true | translated: implicit-subtree.constant-every-bit |
-| 32 | bytes [0xfa,0x01], 9 bits → F,T,F,T,T,T,T,T,T | translated: implicit-subtree.bit-order, implicit-subtree.bit-order (Godot) |
-| 48 | 10 bits: getBit(-1), getBit(10) → throw | translated: implicit-subtree.outside-refused [KNOWN RED PHP-246], implicit-subtree.outside-refused (Godot) [KNOWN RED PHP-248] |
-| 62 | availableCount 3 kept as given | untranslated: Cesium stores a given availableCount (3, its bits 0x07) as given. With a count its bits agree with, storing and counting answer alike, so a translation only reads back the count the test wrote; no Cesium test gives a count unlike the bits, so how ours treats one (node keeps it, the game refuses it) has no Cesium test (both sides). |
-| 71 | [0xff,0x02], 10 bits → 9 | translated: implicit-subtree.available-count [KNOWN RED PHP-275], implicit-subtree.available-count (Godot) |
+| 32 | bytes [0xfa,0x01], 9 bits → F,T,F,T,T,T,T,T,T | translated: implicit-subtree.bit-order |
+| 48 | 10 bits: getBit(-1), getBit(10) → throw | translated: implicit-subtree.outside-refused [KNOWN RED PHP-246] |
+| 62 | availableCount 3 kept as given | untranslated: Cesium stores a given availableCount (3, its bits 0x07) as given. With a count its bits agree with, storing and counting answer alike, so a translation only reads back the count the test wrote; no Cesium test gives a count unlike the bits, so how ours treats one has no Cesium test. |
+| 71 | [0xff,0x02], 10 bits → 9 | translated: implicit-subtree.available-count [KNOWN RED PHP-275] |
 | 80 |  | internal, not translated: lazy option |
 
 ### CesiumJS 1.148: packages/engine/Specs/Scene/ImplicitSubdivisionSchemeSpec.js
@@ -577,7 +546,7 @@ test (read from Cesium's source, not each re-checked):
 | line | what it checks | here |
 |---|---|---|
 | 4 | OCTREE 8, QUADTREE 4 | translated: implicit.subdivision-scheme |
-| 18 | "BINARY_TREE" → throws | translated: implicit-loader.scheme-refused (Godot) |
+| 18 | "BINARY_TREE" → throws | untranslated: no test of ours asks this now |
 
 ### CesiumJS 1.148: packages/engine/Specs/Scene/ImplicitSubtreeSpec.js
 
@@ -588,32 +557,32 @@ test (read from Cesium's source, not each re-checked):
 | 265 |  | internal, not translated: ctor |
 | 271 |  | internal, not translated: plumbing |
 | 288 |  | internal, not translated: a JS argument check (fromSubtreeJson without JSON or bytes) |
-| 300 | binary subtree: tile "11010", content "11000", childSubtree "1111000010100000" (16 bits) → every bit reads back | translated: subtree.internal-buffer, subtree.internal-buffer (Godot) |
-| 325 | same bits from external.bin; fetched once | translated: subtree.unused-external-buffer [KNOWN RED PHP-275], subtree.unused-external-buffer.game (Godot) |
-| 367 | JSON subtree constants 1/1/0 | translated: subtree.quadtree-constants, subtree.quadtree-constants (Godot) |
-| 390 | availability from a JSON subtree and external buffers | translated: implicit-subtree.forms-refused, tileset.subtree-forms-refused (Godot) |
-| 437 | legacy key `bufferView` instead of `bitstream` | translated: subtree.legacy-buffer-view-refused [KNOWN RED PHP-275], subtree.legacy-buffer-view-refused (Godot) |
+| 300 | binary subtree: tile "11010", content "11000", childSubtree "1111000010100000" (16 bits) → every bit reads back | translated: subtree.internal-buffer |
+| 325 | same bits from external.bin; fetched once | translated: subtree.unused-external-buffer [KNOWN RED PHP-275] |
+| 367 | JSON subtree constants 1/1/0 | translated: subtree.quadtree-constants |
+| 390 | availability from a JSON subtree and external buffers | translated: implicit-subtree.forms-refused |
+| 437 | legacy key `bufferView` instead of `bitstream` | translated: subtree.legacy-buffer-view-refused [KNOWN RED PHP-275] |
 | 465 | subtree bytes at offset 8 inside a larger buffer | internal, not translated: JS typed-array view handling |
-| 512 | contentAvailability.bitstream = 0 (same as tile) | translated: subtree.shared-bitstream, subtree.shared-bitstream (Godot) |
-| 555 | an external buffer holding availability fetched | translated: subtree.unused-external-buffer [KNOWN RED PHP-275], subtree.unused-external-buffer.game (Godot) |
-| 591 |  | translated: subtree.unused-external-buffer [KNOWN RED PHP-275], subtree.unused-external-buffer.game (Godot) |
-| 633 | no contentAvailability → content bits all false | translated: subtree.missing-content-availability [KNOWN RED PHP-275], subtree.missing-content-availability (Godot) |
-| 670 | binary subtree with constants tile 1, content 1, child 0 (5/5/16 bits) | translated: subtree.quadtree-constants, subtree.quadtree-constants (Godot) |
-| 708 | octree getLevelOffset(2) = 9 | translated: subtree.level-offset, subtree.level-offset (Godot) |
-| 741 | subtree root L2 (0,0), subtreeLevels 2: L0 tile and L5 tile → RuntimeError | translated: subtree.tile-outside-refused [KNOWN RED PHP-246], subtree.tile-outside-refused (Godot) [KNOWN RED PHP-248] |
-| 802 | tile "11000": L1 (0,0) → index 1, available (tile+content); L1 (1,1) → index 4, unavailable | translated: subtree.tile-index, subtree.tile-index (Godot) |
-| 878 | L0 and L5 vs subtree at L2 → RuntimeError | untranslated: getChildSubtreeIndex at a level other than the child subtrees' throws; readSubtree's childSubtree(x, y) takes no level, so that cannot be asked / Godot side: getChildSubtreeIndex at a level other than the child subtrees' throws; Tiles3DSubtree.child_subtree(x, y) takes no level, so there is nothing to ask (same on node). / getChildSubtreeIndex at a level other than the child subtrees' throws; readSubtree's childSubtree(x, y) and the game's child_subtree(x, y) take no level, so it cannot be asked (both sides). |
-| 937 | child bits "100000000000000": L2 (0,0) → 0 available; L2 (1,1) → 3 unavailable | translated: subtree.child-subtree-index, subtree.child-subtree-index (Godot) |
+| 512 | contentAvailability.bitstream = 0 (same as tile) | translated: subtree.shared-bitstream |
+| 555 | an external buffer holding availability fetched | translated: subtree.unused-external-buffer [KNOWN RED PHP-275] |
+| 591 |  | translated: subtree.unused-external-buffer [KNOWN RED PHP-275] |
+| 633 | no contentAvailability → content bits all false | translated: subtree.missing-content-availability [KNOWN RED PHP-275] |
+| 670 | binary subtree with constants tile 1, content 1, child 0 (5/5/16 bits) | translated: subtree.quadtree-constants |
+| 708 | octree getLevelOffset(2) = 9 | translated: subtree.level-offset |
+| 741 | subtree root L2 (0,0), subtreeLevels 2: L0 tile and L5 tile → RuntimeError | translated: subtree.tile-outside-refused [KNOWN RED PHP-246] |
+| 802 | tile "11000": L1 (0,0) → index 1, available (tile+content); L1 (1,1) → index 4, unavailable | translated: subtree.tile-index |
+| 878 | L0 and L5 vs subtree at L2 → RuntimeError | untranslated: getChildSubtreeIndex at a level other than the child subtrees' throws; readSubtree's childSubtree(x, y) takes no level, so that cannot be asked |
+| 937 | child bits "100000000000000": L2 (0,0) → 0 available; L2 (1,1) → 3 unavailable | translated: subtree.child-subtree-index |
 | 1007 | octree 341 → 42 | inventory, no test (no plan: PHP-271) |
 | 1042 |  | inventory, no test (no plan: PHP-271) |
-| 1080 | octree, no buffers at all, constants 1/0/0 | translated: subtree.constant-only, subtree.constant-only (Godot) |
+| 1080 | octree, no buffers at all, constants 1/0/0 | translated: subtree.constant-only |
 | 1121 |  | internal, not translated: lifecycle |
 | 1206 | contentIsAvailableAtIndex(0, 100) over a subtree of two contents → DeveloperError | untranslated: a content index past the subtree's contents; ours has one content per subtree and refuses two (subtree.missing-content-availability) |
-| 1247 | contentAvailability of two entries (constant 1; bitstream 10011 in an external buffer) → each content's availability | translated: subtree.missing-content-availability [KNOWN RED PHP-275], subtree.missing-content-availability (Godot) |
-| 1295 | the same in the legacy schema | translated: subtree.missing-content-availability [KNOWN RED PHP-275], subtree.missing-content-availability (Godot) |
+| 1247 | contentAvailability of two entries (constant 1; bitstream 10011 in an external buffer) → each content's availability | translated: subtree.missing-content-availability [KNOWN RED PHP-275] |
+| 1295 | the same in the legacy schema | translated: subtree.missing-content-availability [KNOWN RED PHP-275] |
 | 1529 |  | inventory, no test (no plan: PHP-272) |
 | 2995 | throws without gltf | internal, not translated: a JS argument check (no glTF given) |
-| 3216 | bufferView without byteOffset, 1 byte 0x1F, tile bits 5 → all 5 available; content/child constant 0 | translated: subtree.view-without-byte-offset [KNOWN RED PHP-247], subtree.view-without-byte-offset (Godot) |
+| 3216 | bufferView without byteOffset, 1 byte 0x1F, tile bits 5 → all 5 available; content/child constant 0 | translated: subtree.view-without-byte-offset [KNOWN RED PHP-247] |
 
 ### CesiumJS 1.148: packages/engine/Specs/Scene/ImplicitTileCoordinatesSpec.js
 
@@ -648,15 +617,15 @@ test (read from Cesium's source, not each re-checked):
 | 679 | L0 true; L1, L2 false | translated: implicit.subtree-of-tile |
 | 685 | subtreeLevels 2: L0 true, L1 false, L2 true, L3 false | translated: implicit.subtree-of-tile |
 | 692 | L0 false, L1 true, L2 false, L3 true | translated: implicit.subtree-of-tile |
-| 699 | L4 (3,2) → 1 | translated: coords.child-order, implicit.morton-relative (Godot) |
+| 699 | L4 (3,2) → 1 | translated: coords.child-order |
 | 706 |  | inventory, no test (no plan: PHP-271) |
-| 714 | L4 (5,11) → 155 | translated: coords.morton-and-tile-index-in-written-subtrees, implicit.morton-relative (Godot) |
+| 714 | L4 (5,11) → 155 | translated: coords.morton-and-tile-index-in-written-subtrees |
 | 721 |  | inventory, no test (no plan: PHP-271) |
-| 729 | subtreeLevels 6, L3, morton 42 → (3, x=0, y=7) | translated: implicit.morton-relative, implicit.morton-relative (Godot) |
+| 729 | subtreeLevels 6, L3, morton 42 → (3, x=0, y=7) | translated: implicit.morton-relative |
 | 746 |  | inventory, no test (no plan: PHP-271) |
-| 763 | L4 (5,11) → 85+155 = 240 | translated: coords.morton-and-tile-index-in-written-subtrees, coords.tile-index (Godot) |
+| 763 | L4 (5,11) → 85+155 = 240 | translated: coords.morton-and-tile-index-in-written-subtrees |
 | 773 |  | inventory, no test (no plan: PHP-271) |
-| 784 | subtreeLevels 6, index 63 → L3 (0,7) | translated: coords.morton-and-tile-index-in-written-subtrees, coords.from-tile-index (Godot), implicit.morton-relative (Godot) |
+| 784 | subtreeLevels 6, index 63 → L3 (0,7) | translated: coords.morton-and-tile-index-in-written-subtrees |
 | 803 |  | inventory, no test (no plan: PHP-271) |
 | 822 | L4 (3,2) → {level:4,x:3,y:2} | translated: coords.template-values |
 | 833 |  | inventory, no test (no plan: PHP-271) |
@@ -665,18 +634,18 @@ test (read from Cesium's source, not each re-checked):
 
 | line | what it checks | here |
 |---|---|---|
-| 72 | QUADTREE, subtreeLevels 3, availableLevels 5, region bv, refine, geometricError 500, content & subtree URI templates resolved against tileset URL | translated: tileset.implicit-levels-refused (Godot); its refine ADD: tileset.refine-refused (Godot) |
+| 72 | QUADTREE, subtreeLevels 3, availableLevels 5, region bv, refine, geometricError 500, content & subtree URI templates resolved against tileset URL | untranslated: no test of ours asks this now |
 | 94 |  | internal, not translated: Cesium's template of the tile JSON kept on its object |
 | 108 |  | internal, not translated: other extensions kept on Cesium's template; the contract has none on a root |
 | 126 |  | internal, not translated: Cesium's template of the content JSON kept on its object |
-| 136 | no content → contentUriTemplates [] | translated: tileset.root-content-refused (Godot) |
-| 148 | 3DTILES_bounding_volume_S2 read | translated: tileset.bounding-volume-refused (Godot) [KNOWN RED PHP-262] |
-| 175 | implicit root with sphere → RuntimeError | translated: implicit-loader.sphere-refused (Godot) [KNOWN RED PHP-257] |
-| 189 | implicit tiling gathered from the legacy 3DTILES_implicit_tiling extension | translated: tileset.version-refused (Godot) |
-| 211 | maximumLevel in the legacy 3DTILES_implicit_tiling extension read | translated: tileset.version-refused (Godot) |
-| 276 | a bounding sphere on a legacy implicit root refused | translated: tileset.bounding-volume-refused (Godot) [KNOWN RED PHP-262] |
-| 322 | content URIs gathered from a contents array | translated: tileset.multiple-contents-refused (Godot) [KNOWN RED PHP-275] |
-| 402 | content URIs gathered from 3DTILES_multiple_contents (legacy) | translated: tileset.multiple-contents-refused (Godot) [KNOWN RED PHP-275] |
+| 136 | no content → contentUriTemplates [] | untranslated: no test of ours asks this now |
+| 148 | 3DTILES_bounding_volume_S2 read | untranslated: no test of ours asks this now |
+| 175 | implicit root with sphere → RuntimeError | untranslated: no test of ours asks this now |
+| 189 | implicit tiling gathered from the legacy 3DTILES_implicit_tiling extension | untranslated: no test of ours asks this now |
+| 211 | maximumLevel in the legacy 3DTILES_implicit_tiling extension read | untranslated: no test of ours asks this now |
+| 276 | a bounding sphere on a legacy implicit root refused | untranslated: no test of ours asks this now |
+| 322 | content URIs gathered from a contents array | untranslated: no test of ours asks this now |
+| 402 | content URIs gathered from 3DTILES_multiple_contents (legacy) | untranslated: no test of ours asks this now |
 | 442 | stores metadataSchema | internal, not translated: a constructor storing its argument (the metadata schema) |
 
 ### CesiumJS 1.148: packages/engine/Specs/Scene/Model/ModelReaderSpec.js
@@ -684,9 +653,9 @@ test (read from Cesium's source, not each re-checked):
 | line | what it checks | here |
 |---|---|---|
 | 240 | plain vs plain_interleaved, EPSILON3 | internal, not translated: interleaved float data read, a layout our writer never writes |
-| 266 | Draco data read | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
+| 266 | Draco data read | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
 | 292 | Specs/Data/Models/glTF-2.0/unitSquare/unitSquare11x11_meshopt.glb (EXT_meshopt_compression **+ KHR_mesh_quantization**: POSITION SHORT normalized min (-32767,-32767,0) max (32767,32767,0), node translation (0.5,0.5,0) sc | translated: quant.meshopt-equals-plain |
-| 318 | KHR_meshopt_compression data read | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
+| 318 | KHR_meshopt_compression data read | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
 | 331 | unitSquare11x11_quantized_interleaved.glb (KHR_mesh_quantization, SHORT normalized positions + node TRS) ≡ plain, EPSILON3 | translated: quant.position-type-refused |
 | 357 | normalized USHORT texcoords ≡ float, EPSILON3 | translated: quant.attribute-types-refused [KNOWN RED PHP-267] |
 | 383 | normalized USHORT texcoords, interleaved ≡ float | translated: quant.attribute-types-refused [KNOWN RED PHP-267] |
@@ -695,9 +664,9 @@ test (read from Cesium's source, not each re-checked):
 | 585 | deinterleaved floats of stride 24 | translated: quant.u16-stride-8-decode |
 | 612 | byteOffset respected when deinterleaving | untranslated: an accessor byteOffset inside an interleaved view: our writer gives each accessor a view of its own and no byteOffset (glb-writer.mjs), so no tile of ours has one |
 | 638 | [0,128,255] → 0, ~0.502, 1 (toBeCloseTo 5 dp) | translated: quant.attribute-types-refused [KNOWN RED PHP-267] |
-| 660 | [0,65535,32768] → 0, 1 (5 dp), 32768/65535 (3 dp) | translated: glb.normalized-decode (Godot) |
+| 660 | [0,65535,32768] → 0, 1 (5 dp), 32768/65535 (3 dp) | untranslated: no test of ours asks this now |
 | 679 | e.g. Uint16 [100,200,300], step (0.01,0.02,0.03), offset (1,2,3) → (2,6,12), 3 dp | internal, not translated: Cesium's internal quantization record (Draco/WEB3D); same arithmetic as our rectangle/height-range mapping, cond. |
-| 818 | raw Uint16 [100..600] returned unchanged | translated: quant.u16-stride-8-decode, glb.u16-positions (Godot) |
+| 818 | raw Uint16 [100..600] returned unchanged | translated: quant.u16-stride-8-decode |
 | 882 | same as :660 from typedArray | internal, not translated: duplicate path |
 
 ### CesiumJS 1.148: packages/engine/Specs/Scene/Model/ModelRuntimePrimitiveSpec.js
@@ -740,11 +709,11 @@ test (read from Cesium's source, not each re-checked):
 | 64 |  | internal, not translated: ctor defaults |
 | 74 |  | internal, not translated: ctor |
 | 86 |  | internal, not translated: a JS argument check (distanceToCamera without a frame state) |
-| 92 | camera at (west+1e-6, south, 0) → 0 exactly | translated: selection.distance-boundaries (Godot) |
-| 101 | camera at (west, south, h=2) above max 1 → 1.0, EPSILON6 | translated: selection.distance-boundaries (Godot) |
-| 109 | rect (-0.001,-0.001,0.001,0.001), h 0..10: camera (0,0,20) → 10 (EPSILON3); (0,0,5) → 0; SW corner −1e-4 rad each → ECEF distance to SW corner (EPSILON1); NE likewise | translated: selection.distance-boundaries (Godot) |
-| 163 | GeographicTilingScheme tile (5,0,2) [= ours (5,3,2)], camera at mid-lon on its south edge, h 0 → distance < 1e-8·a (~0.064 m). Test quirk: `.south -= EPSILON8` sets an unused property, so the camera is exactly on the edg | translated: selection.distance-boundaries (Godot) |
-| 192 | tile (4,3,2) [= ours (4,0,2)], camera on north edge → < 1e-8·a (same quirk) | translated: selection.distance-boundaries (Godot) |
+| 92 | camera at (west+1e-6, south, 0) → 0 exactly | untranslated: no test of ours asks this now |
+| 101 | camera at (west, south, h=2) above max 1 → 1.0, EPSILON6 | untranslated: no test of ours asks this now |
+| 109 | rect (-0.001,-0.001,0.001,0.001), h 0..10: camera (0,0,20) → 10 (EPSILON3); (0,0,5) → 0; SW corner −1e-4 rad each → ECEF distance to SW corner (EPSILON1); NE likewise | untranslated: no test of ours asks this now |
+| 163 | GeographicTilingScheme tile (5,0,2) [= ours (5,3,2)], camera at mid-lon on its south edge, h 0 → distance < 1e-8·a (~0.064 m). Test quirk: `.south -= EPSILON8` sets an unused property, so the camera is exactly on the edg | untranslated: no test of ours asks this now |
+| 192 | tile (4,3,2) [= ours (4,0,2)], camera on north edge → < 1e-8·a (same quirk) | untranslated: no test of ours asks this now |
 | 221 |  | internal, not translated: 2D mode |
 | 261 |  | internal, not translated: debug |
 | 267 |  | internal, not translated: debug |
@@ -757,8 +726,8 @@ test (read from Cesium's source, not each re-checked):
 |---|---|---|
 | 4 |  | internal, not translated: helper |
 | 13 |  | translated: meshopt.attributes-byte-exact |
-| 28 | KHR_meshopt_compression found | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
-| 44 | KHR_meshopt_compression preferred | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
+| 28 | KHR_meshopt_compression found | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
+| 44 | KHR_meshopt_compression preferred | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
 
 ### cesium-native v0.67.0: Cesium3DTiles/test/TestBoundingVolume.cpp
 
@@ -767,17 +736,17 @@ test (read from Cesium's source, not each re-checked):
 | 33 | :74 region same spec array → BoundingRegion (Approx); others other volume types | untranslated: tileset.tree-from-writer is a contract test of ours, not its translation |
 | 149 | volumes read from glTF-encoded tilesets | inventory, no test (no plan: PHP-272) |
 | 262 | OBB conversion | internal, not translated: culling helper |
-| 348 | :368 two bounding regions of two real cities (h 0..300), disjoint →  | untranslated: testIntersection of oriented boxes and of bounding regions: nothing of ours intersects two tile volumes (the loader selects by the focus's distance to a tile's rectangle, WorldLoader._dist; boundsOverlap is a plan-metre helper of the build, never used on tile regions). |
+| 348 | :368 two bounding regions of two real cities (h 0..300), disjoint →  | untranslated: testIntersection of oriented boxes and of bounding regions: nothing of ours intersects two tile volumes (boundsOverlap is a plan-metre helper of the build, never used on tile regions). |
 
 ### cesium-native v0.67.0: Cesium3DTiles/test/TestFileFormat.cpp
 
 | line | what it checks | here |
 |---|---|---|
-| 40 | first 4 bytes of a glb → "glTF"; custom length 9 → "testmagic"; "glb" (3 bytes) or empty → "" | translated: format.magic, glb.magic-and-chunks (Godot) |
+| 40 | first 4 bytes of a glb → "glTF"; custom length 9 → "testmagic"; "glb" (3 bytes) or empty → "" | translated: format.magic |
 | 78 | GltfBinary→"glTF", SubtreeBinary→"subt", b3dm/cmpt/i3dm/pnts; JSON types → "" | translated: format.magic |
-| 102 | "glTF"/"subt" etc.; "nope", "", **"GLTF"** → Unknown (case-sensitive); round-trip | translated: format.magic, glb.magic-and-chunks (Godot) |
+| 102 | "glTF"/"subt" etc.; "nope", "", **"GLTF"** → Unknown (case-sensitive); round-trip | translated: format.magic |
 | 137 | detects tileset.json by `root`, glTF by `asset`, JSON subtree by `tileAvailability`, GeoJSON, layer.json | internal, not translated: content sniffing heuristics |
-| 227 | "glTF...."→GltfBinary, "subt...."→SubtreeBinary, b3dm/cmpt/i3dm/pnts; `{"a":1}`, "ab", empty → Unknown | translated: format.magic, glb.magic-and-chunks (Godot) |
+| 227 | "glTF...."→GltfBinary, "subt...."→SubtreeBinary, b3dm/cmpt/i3dm/pnts; `{"a":1}`, "ab", empty → Unknown | translated: format.magic |
 
 ### cesium-native v0.67.0: Cesium3DTiles/test/TestImplicitTilingUtilities.cpp
 
@@ -786,11 +755,11 @@ test (read from Cesium's source, not each re-checked):
 | 27 | container | grouped row (a TEST_CASE container): — |
 | 28 | parent (11,2,3) → exactly 4 children in order **(12,4,6),(12,5,6),(12,4,7),(12,5,7)** (x fastest = Morton order) | translated: implicit.child-order |
 | 59 | (11,2,3,4) → 8 children | inventory, no test (no plan: PHP-271) |
-| 97 | base `"https://example.com"`, template `"tiles/{level}/{x}/{y}"`, (11,2,3) → `"https://example.com/tiles/11/2/3"` | translated: implicit.uri-template, implicit-loader.tileset-parse (Godot) |
+| 97 | base `"https://example.com"`, template `"tiles/{level}/{x}/{y}"`, (11,2,3) → `"https://example.com/tiles/11/2/3"` | translated: implicit.uri-template |
 | 106 | `{z}` | inventory, no test (no plan: PHP-271) |
-| 117 | (11,2,3) → `morton2D_64_encode(2,3)` (= 14, derived; level ignored, absolute x/y) | translated: implicit.morton-relative, implicit.morton-relative (Godot) |
+| 117 | (11,2,3) → `morton2D_64_encode(2,3)` (= 14, derived; level ignored, absolute x/y) | translated: implicit.morton-relative |
 | 124 | morton3D | inventory, no test (no plan: PHP-271) |
-| 133 | root (11,2,3), tile (12,5,6) → 1 | translated: implicit.morton-relative, implicit.morton-relative (Godot) |
+| 133 | root (11,2,3), tile (12,5,6) → 1 | translated: implicit.morton-relative |
 | 141 | → 1 | inventory, no test (no plan: PHP-271) |
 | 151 | (2,1,2) → (1,0,1) → (0,0,0) → nullopt | translated: implicit.parent-chain |
 | 166 |  | inventory, no test (no plan: PHP-271) |
@@ -813,16 +782,16 @@ test (read from Cesium's source, not each re-checked):
 | line | what it checks | here |
 |---|---|---|
 | 91 | container | grouped row (a TEST_CASE container): — |
-| 92 | levels 5, tile const true, subtree const false, content const false: isTileAvailable(4, morton(3,1)) true; isContentAvailable(5, morton(3,1)) false; isSubtreeAvailable(morton(3,1)) false | translated: implicit-subtree.constant-availability, implicit-subtree.constant-availability (Godot) |
-| 122 | levels 5, bitstreams. Tile+content available: (0,0,0),(1,1,0),(2,2,2),(2,3,1). Unavailable: (1,1,1),(1,0,0),(2,0,2),(2,3,0),(3,0,4) and **illegal ids** (0,1,1),(2,12,1),(12,16,14) → false, no crash. Child subtrees availa | translated: implicit-subtree.bitstream-ids, implicit-subtree.outside-refused [KNOWN RED PHP-246], implicit-subtree.bitstream-ids (Godot), implicit-subtree.outside-refused (Godot) [KNOWN RED PHP-248] |
+| 92 | levels 5, tile const true, subtree const false, content const false: isTileAvailable(4, morton(3,1)) true; isContentAvailable(5, morton(3,1)) false; isSubtreeAvailable(morton(3,1)) false | translated: implicit-subtree.constant-availability |
+| 122 | levels 5, bitstreams. Tile+content available: (0,0,0),(1,1,0),(2,2,2),(2,3,1). Unavailable: (1,1,1),(1,0,0),(2,0,2),(2,3,0),(3,0,4) and **illegal ids** (0,1,1),(2,12,1),(12,16,14) → false, no crash. Child subtrees availa | translated: implicit-subtree.bitstream-ids, implicit-subtree.outside-refused [KNOWN RED PHP-246] |
 | 261 | levels 5. Available (tile=content): (0,0,0),(1,0,0),(1,1,0),(2,2,2),(2,3,2),(2,0,0),(3,1,0). Unavailable: (1,0,1),(1,1,1),(2,2,3),(2,3,1),(2,1,0),(3,2,0). Subtrees available (5,31,31),(5,30,28),(5,20,10),(5,11,1); unavai | grouped row (a TEST_CASE container): — |
-| 295 | binary `subt` (helper) round-trips all of the above via `loadSubtree` | translated: implicit-subtree.bitstream-ids, implicit-subtree.bitstream-ids (Godot) |
-| 344 | tile+content **constant 1**, child subtrees bitstream: every tile (incl. "unavailable" list) available; subtree list as above | translated: implicit-subtree.mixed-constant-bitstream, implicit-subtree.mixed-constant-bitstream (Godot) |
-| 393 | tile/content const 1, subtree const 0: all tiles available, no child subtrees | translated: implicit-subtree.constants-only, implicit-subtree.constants-only (Godot) |
-| 442 | same data as JSON + external buffer | translated: implicit-subtree.forms-refused, tileset.subtree-forms-refused (Godot) |
-| 478 | JSON subtree, tiles and content bitstreams, child subtrees constant 0 | translated: implicit-subtree.forms-refused, tileset.subtree-forms-refused (Godot) |
-| 514 | each → load fails (no value) | translated: implicit-subtree.ill-formed-refused [KNOWN RED PHP-255], implicit-subtree.ill-formed-refused (Godot) |
-| 582 | `3DTILES_subtree` glTF subtree with constants loads | translated: implicit-subtree.forms-refused, tileset.subtree-forms-refused (Godot) |
+| 295 | binary `subt` (helper) round-trips all of the above via `loadSubtree` | translated: implicit-subtree.bitstream-ids |
+| 344 | tile+content **constant 1**, child subtrees bitstream: every tile (incl. "unavailable" list) available; subtree list as above | translated: implicit-subtree.mixed-constant-bitstream |
+| 393 | tile/content const 1, subtree const 0: all tiles available, no child subtrees | translated: implicit-subtree.constants-only |
+| 442 | same data as JSON + external buffer | translated: implicit-subtree.forms-refused |
+| 478 | JSON subtree, tiles and content bitstreams, child subtrees constant 0 | translated: implicit-subtree.forms-refused |
+| 514 | each → load fails (no value) | translated: implicit-subtree.ill-formed-refused [KNOWN RED PHP-255] |
+| 582 | `3DTILES_subtree` glTF subtree with constants loads | translated: implicit-subtree.forms-refused |
 | 629 | levels 5, false → (0,0,0),(4,15,15) unavailable; true → available | internal, not translated: in-memory construction API (writer side may want it) |
 | 667 | set tile (4,15,15) unavailable → constant replaced by bitstream; set content / child-subtree (5,31,31) available; earlier bits survive buffer growth | untranslated: implicit-subtree.writer-bitstreams is a contract test of ours, not its translation |
 
@@ -842,22 +811,22 @@ test (read from Cesium's source, not each re-checked):
 | 74 | spec region `[-1.3197004795898053, 0.6988582109, -1.3196595204101946, 0.6988897891, 0, 20]` = W,S,E,N rad, minH, maxH → same values (Approx); set/get round-trips exactly | untranslated: tileset.tree-from-writer is a contract test of ours, not its translation |
 | 102 |  | inventory, no test (no plan: PHP-271) |
 | 130 |  | inventory, no test (no plan: PHP-271) |
-| 169 | empty BoundingVolume → no box/sphere/region/S2 | translated: tileset.bounding-volume-refused (Godot) [KNOWN RED PHP-262] |
+| 169 | empty BoundingVolume → no box/sphere/region/S2 | untranslated: no test of ours asks this now |
 
 ### cesium-native v0.67.0: Cesium3DTiles/test/TestTileRefine.cpp
 
 | line | what it checks | here |
 |---|---|---|
 | 12 | container | grouped row (a TEST_CASE container): — |
-| 13 | "REPLACE" → Replace; "ADD" → Add | translated: tileset.refine-refused (Godot) |
-| 23 | "replace" → Replace **with a warning** (accepted) | translated: tileset.refine-refused (Godot) |
-| 35 | "bad input" → no value, errors non-empty | translated: tileset.refine-refused (Godot) |
+| 13 | "REPLACE" → Replace; "ADD" → Add | untranslated: no test of ours asks this now |
+| 23 | "replace" → Replace **with a warning** (accepted) | untranslated: no test of ours asks this now |
+| 35 | "bad input" → no value, errors non-empty | untranslated: no test of ours asks this now |
 
 ### cesium-native v0.67.0: Cesium3DTiles/test/TestTileTransform.cpp
 
 | line | what it checks | here |
 |---|---|---|
-| 12 | 16 values 1..16 → **column-major** dmat4 cols (1,2,3,4),(5,6,7,8),(9,10,11,12),(13,14,15,16), eps 1e-14; 15 values → nullopt; **17 values → extras ignored**, still parsed | translated: tileset.transform (Godot) [KNOWN RED PHP-275] |
+| 12 | 16 values 1..16 → **column-major** dmat4 cols (1,2,3,4),(5,6,7,8),(9,10,11,12),(13,14,15,16), eps 1e-14; 15 values → nullopt; **17 values → extras ignored**, still parsed | untranslated: no test of ours asks this now |
 | 120 | writes 16 column-major values; clobbers a 17-element array to exactly 16 | untranslated: setTransform writes a tile transform as 16 numbers: no tile of ours has a transform (the contract: no transform anywhere in the tileset), so our writer has no input to give; tileset.tree-from-writer checks none is written. Reading one (:12) is tileset.transform. |
 
 ### cesium-native v0.67.0: Cesium3DTilesSelection/test/MockTilesetContentManager.cpp
@@ -876,8 +845,8 @@ test (read from Cesium's source, not each re-checked):
 
 | line | what it checks | here |
 |---|---|---|
-| 166 | additive refinement with content groups | translated: tileset.refine-refused (Godot) |
-| 347 | additive refinement with content groups | translated: tileset.refine-refused (Godot) |
+| 166 | additive refinement with content groups | untranslated: no test of ours asks this now |
+| 347 | additive refinement with content groups | untranslated: no test of ours asks this now |
 
 ### cesium-native v0.67.0: Cesium3DTilesSelection/test/TestGltfModifier.cpp
 
@@ -901,8 +870,8 @@ test (read from Cesium's source, not each re-checked):
 
 | line | what it checks | here |
 |---|---|---|
-| 59 | an implicit octree loaded | translated: tileset.octree-refused (Godot) |
-| 258 | Test tile subdivision for implicit octree loader (a cited line the inventory did not list) | translated: tileset.octree-refused (Godot) |
+| 59 | an implicit octree loaded | untranslated: no test of ours asks this now |
+| 258 | Test tile subdivision for implicit octree loader (a cited line the inventory did not list) | untranslated: no test of ours asks this now |
 
 ### cesium-native v0.67.0: Cesium3DTilesSelection/test/TestImplicitQuadtreeLoader.cpp
 
@@ -910,14 +879,14 @@ test (read from Cesium's source, not each re-checked):
 |---|---|---|
 | 61 | loader: content template `content/{level}.{x}.{y}.b3dm`, subtrees `subtrees/{level}.{x}.{y}.json`, subtreeLevels 5, availableLevels 5 | grouped row (a TEST_CASE container): — |
 | 78 | string tile id → Failed | internal, not translated: tile-id type plumbing |
-| 98 | subtree tiles const true, content const false → tile (1,0,1) gets **empty content, Success, no request** | translated: implicit-loader.content-unavailable-not-fetched (Godot) |
-| 134 | content const true; tile (2,1,1) fetches **`content/2.1.1.b3dm`** → Model, Success [data: 1.1/BatchTables/batchedWithJson.b3dm] | translated: implicit-loader.content-at-template, implicit-loader.content-at-template (Godot) |
-| 187 | 20 zero bytes at content/2.1.1.b3dm → **Failed** | translated: implicit-loader.garbage-content-refused, implicit-loader.garbage-content-refused (Godot) |
+| 98 | subtree tiles const true, content const false → tile (1,0,1) gets **empty content, Success, no request** | untranslated: no test of ours asks this now |
+| 134 | content const true; tile (2,1,1) fetches **`content/2.1.1.b3dm`** → Model, Success [data: 1.1/BatchTables/batchedWithJson.b3dm] | translated: implicit-loader.content-at-template |
+| 187 | 20 zero bytes at content/2.1.1.b3dm → **Failed** | translated: implicit-loader.garbage-content-refused |
 | 261 | container | grouped row (a TEST_CASE container): — |
-| 269 | OBB root half 20: (1,0,0) centre (-10,-10,0), (1,1,0) (10,-10,0), (1,0,1) (-10,10,0), (1,1,1) (10,10,0); half-axes 10,10,20. Child of (1,1,0): (2,2,0) (5,-15,0), (2,3,0) (15,-15,0), (2,2,1) (5,-5,0), (2,3,1) (15,-5,0), h | translated: tileset.bounding-volume-refused (Godot) [KNOWN RED PHP-262] |
+| 269 | OBB root half 20: (1,0,0) centre (-10,-10,0), (1,1,0) (10,-10,0), (1,0,1) (-10,10,0), (1,1,1) (10,10,0); half-axes 10,10,20. Child of (1,1,0): (2,2,0) (5,-15,0), (2,3,0) (15,-15,0), (2,2,1) (5,-5,0), (2,3,1) (15,-5,0), h | untranslated: no test of ours asks this now |
 | 381 | root region **whole globe** `(-π,-π/2,π,π/2)` h 0..100 (one implicit root): (1,0,0) = `[-π,-π/2]..[0,0]`, (1,1,0) = `[0,-π/2]..[π,0]`, (1,0,1) = `[-π,0]..[0,π/2]`, (1,1,1) = `[0,0]..[π,π/2]`; children of (1,1,0): (2,2,0) | translated: implicit-loader.derived-regions |
-| 521 | an S2 volume subdivided | translated: tileset.bounding-volume-refused (Godot) [KNOWN RED PHP-262] |
-| 583 | subtree: all tiles available, content only for (1,1,1) → of 4 children, **3 get empty content immediately**, (1,1,1) has none until loaded | translated: implicit-loader.children-without-content (Godot, WorldKit generates water at the content-free addresses) |
+| 521 | an S2 volume subdivided | untranslated: no test of ours asks this now |
+| 583 | subtree: all tiles available, content only for (1,1,1) → of 4 children, **3 get empty content immediately**, (1,1,1) has none until loaded | untranslated: no test of ours asks this now |
 
 ### cesium-native v0.67.0: Cesium3DTilesSelection/test/TestLayerJsonTerrainLoader.cpp
 
@@ -947,8 +916,8 @@ test (read from Cesium's source, not each re-checked):
 | line | what it checks | here |
 |---|---|---|
 | 358 | load-state transitions, retry, raster-overlay projections, external buffers/images, smooth normals, gltfUpAxis extras | internal, not translated: content-manager state machine, overlays |
-| 431 | a layer.json given as the tileset → no root tile | translated: tileset.bad-json-refused (Godot) |
-| 885 | no URL → the root promise resolved, no root tile | untranslated: ours is always given the world's tileset path, so there is no empty URL to ask; a missing or unreadable tileset is tileset.bad-json-refused (Godot) |
+| 431 | a layer.json given as the tileset → no root tile | untranslated: no test of ours asks this now |
+| 885 | no URL → the root promise resolved, no root tile | untranslated: ours is always given the world's tileset path, so there is no empty URL to ask |
 
 ### cesium-native v0.67.0: Cesium3DTilesSelection/test/TestTilesetGltfLoader.cpp
 
@@ -968,25 +937,25 @@ test (read from Cesium's source, not each re-checked):
 |---|---|---|
 | 64 | container | grouped row (a TEST_CASE container): — |
 | 67 | [data: 1.1/ReplaceTileset/tileset.json] synthetic parent → 1 root: GE 70, Replace, region h 0..88, W -1.3197209591796106 E -1.3196390408203893 S 0.6988424218 N 0.6989055782; 4 children GE 5/0/0/0, all Replace, region vol | untranslated: tileset.tree-from-writer is a contract test of ours, not its translation |
-| 134 | a tileset with ADD refinement read | translated: tileset.refine-refused (Godot) |
-| 182 | a tile with a sphere bounding volume | translated: tileset.bounding-volume-refused (Godot) [KNOWN RED PHP-262] |
-| 200 | a tile with a box bounding volume | translated: tileset.bounding-volume-refused (Godot) [KNOWN RED PHP-262] |
-| 219 | [data: NoBoundingVolumeTileset.json] **no error**, root ends up with no children (tile silently dropped) | translated: tileset.bounding-volume-refused (Godot) [KNOWN RED PHP-262] |
-| 234 | [data: NoGeometricErrorTileset.json] no error; root GE 70, children **35** (= parent/2 substituted) | translated: tileset.geometric-error-from-parent (Godot) |
-| 253 | [data: NoCapitalizedRefineTileset.json] lowercase refine accepted: root Add, children Replace, no errors | translated: tileset.refine-refused (Godot) |
+| 134 | a tileset with ADD refinement read | untranslated: no test of ours asks this now |
+| 182 | a tile with a sphere bounding volume | untranslated: no test of ours asks this now |
+| 200 | a tile with a box bounding volume | untranslated: no test of ours asks this now |
+| 219 | [data: NoBoundingVolumeTileset.json] **no error**, root ends up with no children (tile silently dropped) | untranslated: no test of ours asks this now |
+| 234 | [data: NoGeometricErrorTileset.json] no error; root GE 70, children **35** (= parent/2 substituted) | untranslated: no test of ours asks this now |
+| 253 | [data: NoCapitalizedRefineTileset.json] lowercase refine accepted: root Add, children Replace, no errors | untranslated: no test of ours asks this now |
 | 274 | GE 70→210, 5→15 under scale-3 transform | internal, not translated: SSE convention |
-| 293 | [data: EmptyTileTileset.json] child without content → Success + empty content | translated: tileset.empty-tiles (Godot) |
-| 328 | [data: QuadtreeImplicitTileset.json: box, transform diag 2, content `content/{level}/{x}/{y}.b3dm`, REPLACE, QUADTREE subtreeLevels 2, availableLevels 6, subtrees `subtrees/{level}/{x}/{y}.subtree`] → root has exactly 1  | translated: tileset.implicit-roots-read (Godot), tileset.transform (Godot) [KNOWN RED PHP-275] |
-| 351 | a tileset with an octree implicit tile (and a transform: tileset.transform) | translated: tileset.octree-refused (Godot) |
+| 293 | [data: EmptyTileTileset.json] child without content → Success + empty content | untranslated: no test of ours asks this now |
+| 328 | [data: QuadtreeImplicitTileset.json: box, transform diag 2, content `content/{level}/{x}/{y}.b3dm`, REPLACE, QUADTREE subtreeLevels 2, availableLevels 6, subtrees `subtrees/{level}/{x}/{y}.subtree`] → root has exactly 1  | untranslated: no test of ours asks this now |
+| 351 | a tileset with an octree implicit tile (and a transform: tileset.transform) | untranslated: no test of ours asks this now |
 | 374 |  | inventory, no test (no plan: PHP-272) |
 | 392 |  | inventory, no test (no plan: PHP-273) |
 | 413 | container | grouped row (a TEST_CASE container): — |
 | 416 | [data: ReplaceTileset/parent.b3dm] → Model, Success | translated: format.magic |
 | 440 |  | inventory, no test (no plan: PHP-272) |
-| 492 | [data: ImplicitTileset/tileset_1.1.json, subtrees/0.0.0.json, content/0/0/0.b3dm] implicit root (0,0,0): first load → **RetryLater** (subtree not yet fetched), second → Model, Success; URIs `subtrees/0.0.0.json`, `conten | translated: tileset.implicit-roots-read (Godot) |
-| 591 | 1.0 `3DTILES_implicit_tiling` (the legacy extension) read | translated: tileset.version-refused (Godot) |
-| 614 | [data: ErrorMissingContentTileset.json] 404 → Failed; log ends with "Received status code 404 for tile content nonexistent.b3dm" | translated: selection.failed-level-0 (Godot) |
-| 645 |  | translated: glb.magic-and-chunks (Godot) |
+| 492 | [data: ImplicitTileset/tileset_1.1.json, subtrees/0.0.0.json, content/0/0/0.b3dm] implicit root (0,0,0): first load → **RetryLater** (subtree not yet fetched), second → Model, Success; URIs `subtrees/0.0.0.json`, `conten | untranslated: no test of ours asks this now |
+| 591 | 1.0 `3DTILES_implicit_tiling` (the legacy extension) read | untranslated: no test of ours asks this now |
+| 614 | [data: ErrorMissingContentTileset.json] 404 → Failed; log ends with "Received status code 404 for tile content nonexistent.b3dm" | untranslated: no test of ours asks this now |
+| 645 |  | untranslated: no test of ours asks this now |
 | 666 |  | inventory, no test (no plan: PHP-273) |
 | 827 |  | inventory, no test (no plan: PHP-273) |
 
@@ -1002,21 +971,21 @@ test (read from Cesium's source, not each re-checked):
 | line | what it checks | here |
 |---|---|---|
 | 144 | [data: ReplaceTileset/*] tree parent → ll, lr, ul, ur; ll → ll_ll. Root starts ContentLoading, children Unloaded | grouped row (a TEST_CASE container): — |
-| 208 | coarse enough view: 2 frames render only root; children stay Unloaded (never requested); tilesVisited 2 | translated: selection.coarse-and-near (Godot) |
-| 260 | forbidHoles=true. Frame 1: children loading → render **root only**. Frame 2: all 4 children Failed → Cesium renders the **4 failed (empty) children** and fades root out (a hole) | translated: selection.failed-child-hole (Godot) |
-| 347 | ll 404. F1: all loading → root. F2: ll Failed and refined → render **ll_ll, lr, ul, ur** (4). F3 zoom out so ll meets SSE: render **ll (failed, empty), lr, ul, ur** | translated: selection.failed-child-hole (Godot) |
-| 507 | F1: children loading → render root only (load queue 4). F2: children Done → render exactly the 4 children; 1 tile fading out (root) | translated: selection.parent-until-children-ready (Godot) |
+| 208 | coarse enough view: 2 frames render only root; children stay Unloaded (never requested); tilesVisited 2 | untranslated: no test of ours asks this now |
+| 260 | forbidHoles=true. Frame 1: children loading → render **root only**. Frame 2: all 4 children Failed → Cesium renders the **4 failed (empty) children** and fades root out (a hole) | untranslated: no test of ours asks this now |
+| 347 | ll 404. F1: all loading → root. F2: ll Failed and refined → render **ll_ll, lr, ul, ur** (4). F3 zoom out so ll meets SSE: render **ll (failed, empty), lr, ul, ur** | untranslated: no test of ours asks this now |
+| 507 | F1: children loading → render root only (load queue 4). F2: children Done → render exactly the 4 children; 1 tile fading out (root) | untranslated: no test of ours asks this now |
 | 574 |  | internal, not translated: async plumbing |
 | 581 |  | internal, not translated: API edge case |
-| 589 | additive refinement selected | translated: tileset.refine-refused (Godot) |
-| 763 | additive refinement: tiles drawn though a child cannot be | translated: tileset.refine-refused (Godot) |
+| 589 | additive refinement selected | untranslated: no test of ours asks this now |
+| 763 | additive refinement: tiles drawn though a child cannot be | untranslated: no test of ours asks this now |
 | 866 |  | internal, not translated: multi-camera SSE |
-| 1058 | a 3DTILES_bounding_volume_S2 tileset loaded | translated: tileset.bounding-volume-refused (Godot) [KNOWN RED PHP-262] |
+| 1058 | a 3DTILES_bounding_volume_S2 tileset loaded | untranslated: no test of ours asks this now |
 | 1211 |  | inventory, no test (no plan: PHP-272) |
 | 1338 |  | inventory, no test (no plan: PHP-272) |
 | 1517 |  | inventory, no test (no plan: PHP-272) |
-| 1726 | root (Model, region at 118°E 32°N ±0.001 rad, h 0..10) → child with **empty content** → grandchild pending. Update 1: root Refined, child Refined, grandchild Rendered(selected). After 3 updates with grandchild still load | translated: selection.parent-until-children-ready (Godot) |
-| 1738 | additive-refined tiles faded out | translated: tileset.refine-refused (Godot) |
+| 1726 | root (Model, region at 118°E 32°N ±0.001 rad, h 0..10) → child with **empty content** → grandchild pending. Update 1: root Refined, child Refined, grandchild Rendered(selected). After 3 updates with grandchild still load | untranslated: no test of ours asks this now |
+| 1738 | additive-refined tiles faded out | untranslated: no test of ours asks this now |
 | 1824 |  | internal, not translated: SSE |
 
 ### cesium-native v0.67.0: Cesium3DTilesSelection/test/TestTilesetViewGroup.cpp
@@ -1024,7 +993,7 @@ test (read from Cesium's source, not each re-checked):
 | line | what it checks | here |
 |---|---|---|
 | 38 | uses `EllipsoidTilesetLoader` = empty, unconditionally-refined REPLACE root with **two level-0 children (0,0,0) west, (0,1,0) east** on a 2×1 geographic scheme | grouped row (a TEST_CASE container): — |
-| 52 | camera at 1.2·Rmax vs 1.1·Rmax on +X looking at origin: far max level < near max level, different render sets; moving the near view to 1.08·Rmax changes only the near set (fading not empty) and raises its max level; far  | translated: selection.coarse-and-near (Godot) |
+| 52 | camera at 1.2·Rmax vs 1.1·Rmax on +X looking at origin: far max level < near max level, different render sets; moving the near view to 1.08·Rmax changes only the near set (fading not empty) and raises its max level; far  | untranslated: no test of ours asks this now |
 
 ### cesium-native v0.67.0: Cesium3DTilesSelection/test/TilesetLoaderTestUtility.cpp
 
@@ -1111,9 +1080,9 @@ test (read from Cesium's source, not each re-checked):
 | 20 | popcount: `0xFF>>i` has 8-i ones; 64×0xFC = 384 | internal, not translated: bit-count helper |
 | 44 | constant vs bufferView accessors; shared buffer split 0..32 / 32..64 | internal, not translated: accessor plumbing |
 | 110 | octree availability | inventory, no test (no plan: PHP-271) |
-| 307 | subtreeLevels 3; tile availability constant true; content bitstream bytes `FF 0F 3F 00 00 00 00 00` → Morton 12,13,14,15 unavailable = level-2 indices 7..10 = tiles **(2,3,1),(2,0,2),(2,1,2),(2,0,3)**; child-subtree bits | translated: implicit-subtree.quadtree-availability, implicit-subtree.quadtree-availability (Godot) |
-| 366 | all tiles L0..2 available; content false exactly for the 4 ids above | translated: implicit-subtree.quadtree-availability, implicit-subtree.quadtree-availability (Godot) |
-| 397 | at level 3 (8×8) subtree available except the 4 ids above | translated: implicit-subtree.quadtree-availability, implicit-subtree.quadtree-availability (Godot) |
+| 307 | subtreeLevels 3; tile availability constant true; content bitstream bytes `FF 0F 3F 00 00 00 00 00` → Morton 12,13,14,15 unavailable = level-2 indices 7..10 = tiles **(2,3,1),(2,0,2),(2,1,2),(2,0,3)**; child-subtree bits | translated: implicit-subtree.quadtree-availability |
+| 366 | all tiles L0..2 available; content false exactly for the 4 ids above | translated: implicit-subtree.quadtree-availability |
+| 397 | at level 3 (8×8) subtree available except the 4 ids above | translated: implicit-subtree.quadtree-availability |
 | 424 | marks child subtrees (3,0,0),(3,0,1),(3,0,2),(3,1,2) loaded | internal, not translated: Cesium availability-tree caching |
 
 ### cesium-native v0.67.0: CesiumGeometry/test/TestAxisAlignedBox.cpp
@@ -1168,7 +1137,7 @@ test (read from Cesium's source, not each re-checked):
 
 | line | what it checks | here |
 |---|---|---|
-| 12 | rect `(10,20,30,40)` and `(-30,-40,-10,-20)`: centre → -10; 15 outside on any side → 15; diagonal corners → sqrt(50); tol Epsilon13 | translated: maths.rect-signed-distance (Godot) |
+| 12 | rect `(10,20,30,40)` and `(-30,-40,-10,-20)`: centre → -10; 15 outside on any side → 15; diagonal corners → sqrt(50); tol Epsilon13 | untranslated: no test of ours asks this now |
 | 74 | a(1,2,3,4) ∪ b(0,0,10,10) = (0,0,10,10); a ∪ c(1.5,2.5,3.5,4.5) = (1,2,3.5,4.5); a ∪ d(0.5,1.5,2.5,3.5) = (0.5,1.5,3,4); a ∪ e(10,11,12,13) = (1,2,12,13); commutative; exact | translated: maths.rect-union |
 
 ### cesium-native v0.67.0: CesiumGeometry/test/TestTransforms.cpp
@@ -1184,16 +1153,16 @@ test (read from Cesium's source, not each re-checked):
 | line | what it checks | here |
 |---|---|---|
 | 19 | container | grouped row (a TEST_CASE container): — |
-| 20 | region rect `(-0.001,-0.001,0.001,0.001)` rad, h 0..10, WGS84. Positions (ECEF of LLH) → sqrt(distance²): `(w+1e-6, s, 0)`→0; `(w, s, 11)`→1.0; `(0,0,20)`→10; `(0,0,5)`→0; `(e+1e-4, n+1e-4, 0)`→ECEF distance to `(e,n,0)` | translated: selection.region-distance (Godot) |
-| 99 | zero-area rect `(-1.03,0.2292,-1.03,0.2292)` h 0..3: `(-1.03,0.2292,4)`→1; `h=3`→0; `h=2`→0; `(-1.02,0.2291,2)`→ECEF dist to `(-1.03,0.2292,2)`. Tol Epsilon6 | translated: selection.distance-boundaries (Godot) |
+| 20 | region rect `(-0.001,-0.001,0.001,0.001)` rad, h 0..10, WGS84. Positions (ECEF of LLH) → sqrt(distance²): `(w+1e-6, s, 0)`→0; `(w, s, 11)`→1.0; `(0,0,20)`→10; `(0,0,5)`→0; `(e+1e-4, n+1e-4, 0)`→ECEF distance to `(e,n,0)` | untranslated: no test of ours asks this now |
+| 99 | zero-area rect `(-1.03,0.2292,-1.03,0.2292)` h 0..3: `(-1.03,0.2292,4)`→1; `h=3`→0; `h=2`→0; `(-1.02,0.2291,2)`→ECEF dist to `(-1.03,0.2292,2)`. Tol Epsilon6 | untranslated: no test of ours asks this now |
 | 143 | region `(0,0,1,1)` h 0..1 vs plane through ellipsoid at (0,0) → Intersecting | internal, not translated: frustum culling |
 
 ### cesium-native v0.67.0: CesiumGeospatial/test/TestBoundingRegionBuilder.cpp
 
 | line | what it checks | here |
 |---|---|---|
-| 14 | empty builder contains nothing; after `(0,0)` contains only it; after `(π,1)` contains `(0,0)`, `(1,0)`, `(0,1)`, not `(-1,0)`, `(0,-1)`. Then +`(-1,1)` → simple rect containing `(-1,0)` but not `(-3,0)`; or +`(-3,1)` →  | untranslated: the builder's empty start and expandToIncludePosition: its points span half the circle, and ours holds a place, never that wide (the builder's unions of rectangles, :78, are maths.rect-points-across-180 and maths.rect-union-across-180) |
-| 78 | deg, tol Epsilon15: first-expand simple `(0.1,0.2,0.3,0.4)`rad kept; contained rect no-op. First-expand crossing `(175,-10,173,20)` (almost whole globe) kept; `(176,-9,172,19)` no-op. `(170,-10,175,20)` ∪ `(176,-10,-175, | translated: maths.rect-points-across-180 [KNOWN RED PHP-260], maths.rect-union-across-180 (Godot) |
+| 14 | empty builder contains nothing; after `(0,0)` contains only it; after `(π,1)` contains `(0,0)`, `(1,0)`, `(0,1)`, not `(-1,0)`, `(0,-1)`. Then +`(-1,1)` → simple rect containing `(-1,0)` but not `(-3,0)`; or +`(-3,1)` →  | untranslated: the builder's empty start and expandToIncludePosition: its points span half the circle, and ours holds a place, never that wide (the builder's unions of rectangles, :78, are maths.rect-points-across-180) |
+| 78 | deg, tol Epsilon15: first-expand simple `(0.1,0.2,0.3,0.4)`rad kept; contained rect no-op. First-expand crossing `(175,-10,173,20)` (almost whole globe) kept; `(176,-9,172,19)` no-op. `(170,-10,175,20)` ∪ `(176,-10,-175, | translated: maths.rect-points-across-180 [KNOWN RED PHP-260] |
 | 188 | rect `(0.1,0.2,0.3,0.4)` h **-1..2**; contained rect → unchanged, returns false; `(0.05,0.15,0.35,0.45)` → grows, true. min height -0.5 → unchanged/false; -1.5 → min -1.5/true. max 1.5 → unchanged/false; 2.5 → max 2.5/tr | translated: maths.region-heights-grow |
 
 ### cesium-native v0.67.0: CesiumGeospatial/test/TestEarthGravitationalModel1996Grid.cpp
@@ -1218,9 +1187,9 @@ test (read from Cesium's source, not each re-checked):
 | 23 | `(0.1,0.2,0.3,0.4)` equals itself/copy; not equal to w=0.11, s=0.202, e=0.300004, n=0.5 (exact compare) | untranslated: maths.rect-equality is a contract test of ours, not its translation |
 | 49 | deg: `(-10,-20,30,40)` and `(10,-20,30,40)` → no second part, first == input. `(160,-20,-170,40)` → first `[160°, +π]`, second `[-π, -170°]`. `(170,-20,-160,40)` → **order flips**: first `[-π, -160°]`, second `[170°, +π] | untranslated: maths.rect-split-at-180 is a contract test of ours, not its translation |
 | 115 | `(0.1,0.2,0.3,0.4)` vs w=0.10001 / s=0.2002 / e=0.30003 / n=0.4004 → equal at Epsilon3; w=0.11 / s=0.202 / e=0.301 / n=0.5 → not equal at Epsilon3 | untranslated: maths.rect-equality is a contract test of ours, not its translation |
-| 157 | `(0.1,0.2,0.3,0.4)` → lon 0.2, lat 0.3. Wrapping `(3.0,0.2,-3.1,0.4)` → lon `3.0 + ((π-3.0)+(-3.1+π))*0.5` (≈3.0916, derived), lat 0.3. Wrapping `(3.1,0.2,-3.0,0.4)` → lon `-3.0 - ((π-3.1)+(-3.0+π))*0.5` (≈-3.0916, deriv | translated: rect.center-across-180 (Godot) |
-| 186 | `(0.1,0.2,0.3,0.4)` contains all 4 corners `(0.1,0.2),(0.1,0.4),(0.3,0.4),(0.3,0.2)` and `(0.2,0.3)`; not `(0.0,0.2)` (edges inclusive). Wrapping `(3.0,0.2,-3.1,0.4)` contains `(+π,0.2)`, `(-π,0.2)`, `(3.14,0.2)`, `(-3.1 | translated: rect.contains-across-180 (Godot) |
-| 203 | rect `(0,0,1,1)` rad: `(0.1,0.1)`→(0.1,0.1), `(0,0)`→(0,0), `(1,1)`→(1,1) exact. Wrapping deg `(175,0,-175,10)`: `(175,5)`→(0,0.5), `(180,10)`→(0.5,1), `(-180,0)`→(0.5,0) exact; `(-177.5,0)`→(0.75,0) eps 1e-6; `(-175,0)` | translated: rect.normalized-across-180 (Godot), rect.normalized-wide-across-180 (Godot) |
+| 157 | `(0.1,0.2,0.3,0.4)` → lon 0.2, lat 0.3. Wrapping `(3.0,0.2,-3.1,0.4)` → lon `3.0 + ((π-3.0)+(-3.1+π))*0.5` (≈3.0916, derived), lat 0.3. Wrapping `(3.1,0.2,-3.0,0.4)` → lon `-3.0 - ((π-3.1)+(-3.0+π))*0.5` (≈-3.0916, deriv | untranslated: no test of ours asks this now |
+| 186 | `(0.1,0.2,0.3,0.4)` contains all 4 corners `(0.1,0.2),(0.1,0.4),(0.3,0.4),(0.3,0.2)` and `(0.2,0.3)`; not `(0.0,0.2)` (edges inclusive). Wrapping `(3.0,0.2,-3.1,0.4)` contains `(+π,0.2)`, `(-π,0.2)`, `(3.14,0.2)`, `(-3.1 | untranslated: no test of ours asks this now |
+| 203 | rect `(0,0,1,1)` rad: `(0.1,0.1)`→(0.1,0.1), `(0,0)`→(0,0), `(1,1)`→(1,1) exact. Wrapping deg `(175,0,-175,10)`: `(175,5)`→(0,0.5), `(180,10)`→(0.5,1), `(-180,0)`→(0.5,0) exact; `(-177.5,0)`→(0.75,0) eps 1e-6; `(-175,0)` | untranslated: no test of ours asks this now |
 
 ### cesium-native v0.67.0: CesiumGeospatial/test/TestLocalHorizontalCoordinateSystem.cpp
 
@@ -1228,7 +1197,7 @@ test (read from Cesium's source, not each re-checked):
 |---|---|---|
 | 11 | container; origin null island `(0,0,0)`, 1 m ECEF offsets: +Y = east, +Z = north, +X = up | grouped row (a TEST_CASE container): — |
 | 19 | ENU at (0,0): ECEF `origin+(0,1,0)`→(1,0,0), `+(0,0,1)`→(0,1,0), `+(1,0,0)`→(0,0,1); tol abs 1e-10 | translated: placement.enu-equator-prime-meridian |
-| 47 | same offsets → east (0,1,0), north (1,0,0), up (0,0,-1); 1e-10 | internal, not translated: other axis convention; translate only if Godot frame uses it |
+| 47 | same offsets → east (0,1,0), north (1,0,0), up (0,0,-1); 1e-10 | internal, not translated: other axis convention; ours has no such axes |
 | 75 | east (1,0,0), north (0,-1,0), up (0,0,1); 1e-10 | internal, not translated: other axis convention |
 | 103 | east (1,0,0), north (0,0,1), up (0,1,0); 1e-10 | internal, not translated: other axis convention (Unity-style) |
 | 131 | ESU with scale 1/100 → offsets ×100; 1e-10 | internal, not translated: scale option |
@@ -1244,7 +1213,7 @@ test (read from Cesium's source, not each re-checked):
 
 | line | what it checks | here |
 |---|---|---|
-| 18 | S2 volume distances / plane / face 2 | untranslated: distance from a point to an S2 cell's planes: no code of ours measures to a volume or takes a point's height (the selection measures flat to the tile's rectangle). Reading an S2 volume is an inventory row (PHP-271); the flat distance to a region is selection.region-distance. |
+| 18 | S2 volume distances / plane / face 2 | untranslated: distance from a point to an S2 cell's planes: no code of ours measures to a volume or takes a point's height (the build measures none). Reading an S2 volume is an inventory row (PHP-271). |
 
 ### cesium-native v0.67.0: CesiumGeospatial/test/TestS2CellID.cpp
 
@@ -1268,7 +1237,7 @@ test (read from Cesium's source, not each re-checked):
 | 27 | typed accessor access | internal, not translated: Cesium accessor helpers |
 | 148 | float (0,1,2) exact; u8 normalized (0,127,255) → **v/255**; i8 normalized (−128,0,127),(−127,0,127) → **max(v/127, −1)** (so −128 and −127 both → −1); out-of-range index → nullopt (ours: its POSITION types refused; left out: the i8 rule, asked as NORMAL by quant.normal-int8-rule, and the out-of-range index of Cesium's accessor helper) | translated: quant.position-type-refused |
 | 294 | getNormalAccessorView: VEC2, UNSIGNED_BYTE, or BYTE not normalized → invalid | translated: quant.attribute-types-refused [KNOWN RED PHP-267] |
-| 370 | Test NormalFromAccessor (a cited line the inventory did not list) | translated: quant.normal-int8-rule [KNOWN RED PHP-266], glb.normalized-decode (Godot) |
+| 370 | Test NormalFromAccessor (a cited line the inventory did not list) | translated: quant.normal-int8-rule [KNOWN RED PHP-266] |
 | 475 |  | translated: metadata.feature-id-sets [KNOWN RED PHP-267] |
 | 713 | getIndexAccessorView: VEC2, BYTE or normalized indices → invalid, no indices | translated: quant.index-types-refused [KNOWN RED PHP-267] |
 | 795 | indices per face: triangles, strips and fans; points, lines and line loops → −1 | translated: glb.non-triangles-refused |
@@ -1454,31 +1423,31 @@ test (read from Cesium's source, not each re-checked):
 |---|---|---|
 | 64 | JSON fields (accessor min/max, targets) parsed | internal, not translated: JSON plumbing |
 | 206 | [data: DucksMeshopt/Duck.glb + Duck-vp-N-vt-N-vn-N.glb, N=3,6,9,12,15] after load, `EXT_meshopt_compression` **and `KHR_mesh_quantization` are removed** from extensionsUsed/Required; position/normal/texcoord ranges (posi | translated: quant.meshopt-equals-plain |
-| 315 | 32-byte zero buffer; result: **model still returned with a warning**, bufferView left alone, no decoded buffer appended (buffers.size()==1) | translated: meshopt.malformed-kept [KNOWN RED PHP-265], glb.meshopt-malformed-kept (Godot) |
-| 439 | u16 VEC2 data 1..16; result: model returned, accessor **left UNSIGNED_SHORT**, no new buffer/bufferView (silently not dequantized) | translated: quant.malformed-accessor-kept [KNOWN RED PHP-265], glb.quantization-malformed-kept (Godot) |
-| 488 | u16 VEC3, count 3, stride 8, data shorts 1..16, min [1,2,3] max [9,10,11] → accessor becomes FLOAT, new buffer of 36 bytes; positions **(1,2,3), (5,6,7), (9,10,11)** (raw integer values as float, not normalized; node tra | translated: quant.u16-stride-8-decode, glb.u16-positions (Godot) |
+| 315 | 32-byte zero buffer; result: **model still returned with a warning**, bufferView left alone, no decoded buffer appended (buffers.size()==1) | translated: meshopt.malformed-kept [KNOWN RED PHP-265] |
+| 439 | u16 VEC2 data 1..16; result: model returned, accessor **left UNSIGNED_SHORT**, no new buffer/bufferView (silently not dequantized) | translated: quant.malformed-accessor-kept [KNOWN RED PHP-265] |
+| 488 | u16 VEC3, count 3, stride 8, data shorts 1..16, min [1,2,3] max [9,10,11] → accessor becomes FLOAT, new buffer of 36 bytes; positions **(1,2,3), (5,6,7), (9,10,11)** (raw integer values as float, not normalized; node tra | translated: quant.u16-stride-8-decode |
 | 514 | [data] 3 positions (0,0,0),(1,0,0),(0,1,0) | translated: glb.primitive-without-indices [KNOWN RED PHP-275] |
-| 536 | [data] glb whose BIN chunk has padding → model + exactly 1 warning | translated: glb.bin-padding-refused [KNOWN RED PHP-275], glb.trailing-bytes-refused, glb.bin-padding-read (Godot) |
-| 546 | BENTLEY_materials_line_style read | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
+| 536 | [data] glb whose BIN chunk has padding → model + exactly 1 warning | translated: glb.bin-padding-refused [KNOWN RED PHP-275], glb.trailing-bytes-refused |
+| 546 | BENTLEY_materials_line_style read | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
 | 602 | each of the 7 primitive modes read as given | translated: glb.non-triangles-refused |
 | 895 | line loop, strip and fan with primitive restart converted to lists | translated: glb.non-triangles-refused |
-| 1062 | KHR_lights_punctual read | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
+| 1062 | KHR_lights_punctual read | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
 | 1118 |  | internal, not translated: JSON plumbing |
-| 1159 | KHR_draco_mesh_compression read | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
-| 1320 | a Draco attribute with more components than its accessor decoded | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
-| 1351 | a Draco attribute with fewer components decoded | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
-| 1385 | a Draco bufferView overflowing refused | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
+| 1159 | KHR_draco_mesh_compression read | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
+| 1320 | a Draco attribute with more components than its accessor decoded | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
+| 1351 | a Draco attribute with fewer components decoded | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
+| 1385 | a Draco bufferView overflowing refused | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
 | 1401 |  | internal, not translated: extension registry |
 | 1460 |  | internal, not translated: image plumbing |
 | 1485 |  | internal, not translated: JSON number plumbing |
 | 1542 | accessor count 1e20 or 2^63 → a warning, count 0 | translated: quant.malformed-accessor-kept [KNOWN RED PHP-265] |
-| 1585 | KHR_texture_basisu (KTX2) read | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
+| 1585 | KHR_texture_basisu (KTX2) read | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
 | 1597 | center [6378137,0,0] read | translated: gltf.cesium-rtc-refused [KNOWN RED PHP-275] |
 | 1622 |  | internal, not translated: JSON plumbing |
-| 1675 | images decoded from data URIs | untranslated: images in data URIs; the contract has no images (docs/TILES3D_FORMAT.md, The tiles: no textures), the build's reader reads no images, and the game's reader refuses a tile with images ("has images (the contract has none)"), a refusal no test asks |
+| 1675 | images decoded from data URIs | untranslated: images in data URIs; the contract has no images (docs/TILES3D_FORMAT.md, The tiles: no textures), and the build's reader reads no images |
 | 1781 |  | internal, not translated: Cesium's reader API (a glTF and its external files read together); ours reads one GLB |
-| 1963 | KHR_gaussian_splatting_compression_spz_2 decoded | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
-| 2087 | an illegal Draco indices componentType replaced | translated: glb.required-extension-refused [KNOWN RED PHP-263], glb.required-extension-refused (Godot) |
+| 1963 | KHR_gaussian_splatting_compression_spz_2 decoded | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
+| 2087 | an illegal Draco indices componentType replaced | translated: glb.required-extension-refused [KNOWN RED PHP-263] |
 
 ### cesium-native v0.67.0: CesiumGltfWriter/test/TestGltfWriter.cpp
 
@@ -1614,20 +1583,20 @@ test (read from Cesium's source, not each re-checked):
 | line | what it checks | here |
 |---|---|---|
 | 37 | container | grouped row (a TEST_CASE container): — |
-| 40 | JSON subtree constants tile=1, child=0 | translated: implicit-subtree.forms-refused, tileset.subtree-forms-refused (Godot) |
-| 75 | failed request → no value, errors non-empty | translated: implicit-loader.fetch-failure (Godot) |
+| 40 | JSON subtree constants tile=1, child=0 | translated: implicit-subtree.forms-refused |
+| 75 | failed request → no value, errors non-empty | untranslated: no test of ours asks this now |
 | 92 | API overload | internal, not translated: request plumbing |
 | 120 |  | internal, not translated: request plumbing |
 | 132 | JSON subtree constants tile=1, child=0, from bytes | translated: implicit-subtree.forms-refused |
 | 158 | buffers with `uri` fetched relative to `http://example.com/subtree.json` | translated: implicit-subtree.forms-refused |
 | 215 | declared 8, got 4 → byteLength becomes 4, **warning only** | translated: implicit-subtree.forms-refused |
-| 257 | empty bytes → error | translated: implicit-subtree.header-refused, implicit-subtree.header-refused (Godot) |
-| 271 | "not JSON" → error | translated: implicit-subtree.not-json-refused, implicit-subtree.not-json-refused (Godot) |
-| 288 | subtreeLevels **1** (helper: 5 tiles → 1 byte), tiles (0,0,0),(1,0,0),(1,1,0) → bits 0,1,2; child const false. Result: 2 bufferViews, 1 buffer with bytes **{0x07, 0x07}** (content then tile availability) | translated: implicit-subtree.exact-bytes [KNOWN RED PHP-255], implicit-subtree.exact-bytes.game (Godot) |
-| 319 | levels 2, constants (tile 1, subtree 0), binaryByteLength 0 → loads, no errors | translated: implicit-subtree.constants-only, implicit-subtree.constants-only (Godot) |
-| 335 | "subt0123456" (11 bytes < 24-byte header) → error | translated: implicit-subtree.header-refused, implicit-subtree.header-refused (Godot) |
-| 353 | uint64 at offset 8 set to 1000 → error | translated: implicit-subtree.header-refused, implicit-subtree.header-refused (Godot) |
-| 374 | uint64 at offset 16 set to 1000 → error | translated: implicit-subtree.header-refused, implicit-subtree.header-refused (Godot) |
+| 257 | empty bytes → error | translated: implicit-subtree.header-refused |
+| 271 | "not JSON" → error | translated: implicit-subtree.not-json-refused |
+| 288 | subtreeLevels **1** (helper: 5 tiles → 1 byte), tiles (0,0,0),(1,0,0),(1,1,0) → bits 0,1,2; child const false. Result: 2 bufferViews, 1 buffer with bytes **{0x07, 0x07}** (content then tile availability) | translated: implicit-subtree.exact-bytes [KNOWN RED PHP-255] |
+| 319 | levels 2, constants (tile 1, subtree 0), binaryByteLength 0 → loads, no errors | translated: implicit-subtree.constants-only |
+| 335 | "subt0123456" (11 bytes < 24-byte header) → error | translated: implicit-subtree.header-refused |
+| 353 | uint64 at offset 8 set to 1000 → error | translated: implicit-subtree.header-refused |
+| 374 | uint64 at offset 16 set to 1000 → error | translated: implicit-subtree.header-refused |
 | 395 |  | internal, not translated: JSON-reader plumbing |
 | 423 | a JSON subtree document's external buffers loaded | translated: implicit-subtree.forms-refused |
 | 478 |  | internal, not translated: JSON-reader plumbing |
@@ -1638,7 +1607,7 @@ test (read from Cesium's source, not each re-checked):
 |---|---|---|
 | 19 | [data: `CesiumTilesetJsonReader/test/data/tileset.json`] asset.version "1.0", geometricError 494.50961650991815, root content "0/0/0.b3dm", root GE 268.37878244706053, refine ADD, root region `[-0.0005682966577418737, 0. | untranslated: tileset.tree-from-writer is a contract test of ours, not its translation |
 | 107 |  | internal, not translated: JSON plumbing |
-| 187 | a top-level 3DTILES_content_gltf extension read | translated: tileset.extension-required-refused (Godot) [KNOWN RED PHP-262] |
+| 187 | a top-level 3DTILES_content_gltf extension read | untranslated: no test of ours asks this now |
 | 248 |  | internal, not translated: extension registry |
 | 300 | [data: tileset-with-unsupported-properties.json] | internal, not translated: JSON plumbing |
 | 363 |  | internal, not translated: JSON plumbing |
@@ -1659,7 +1628,7 @@ test (read from Cesium's source, not each re-checked):
 | 219 |  | internal, not translated: Cesium's JSON writer (a JSON subtree) |
 | 241 |  | untranslated: writing a subtree's property tables leaves out offset types equal to their defaults (UINT32): our writer's input has no property tables in any form, so it has no offset type to write or leave out. Subtree metadata is an inventory row (ImplicitSubtreeSpec.js:1529, PHP-272). |
 | 429 |  | internal, not translated: Cesium's JSON writer (a JSON subtree) |
-| 456 | buffer byteLength 11 with "HelloWorld!" → `writeSubtreeBinary` → read back with SubtreeFileReader: no errors/warnings, buffer bytes identical, byteLength 11 | untranslated: implicit-subtree.writer-round-trip, implicit-subtree.writer-round-trip (Godot) are contract tests of ours, not its translation |
+| 456 | buffer byteLength 11 with "HelloWorld!" → `writeSubtreeBinary` → read back with SubtreeFileReader: no errors/warnings, buffer bytes identical, byteLength 11 | untranslated: implicit-subtree.writer-round-trip is a contract test of ours, not its translation |
 
 ### cesium-native v0.67.0: CesiumTilesetJsonWriter/test/TestTilesetWriter.cpp
 
@@ -1746,11 +1715,11 @@ test (read from Cesium's source, not each re-checked):
 | 11 | lerp(1,2,0)=1, 0.5→1.5, 1→2 | internal, not translated: trivial |
 | 17 | no assertion | internal, not translated: doc snippet |
 | 24 | (0, 0.01, 1e-2) true; (0, 0.1, 1e-2) false; (3699175.1634344, 3699175.2, 1e-7) true (relative); same at 1e-9 false | untranslated: As MathSpec.js:321 (equalsEpsilon example). |
-| 50 | 270° → −90° exactly | translated: maths.lon-convert-range, maths.lon-range-godot (Godot) |
+| 50 | 270° → −90° exactly | translated: maths.lon-convert-range |
 | 59 | e.g. roundUp(1.01,0.01)=2, roundUp(1.005,0.01)=1, roundDown(1.995,0.01)=2, roundDown(-1.01,0.01)=−2, roundUp(-1.995,0.01)=−2 | internal, not translated: tolerance-snapping helper (reclassify if we snap tile indices this way) |
-| 79 | 0→0; **+π→+π; −π→−π**; π−1, −π+1, π−0.1, −π+0.1 unchanged; π+0.1 → −π+0.1 (eps 1e-15); ±2π→0; **±3π→+π**; ±4π→0; ±5π→+π; ±6π→0 | translated: math.longitude-range (Godot) |
-| 103 | 0→0; ±π→π; −π+1 → π+1 (1e-15); **±2π→2π (not 0)**; ±3π→π; ±4π→2π; ±5π→π; ±6π→2π | translated: maths.lon-zero-to-two-pi, maths.lon-range-godot (Godot) |
-| 129 | floored mod with sign of divisor: mod(−0.1,1)=0.9, mod(0.1,−1)=−0.9, mod(−1.1,−1)=−0.1 (1e-15), mod(1,−1)=−0.0 | translated: maths.lon-mod, maths.lon-range-godot (Godot) |
+| 79 | 0→0; **+π→+π; −π→−π**; π−1, −π+1, π−0.1, −π+0.1 unchanged; π+0.1 → −π+0.1 (eps 1e-15); ±2π→0; **±3π→+π**; ±4π→0; ±5π→+π; ±6π→0 | untranslated: no test of ours asks this now |
+| 103 | 0→0; ±π→π; −π+1 → π+1 (1e-15); **±2π→2π (not 0)**; ±3π→π; ±4π→2π; ±5π→π; ±6π→2π | translated: maths.lon-zero-to-two-pi |
+| 129 | floored mod with sign of divisor: mod(−0.1,1)=0.9, mod(0.1,−1)=−0.9, mod(−1.1,−1)=−0.1 (1e-15), mod(1,−1)=−0.0 | translated: maths.lon-mod |
 
 ### cesium-native v0.67.0: CesiumUtility/test/TestScopeGuard.cpp
 
@@ -1794,11 +1763,11 @@ test (read from Cesium's source, not each re-checked):
 |---|---|---|
 | 10 |  | internal, not translated: URI plumbing |
 | 51 |  | internal, not translated: URI plumbing |
-| 108 | ("https://www.example.com/", "/page/test") → "https://www.example.com/page/test"; protocol-relative base "//www.example.com" → https; unicode path percent-encoded | translated: uri.resolve-absolute (Godot) |
+| 108 | ("https://www.example.com/", "/page/test") → "https://www.example.com/page/test"; protocol-relative base "//www.example.com" → https; unicode path percent-encoded | untranslated: no test of ours asks this now |
 | 126 | "foo/bar" ↔ "foo%2Fbar", emoji | internal, not translated: URI plumbing |
 | 138 |  | internal, not translated: path plumbing |
 | 188 |  | internal, not translated: query plumbing |
-| 206 | "https://example.com/{a}/{b}/{c}" → "…/aValue/bValue/cValue"; encoded chars around `{s}` preserved; **"…/{a" (unterminated) kept literally; "…/{}" → "…/" ; "…/a}" kept** | translated: uri.template-unknown (Godot) [KNOWN RED PHP-275], uri.templates (Godot) |
+| 206 | "https://example.com/{a}/{b}/{c}" → "…/aValue/bValue/cValue"; encoded chars around `{s}` preserved; **"…/{a" (unterminated) kept literally; "…/{}" → "…/" ; "…/a}" kept** | untranslated: no test of ours asks this now |
 | 243 | placeholders preserved in query | internal, not translated: query plumbing |
 | 260 |  | internal, not translated: URI plumbing |
 

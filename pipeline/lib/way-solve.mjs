@@ -25,8 +25,8 @@
 
 import { LeastSquares, leastSlack } from "./limited-least-squares.mjs";
 import { NotPositiveDefinite, SymmetricMatrix } from "./sparse-cholesky.mjs";
-import { QUANTUM_M, THINNEST_M, boxOf, cross, depthIn, distance, grow, lerp, sub } from "./way-geometry.mjs";
-import { MERGE_M, OFFSETS, TOLERANCE, cellsMeet, changeAt, changeTerms, forEachRow, locate, nextOf, targetAt } from "./way-lines.mjs";
+import { BoxIndex, ON_EDGE_M, QUANTUM_M, THINNEST_M, boxOf, cross, depthIn, distance, grow, lerp, sub } from "./way-geometry.mjs";
+import { MERGE_M, OFFSETS, TOLERANCE, cellsMeet, changeAt, changeTerms, forEachRow, locate, nextOf, readsJoint, targetAt } from "./way-lines.mjs";
 import { Undrawable } from "./way-surface.mjs";
 
 // A cross-section's tilt target: the limit less what the shipped rounding
@@ -62,12 +62,16 @@ function combine(list) {
 // Solves run `run` of the surface: its pieces, lines and cross-section
 // pieces are those from `first` ({ pieces, travel, sections } counts
 // before it was drawn). Sets its points' heights and returns its
-// conflicts.
-export function solveRun(surface, run, first, { ways, limits, sample, totals, hostRuns, report }) {
+// conflicts, its spots, and its points' heights by place, `heights`.
+//
+// `given`: a joint's strip (way-spans.mjs) takes the heights its context's
+// fit found at the same places. A point of it with none (the context's
+// ground there could not be drawn) is refused.
+export function solveRun(surface, run, first, { ways, limits, sample, totals, hostRuns, beside, report, given = null }) {
   const local = new Map();
-  for (let id = 0; id < surface.x.length; id += 1) if (surface.run[id] === run && surface.def[id] === null) local.set(id, local.size);
+  for (let id = first.points; id < surface.x.length; id += 1) if (surface.run[id] === run && surface.def[id] === null) local.set(id, local.size);
   const n = local.size;
-  if (!n && first.travel === surface.travel.length) return { conflicts: [], spots: [] };
+  if (!n && first.travel === surface.travel.length) return { conflicts: [], spots: [], heights: [] };
   const memo = new Map();
   const expression = (g) => {
     if (memo.has(g)) return memo.get(g);
@@ -120,6 +124,8 @@ export function solveRun(surface, run, first, { ways, limits, sample, totals, ho
     }
   }
   const data = P.done();
+  const givenAt = given && heightsByPlace(given);
+  const givenOf = new Map(given ? [...local.keys()].map((g) => [g, givenAt(surface.at(g))]) : []);
   // Every unknown a corner of some sampled triangle, and the samples
   // determining every unknown (their matrix positive definite). Where they
   // do not (a corner of the ground drawn beyond the mapped width, where
@@ -136,12 +142,13 @@ export function solveRun(surface, run, first, { ways, limits, sample, totals, ho
     return new Undrawable(reason, Math.min(...cells), { last: Math.max(...cells), part });
   };
   const globalOf = [...local.keys()];
+  for (const [g, height] of givenOf) if (height === null) throw unread(g, "a point of a joint lies where its context is not fitted");
   for (const [g, u] of local) {
     if (!(data.idx[data.ptr[u]] === u && data.val[data.ptr[u]] > 0)) throw unread(g, "a point of its ground lies where no survey is read");
   }
   let solver = null;
   try {
-    if (n) solver = new LeastSquares(data, q);
+    if (n && !given) solver = new LeastSquares(data, q);
   } catch (error) {
     if (!(error instanceof NotPositiveDefinite)) throw error;
     throw unread(globalOf[error.unknown], "the survey read does not determine its ground's heights");
@@ -151,7 +158,7 @@ export function solveRun(surface, run, first, { ways, limits, sample, totals, ho
 
   // The limits: every travel line's change of grade at every corner it is
   // read at, every cross-section part's tilt, each with its target.
-  const profiles = travelProfiles(surface, run, first, hostRuns, expression, linear);
+  const profiles = given ? [] : travelProfiles(surface, run, first, { hostRuns, beside, base: limits.grade_change_base_m }, expression, linear);
   const [least, base] = [limits.grade_change_least_m, limits.grade_change_base_m];
   const tilts = [];
   for (let k = first.sections; k < surface.sections.length; k += 1) {
@@ -176,7 +183,7 @@ export function solveRun(surface, run, first, { ways, limits, sample, totals, ho
   // How far the least-slack programme stopped short of the least total
   // slack (its duality gap), where it did: reported with the conflicts.
   let short = 0;
-  let x = solver?.x;
+  let x = given ? Float64Array.from(givenOf.values()) : solver?.x;
   for (let added = Infinity; solver && added;) {
     added = 0;
     profiles.forEach((profile, p) => {
@@ -259,7 +266,15 @@ export function solveRun(surface, run, first, { ways, limits, sample, totals, ho
     const { ids, way, hosts } = surface.sections[k];
     conflicts.push({ source_key: keyOf(way), measure: "crossfall", value, limit: limits.crossfall, slack: value - limits.crossfall, at: surface.at(ids[0]), hosts: hostsOf(hosts), ...(short && { short_of_least: short }) });
   }
-  return { conflicts, spots: solver ? spotsOf(surface, local, where, imposed, solver.x0, x, report, base, keyOf) : [] };
+  return { conflicts, spots: solver ? spotsOf(surface, local, where, imposed, solver.x0, x, report, base, keyOf) : [], heights: [...local].map(([g, u]) => [surface.at(g), x[u]]) };
+}
+
+// The height at a place, of `heights` ([[place, height]]), within ON_EDGE_M;
+// null where there is none.
+function heightsByPlace(heights) {
+  const index = new BoxIndex();
+  for (const [at, height] of heights) index.add(boxOf([at]), { at, height });
+  return (p) => index.near(grow(boxOf([p]), ON_EDGE_M)).find(({ at }) => distance(at, p) <= ON_EDGE_M)?.height ?? null;
 }
 
 // Spots: the points the limits moved, their fitted heights x less the
@@ -338,7 +353,7 @@ function weightsIn(P, p) {
 // profile's breakpoints (where a line crosses a triangle's edge or turns),
 // which pieces are its own, each breakpoint's height as an expression,
 // plan place, and each piece's way and host piece (−1 on its own).
-function travelProfiles(surface, run, first, hostRuns, expression, linear) {
+function travelProfiles(surface, run, first, { hostRuns, beside, base }, expression, linear) {
   const CELL = 2;
   const grid = new Map();
   const add = (T, own, piece) => {
@@ -411,7 +426,7 @@ function travelProfiles(surface, run, first, hostRuns, expression, linear) {
     const pieceCount = cyclic ? kept.length : kept.length - 1;
     profiles.push({
       s: Float64Array.from(kept, (piece) => piece.s),
-      own: Uint8Array.from(kept.slice(0, pieceCount), (piece) => (piece.item.own ? 1 : 0)),
+      own: Uint8Array.from(kept.slice(0, pieceCount), (piece, k) => (piece.item.own || (beside.has(surface.pieces[piece.item.piece].run) && readsJoint(piece.s, kept[k + 1]?.s ?? arc, arc, base)) ? 1 : 0)),
       cyclic,
       length: arc,
       ends,

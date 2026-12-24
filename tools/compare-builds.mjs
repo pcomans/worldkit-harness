@@ -1,6 +1,6 @@
 // [Check a build] Compares two commits' builds of the made-up places, byte for byte.
 //
-// The byte comparison of two commits' builds (game/README.md, Tests): the
+// The byte comparison of two commits' builds (docs/PRACTICES.md, Running the tests): the
 // made-up places built with the pipeline of each, every output file compared.
 //
 //   node tools/compare-builds.mjs --base=<commit> --head=<commit> --out=<dir> [--places=<places.json>]
@@ -36,7 +36,7 @@
 // 1, its verdict its last line) is compared too: a different verdict is a
 // difference, the same on both sides is said (`FAILS ITS CHECKS`). Every
 // file is compared, dot-files too. The places are the made-up suite inputs
-// (game/README.md, Tests): real places, tilesets and Earth worlds are not
+// (docs/PRACTICES.md, Running the tests): real places, tilesets and Earth worlds are not
 // built here.
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -45,7 +45,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { refuseUnlessLocked } from "./machine-lock.mjs";
-import { installTaken } from "./world-assets.mjs";
+import { installAssets } from "./world-assets.mjs";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -260,7 +260,7 @@ async function main() {
       return;
     }
     // The assets that side's commit pins, which its archive does not hold.
-    installTaken(src, process.env.WK_ASSETS);
+    installAssets(src, process.env.WK_ASSETS);
     trees[side] = src;
   }
   const built = [];

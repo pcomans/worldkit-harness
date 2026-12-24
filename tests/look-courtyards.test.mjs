@@ -54,6 +54,20 @@ test("a court crossing a wall or another court is refused before triangulation",
   }
 });
 
+test("a neighbour at a courtyard wall has the same overlap tolerance as one at an outside wall", () => {
+  const { input, now } = example();
+  const read = readLook(input, "input");
+  const atWall = depth => lookFacade(read, { ...now, neighbours: [{ id: "w915", outline: rect(110, 208, 5 + depth, 6), top_m: 12 }] });
+  assert.throws(() => atWall(0.5), /overlaps the outline 0\.5 m deep \(3 m²/u);
+  atWall(0.2);
+});
+
+test("a neighbour's courtyard contributes no overlap area but its inner edges reveal a conflict", () => {
+  const { input, now } = example([]);
+  now.neighbours.push({ id: "w916", outline, courtyards: [rect(110, 210, 10, 5)], top_m: 12 });
+  assert.throws(() => lookFacade(readLook(input, "input"), now), /overlaps the outline 12\.5 m deep \(950 m²/u);
+});
+
 test("the glass cannot intrude into a court behind a very thin wing", () => {
   const { input, now } = example([rect(100.1, 202, 4, 5)]);
   const out = lookFacade(readLook(input, "thin"), now);

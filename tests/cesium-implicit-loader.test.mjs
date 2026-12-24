@@ -3,9 +3,7 @@
 // tileGlb) and the build's tile reader (pipeline/lib/glb-read.mjs
 // readTile): the two roots' implicit tiling, the region of each implicit
 // tile, the file a tile's content is at, no file for a tile without
-// content, and garbage content refused. The game's reader (TreeSource)
-// has its side in game/tests/cesium_implicit_test.gd. Made-up cells only,
-// on the 180° line, the prime meridian (the two roots' shared side) and
+// content, and garbage content refused. Made-up cells only, on the 180° line, the prime meridian (the two roots' shared side) and
 // the equator.
 //
 // Cesium's loader has one implicit root over the whole globe (2 tiles
@@ -51,8 +49,8 @@ const nearAll = (got, want, what) => got.forEach((v, i) => assert.ok(Math.abs(v 
 
 test("implicit-loader.tileset-parse (a contract test: the two roots' implicit tiling as written)", () => {
   // Not a translation (ImplicitTilesetSpec.js:72 reads Cesium's own root,
-  // subtreeLevels 3, ADD, geometricError 500, which TreeSource does not
-  // take; untranslated). CesiumJS reads an implicit root: QUADTREE, subtreeLevels 3,
+  // subtreeLevels 3, ADD, geometricError 500, which our
+  // contract does not take; untranslated). CesiumJS reads an implicit root: QUADTREE, subtreeLevels 3,
   // availableLevels 5, its region, refine, geometricError 500, content and
   // subtree templates resolved against the tileset's URL. Ours, written:
   // two roots, each QUADTREE, subtreeLevels 7, availableLevels 19, its

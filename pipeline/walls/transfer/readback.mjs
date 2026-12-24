@@ -87,8 +87,8 @@ export function checkGeometry(tile, meshes, { pieces, ground }, lines) {
       const key = faceKey(name, a, b, c);
       needed.set(key, (needed.get(key) ?? 0) + 1);
     }
-    // GLB reverses Godot winding. Pieces also pass through addPieces,
-    // which already reversed the plan. Ground indices start in Godot order.
+    // GLB reverses the stage's winding. Pieces also pass through addPieces,
+    // which already reversed the plan. Ground indices start in the stage's order.
     for (const r of rows) {
       if (kind === "pieces") {
         const name =

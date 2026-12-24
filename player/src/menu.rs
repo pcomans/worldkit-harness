@@ -14,10 +14,13 @@ use bevy::{
 use bevy_rapier3d::prelude::RapierConfiguration;
 
 use crate::{
+    debug::{self, Debug},
+    geo::Frame,
     graphics::{Graphics, Shadows},
     options::{Options, Place},
     release::Release,
     stream::World_,
+    tour::Demo,
     walker::GoTo,
 };
 
@@ -29,6 +32,7 @@ pub enum Screen {
     Places,
     Controls,
     Graphics,
+    Debug,
     Credits,
 }
 
@@ -42,13 +46,14 @@ pub fn plugin(app: &mut App) {
     app.init_state::<Screen>()
         .add_plugins(TabNavigationPlugin)
         .add_observer(act)
-        .add_systems(Update, (keys, dress))
+        .add_systems(Update, (keys, dress, fit))
         .add_systems(OnExit(Screen::Playing), (stop_world, stop))
         .add_systems(OnEnter(Screen::Playing), go_on)
         .add_systems(OnEnter(Screen::Paused), paused)
         .add_systems(OnEnter(Screen::Places), places)
         .add_systems(OnEnter(Screen::Controls), controls)
         .add_systems(OnEnter(Screen::Graphics), graphics)
+        .add_systems(OnEnter(Screen::Debug), debug)
         .add_systems(OnEnter(Screen::Credits), credits);
     #[cfg(target_arch = "wasm32")]
     app.add_systems(Update, let_go);
@@ -131,8 +136,8 @@ fn go_on(
     for mut physics in &mut physics {
         physics.physics_pipeline_active = true;
     }
-    // A scripted run leaves the mouse to whoever is at the computer.
-    if !options.scripted() {
+    // A scripted run leaves the mouse to whoever is at the computer, and a phone has none to hold.
+    if !options.scripted() && !crate::touch::fingers() {
         cursor.grab_mode = CursorGrabMode::Locked;
         cursor.visible = false;
     }
@@ -144,6 +149,7 @@ fn paused(mut commands: Commands) {
     button(&mut commands, panel, "Teleport", Does::Go(Screen::Places));
     button(&mut commands, panel, "Controls", Does::Go(Screen::Controls));
     button(&mut commands, panel, "Graphics", Does::Go(Screen::Graphics));
+    button(&mut commands, panel, "Debug", Does::Go(Screen::Debug));
     button(&mut commands, panel, "Credits", Does::Go(Screen::Credits));
     // A browser tab is closed, not quit.
     #[cfg(not(target_arch = "wasm32"))]
@@ -153,7 +159,9 @@ fn paused(mut commands: Commands) {
 fn places(mut commands: Commands, options: Res<Options>, world: Option<Res<World_>>, releases: Res<Assets<Release>>) {
     let panel = page(&mut commands, Screen::Places, "Teleport");
     if let Some(release) = world.and_then(|w| releases.get(&w.0)) {
-        button(&mut commands, panel, "Start", Does::Teleport(release.start()));
+        if options.first_place().is_none() {
+            button(&mut commands, panel, "Start", Does::Teleport(release.start()));
+        }
         for (name, place) in &options.places {
             button(&mut commands, panel, name, Does::Teleport(*place));
         }
@@ -165,7 +173,14 @@ fn places(mut commands: Commands, options: Res<Options>, world: Option<Res<World
 
 fn controls(mut commands: Commands) {
     let panel = page(&mut commands, Screen::Controls, "Controls");
-    for (keys, does) in [
+    let touch: &[_] = &[
+        ("Stick", "walk, or run at its edge"),
+        ("Drag", "look around"),
+        ("Up", "jetpack up, or handbrake"),
+        ("Down", "jetpack down"),
+        ("Car", "get in or out of a car"),
+    ];
+    let keyboard: &[_] = &[
         ("Click", "look around with the mouse"),
         ("W A S D", "walk"),
         ("Shift", "run"),
@@ -175,8 +190,10 @@ fn controls(mut commands: Commands) {
         ("W S", "drive, brake and reverse"),
         ("A D", "steer"),
         ("Space", "handbrake"),
+        ("F3", "debug text"),
         ("Esc", "menu, or back"),
-    ] {
+    ];
+    for (keys, does) in if crate::touch::fingers() { touch } else { keyboard } {
         let row = row(&mut commands, panel);
         words(&mut commands, row, keys, 17.0, ACCENT);
         words(&mut commands, row, does, 17.0, Color::WHITE);
@@ -210,6 +227,10 @@ enum Does {
     Go(Screen),
     Teleport(Place),
     Choose(fn(&mut Graphics)),
+    Debug(fn(&mut Debug)),
+    Demo,
+    /// Opens the address of the view.
+    Browse(fn(&Place) -> String),
     #[cfg_attr(target_arch = "wasm32", expect(dead_code))]
     Quit,
 }
@@ -219,7 +240,11 @@ fn act(
     buttons: Query<&Does>,
     mut next: ResMut<NextState<Screen>>,
     mut graphics: ResMut<Graphics>,
+    mut debug: ResMut<Debug>,
+    frame: Res<Frame>,
+    camera: Single<&Transform, With<Camera3d>>,
     mut go: ResMut<GoTo>,
+    mut demo: ResMut<Demo>,
     mut exit: MessageWriter<AppExit>,
 ) {
     match buttons.get(pressed.entity) {
@@ -228,7 +253,13 @@ fn act(
             go.0 = Some(*place);
             next.set(Screen::Playing);
         }
+        Ok(Does::Demo) => {
+            demo.0 = Some(0);
+            next.set(Screen::Playing);
+        }
         Ok(Does::Choose(choose)) => choose(&mut graphics),
+        Ok(Does::Debug(choose)) => choose(&mut debug),
+        Ok(Does::Browse(address)) => debug::browse(&address(&debug::view(&frame, *camera))),
         Ok(Does::Quit) => {
             exit.write(AppExit::Success);
         }
@@ -236,62 +267,167 @@ fn act(
     }
 }
 
+/// A named row of buttons, with a line below on what they change.
+fn choices(commands: &mut Commands, panel: Entity, name: &str, note: &str, choices: &[(&str, Does)]) {
+    let row = row(commands, panel);
+    words(commands, row, name, 17.0, Color::WHITE);
+    let side = commands
+        .spawn((
+            Node {
+                column_gap: px(6),
+                ..default()
+            },
+            ChildOf(row),
+        ))
+        .id();
+    for (title, does) in choices {
+        button(commands, side, title, *does);
+    }
+    if !note.is_empty() {
+        words(commands, panel, note, 13.0, Color::srgb(0.6, 0.68, 0.73));
+    }
+}
+
 fn graphics(mut commands: Commands) {
     let panel = page(&mut commands, Screen::Graphics, "Graphics");
-    let mut choices = |name: &str, note: &str, choices: &[(&str, fn(&mut Graphics))]| {
-        let row = row(&mut commands, panel);
-        words(&mut commands, row, name, 17.0, Color::WHITE);
-        let side = commands
-            .spawn((
-                Node {
-                    column_gap: px(6),
-                    ..default()
-                },
-                ChildOf(row),
-            ))
-            .id();
-        for &(title, choose) in choices {
-            button(&mut commands, side, title, Does::Choose(choose));
-        }
-        words(&mut commands, panel, note, 13.0, Color::srgb(0.6, 0.68, 0.73));
-    };
     choices(
+        &mut commands,
+        panel,
         "Resolution",
         "Fewer pixels draw faster. Words and menus stay sharp.",
         &[
-            ("50%", |g| g.resolution = 50),
-            ("67%", |g| g.resolution = 67),
-            ("75%", |g| g.resolution = 75),
-            ("100%", |g| g.resolution = 100),
+            ("50%", Does::Choose(|g| g.resolution = 50)),
+            ("67%", Does::Choose(|g| g.resolution = 67)),
+            ("75%", Does::Choose(|g| g.resolution = 75)),
+            ("100%", Does::Choose(|g| g.resolution = 100)),
         ],
     );
     choices(
+        &mut commands,
+        panel,
         "Shadows",
         "Low draws them near you only. High is sharper and reaches farther.",
         &[
-            ("Off", |g| g.shadows = Shadows::Off),
-            ("Low", |g| g.shadows = Shadows::Low),
-            ("Medium", |g| g.shadows = Shadows::Medium),
-            ("High", |g| g.shadows = Shadows::High),
+            ("Off", Does::Choose(|g| g.shadows = Shadows::Off)),
+            ("Low", Does::Choose(|g| g.shadows = Shadows::Low)),
+            ("Medium", Does::Choose(|g| g.shadows = Shadows::Medium)),
+            ("High", Does::Choose(|g| g.shadows = Shadows::High)),
+        ],
+    );
+    choices(
+        &mut commands,
+        panel,
+        "Screen-space reflections",
+        "Reflect nearby architecture this session. May lower the frame rate.",
+        &[
+            ("Off", Does::Debug(|d| d.reflections = false)),
+            ("On", Does::Debug(|d| d.reflections = true)),
         ],
     );
     // In a browser the page sets the pace.
     #[cfg(not(target_arch = "wasm32"))]
     choices(
+        &mut commands,
+        panel,
         "Frame limit",
         "A limit keeps the computer cooler and quieter.",
         &[
-            ("30", |g| g.frame_limit = 30),
-            ("60", |g| g.frame_limit = 60),
-            ("None", |g| g.frame_limit = 0),
+            ("30", Does::Choose(|g| g.frame_limit = 30)),
+            ("60", Does::Choose(|g| g.frame_limit = 60)),
+            ("None", Does::Choose(|g| g.frame_limit = 0)),
         ],
     );
     choices(
+        &mut commands,
+        panel,
         "Show frame rate",
         "",
         &[
-            ("Off", |g| g.show_frame_rate = false),
-            ("On", |g| g.show_frame_rate = true),
+            ("Off", Does::Choose(|g| g.show_frame_rate = false)),
+            ("On", Does::Choose(|g| g.show_frame_rate = true)),
+        ],
+    );
+    button(&mut commands, panel, "Back", Does::Go(Screen::Paused)).insert(AutoFocus);
+}
+
+fn debug(mut commands: Commands) {
+    let panel = page(&mut commands, Screen::Debug, "Debug");
+    choices(
+        &mut commands,
+        panel,
+        "Demo",
+        "Walks, runs, drives and flies by itself, place after place, until you take over.",
+        &[("Start", Does::Demo)],
+    );
+    choices(
+        &mut commands,
+        panel,
+        "Debug text",
+        "Speed, tiles and where you are. F3 while playing.",
+        &[
+            ("Off", Does::Debug(|d| d.text = false)),
+            ("On", Does::Debug(|d| d.text = true)),
+        ],
+    );
+    choices(
+        &mut commands,
+        panel,
+        "Camera command",
+        "Where the camera is, as the player takes it.",
+        &[
+            ("Off", Does::Debug(|d| d.camera = false)),
+            ("On", Does::Debug(|d| d.camera = true)),
+        ],
+    );
+    choices(
+        &mut commands,
+        panel,
+        "Tile outlines",
+        "Each level of detail has its own color.",
+        &[
+            ("Off", Does::Debug(|d| d.tiles = false)),
+            ("On", Does::Debug(|d| d.tiles = true)),
+        ],
+    );
+    choices(
+        &mut commands,
+        panel,
+        "Highlight holes",
+        "Bright green shows where the ground is missing.",
+        &[
+            ("Off", Does::Debug(|d| d.holes = false)),
+            ("On", Does::Debug(|d| d.holes = true)),
+        ],
+    );
+    choices(
+        &mut commands,
+        panel,
+        "False colors",
+        "Marks unknown trees and guessed ground. Reloads the world around you.",
+        &[
+            ("Off", Does::Debug(|d| d.unknown = false)),
+            ("On", Does::Debug(|d| d.unknown = true)),
+        ],
+    );
+    choices(
+        &mut commands,
+        panel,
+        "Detail",
+        "How far away the finer tiles are used.",
+        &[
+            ("50%", Does::Debug(|d| d.detail = 50)),
+            ("100%", Does::Debug(|d| d.detail = 100)),
+            ("200%", Does::Debug(|d| d.detail = 200)),
+        ],
+    );
+    choices(
+        &mut commands,
+        panel,
+        "Open this view in",
+        "",
+        &[
+            ("Street View", Does::Browse(debug::street_view)),
+            ("Google Earth", Does::Browse(debug::google_earth)),
         ],
     );
     button(&mut commands, panel, "Back", Does::Go(Screen::Paused)).insert(AutoFocus);
@@ -322,18 +458,36 @@ fn page(commands: &mut Commands, screen: Screen, title: &str) -> Entity {
                 align_items: AlignItems::Stretch,
                 row_gap: px(7),
                 min_width: px(410),
-                max_width: percent(96),
+                flex_shrink: 0.0,
                 padding: UiRect::all(px(22)),
                 border_radius: BorderRadius::all(px(7)),
                 ..default()
             },
             BackgroundColor(PANEL),
+            Panel,
+            UiTransform::IDENTITY,
             ChildOf(shade),
         ))
         .id();
     words(commands, panel, "W O R L D K I T", 13.0, ACCENT);
     words(commands, panel, title, 30.0, Color::WHITE);
     panel
+}
+
+#[derive(Component)]
+struct Panel;
+
+/// Draws a panel smaller where the window is too small for it, as on a phone.
+fn fit(window: Single<&Window>, mut panels: Query<(&ComputedNode, &mut UiTransform), With<Panel>>) {
+    for (panel, mut drawn) in &mut panels {
+        let scale = shrink(panel.size(), window.physical_size().as_vec2());
+        drawn.set_if_neq(UiTransform::from_scale(Vec2::splat(scale)));
+    }
+}
+
+fn shrink(panel: Vec2, window: Vec2) -> f32 {
+    // A new panel has no size before its first layout.
+    (window * 0.96 / panel.max(Vec2::ONE)).min_element().min(1.0)
 }
 
 fn row(commands: &mut Commands, within: Entity) -> Entity {
@@ -393,16 +547,25 @@ fn button<'a>(commands: &'a mut Commands, within: Entity, title: &str, does: Doe
 
 fn dress(
     graphics: Res<Graphics>,
+    debug: Res<Debug>,
     focus: Res<InputFocus>,
     visible: Res<InputFocusVisible>,
     mut buttons: Query<(Entity, &Hovered, &Does, &mut BackgroundColor, &mut BorderColor), With<Button>>,
 ) {
     for (button, hovered, does, mut back, mut edge) in &mut buttons {
-        let chosen = matches!(does, Does::Choose(choose) if {
-            let mut then = graphics.clone();
-            choose(&mut then);
-            then == *graphics
-        });
+        let chosen = match does {
+            Does::Choose(choose) => {
+                let mut then = graphics.clone();
+                choose(&mut then);
+                then == *graphics
+            }
+            Does::Debug(choose) => {
+                let mut then = debug.clone();
+                choose(&mut then);
+                then == *debug
+            }
+            _ => false,
+        };
         let color = match (chosen, hovered.get()) {
             (true, _) => CHOSEN,
             (false, true) => HOVER,
@@ -411,5 +574,20 @@ fn dress(
         back.set_if_neq(BackgroundColor(color));
         let focused = visible.0 && focus.get() == Some(button);
         edge.set_if_neq(BorderColor::all(if focused { ACCENT } else { Color::NONE }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panel_shrinks_to_a_phone_and_never_grows() {
+        let panel = Vec2::new(480.0, 640.0);
+        assert_eq!(shrink(panel, Vec2::new(1600.0, 900.0)), 1.0);
+        for phone in [Vec2::new(402.0, 714.0), Vec2::new(756.0, 352.0)] {
+            let drawn = panel * shrink(panel, phone);
+            assert!(drawn.cmple(phone).all(), "{drawn} on {phone}");
+        }
     }
 }

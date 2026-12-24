@@ -36,13 +36,11 @@ function clone(name,prepare) {
   return local;
 }
 const harness=clone("builder",dir=>{
-  for (const path of git(repo,"ls-files","--","package.json","package-lock.json","pipeline","game","tools").split("\n")) {
+  for (const path of git(repo,"ls-files","--","package.json","package-lock.json","pipeline","assets","tools").split("\n")) {
     mkdirSync(dirname(join(dir,path)),{recursive:true});
     copyFileSync(join(repo,path),join(dir,path));
   }
 });
-const bin="game/addons/meshopt_decoder/bin";
-cpSync(join(repo,bin),join(harness,bin),{recursive:true});
 const places=clone("world",dir=>{
   const input=join(dir,"input");
   fixture(input,"baseline");

@@ -47,6 +47,44 @@ export class Undrawable extends Error {
   }
 }
 
+// The boxes round a saved run's pieces, in order.
+const boxes = new WeakMap();
+export function boxesOf(result) {
+  if (!boxes.has(result)) {
+    const place = (k) => (k < result.points.length ? result.points[k] : result.others[k - result.points.length]).p;
+    boxes.set(result, result.pieces.map(({ draw }) => boxOf(draw.flat().map(place))));
+  }
+  return boxes.get(result);
+}
+
+// A saved run (Surface.saved) with only the pieces whose boxes `keep`, and
+// the points those use; the numbers of the rest stay, empty. Its travel
+// lines are whole: a line is read only where ground near it changed. Null
+// where no piece is kept.
+export function trimmed(result, keep) {
+  const own = result.points.length;
+  const around = boxesOf(result);
+  const pieces = result.pieces.filter((_, k) => keep(around[k]));
+  if (!pieces.length) return null;
+  const used = new Set();
+  const use = (k) => {
+    if (k < 0 || used.has(k)) return;
+    used.add(k);
+    if (k < own) result.points[k].def?.forEach(([g]) => use(g));
+  };
+  for (const { draw, c, travel } of pieces) [draw.flat(), c, travel?.ids.flat() ?? []].forEach((list) => list.forEach(use));
+  return {
+    pieces,
+    travel: result.travel,
+    parts: result.parts,
+    points: result.points.map((point, k) => (used.has(k) ? point : null)),
+    others: result.others.map((point, k) => (used.has(own + k) ? point : null)),
+    lines: [],
+    sections: [],
+    stations: [],
+  };
+}
+
 export class Surface {
   constructor() {
     this.x = [];
@@ -225,6 +263,94 @@ export class Surface {
     this.settled = this.x.length;
   }
 
+  // What run `run` drew and was fitted to (from `first`, the lengths before
+  // it), apart from this surface: plain data naming every point it has from
+  // another run by that run and the point's place among its points, so that
+  // it can be put on any surface (add). `origin`: each point here of another
+  // run -> [that run's name, the point's place among its points]; `wayOf` a
+  // way's place among the run's own.
+  saved(first, { origin, wayOf }) {
+    const edged = new Set([...this.onEdge.values()].flat());
+    const others = [];
+    const seen = new Map();
+    const n = this.x.length - first.points;
+    // A point's number: its own from 0, others' after them.
+    const ref = (id) => {
+      if (id < 0) return id;
+      if (id >= first.points) return id - first.points;
+      if (!seen.has(id)) {
+        seen.set(id, n + others.length);
+        const [run, at] = origin.get(id);
+        others.push({ run, at, p: this.at(id), z: this.z[id] });
+      }
+      return seen.get(id);
+    };
+    const points = [];
+    for (let id = first.points; id < this.x.length; id += 1) {
+      const def = this.def[id];
+      points.push({ p: this.at(id), z: this.z[id], def: def && def.map(([g, w]) => [ref(g), w]), edged: edged.has(id) });
+    }
+    const part = (k) => k - first.parts;
+    return {
+      pieces: this.pieces.slice(first.pieces).map(({ draw, c, way, s, part: p, cells, cell, reach, travel }) => ({
+        draw: draw.map((T) => T.map(ref)), c: c.map(ref), way: wayOf(way), s, part: part(p), cells, cell, reach,
+        travel: travel ? { ...travel, ids: travel.ids.map((ids) => ids.map(ref)) } : null,
+      })),
+      lines: this.lines.slice(first.lines).map((line) => ({ ...line, way: wayOf(line.way), points: Array.from(line.points, ref), onHost: [...line.onHost], along: [...line.along], pointWay: line.pointWay.map(wayOf) })),
+      travel: this.travel.slice(first.travel).map(({ part: p, size, u, points: path, segWay, segCells, cyclic }) => ({ part: part(p), size, u, points: path, segWay: segWay.map(wayOf), segCells, cyclic })),
+      sections: this.sections.slice(first.sections).map(({ ids, way }) => ({ ids: ids.map(ref), way: wayOf(way) })),
+      stations: this.stations.slice(first.stations).map(({ ids, way }) => ({ ids: ids.map(ref), way: wayOf(way) })),
+      parts: this.parts - first.parts,
+      points,
+      others,
+    };
+  }
+
+  // Puts a saved run on this surface as run `run`, making it and `hosts`
+  // conform as when it was drawn. A point it has from a run in `ids` (each
+  // run here by name -> its points) is that run's; from a run not here, a
+  // point of the height it had. Returns its own points.
+  add(result, run, hosts, { ids, way }) {
+    const points = [];
+    const own = result.points.length;
+    const others = result.others.map((other) => {
+      if (!other) return undefined;
+      const { run: from, at, p, z } = other;
+      const known = ids.get(from)?.[at];
+      if (known !== undefined) return known;
+      const g = this.point(p, null, -1);
+      this.z[g] = z;
+      return g;
+    });
+    const at = (k) => (k < 0 ? k : k < own ? points[k] : others[k - own]);
+    // A point on a line's straight step can come before the points it lies
+    // between: every point first, then what each is a blend of.
+    for (const point of result.points) {
+      if (!point) {
+        points.push(undefined);
+        continue;
+      }
+      const { p, z, def, edged } = point;
+      const count = this.x.length;
+      const g = edged ? this.hostPoint(p, def.map(([k]) => at(k)), def.map(([, w]) => w), run) : this.point(p, null, run);
+      if (g === count) this.z[g] = z;
+      points.push(g);
+    }
+    result.points.forEach((point, k) => { if (point?.def && !point.edged) this.def[points[k]] = point.def.map(([g, w]) => [at(g), w]); });
+    const first = this.pieces.length;
+    const part = (k) => k + this.parts;
+    for (const { draw, c, way: w, part: p, travel, ...rest } of result.pieces)
+      this.piece(draw.map((T) => T.map(at)), c.map(at), { ...rest, way: way(w), run, part: part(p), travel: travel ? { ...travel, ids: travel.ids.map((list) => list.map(at)) } : undefined });
+    for (const line of result.lines) this.lines.push({ ...line, way: way(line.way), points: Int32Array.from(line.points, at), onHost: Uint8Array.from(line.onHost), along: Uint8Array.from(line.along), pointWay: line.pointWay.map(way) });
+    for (const line of result.travel) this.travel.push({ ...line, run, part: part(line.part), segWay: line.segWay.map(way) });
+    for (const { ids: list, way: w } of result.sections) this.sections.push({ ids: list.map(at), way: way(w), hosts: [-1, -1] });
+    for (const { ids: list, way: w } of result.stations) this.stations.push({ ids: list.map(at), way: way(w) });
+    this.parts += result.parts;
+    this.conform(first, hosts);
+    this.settled = this.x.length;
+    return points;
+  }
+
   // The triangles created or changed since `mark` (the innermost open
   // mark), with `first` the first piece drawn since: every triangle of a
   // piece drawn since, and every triangle of an earlier piece split since
@@ -249,7 +375,7 @@ export class Surface {
   // cross-section pieces from index `sections` on, every plan position and
   // height rounded to `quantum` if given (heights not yet settled read from
   // their blend); points renumbered.
-  partMesh(ways, hostRuns, { pieces, travel, sections = this.sections.length, quantum = 0 }) {
+  partMesh(ways, { hostRuns, beside }, { pieces, travel, sections = this.sections.length, quantum = 0 }) {
     const key = (way) => ways[way].source_key;
     const round = quantum ? (v) => Math.round(v / quantum) * quantum : (v) => v;
     const ids = new Map();
@@ -280,7 +406,7 @@ export class Surface {
       x: Float64Array.from(x),
       y: Float64Array.from(y),
       z: Float64Array.from(z),
-      travel: travel.map(({ run, part, size, u, points, segWay, segCells, cyclic, segments }) => ({ run, part, size, hosts: [...hostRuns[run]].sort((a, b) => a - b), u, points: points.map((p) => p.map(round)), segWay: segWay.map(key), segCells, cyclic, segments })),
+      travel: travel.map(({ run, part, size, u, points, segWay, segCells, cyclic, segments }) => ({ run, part, size, hosts: [...hostRuns[run]].sort((a, b) => a - b), joints: [...beside[run]].sort((a, b) => a - b), u, points: points.map((p) => p.map(round)), segWay: segWay.map(key), segCells, cyclic, segments })),
       sections: crossSections,
       triangles: Int32Array.from(triangles),
       triangleWay,
@@ -295,12 +421,13 @@ export class Surface {
   // points at the travel lines' offsets (−1 where it has none); lines
   // (centre, lanes and edges: their points, which lie on a host's edge or
   // on their line's straight step, each point's way); travel lines (plan
-  // polylines, each segment's way, the run and its hosts, `hosts`; its part
+  // polylines, each segment's way, the run, its hosts, `hosts`, and those of
+  // them it reads on over, `joints` (way-spans.mjs); its part
   // and each segment's cells [j0, j1)); cross-section pieces.
   //
   // `quantum`: every plan position and height rounded to it, as the place
   // ships them (heights not yet settled read from their blend).
-  mesh(ways, hostRuns, { quantum = 0 } = {}) {
+  mesh(ways, { hostRuns, beside }, { quantum = 0 } = {}) {
     const key = (way) => ways[way].source_key;
     const round = quantum ? (v) => Math.round(v / quantum) * quantum : (v) => v;
     const triangles = [];
@@ -322,7 +449,7 @@ export class Surface {
       y: Float64Array.from(this.y, round),
       z: quantum ? Float64Array.from(this.x, (_, id) => round(this.z[id] ?? this.height(id))) : Float64Array.from(this.z),
       lines: this.lines.map((line) => ({ ...line, way: key(line.way), pointWay: line.pointWay.map(key) })),
-      travel: this.travel.map(({ run, part, size, u, points, segWay, segCells, cyclic }) => ({ run, part, size, hosts: [...hostRuns[run]].sort((a, b) => a - b), u, points: points.map((p) => p.map(round)), segWay: segWay.map(key), segCells, cyclic })),
+      travel: this.travel.map(({ run, part, size, u, points, segWay, segCells, cyclic }) => ({ run, part, size, hosts: [...hostRuns[run]].sort((a, b) => a - b), joints: [...beside[run]].sort((a, b) => a - b), u, points: points.map((p) => p.map(round)), segWay: segWay.map(key), segCells, cyclic })),
       sections: this.sections.map(({ ids, way }) => ({ ids, way: key(way) })),
       stations: this.stations.map(({ ids, way }) => ({ ids, way: key(way) })),
       triangles: Int32Array.from(triangles),

@@ -1,8 +1,7 @@
 // A staged build (the stages demo, deleted 2026-12-04) is an old form
 // (AGENTS.md, Guardrails): wherever a build's world.json is read as a whole
 // build, one that states `left_out` or `stage` is refused by name
-// (pipeline/lib/staged-build.mjs): the suspect finder, the drive check and
-// the game's test runner (its world tree input). A full build and a folder
+// (pipeline/lib/staged-build.mjs): the suspect finder and the drive check. A full build and a folder
 // with no world.json are not refused by it.
 
 import assert from "node:assert/strict";

@@ -112,7 +112,7 @@ pub fn patches(ground: &[Triangle], offset: Vec2) -> Vec<Patch> {
             continue;
         }
         let chance = hash(at.as_vec2() * 3.7);
-        let tall = if *rough { 0.17 } else { 0.05 } * (0.8 + 0.5 * chance) * (1.0 - 0.6 * thin);
+        let tall = if *rough { 0.11 } else { 0.05 } * (0.8 + 0.5 * chance) * (1.0 - 0.6 * thin);
         out.push(Patch {
             place: Transform {
                 translation: Vec3::new(place.x, y - 0.004, place.y),
@@ -139,6 +139,7 @@ impl Lawn {
 
 #[derive(Resource)]
 pub struct Verge {
+    pub pending: bool,
     /// By variant: many fine blades, and few wide ones.
     grass: Vec<[Handle<Mesh>; 2]>,
     /// Mown, and left to grow.
@@ -152,13 +153,15 @@ impl Verge {
                 base_color: Color::linear_rgb(r, g, b),
                 perceptual_roughness: 0.85,
                 reflectance: 0.2,
-                double_sided: true,
+                // Both sides are lit from above, as the lawn is: turned round, half the blades are black.
+                double_sided: false,
                 cull_mode: None,
                 ..default()
             })
         };
         Self {
-            greens: [green(0.075, 0.105, 0.030), green(0.115, 0.108, 0.048)],
+            pending: false,
+            greens: [green(0.066, 0.086, 0.029), green(0.086, 0.081, 0.040)],
             grass: (0..VARIANTS as u32)
                 .map(|v| {
                     [
@@ -174,11 +177,12 @@ impl Verge {
 /// Grows the grass round the viewer and clears it behind.
 pub fn grow(
     mut commands: Commands,
-    verge: Option<Res<Verge>>,
+    verge: Option<ResMut<Verge>>,
     viewer: Res<Viewer>,
     mut lawns: Query<(Entity, &GlobalTransform, &mut Lawn)>,
 ) {
-    let Some(verge) = verge else { return };
+    let Some(mut verge) = verge else { return };
+    verge.pending = false;
     let mut left = GROWN_PER_FRAME;
     for (tile, frame, mut lawn) in &mut lawns {
         let eye = frame.affine().inverse().transform_point3(viewer.position);
@@ -195,7 +199,11 @@ pub fn grow(
                         commands.entity(e).despawn();
                     }
                 }
-            } else if away < FAR_M * 1.12 && left > 0 && !standing.contains_key(&i) {
+            } else if away < FAR_M * 1.12 && !standing.contains_key(&i) {
+                if left == 0 {
+                    verge.pending = true;
+                    continue;
+                }
                 left -= 1;
                 let ranges = [(0.0, NEAR_M), (NEAR_M, FAR_M)];
                 standing.insert(
@@ -234,14 +242,14 @@ fn blades(seed: u32, tufts: u32, each: u32, half_width: f32, bent: bool) -> Mesh
     for _ in 0..tufts {
         let tuft = Vec2::new(random() - 0.5, random() - 0.5);
         let (size, dry) = (0.6 + 0.6 * random() + 0.5 * random().powi(6), random());
-        let hue = Vec3::new(0.70, 0.94, 0.90).lerp(Vec3::new(1.45, 1.10, 1.05), dry * dry);
+        let hue = Vec3::new(0.86, 0.98, 0.94).lerp(Vec3::new(1.25, 1.08, 1.02), dry * dry);
         for _ in 0..each {
             let root = tuft + Vec2::from_angle(random() * TAU) * random() * 0.06;
             let (side, over) = (
                 Vec2::from_angle(random() * TAU),
                 Vec2::from_angle(random() * TAU) * 0.03 * random(),
             );
-            let shade = 0.8 + 0.4 * random();
+            let shade = 0.9 + 0.2 * random();
             let up = Vec3::new(over.x * 14.0, 1.0, over.y * 14.0).normalize();
             let first = points.len() as u32;
             // A blade is a triangle, or a bent strip of three.
@@ -256,7 +264,7 @@ fn blades(seed: u32, tufts: u32, each: u32, half_width: f32, bent: bool) -> Mesh
                     let at = middle + side * half_width * wide * *way;
                     points.push([at.x, t * size, at.y]);
                     normals.push(up.to_array());
-                    let light = hue * shade * (0.5 + 0.75 * t);
+                    let light = hue * shade * (0.75 + 0.35 * t);
                     colours.push([light.x, light.y, light.z, 1.0]);
                 }
             }
@@ -355,6 +363,29 @@ mod tests {
             ([p(0.0, 0.0), p(0.0, 80.0), p(80.0, 0.0)], cover),
             ([p(80.0, 80.0), p(80.0, 0.0), p(0.0, 80.0)], cover),
         ]
+    }
+
+    #[test]
+    fn grass_is_pending_until_the_last_nearby_patch_has_grown() {
+        let mut app = App::new();
+        let verge = Verge::new(&mut Assets::default(), &mut Assets::default());
+        app.insert_resource(verge)
+            .init_resource::<Viewer>()
+            .add_systems(Update, grow);
+        let lawn = Lawn::new(patches(&lawn(Cover::Lawn), Vec2::ZERO));
+        let tile = app.world_mut().spawn((GlobalTransform::IDENTITY, lawn)).id();
+        app.world_mut().resource_mut::<Viewer>().position = Vec3::new(40., 65., 40.);
+        app.update();
+        assert!(!app.world().resource::<Verge>().pending);
+        app.world_mut().resource_mut::<Viewer>().position.y = 10.;
+        app.update();
+        assert_eq!(app.world().get::<Lawn>(tile).unwrap().1.len(), GROWN_PER_FRAME);
+        assert!(app.world().resource::<Verge>().pending);
+        for _ in 0..6400 / GROWN_PER_FRAME + 1 {
+            app.update();
+        }
+        assert!(!app.world().resource::<Verge>().pending);
+        assert!(app.world().get::<Lawn>(tile).unwrap().1.len() > GROWN_PER_FRAME);
     }
 
     #[test]

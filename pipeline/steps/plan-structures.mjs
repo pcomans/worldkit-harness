@@ -11,7 +11,7 @@ import { clearanceOf, maxheightOf, planDecks, roadNetwork } from "../lib/decks.m
 
 /** Reconcile the ground, decks, hand-built structures and tunnel portals. */
 export function planStructures({
-  site: { place, deckInPlace, piers, water, inPlace },
+  site: { place, projection, deckInPlace, piers, water, inPlace },
   world: { tree, decksMeasured, pieces },
   layers: {
     all, allBuildings, surveyHeight, passagePlan, features, structureFiles, deckNewer, deckEntries, carried, decksOverPassages, betweenDecks,
@@ -21,7 +21,8 @@ export function planStructures({
 }) {
   // A pinned view of a point on a way (docs/GRADING.md, The gate on the
   // shipped road): world [x, height, z] of the point, the way's direction
-  // there, and a player's place 12 m back along it for ?at= (game/README.md).
+  // there, and the place 12 m back along it: `from`
+  // with its `heading`, and as the player's --at takes it (player/README.md).
   function viewOf(line, at, field) {
     let best = null;
     for (let k = 1; k < line.length; k += 1) {
@@ -38,8 +39,9 @@ export function planStructures({
     const heading = ((Math.atan2(best.u[0], best.u[1]) * 180) / Math.PI + 360) % 360;
     return {
       at: [round3(at[0]), round3(heightAt(...at) ?? 0), round3(-at[1])],
-      look: [round3(best.u[0]), round3(-best.u[1])],
-      player: [round3(back[0]), round3((heightAt(...back) ?? 0) + 0.5), round3(-back[1]), round3(heading)].join(","),
+      from: [round3(back[0]), round3(-back[1])],
+      heading: round3(heading),
+      player: [...projection.toLonLat(back).reverse().map((v) => v.toFixed(7)), "ground", round3(heading)].join(","),
     };
   }
 

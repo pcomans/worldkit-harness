@@ -1,5 +1,5 @@
 // The swatch texture library (docs/LOOKS.md, Textures): one texture set per
-// textured swatch of pipeline/kit/palette.json in game/textures/swatches/<id>/,
+// textured swatch of pipeline/kit/palette.json in assets/textures/swatches/<id>/,
 // read and refused failing closed; the tiles' materials it adds. The real
 // library is checked here pixel by pixel (sizes, the roughness map's mean);
 // the refusals on made-up libraries in this test's scratch folder.
@@ -16,7 +16,7 @@ import { PALETTE } from "../pipeline/lib/look-file.mjs";
 import { FLAT_SWATCH_MATERIALS, ROUGHNESS_TOLERANCE, SWATCH_DIR, readPng, readSwatchLibrary, swatchMaterial, tileMaterials } from "../pipeline/lib/swatch-library.mjs";
 import { crc32 } from "node:zlib";
 
-const GAME_MATERIALS = JSON.parse(readFileSync(new URL("../game/materials.json", import.meta.url), "utf8")).materials;
+const GAME_MATERIALS = JSON.parse(readFileSync(new URL("../assets/materials.json", import.meta.url), "utf8")).materials;
 // The real-world size each set was generated at: the recipe's tile size per
 // material (the catalogue-textures run, its tool/materials.json `tile_m`;
 // docs/LOOKS.md, Textures). A set drawn at another size draws its bricks
@@ -146,10 +146,10 @@ test("tileMaterials: a textured swatch is the material swatch_<id> in the palett
   assert.equal(GAME_MATERIALS.building.swatch, "massing.default");
   const wrong = structuredClone(GAME_MATERIALS);
   wrong.building.roughness = 0.5;
-  assert.throws(() => tileMaterials(wrong, PALETTE, library), /game\/materials\.json: building is drawn in massing\.default's texture set: its roughness 0\.5 is not the palette's 0\.92/u);
+  assert.throws(() => tileMaterials(wrong, PALETTE, library), /assets\/materials\.json: building is drawn in massing\.default's texture set: its roughness 0\.5 is not the palette's 0\.92/u);
   const named = structuredClone(GAME_MATERIALS);
   named.building.swatch = "brick.9";
-  assert.throws(() => tileMaterials(named, PALETTE, library), /game\/materials\.json: building names swatch brick\.9, which has no texture set/u);
+  assert.throws(() => tileMaterials(named, PALETTE, library), /assets\/materials\.json: building names swatch brick\.9, which has no texture set/u);
 });
 
 // A made-up library: the real sets of brick.0 and roof.0 copied, under a
@@ -204,51 +204,3 @@ function edit(dir, id, change) {
   change(t);
   writeFileSync(file, JSON.stringify(t));
 }
-
-// How Godot imports each map (docs/LOOKS.md, Textures; treasure-island's
-// scheme, project.godot [importer_defaults]): VRAM-compressed with mipmaps
-// and Detect 3D off (the editor can otherwise rewrite the mode); normal maps
-// as normal maps (BC5). The roughness map is the one data texture: lossless
-// (one byte a texel, grey), since DXT1 drew 11 of the 50 maps' means more
-// than the 0.01 the game holds them to off (the worst 0.0187; measured,
-// Metal).
-const IMPORT = {
-  basecolor: { "compress/mode": "2", "compress/high_quality": "false", "compress/normal_map": "2", "detect_3d/compress_to": "0", "mipmaps/generate": "true" },
-  normal: { "compress/mode": "2", "compress/high_quality": "false", "compress/normal_map": "1", "detect_3d/compress_to": "0", "mipmaps/generate": "true" },
-  roughness: { "compress/mode": "0", "compress/normal_map": "2", "detect_3d/compress_to": "0", "mipmaps/generate": "true" },
-};
-test("the game's library imports: base colour and normal VRAM-compressed, roughness lossless, all with mipmaps and Detect 3D off", () => {
-  const library = readSwatchLibrary(PALETTE);
-  assert.ok(library.size > 0, "no sets read");
-  const wrong = [];
-  for (const id of library.keys())
-    for (const [map, want] of Object.entries(IMPORT)) {
-      const file = join(DIR, id, `${map}.png.import`);
-      const params = Object.fromEntries(readFileSync(file, "utf8").split("\n").filter((l) => /^[a-z0-9_/]+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
-      for (const [k, v] of Object.entries(want)) if (params[k] !== v) wrong.push(`${id}/${map}: ${k}=${params[k]}, not ${v}`);
-    }
-  assert.deepEqual(wrong, []);
-});
-
-// The project's import settings the sets rely on (docs/LOOKS.md, Textures;
-// treasure-island's scheme): [importer_defaults] texture VRAM-compressed
-// with mipmaps and Detect 3D off, and ETC2/ASTC imported too (the web
-// export on phones needs them; without the setting they are never made).
-test("the game's project.godot: texture import defaults VRAM-compressed, mipmapped, Detect 3D off; ETC2/ASTC imported", () => {
-  const file = new URL("../game/project.godot", import.meta.url);
-  const sections = {};
-  let at = "";
-  for (const line of readFileSync(file, "utf8").split("\n")) {
-    const head = /^\[([a-z_]+)\]$/u.exec(line);
-    if (head) at = head[1];
-    else (sections[at] ??= []).push(line);
-  }
-  const body = (name) => {
-    assert.ok(sections[name], `game/project.godot: no [${name}] section`);
-    return sections[name].join("\n");
-  };
-  const defaults = /^texture=(\{[^}]*\})$/mu.exec(body("importer_defaults"));
-  assert.ok(defaults, "game/project.godot [importer_defaults]: no texture={...}");
-  assert.deepEqual(JSON.parse(defaults[1]), { "compress/mode": 2, "detect_3d/compress_to": 0, "mipmaps/generate": true }, "game/project.godot [importer_defaults] texture");
-  assert.match(body("rendering"), /^textures\/vram_compression\/import_etc2_astc=true$/mu, "game/project.godot [rendering]: textures/vram_compression/import_etc2_astc=true");
-});

@@ -2,7 +2,7 @@
 
     python tools/street-study/paint.py <roads.json> <out folder> <west> <south> <east> <north>
 
-For each tile of levels 18, 17 and 16 of the world grid, <level>_<x>_<y>.png:
+For each tile of levels 18, 17 and 16 of the world grid, <level>_<x>_<y>.webp:
   R  distance to white paint
   G  distance to yellow paint
   B  distance to the road's edge, positive on the road (+-8 m)
@@ -45,7 +45,10 @@ def oneway(t):
 def parking(t, side):
     for k in (f"parking:{side}", "parking:both"):
         if k in t:
-            return (PARK.get(t.get(f"{k}:orientation", "parallel"), 0), t.get(f"{k}:orientation", "parallel")) if t[k] == "lane" else (0, None)
+            if t[k] != "lane":
+                return 0, None
+            orientation = t.get(f"parking:{side}:orientation", t.get("parking:both:orientation", "parallel"))
+            return PARK.get(orientation, 0), orientation
     for k in (f"parking:lane:{side}", "parking:lane:both", f"parking:lanes:{side}", "parking:lanes:both"):
         if k in t:
             v = t[k]
@@ -64,12 +67,15 @@ class Road:
         t = self.tags = r["tags"]
         self.id, self.width = r["id"], r["width_m"]
         pts = [flat(p) for p in r["line"]]
-        self.line = LineString(pts[::-1] if t.get("oneway") == "-1" else pts)
+        reverse = t.get("oneway") == "-1"
+        self.line = LineString(pts[::-1] if reverse else pts)
         self.main = t["highway"] not in ("service", "track")
         self.one = oneway(t)
         self.rng = random.Random(zlib.crc32(self.id.encode()))
         lane = LANE.get(t["highway"], 3.0)
-        (self.pl, self.ol), (self.pr, self.or_) = parking(t, "left"), parking(t, "right")
+        # Parking sides follow the mapped line, even when traffic runs the other way.
+        left, right = ("right", "left") if reverse else ("left", "right")
+        (self.pl, self.ol), (self.pr, self.or_) = parking(t, left), parking(t, right)
         self.bl, self.br = bike(t, "left"), bike(t, "right")
         if t["highway"] in SILENT and not any(k.startswith("parking") for k in t):
             lanes = int(t["lanes"]) if t.get("lanes", "").isdigit() else 1 if self.one else 2
@@ -416,7 +422,7 @@ def paint(args):
             img, d, to, m, _ = canvas(2, 0); fill(d, shape.boundary.buffer(.025), to, 255)
             wear *= 1 - .4 * crop(np.asarray(img, np.float32) / 255, m, 2)
     rgba = np.dstack([byte(chan[0], reach), byte(chan[1], reach), byte(edge, EDGE_M), np.clip(np.round(wear * 128), 0, 255).astype(np.uint8)])
-    Image.fromarray(rgba, "RGBA").save(out / f"{level}_{x}_{y}.png")
+    Image.fromarray(rgba, "RGBA").save(out / f"{level}_{x}_{y}.webp", lossless=True, exact=True)
     # The nearest street's direction, on a coarse grid.
     D, pad = 128, 24
     idx = np.zeros((D + 2 * pad, D + 2 * pad), np.int32); img = Image.fromarray(idx, "I"); d = ImageDraw.Draw(img)

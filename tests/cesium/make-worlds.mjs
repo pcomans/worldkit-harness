@@ -1,10 +1,10 @@
-// Made-up edge worlds for the translated Cesium tests' loader sections
-// (PHP-241, game/tests/cesium_earth_test.gd): whole cells of flat ground on
+// Made-up edge worlds for the validators (docs/CESIUM_TESTS.md, Running
+// them; PHP-241): whole cells of flat ground on
 // the edge lines (across 180°, across the prime meridian between the two
 // roots, across the equator, on the built band's edges near 84° N and S),
 // written by the build's writer (pipeline/lib/tiles3d-write.mjs: tileGlb,
-// meshopt-compressed, and writeWorld), so the Earth loader reads exactly
-// the contract's files. No real place.
+// meshopt-compressed, and writeWorld), so they hold exactly the contract's
+// files. No real place.
 //
 //   node tests/cesium/make-worlds.mjs --out=<an empty or missing directory>
 //
@@ -23,7 +23,7 @@ import { tileGlb, writeWorld } from "../../pipeline/lib/tiles3d-write.mjs";
 import { EDGE_WORLDS } from "./edge-worlds.mjs";
 import { cellsTiles } from "./world.mjs";
 
-const MATERIALS = JSON.parse(readFileSync(new URL("../../game/materials.json", import.meta.url), "utf8")).materials;
+const MATERIALS = JSON.parse(readFileSync(new URL("../../assets/materials.json", import.meta.url), "utf8")).materials;
 const COLS = 2 ** 17;
 const HEIGHT_M = 12.5;
 const SKIRT_M = [0.5, 1, 2, 4, 8];
@@ -31,7 +31,7 @@ const SKIRT_M = [0.5, 1, 2, 4, 8];
 const CELL_DEG = 360 / COLS;
 const middle = ([cx, cy]) => ({ lat: (cy + 0.5) * CELL_DEG - 90, lon: (cx + 0.5) * CELL_DEG - 180 });
 
-/** A flat stage tile over `rect` (plan mm): a fan of ground and a skirt on every side, Godot's clockwise fronts. */
+/** A flat stage tile over `rect` (plan mm): a fan of ground and a skirt on every side, clockwise fronts. */
 export function flatTile(T, [w, s, e, n], height = HEIGHT_M) {
   const P = (eMm, nMm, h = height) => [eMm / 1000, h, -nMm / 1000];
   const [mx, my] = [Math.round((w + e) / 2), Math.round((s + n) / 2)];

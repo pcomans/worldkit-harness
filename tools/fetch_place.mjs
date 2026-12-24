@@ -7,7 +7,7 @@
 //   node tools/fetch_place.mjs <place.json> --geofabrik <region id> (--dry-run | --download --max-bytes <n>) \
 //     [--latest-snapshot] [--cache <folder>] [--ept <url of ept.json>]
 //   node tools/fetch_place.mjs --new <id> --name "<display name>" --clip="<lon>,<lat> <lon>,<lat> ..." \
-//     --water-level <metres|none> [--place-dir <folder>] [--snap-to-cells] [--terrain-survey <survey>] --geofabrik <region id> --latest-snapshot ...
+//     --water-level <metres|none> [--place-dir <folder>] [--snap-to-cells] --terrain-survey <survey> --geofabrik <region id> --latest-snapshot ...
 //
 // Nothing is downloaded unless the run says so: --dry-run runs every step,
 // reading the network's small answers (indexes, checksums, sizes) and local

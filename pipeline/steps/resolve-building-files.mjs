@@ -11,6 +11,7 @@ import { squareOfPoints } from "../lib/world-tree.mjs";
 
 /** Refuse incompatible building definitions before solving terrain. */
 export function resolveBuildingFiles({
+  readRecord = (path) => JSON.parse(readFileSync(path, "utf8")),
   site: { projection, mapFeatures, piers },
   world: { tree },
   layers: { partsNotDrawn, overlaps, ruledBuildings, replaced, allBuildings, openingsPlanned },
@@ -53,7 +54,7 @@ export function resolveBuildingFiles({
         // A member refused (unreadable, an unknown family or version, a
         // config its family refuses) is listed with the rest, by its file.
         try {
-          member = readMemberFile(JSON.parse(readFileSync(path, "utf8")), `${folder}/member.json`);
+          member = readMemberFile(readRecord(path), `${folder}/member.json`);
         } catch (error) {
           failures.push(error instanceof SyntaxError ? `${folder}/member.json: not JSON: ${error.message}` : error.message);
           continue;
@@ -66,7 +67,7 @@ export function resolveBuildingFiles({
         // A look refused (unreadable, retired version, a placeholder model or
         // run record, an unknown pick) is listed with the rest, by its file.
         try {
-          look = readLook(JSON.parse(readFileSync(path, "utf8")), `${folder}/look.json`);
+          look = readLook(readRecord(path), `${folder}/look.json`);
         } catch (error) {
           failures.push(error instanceof SyntaxError ? `${folder}/look.json: not JSON: ${error.message}` : error.message);
           continue;
@@ -76,7 +77,7 @@ export function resolveBuildingFiles({
           continue;
         }
       } else {
-        raw = JSON.parse(readFileSync(path, "utf8"));
+        raw = readRecord(path);
         building = readBuildingFile(raw, `${folder}/building.json`);
         if (building.key.map_id !== key) throw new Error(`${folder}/building.json: it is the building file of ${building.key.map_id}, in the folder of ${key} (a building file's folder is named by its building's map key)`);
       }

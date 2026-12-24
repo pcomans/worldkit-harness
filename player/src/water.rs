@@ -2,7 +2,7 @@
 
 use bevy::{
     asset::{RenderAssetUsages, embedded_asset},
-    image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType},
+    image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor},
     pbr::{ExtendedMaterial, MaterialExtension},
     prelude::*,
     render::render_resource::{
@@ -13,9 +13,10 @@ use bevy::{
 
 use crate::{
     geo::Frame,
-    mips::plain_chain,
+    mips::{Bytes, plain_chain},
     release::{Error, Release},
     stream::{StreamSet, World_},
+    work::Job,
 };
 
 pub type Water = ExtendedMaterial<StandardMaterial, Waves>;
@@ -57,24 +58,15 @@ pub fn plugin(app: &mut App) {
         .add_systems(Update, stay.after(StreamSet).run_if(resource_exists::<Sea>));
 }
 
-pub fn read(png: &[u8], images: &mut Assets<Image>, waters: &mut Assets<Water>) -> Result<Sea, Error> {
-    let atlas = Image::from_buffer(
-        png,
-        ImageType::Extension("png"),
-        CompressedImageFormats::NONE,
-        false,
-        ImageSampler::Default,
-        RenderAssetUsages::RENDER_WORLD,
-    )?;
-    let across = SIDE * TEXELS;
-    if (atlas.width() as usize, atlas.height() as usize) != (across, across) {
-        return Err(format!("waves.png is not {across} texels square").into());
-    }
-    let texels = atlas.data.ok_or("waves.png is empty")?;
-    if texels.len() != across * across * 4 {
-        return Err("waves.png does not have four channels of 8 bits".into());
-    }
-    let (data, levels) = moments(&texels);
+/// The street file with all moments side by side.
+pub const SHEET: &str = "waves.webp";
+
+/// The sheet's moments, from its texels.
+pub async fn read(sheet: Vec<u8>) -> Result<Vec<u8>, Error> {
+    Ok(crate::work::run::<Moments>(sheet).await?.0)
+}
+
+pub fn make(moments: Vec<u8>, images: &mut Assets<Image>, waters: &mut Assets<Water>) -> Sea {
     let mut image = Image::new_uninit(
         Extent3d {
             width: TEXELS as u32,
@@ -85,8 +77,8 @@ pub fn read(png: &[u8], images: &mut Assets<Image>, waters: &mut Assets<Water>) 
         TextureFormat::Rgba8Unorm,
         RenderAssetUsages::RENDER_WORLD,
     );
-    image.data = Some(data);
-    image.texture_descriptor.mip_level_count = levels;
+    image.data = Some(moments);
+    image.texture_descriptor.mip_level_count = TEXELS.ilog2() + 1;
     image.texture_view_descriptor = Some(TextureViewDescriptor {
         dimension: Some(TextureViewDimension::D2Array),
         ..default()
@@ -97,7 +89,7 @@ pub fn read(png: &[u8], images: &mut Assets<Image>, waters: &mut Assets<Water>) 
         anisotropy_clamp: 4,
         ..ImageSamplerDescriptor::linear()
     });
-    Ok(Sea(waters.add(ExtendedMaterial {
+    Sea(waters.add(ExtendedMaterial {
         base: StandardMaterial {
             // Water mirrors two parts in a hundred of what it faces.
             reflectance: 0.354,
@@ -107,25 +99,32 @@ pub fn read(png: &[u8], images: &mut Assets<Image>, waters: &mut Assets<Water>) 
             place: default(),
             waves: images.add(image),
         },
-    })))
+    }))
 }
 
 /// Cuts the sheet into its moments, row by row, each with its smaller copies.
-fn moments(sheet: &[u8]) -> (Vec<u8>, u32) {
-    let row = SIDE * TEXELS * 4;
-    let mut all = Vec::with_capacity(sheet.len() * 4 / 3 + 4);
-    let mut levels = 0;
-    for moment in 0..SIDE * SIDE {
-        let (x, y) = (moment % SIDE * TEXELS * 4, moment / SIDE * TEXELS);
-        let one = (y..y + TEXELS)
-            .flat_map(|y| &sheet[y * row + x..][..TEXELS * 4])
-            .copied()
-            .collect();
-        let (texels, n) = plain_chain(one, TEXELS, TEXELS);
-        all.extend(texels);
-        levels = n;
+pub struct Moments;
+
+impl Job for Moments {
+    const NAME: &str = "waves";
+    type Made = Bytes;
+
+    fn run(sheet: &[u8]) -> Result<Bytes, Error> {
+        let row = SIDE * TEXELS * 4;
+        if sheet.len() != row * SIDE * TEXELS {
+            return Err(format!("the waves are not {} texels square", SIDE * TEXELS).into());
+        }
+        let mut all = Vec::with_capacity(sheet.len() * 4 / 3 + 4);
+        for moment in 0..SIDE * SIDE {
+            let (x, y) = (moment % SIDE * TEXELS * 4, moment / SIDE * TEXELS);
+            let one = (y..y + TEXELS)
+                .flat_map(|y| &sheet[y * row + x..][..TEXELS * 4])
+                .copied()
+                .collect();
+            all.extend(plain_chain(one, TEXELS, TEXELS).0);
+        }
+        Ok(Bytes(all))
     }
-    (all, levels)
 }
 
 /// Keeps the waves where they are when the scene's origin moves.
@@ -177,9 +176,9 @@ mod tests {
         let sheet: Vec<u8> = (0..across * across)
             .flat_map(|i| [(i / across / TEXELS * SIDE + i % across / TEXELS) as u8; 4])
             .collect();
-        let (data, levels) = moments(&sheet);
-        assert_eq!(levels, 8);
+        let data = Moments::run(&sheet).unwrap().0;
         let one = data.len() / 64;
+        assert_eq!(one, (0..8).map(|level| 4 * (TEXELS >> level).pow(2)).sum::<usize>());
         assert!(
             data.chunks(one)
                 .enumerate()

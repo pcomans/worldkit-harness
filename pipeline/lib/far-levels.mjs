@@ -5,6 +5,7 @@
 
 import { ClipType, closedBy, combine, intersect, openedBy } from "./booleans.mjs";
 import { area, bounds, boundsOverlap, rectangle, segmentsIntersect } from "./geometry.mjs";
+import { roadJunctions } from "./structures.mjs";
 import { round3 } from "./util.mjs";
 
 // The levels' settings (docs/SHAPES.md, The levels; place.json far_levels).
@@ -101,12 +102,13 @@ function simplifyRing(ring, tolerance) {
 // A way's ribbon at a level, as convex parts like the near tier's
 // (geometry.mjs, ribbonParts): a rectangle per segment, and round where
 // the near tier's is round (on the outer side of each bend, and at an end
-// that meets another kept way), its arcs drawn with as few chords as keep them within
+// at a kept junction), its arcs drawn with as few chords as keep them within
 // `tolerance` of the circle: a chord spanning θ of a circle of radius r
 // lies r·(1 − cos(θ/2)) inside it, so θ = 2·acos(1 − tolerance / r). Each
 // arc runs from one segment's corner to the next's, so the ribbon keeps its
 // full width everywhere. `round(point)`: whether an end is round (it meets
-// another kept way, or the map marks it a turning circle or loop); one that
+// another kept vehicle road for vehicles, any kept way for paths, or the
+// map marks it a turning circle or loop); one that
 // is not ends square at its node, as the near tier's dead end does
 // (structures.mjs capsOf).
 function ribbonAt(line, width, tolerance, round) {
@@ -156,18 +158,15 @@ export function levelLayers(level, { sea, roads, areas, turning }) {
   };
   // Junctions: a node two kept ways share (where one ends on another, or
   // they cross), or a way passes twice, stays put in each of them.
-  const uses = new Map();
-  for (const road of roads.filter(kept)) for (const [x, y] of road.feature.line) uses.set(`${x},${y}`, (uses.get(`${x},${y}`) ?? 0) + 1);
-  const pinned = ([x, y]) => uses.get(`${x},${y}`) > 1;
-  const round = ([x, y]) => pinned([x, y]) || turning.has(`${x},${y}`);
+  const keptRoads = roads.filter(kept);
+  const { pinned, round } = roadJunctions(keptRoads.map(road => ({ line: road.feature.line, vehicle: road.road_class === "vehicle" })), turning);
   // A ribbon as the near tier's, its arcs within half the outline
-  // tolerance (as every other boundary, Meshing a tile), and square where
-  // the way ends on no other kept way and at no turning circle or loop: a
-  // dead end keeps the road's full width to its end.
-  const ribbon = (road) => ribbonAt(simplifyPinned(road.feature.line, level.outline_tolerance_m, pinned), road.width_m, level.outline_tolerance_m / 2, round);
+  // tolerance (as every other boundary, Meshing a tile).
+  const ribbon = (road) => ribbonAt(simplifyPinned(road.feature.line, level.outline_tolerance_m, pinned),
+    road.width_m, level.outline_tolerance_m / 2, p => round(p, road.road_class === "vehicle"));
   const roadLayer = (roadClass) => ({
     id: `road:${roadClass}`,
-    parts: roads.filter((road) => road.road_class === roadClass && kept(road)).flatMap(ribbon),
+    parts: keptRoads.filter((road) => road.road_class === roadClass).flatMap(ribbon),
   });
   const top = [...(sea ? [sea] : []), roadLayer("vehicle"), roadLayer("pedestrian")];
   const keptAreas = areas.filter((entry) => entry.size >= level.min_area_m2);

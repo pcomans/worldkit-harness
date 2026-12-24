@@ -74,7 +74,8 @@ the first twelve characters of the digest. The complete digest names the file.
 - **Keep conservative code checks.** A window binds the mesher
   dependency snapshot and installed packages. Recheck the installed
   dependencies around each partition. The existing library check and
-  input comparisons run for every window. Small meshes can cost more to
+  input comparisons run for every window; the library check reads a file
+  again only when its identity, size or times changed. Small meshes can cost more to
   restore than compute. The larger replay below motivated local reuse.
 - **Index shared points once per partition.** Fixed 256 m buckets select
   candidates. Test exact millimetre coordinates against the closed window
@@ -515,7 +516,7 @@ Three interleaved trials per strategy, Node 26.13.1 under concurrent load, with 
 
 Window overhead fell **48%**. It includes all time inside the window wrapper outside meshing, including audit setup and storage. It excludes the outer checkout inventories. The candidate also accelerated checks on terrain partitions, tile assembly and GLB encoding. Across all four task types, median producer verification fell from 1,455 to 470 ms. The full-meshing rehearsal used the candidate checks elsewhere and took 12,191 ms (11,559–12,854). The ordinary clean CLI took 9,319 ms in a single run. The small fixture and overlapping elapsed times leave the production benefit unknown. Keep this experiment isolated.
 
-All three incremental pairs reused 36 of 45 windows, encoded six tiles and matched the clean inventories, selection files and normalized reports. All three candidate inventories matched the earlier Godot survey capture inputs. The [fault tests](../tests/incremental-overhead.test.mjs) exercise in-place edits, replacement, deletion, changed inputs, truncated entries and conflicting writes in disposable files. These are injected failures. Independent review prompted explicit zero-call timing for fully reused runs. That reporting change was checked against the recorded profiles.
+All three incremental pairs reused 36 of 45 windows, encoded six tiles and matched the clean inventories, selection files and normalized reports. All three candidate inventories matched the earlier survey capture inputs. The [fault tests](../tests/incremental-overhead.test.mjs) exercise in-place edits, replacement, deletion, changed inputs, truncated entries and conflicting writes in disposable files. These are injected failures. Independent review prompted explicit zero-call timing for fully reused runs. That reporting change was checked against the recorded profiles.
 
 ## Phase 2C · Reuse individual terrain meshes
 
@@ -541,7 +542,7 @@ Before Phase 2D, the runner measured three pairs in alternating order. Each refe
 
 Node 26.13.1 under concurrent load. The ordinary clean CLI took 8.96 s in one run. Window overhead consumed about a second and one pair took longer inside the window timer with reuse. Variability outside that timer explains much of the difference in total elapsed time. No production speedup is established. This result motivated the separate overhead measurements in Phase 2D.
 
-All three pairs matched the clean build. The baseline, paint, survey and clean survey inventories each matched all 51 files used for the earlier Godot captures. Review reused the existing boundary images. No new render was taken.
+All three pairs matched the clean build. The baseline, paint, survey and clean survey inventories each matched all 51 files used for the earlier captures. Review reused the existing boundary images. No new render was taken.
 
 **Review.** Fable reviewed the plan and identified closure dependencies, precision, source drift and the need for shadow comparisons. Independent code review found that a shadow miss originally compared one result with itself. The revised runner separately computes and times misses and the reviewer verified the correction.
 
@@ -553,7 +554,7 @@ The [runner](../tests/bench/incremental-finish.mjs) compares two synthetic surve
 
 **Measured result.** The west-side edit changed 146 raster samples. Direct intersections alone missed three of the six changed GLBs. Overlapping reads identified nine candidates across five detail levels and missed none. All 2,178 probe elevations matched unrestricted sampling. Mixed old and new cell edges failed the pre-encoding check. Substituting a stale hash failed the file comparison.
 
-Before Phase 2C, the edited build reused 39 of 45 assemblies and encodings. It still ran all 45 terrain meshes and the regional solves. It took 15.04 s versus 10.31 s clean, so this is a correctness result only. The paint edit took 6.76 s versus 11.84 s clean. Each is one observation under concurrent load. Reverting the paint using the verified edited cache required zero new assemblies. All edited inventories and normalized reports matched clean builds. The baseline, paint and survey tiles also matched the earlier Godot review inputs byte for byte.
+Before Phase 2C, the edited build reused 39 of 45 assemblies and encodings. It still ran all 45 terrain meshes and the regional solves. It took 15.04 s versus 10.31 s clean, so this is a correctness result only. The paint edit took 6.76 s versus 11.84 s clean. Each is one observation under concurrent load. Reverting the paint using the verified edited cache required zero new assemblies. All edited inventories and normalized reports matched clean builds. The baseline, paint and survey tiles also matched the earlier review inputs byte for byte.
 
 ### Limits and decision log
 
@@ -581,7 +582,7 @@ The following measurements precede the Phase 2B change to survey invalidation.
 
 Each timing is one observation under concurrent load. Cold and geometry runs paid extra for auditing, hashing, serialization and cache installation. These measurements do not predict production speed.
 
-The Godot review compared close, oblique and distant views of the façade and a view along the cell boundary for the survey edit. All four incremental PNGs matched their respective clean renders byte for byte. The edited building changed colour in all three views. The small rise by the boundary was subtle, so the ground fingerprints and both sides’ GLBs carry the stronger evidence for that edit.
+The review compared close, oblique and distant views of the façade and a view along the cell boundary for the survey edit. All four incremental PNGs matched their respective clean renders byte for byte. The edited building changed colour in all three views. The small rise by the boundary was subtle, so the ground fingerprints and both sides’ GLBs carry the stronger evidence for that edit.
 
 ### What crosses a tile boundary
 
@@ -749,7 +750,7 @@ The run with both hits still took 5,370 s for 154 cells. Its recorded times incl
 Test four complementary techniques in the isolated fixture before narrowing any production key. Keep the existing grid, solver order, validation, player and release format.
 
 1. **Change detection.** Compare old and new source geometry and attributes. Seed both former and current footprints, including removals and newly occupied cells. Use the changed survey samples for raster edits. Geometry difference alone misses a change of height or material. [osm2pgsql tile expiry](https://osm2pgsql.org/news/2026/06/10/release-2.3.0.html) motivates the spatial comparison.
-2. **Overlapping reads.** Give bounded operations a larger read area than their output area. Include interpolation and stencil dependencies. Trim to the owning cell on output. [Godot navigation baking](https://docs.godotengine.org/en/latest/tutorials/navigation/navigation_using_navigationmeshes.html) illustrates this pattern. The grading brush's 20 m cap only bounds one influence. For road edits follow old and new host dependencies through dependent runs. Keep coupled or unproven solves regional.
+2. **Overlapping reads.** Give bounded operations a larger read area than their output area. Include interpolation and stencil dependencies. Trim to the owning cell on output. The grading brush's 20 m cap only bounds one influence. For road edits follow old and new host dependencies through dependent runs. Keep coupled or unproven solves regional.
 3. **Shared edges.** As in [Unreal Landscape](https://dev.epicgames.com/documentation/unreal-engine/landscape-technical-guide-in-unreal-engine), both owners must agree on shared samples. Compare canonical shared samples before quantization, including endpoints, using WorldKit's existing shared-side rules. Retain final seam, collision and wall checks. Skirts never justify a cache hit.
 4. **Change pruning.** Following [Bazel Skyframe](https://cr.bazel.build/designs/skyframe.html), stop invalidation at an unchanged value only for consumers whose complete inputs are unchanged. A matching edge cannot certify a tile's interior or a road network. Include producer, settings, frame, materials, topology, ordering and toolchain.
 
@@ -791,7 +792,7 @@ for both strategies. The batch waited 11 s before starting.
 Every trial reused all 45 meshes. Inputs, tile inventory, selection files
 and normalized reports matched the clean reference, including the five
 shipped grade-change readings over the limit. The tiles matched the six
-Godot views' inputs. The [boundary test](../tests/road-coverage.test.mjs)
+views' inputs. The [boundary test](../tests/road-coverage.test.mjs)
 caught a deliberately excluded upper edge. Independent review confirmed
 the worst-case ordering and the need to time the check separately.
 
@@ -808,7 +809,7 @@ parity for the archived region. No regional rebuild ran.
 Measure six existing buildings changed from individual looks to members of
 one family. Keep the map and survey fixed. Include the owning squares and
 ancestors of every building and all cells containing the review cameras.
-A crop that omits camera ground is invalid. Capture six matched Godot views
+A crop that omits camera ground is invalid. Capture six matched views
 and check geometry, collision, neighboring ground and shared sides. Record
 all warnings and failures, including unchanged ones. A paint-only result
 does not establish this case.
@@ -843,11 +844,11 @@ separate wall solve. All five levels passed their ground checks.
 | First build after conversion, using the original cache | 14.95 |
 | Same conversion, separate empty cache | 17.33 |
 | Two more builds using the original cache | 11.40, 11.16 |
-| Six Godot captures from the first warm build | 50.15 |
+| Six captures from the first warm build | 50.15 |
 
 The first edit and six captures took 65.11 s combined, excluding input
 preparation (52 ms) and unrelated comparison runs. The machine lock waited
-14.9 minutes once for the entire experiment. Each capture started Godot
+14.9 minutes once for the entire experiment. Each capture started the game
 separately. The six views spent 11.00 s in total waiting for the world to
 settle. Startup time and agent token counts were not isolated.
 

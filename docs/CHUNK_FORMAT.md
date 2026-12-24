@@ -51,7 +51,7 @@ A closed list; the consumer maps each to a material.
 
 | Index | Key | Used for |
 |---|---|---|
-| 0 | `terrain` | Ground the map says nothing about: no mapped area or way covers it, or its area matches no rule. The build marks it magenta. Gameplay uses warm grey unless `--false-colors` or a colour override is set. |
+| 0 | `terrain` | Ground the map says nothing about: no mapped area or way covers it, or its area matches no rule. The build marks it magenta. The player draws it a neutral grey. |
 | 1 | `area_grass` | `landuse=grass\|meadow\|village_green\|recreation_ground\|cemetery`, `natural=grassland\|heath\|scrub`. |
 | 2 | `area_landuse` | Any other `landuse=*`. |
 | 3 | `area_leisure` | `leisure=pitch\|playground\|dog_park\|track`. |
@@ -117,7 +117,9 @@ the map puts on the carriageway beside them:
   lane|half_on_kerb` with `:orientation` (parallel when none), or the older
   `parking:lane:<side|both>=parallel|diagonal|perpendicular|marked` with its
   position `parking:lane:<side>:<orientation>` (the misspelt
-  `parking:lanes:*` read as the older). Parking beside the carriageway
+  `parking:lanes:*` read as the older). For a parking lane, each side's
+  orientation overrides `parking:both:orientation`, even when the lane
+  itself is tagged `parking:both=lane`. Parking beside the carriageway
   (`street_side`, `on_kerb`, a lay-by, `separate`) adds nothing.
 - **Bike lanes**: 1.5 m per side tagged `lane` or `opposite_lane`
   (`cycleway:<side|both>`, or a bare `cycleway` on both sides of a two-way
@@ -237,8 +239,7 @@ value leaves it open: `yes`, `designated`, `permissive`, `destination` and
 `customers`. So a busway whose own tags open it (`access=yes`) is open.
 Only the car's start reads it (`world.json` `car_start`: the longest
 straight stretch of a road the car may use); the road is drawn, graded and
-solid the same either way, and the drive check's runs (`drive.json`) still
-cross cell borders on every vehicle road, a bus road too.
+solid the same either way.
 
 ### Areas above the ground
 
@@ -256,7 +257,6 @@ A build directory holds:
 | Path | What |
 |---|---|
 | `world.json`, `tiles/` | The world tree (docs/TILES3D_FORMAT.md), with `tiles/library.json`, the street objects' models (Street objects, below): the frame, the levels, the cells built (`grid_cells`, the grid cells (T2) built; `cells`, the T2 cells of the hand work they build whole; `sea_cells`, the sea cells (T2 ids, docs/PLACE.md `sea_area`) among the grid cells built, when there are any), the car start, the water level when the place has one; the tiles. |
-| `drive.json` | The game's drive test: straight roads across cell borders (version 2: each leg's `from` is `{ "lat", "lon" }`, 9 decimals; its `dir` east and south). |
 | `stats.json` | Counts per tile and level, mismatched shared sides with their sizes, sizes, times, memory, worst vertical error (tests and measurement). |
 | `todo.json` | The build's data: everything listed, guessed or not drawn. |
 | `ground-check.json` | The ground check's findings. |
@@ -293,7 +293,7 @@ Listed by kind and count, no model yet: `waste_basket`,
 `map`), `traffic_signals`, `traffic_sign` (`traffic_sign=*`,
 `highway=stop`, `highway=give_way`), `traffic_calming` (any value). A
 point of no kind here (a camera) is ignored. The draw ranges are
-those of treasure-island's `street_furniture_kit.gd`; a T0 tile is drawn to about 160 m, so a bench
+those of the earlier project's street furniture; a T0 tile is drawn to about 160 m, so a bench
 or hydrant shown to the end of T0 costs nothing that matters.
 
 **A variant**: a tag that names one wins; else the place's palette for the
@@ -417,7 +417,7 @@ written once a place: `format` `world-harness/object-library`, `version` 2,
 origin on the ground; an object at heading h is turned -h about +Y), and
 per kind with a model its `index`, `radius_m`, `levels`, `draw_m`, `shadow`
 and `variants`. A tree's variant has `models`, each the file the game
-reads from the hosted asset index or local `res://trees` (`file`, `bytes`, `sha256`: the game refuses
+reads from the release's `trees/` (`file`, `bytes`, `sha256`: the game refuses
 another), its `seed`, `dbh_cm`, `height_m`, `crown_radius_m` and its
 `collision`, its trunk: a cylinder of the model's trunk radius up to 0.4 of
 its height or 3 m (docs/TREE_MODELS.md). The harness's own models' variants

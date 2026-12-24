@@ -41,8 +41,7 @@ identity=$(security find-identity -v -p codesigning "$chain" |
   awk -v team="($APPLE_TEAM_ID)" '/Developer ID Application: / && index($0,team) {print $2}')
 [[ "$identity" =~ ^[0-9A-Fa-f]{40}$ ]] || { echo 'Expected exactly one matching Developer ID Application identity' >&2; exit 1; }
 sign() { codesign --force --options runtime --timestamp --keychain "$chain" --sign "$identity" "$1"; }
-app=worldkit.app
-for lib in "$app"/Contents/Frameworks/*.dylib; do sign "$lib"; done
+app=WorldKit.app
 sign "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 ditto -c -k --keepParent "$app" submission.zip
