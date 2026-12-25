@@ -8,7 +8,7 @@ import { freeway, generateSupports } from "../lib/freeway-supports.mjs";
 import { ABOVE_M as BARRIER_ABOVE_M } from "../lib/barrier-tops.mjs";
 import { squareOfPoints } from "../lib/world-tree.mjs";
 import { listInventory } from "../lib/deck-inventory.mjs";
-import { colourOf, drawnBy, slabPieces } from "../lib/structure-file.mjs";
+import { colourOf, slabPieces } from "../lib/structure-file.mjs";
 import { tubeSolids } from "../lib/tube.mjs";
 import { BoxIndex, grow } from "../lib/way-geometry.mjs";
 import { closedSolidFaults } from "../lib/solid-checks.mjs";
@@ -24,12 +24,6 @@ export function buildDecks({
   },
   plans: { groundHeight, deckLandmarks, deckPlan, structuresPlanned, structuresOutside, entrances, vehicleEntrances, railRamps, bankWalls, stairs, tubeOpenings, tubesPlanned },
 }) {
-  // A borne way's listing: its status and structure as any deck's; the
-  // file bearing it (the ids where several do), and who draws which stations.
-  const carriedListing = (plan) => {
-    const ids = [...new Set(structuresPlanned.owners.get(plan.key).map((o) => o.stretch.file.id))];
-    return { structure_file: ids.length === 1 ? ids[0] : ids, drawn_by: drawnBy(plan, structuresPlanned.owners.get(plan.key)) };
-  };
   // A deck across a drawn road or passage with less room under its slab
   // than the way's clearance (its maxheight, else the decks' guess rule's;
   // docs/DECKS.md, A deck across a way): both ways named, a failure of the
@@ -232,7 +226,7 @@ export function buildDecks({
   for (const why of deckFailures) console.log(`decks: FAILS, ${why}`);
 
   return {
-    ownerAt, carriedListing, deckConflicts, drawnDecks, inventoryListed, quarterDecks, drawnRoads, cornerParts, quarterSupports, memberReports, roadEdges,
+    ownerAt, deckConflicts, drawnDecks, inventoryListed, quarterDecks, drawnRoads, cornerParts, quarterSupports, memberReports, roadEdges,
     carriedZones, betweenListed, deckSquare, deckFailures,
   };
 }

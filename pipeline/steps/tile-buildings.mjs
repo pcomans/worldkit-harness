@@ -11,7 +11,8 @@ import { unpaintedNearBoxes } from "./near-boxes.mjs";
 /** Prepare near and far building geometry and check its supports. */
 export function tileBuildings({
   files: { fileBuildings },
-  shapes: { quarterRecords, raisedOf, bandsOf, lookBandsOf, worldAt, drawnGround },
+  quarterRecords,
+  shapes: { raisedOf, bandsOf, lookBandsOf, worldAt, drawnGround },
   layers: { allBuildings },
 }) {
   // Every building's footprint by 50 m cells, so a far level's simplified
@@ -65,61 +66,10 @@ export function tileBuildings({
   console.log(`drawn building boxes resting on nothing at level 0 (rests-on.mjs; each fails the build): ${onNothing.length}`);
   for (const b of onNothing) console.log(`  fails the build: ${b.text}`);
 
-  // How many vertices a border would keep if each side were simplified by
-  // height alone (Douglas–Peucker at the level's vertical tolerance, keeping
-  // every point where the owner along it changes): the cost of exact borders.
-  function simplifiedBorder(mesh, [x0, y0, x1, y1], tolerance) {
-    let kept = 0;
-    for (const [axis, value, low, high] of [[0, y0, x0, x1], [0, y1, x0, x1], [1, x0, y0, y1], [1, x1, y0, y1]]) {
-      const other = 1 - axis;
-      const along = new Map(); // position -> { height, keys }
-      for (const t of mesh.triangles) {
-        if (t.key === "skirt") continue;
-        for (const v of t.corners) {
-          const { point, height } = mesh.vertices[v];
-          if (point[other] !== value || point[axis] < low || point[axis] > high) continue;
-          const at = along.get(point[axis]) ?? { height: -Infinity, keys: new Set() };
-          at.height = Math.max(at.height, height);
-          at.keys.add(t.key);
-          along.set(point[axis], at);
-        }
-      }
-      const points = [...along].sort((p, q) => p[0] - q[0]);
-      const keep = points.map(([, at], k) => k === 0 || k === points.length - 1 || at.keys.size > 1);
-      const stack = [];
-      let from = 0;
-      for (let k = 1; k < points.length; k += 1) {
-        if (!keep[k]) continue;
-        stack.push([from, k]);
-        from = k;
-      }
-      while (stack.length > 0) {
-        const [a, b] = stack.pop();
-        let [worstOff, at] = [tolerance, -1];
-        for (let k = a + 1; k < b; k += 1) {
-          const t = (points[k][0] - points[a][0]) / (points[b][0] - points[a][0]);
-          const off = Math.abs(points[k][1].height - (points[a][1].height + t * (points[b][1].height - points[a][1].height)));
-          if (off > worstOff) [worstOff, at] = [off, k];
-        }
-        if (at >= 0) {
-          keep[at] = true;
-          stack.push([a, at], [at, b]);
-        }
-      }
-      kept += keep.filter(Boolean).length;
-    }
-    return kept - 4; // the corners, counted on two sides each
-  }
-  const onBorder = (mesh, [x0, y0, x1, y1]) => [...new Set(mesh.triangles.filter((t) => t.key !== "skirt").flatMap((t) => t.corners))]
-    .filter((v) => {
-      const [x, y] = mesh.vertices[v].point;
-      return x === x0 || x === x1 || y === y0 || y === y1;
-    }).length;
-
   // The building files' far forms at a far level (2 to 4): each kept or
   // dropped whole by its outline's area as drawn against the level's
   // min_building_m2, as a building in parts.
   const farFileSolids = (items, settings) => items.filter((f) => f.area_m2 >= settings.min_building_m2).map((f) => f.far);
 
-  return { shellsAt, nearBoxes, onNothing, simplifiedBorder, onBorder, farFileSolids };
+  return { shellsAt, nearBoxes, onNothing, farFileSolids };
 }

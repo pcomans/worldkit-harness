@@ -3,17 +3,16 @@ import { join } from "node:path";
 import { compareSourceKeys, round3, stableJson } from "../lib/util.mjs";
 import { groundCheckFailures } from "../lib/ground-check.mjs";
 
-/** Check the ground at every level and write statistics for the emitted bytes. */
+/** Write the ground's check at every level and statistics for the emitted bytes. */
 export function writeStats({
   site: { out, started, gridCells, codes },
   world: { fullCodes },
-  terrain: { sourcesRead },
-  writer: { statsRows, checks, worst, meshSeconds, levelSeconds, keptOffSides },
+  writer: { statsRows, sourcesSeconds, checks, worst, meshSeconds, levelSeconds, keptOffSides },
   treeOutput: { meshed, worldWritten },
 }) {
   // The whole-ground check: every level of the full cells one surface.
   const checked = checks.map((check, level) => {
-    const { all_steps: steps, ...result } = check.result();
+    const { all_steps: steps, ...result } = check;
     return { level, ...result, failures: groundCheckFailures(result), steps: steps.length, steps_listed: steps };
   });
   writeFileSync(join(out, "ground-check.json"), stableJson(checked));
@@ -30,7 +29,7 @@ export function writeStats({
       ...(tag === `l${level}` ? { ground_check_failures: checked[level].failures } : {}),
     }))),
     world_tree: { tiles: worldWritten.tiles, subtrees: worldWritten.subtrees, points_kept_off_sides: keptOffSides },
-    seconds: { sources: round3((sourcesRead - started) / 1000), ...levelSeconds, slowest_tile: meshSeconds.reduce((max, t) => Math.max(max, t), -Infinity), index: round3((finished - meshed) / 1000) },
+    seconds: { sources: sourcesSeconds, ...levelSeconds, slowest_tile: meshSeconds.reduce((max, t) => Math.max(max, t), -Infinity), index: round3((finished - meshed) / 1000) },
     peak_resident_mb: Math.round(process.resourceUsage().maxRSS / 1024),
   }));
   console.log(`Wrote ${statsRows.length} tiles for ${gridCells.length} grid cells (${codes.length} land cells) to ${out} in ${round3((finished - started) / 1000)} s`);

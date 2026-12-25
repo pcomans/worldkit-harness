@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { readSite } from "../pipeline/steps/read-site.mjs";
+import { readArgs, readSite } from "../pipeline/steps/read-site.mjs";
 import { readWorld } from "../pipeline/steps/read-world.mjs";
 import { mapLayers } from "../pipeline/steps/map-layers.mjs";
 import { gradeGround } from "../pipeline/steps/grade-ground.mjs";
@@ -25,7 +25,7 @@ test("the build keys each solve by what it reads, including unreceipted terrain"
   function build(expected, change = () => {}, grade = "--grade") {
     const args = [file, join(dir, "out"), grade, "--start=" + START_CELL];
     using inputs = buildInputs();
-    const site = readSite({ inputs, args, observer: {}, command: args });
+    const site = readSite({ run: readArgs({ args, observer: {}, command: args }), inputs });
     const world = readWorld({ site });
     const layers = mapLayers({ site, world });
     change(layers);

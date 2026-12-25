@@ -65,7 +65,7 @@ export const STRUCTURE_WIDTHS_M = Object.freeze({
 });
 // Exclusive upper bound on mapped and lane-derived road widths.
 export const MAX_ROAD_WIDTH_M = 50;
-export const SURVEY_WIDTH = Symbol("measured road width");
+export const SURVEY_WIDTH = "measured width, m";
 export const STEPS_WIDTH_M = 2;
 
 // Highway values on a line deliberately drawn as nothing, each with why

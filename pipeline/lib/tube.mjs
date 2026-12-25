@@ -73,6 +73,12 @@ function along(line, S, s) {
   return { p: [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])], d, n: [-d[1], d[0]] };
 }
 
+/** The top of a tube's shell at s along its frame way. */
+const roofTopAt = ({ levels, frame, roof }, s) => {
+  const l = levels.at(-1);
+  return topAt(l.plan, l === frame ? s : project(l.line, along(frame.line, frame.S, s).p).s) + l.clear_m + roof;
+};
+
 /**
  * The files' tubes against the build's plan (docs/STRUCTURES.md, A tube).
  * files: the tree's structure files [{ id, body }]; plans: planDecks'
@@ -158,7 +164,7 @@ export function planTubes({ files, plans, entries, owners, groundAt, roads = [] 
           return { top, edges, thickness: r.thickness_m, clear: levels[k].clear_m };
         });
         const bottom = at[0].top - at[0].thickness - invert;
-        const top = at.at(-1).top + at.at(-1).clear + roof;
+        const top = roofTopAt({ levels, frame, roof }, s);
         return { s, p, d, n, levels: at, bottom, top, frameTop: at[levels.indexOf(frame)].top };
       };
       const samples = [];
@@ -705,7 +711,7 @@ export function seeThroughClasses(tubes, ways) {
       const q = project(t.frame.line, spot.at);
       // Square across the frame's line (not past its ends) within the tube's ends: in its shell, or beside it along its length.
       const across = Math.abs(q.d - Math.abs(q.off)) <= MM && q.s >= t.ends[0] - MM && q.s <= t.ends[1] + MM;
-      if (across && q.d <= t.H + MM) return Math.abs(spot.top_m - t.sectionOf(q.s).top) <= THROUGH_GROUND_M ? "roof" : "other";
+      if (across && q.d <= t.H + MM) return Math.abs(spot.top_m - roofTopAt(t, q.s)) <= THROUGH_GROUND_M ? "roof" : "other";
       if (across) return "other";
     }
     return near.some(({ t, lines }) => lines.some((l) => project(l, spot.at).d <= t.H + MM)) ? "approach" : "other";

@@ -20,8 +20,7 @@ import { T_LEVELS, tileBounds } from "../pipeline/lib/quad-grid.mjs";
 import { readSwatchLibrary, tileMaterials } from "../pipeline/lib/swatch-library.mjs";
 import { tileStage } from "../pipeline/lib/tile-meshes.mjs";
 import { tileGlb } from "../pipeline/lib/tiles3d-write.mjs";
-import { createTileWriter } from "../pipeline/steps/create-tile-writer.mjs";
-import { temporaryDir } from "./helpers.mjs";
+import { withBuildings } from "../pipeline/lib/land-tiles.mjs";
 import { editGlb } from "./cesium/tileset-glb.mjs";
 import { wheelNow, wheelOnly } from "./fixtures/building-files.mjs";
 import { pieceTriangles, readTreeTile } from "./reader.mjs";
@@ -92,15 +91,11 @@ test("even coincident pieces with identical materials and colours keep their bui
     return buildingFileSolids(file, building, fitCheck(building, { ...wheelNow(), map_id })).near;
   };
   const first = draw("w900600", "brick.0", "glass.1");
-  const writer = createTileWriter({
-    site: { out: temporaryDir(), place: {}, projection, lattice: { rect: () => rectMm }, keepOffOf: () => [1, 1, 1, 1] },
-    plans: {}, observer: {},
-  });
   const address = { L: T_LEVELS[0], x: X0, y: Y0 };
+  const land = tileStage({ palette: [], vertices: [], triangles: [], buildings: [], barriers: [], pieces: [], decks: [], objects: [] }, { level: 0, rect: rectMm, skirt_m: 0.55, name: "made up" });
   const decode = (second) => {
-    const mesh = { vertices: [], triangles: [], buildings: [], barriers: [], pieces: [first, second] };
-    writer.writeTile(address, mesh, writer.ALL_LEVELS[0]);
-    return readTreeTile(writer.worldTiles.at(-1).glb, { ...address, projection });
+    const stage = withBuildings(land, rectMm, { buildings: [], pieces: [first, second], pads: [] });
+    return readTreeTile(tileGlb(stage, { ...address, rectMm, projection, materials: MATERIALS }), { ...address, projection });
   };
   const before = decode(draw("w900601", "brick.0", "glass.1"));
   const second = draw("w900601", "brick.1", "glass.2");

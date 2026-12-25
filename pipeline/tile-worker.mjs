@@ -10,6 +10,7 @@ import { meshPlanned, traceBorders } from "./lib/slice.mjs";
 import { cachedMesher, savedBand } from "./lib/mesh-window.mjs";
 import { openSurface } from "./lib/shared-surface.mjs";
 import { round3 } from "./lib/util.mjs";
+import { finishTile, openTiles } from "./lib/land-tiles.mjs";
 import { openWalls, placedTile } from "./walls/placed-tile.mjs";
 import { openScene, stockTile } from "./walls/transfer/tiles.mjs";
 
@@ -52,6 +53,8 @@ const tasks = {
   // One tile for the wall fitter, and with its fitted walls and ground.
   stockTile: ({ scene, dst, row }) => stockTile(sharedValue(scene, openScene), dst, row),
   placeWalls: ({ placement, ...tile }) => placedTile(sharedValue(placement, openWalls), tile),
+  // One tile of the land with its buildings, as the game reads it.
+  finishTile: ({ land, ...tile }) => finishTile(sharedValue(land, openTiles), tile),
   compressedSize: ({ glb }) => brotliCompressSync(glb).length,
 };
 

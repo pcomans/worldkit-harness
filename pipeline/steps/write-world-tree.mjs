@@ -73,15 +73,12 @@ export function writeWorldTree({
   // written (owner, 2026-12-03; docs/TILES3D_DECISIONS.md D25).
   refuseDifferingSides(worldTiles);
   rmSync(join(out, "tiles"), { recursive: true, force: true });
-  // Wall fitting can replace a tile after staging. Only omit an unchanged
-  // candidate, after the normal checks have seen the complete baked world.
+  // Only omitted after the normal checks have seen the complete baked world.
   const cells = new Set(gridCells.map(c => c.id));
   const built = (x, y) => cells.has(tileId(16, x, y));
   const tiles = worldTiles.map((t, i) => {
     const { L, x, y } = t;
-    const candidate = waterCandidates.get(tileId(L, x, y));
-    if (!candidate || !fullFootprint(L, x, y, built) ||
-        (candidate !== t.glb && !Buffer.from(candidate).equals(t.glb))) return t;
+    if (!waterCandidates.has(tileId(L, x, y)) || !fullFootprint(L, x, y, built)) return t;
     Object.assign(statsRows[i], { open_water: true, bytes: 0, brotli_bytes: 0 });
     return { L, x, y, openWater: true };
   });

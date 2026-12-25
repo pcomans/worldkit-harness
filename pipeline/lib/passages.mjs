@@ -381,7 +381,6 @@ export function readAsDrawn(mapFeatures, land) {
 export function asDrawn(features, drawn) {
   return features.map((f) => {
     if (!drawn.has(f.source_key)) return f;
-    // Rest keeps the measured width, which a symbol names (classify.mjs SURVEY_WIDTH).
     const { tunnel, ...tags } = f.tags;
     return { ...f, tags, passage: tunnel };
   });

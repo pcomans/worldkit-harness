@@ -7,27 +7,19 @@ import { cuttingRoads, planRailRamps } from "./plan-rail-ramps.mjs";
 import { lineCrossings } from "../lib/geometry.mjs";
 import { compareSourceKeys, round3 } from "../lib/util.mjs";
 import { project } from "../lib/ground-moves.mjs";
+import { surveyHeightOf } from "../lib/road-ground.mjs";
 import { pieceReplacements } from "../lib/pieces.mjs";
 import { DECK_SPOT } from "../lib/world-tree.mjs";
 import { checkPlanned } from "../lib/structure-file.mjs";
 import { faceFootprint, piecesInShells, planTubes } from "../lib/tube.mjs";
 import { clearanceOf, maxheightOf, planDecks, roadNetwork } from "../lib/decks.mjs";
 
-/** Reconcile the ground, decks, hand-built structures and tunnel portals. */
-export function planStructures({
-  site: { place, projection, raster, deckInPlace, piers, water, inPlace },
-  world: { tree, decksMeasured, pieces },
-  layers: {
-    all, allBuildings, surveyHeight, passagePlan, features, structureFiles, deckNewer, deckEntries, carried, decksOverPassages, betweenDecks,
-    structures, deckPlanned, deckAsGround, areas,
-  },
-  terrain: { nearSurface, graded },
-}) {
-  // A pinned view of a point on a way (docs/GRADING.md, The gate on the
-  // shipped road): world [x, height, z] of the point, the way's direction
-  // there, and the place 12 m back along it: `from`
-  // with its `heading`, and as the player's --at takes it (player/README.md).
-  function viewOf(line, at, field) {
+/** A pinned view of a point on a way (docs/GRADING.md, The gate on the
+ * shipped road): world [x, height, z] of the point, the way's direction
+ * there, and the place 12 m back along it: `from`
+ * with its `heading`, and as the player's --at takes it (player/README.md). */
+export function viewIn(projection) {
+  return (line, at, field) => {
     let best = null;
     for (let k = 1; k < line.length; k += 1) {
       const [a, b] = [line[k - 1], line[k]];
@@ -47,23 +39,23 @@ export function planStructures({
       heading: round3(heading),
       player: [...projection.toLonLat(back).reverse().map((v) => v.toFixed(7)), "ground", round3(heading)].join(","),
     };
-  }
+  };
+}
 
+/** Reconcile the ground, decks, hand-built structures and tunnel portals. */
+export function planStructures({
+  site: { place, projection, raster, deckInPlace, piers, water, inPlace },
+  world: { tree, decksMeasured, pieces },
+  layers: {
+    all, allBuildings, surveyHeight, passagePlan, features, structureFiles, deckNewer, deckEntries, carried, decksOverPassages, betweenDecks,
+    structures, deckPlanned, deckAsGround, areas,
+  },
+  terrain: { nearSurface, graded },
+}) {
+  const viewOf = viewIn(projection);
   const materialOf = (key) => (key === "terrain" ? "terrain" : key.startsWith("sea") ? "water" : key === "skirt" ? "skirt" : key.startsWith("road:") ? `road_${key.slice(5)}` : areas.find((entry) => `area:${entry.feature.source_key}` === key).material);
   const nearGridM = nearSurface.gridM ?? place.terrain_grid_m;
-  const groundHeight = (x, y) => {
-    const [i, j] = [Math.floor(x / nearGridM), Math.floor(y / nearGridM)];
-    const [u, v] = [x / nearGridM - i, y / nearGridM - j];
-    const corners = u >= v ? [[1 - u, i, j], [u - v, i + 1, j], [v, i + 1, j + 1]] : [[1 - v, i, j], [v - u, i, j + 1], [u, i + 1, j + 1]];
-    let sum = 0;
-    for (const [w, a, b] of corners) {
-      if (w === 0) continue;
-      const h = nearSurface.vertexElevation(a, b);
-      if (h == null) return null;
-      sum += w * h;
-    }
-    return sum;
-  };
+  const groundHeight = surveyHeightOf(nearSurface, nearGridM);
   // The decks (docs/DECKS.md): each structure way drawn as its own plain
   // slab at the heights the survey measures where they pass the trust rules,
   // else by the guess rule (decks.mjs planDecks); the ground never reads

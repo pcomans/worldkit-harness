@@ -3,12 +3,34 @@ import { clipLine, lineCrossings, pointInMultiPolygon } from "../lib/geometry.mj
 import { round3 } from "../lib/util.mjs";
 import { MAX_MOVE_M } from "../lib/way-check.mjs";
 import { ATTACH_M, attributeMoves, project } from "../lib/ground-moves.mjs";
-import { structureSpots, withCovers } from "../lib/unsolved.mjs";
+import { structureSpots } from "../lib/unsolved.mjs";
 import { fittedDescription } from "../walls/diagnostics.mjs";
 import { wallGroups } from "../lib/wall-steps.mjs";
 import { holeAlong, sidewalkHoles } from "../lib/sidewalk-holes.mjs";
 import { onlyBefore } from "../lib/piece-spots.mjs";
 import { deckTopAt, findSmears, groundSeenIndex, smearAt } from "../lib/decks.mjs";
+
+/** The ground a spot is looked at on, its range along an area's outline, and
+ * a map object's own geometry: a way's line, or an area's outer rings' points
+ * (for a spot's square in the world tree). */
+export function issueQueries({ features, nearSurface, nearGridM, groundHeight }) {
+  const featureOf = new Map(features.map((f) => [f.source_key, f]));
+  const mapGeometryOf = (key) => {
+    const f = featureOf.get(key);
+    return f?.line ?? (f?.area ? f.area.flatMap((polygon) => polygon[0]) : null);
+  };
+  const outlineRange = (shape) => {
+    const heights = [];
+    for (const polygon of shape) for (const ring of polygon) for (let e = 0; e < ring.length; e += 1) {
+      const [a, b] = [ring[e], ring[(e + 1) % ring.length]];
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      for (let t = 0; t < length; t += 1) heights.push(groundHeight(a[0] + ((b[0] - a[0]) * t) / length, a[1] + ((b[1] - a[1]) * t) / length));
+    }
+    const known = heights.filter((h) => h != null);
+    return known.length ? Math.max(...known) - Math.min(...known) : 0;
+  };
+  return { viewField: { vertexElevation: nearSurface.vertexElevation, gridM: nearGridM }, outlineRange, mapGeometryOf };
+}
 
 /** Locate suspect structures, grade changes and discontinuities. */
 export function findIssues({
@@ -22,18 +44,8 @@ export function findIssues({
 }) {
   // The spots no rule solves (docs/GRADING.md, Unsolved spots), each from
   // what the build found above, with the place's decisions: todo.json.
-  const viewField = { vertexElevation: nearSurface.vertexElevation, gridM: nearGridM };
   const wallLines = new Map(all.barriers.map(({ feature }) => [feature.source_key, feature.line]));
-  const outlineRange = (shape) => {
-    const heights = [];
-    for (const polygon of shape) for (const ring of polygon) for (let e = 0; e < ring.length; e += 1) {
-      const [a, b] = [ring[e], ring[(e + 1) % ring.length]];
-      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      for (let t = 0; t < length; t += 1) heights.push(groundHeight(a[0] + ((b[0] - a[0]) * t) / length, a[1] + ((b[1] - a[1]) * t) / length));
-    }
-    const known = heights.filter((h) => h != null);
-    return known.length ? Math.max(...known) - Math.min(...known) : 0;
-  };
+  const { viewField, outlineRange, mapGeometryOf } = issueQueries({ features, nearSurface, nearGridM, groundHeight });
   // Why a road may move far, where the data shows it: a structure way within
   // ATTACH_M of its largest move (the bare-earth survey under or beside a
   // deck is interpolated, or carries the deck).
@@ -86,15 +98,8 @@ export function findIssues({
       ...(missing > 0 && { missing_wall_m: round3(missing) }),
     };
   });
-  // A map object's own geometry as the snapshot has it: a way's line, or an
-  // area's outer rings' points (for a spot's square in the world tree).
-  const featureOf = new Map(features.map((f) => [f.source_key, f]));
   // The smears under decks found with the large moves (below).
   const deckSmears = [];
-  const mapGeometryOf = (key) => {
-    const f = featureOf.get(key);
-    return f?.line ?? (f?.area ? f.area.flatMap((polygon) => polygon[0]) : null);
-  };
   // Sidewalks over a hole in the survey, each sized by what is left of the
   // hole in the ground as drawn: a piece that fills it leaves none.
   const holeItems = sidewalkHoles(features, surveyHeight, { skip: structures.ways }).filter((h) => inPlace(h.at)).map((h) => {
@@ -103,6 +108,8 @@ export function findIssues({
       did: `kept the survey's ground, which drops ${round3(h.depth_m)} m under the sidewalk and rises again on every side, over ${h.length_m} m of it: a hole open when the survey was flown, or a real one`,
       size_m: left?.depth_m ?? 0, size: "the depth of the hole along the sidewalk in the ground as drawn", survey_depth_m: round3(h.depth_m), length_m: h.length_m };
   });
+  const wayLines = new Map(features.filter((f) => f.line).map((f) => [f.source_key, f.line]));
+  const lineOfKey = (key) => wayLines.get(key) ?? null;
   // The covered stretches under a structure, each its own item; a mouth's is the tunnel_mouth's.
   const coveredItems = [];
   const coveredZones = [];
@@ -129,7 +136,7 @@ export function findIssues({
       // road (a road under one deck twice is two items, each its own
       // crossing), or the road's mapped end on the tunnel's node (a mouth);
       // never the stretch the build widens, which moves with the rules.
-      const crossings = r.kind === "mouth" ? [] : r.by.flatMap((key) => lineCrossings(line, featureOf.get(key)?.line ?? []).map((c) => c.point))
+      const crossings = r.kind === "mouth" ? [] : r.by.flatMap((key) => lineCrossings(line, lineOfKey(key) ?? []).map((c) => c.point))
         .filter((p) => {
           const s = project(line, p).s;
           return s >= r.footprint[0] - 0.5 && s <= r.footprint[1] + 0.5;
@@ -150,6 +157,7 @@ export function findIssues({
   // the pieces where the place has any, for what a footprint touches; and
   // each item's size without them.
   const groundOf = new Map();
+  const patchGround = new Map(); // a listed patch -> its field vertices (plan x and y in turn)
   const sizeBeforeOf = new Map(holeItems.map((i) => [i.id, i.survey_depth_m]));
   const pairs = (xy) => Array.from({ length: xy.length / 2 }, (_, k) => [xy[2 * k], xy[2 * k + 1]]);
   if (graded) {
@@ -176,7 +184,6 @@ export function findIssues({
     // cut into it is judged against that line, not the survey (ground-field
     // judged), and every smear is listed with both numbers.
     if (decksMeasured) {
-      const lineOfKey = (key) => featureOf.get(key)?.line ?? null;
       const seenAt = groundSeenIndex([...decksMeasured.entries.values()], lineOfKey);
       const under = graded.report.covered.filter((r) => r.kind === "under").map((r) => ({ key: r.source_key, line: graded.lines[r.source_key], half_m: half(r.source_key), from_m: r.from_m, to_m: r.to_m, by: r.by }));
       deckSmears.push(...findSmears(under, { seenAt, surveyAt: (q) => surveyHeight(q[0], q[1]), deckOver: deckTopAt(drawnDecks) }));
@@ -199,13 +206,17 @@ export function findIssues({
       before = attributeMoves({ field: judge(fieldBefore), ...attribution });
       console.log(`without the pieces: the field ready in ${round3((fieldDone - t0) / 1000)} s, its moves attributed in ${round3((performance.now() - fieldDone) / 1000)} s; resident ${Math.round(rss0 / 2 ** 20)} → ${Math.round(process.memoryUsage().rss / 2 ** 20)} MB`);
     }
-    // A patch as listed (world x, z), with its covers(at) for the accepts.
-    const listedPatch = (p) => withCovers({
-      at: [round3(p.at[0]), round3(-p.at[1])], move_m: round3(p.move_m), area_m2: round3(p.area_m2), excess_m3: round3(p.excess_m3),
-      box: [round3(p.box[0]), round3(-p.box[3]), round3(p.box[2]), round3(-p.box[1])],
-      by: p.by.map((b) => ({ key: b.key, move_m: round3(b.move_m) })),
-      step_m: round3(p.step_m), step_at: p.step_at ? [round3(p.step_at[0]), round3(-p.step_at[1])] : null,
-    }, p.xy, (at) => [at[0], -at[1]]);
+    // A patch as listed (world x, z).
+    const listedPatch = (p) => {
+      const patch = {
+        at: [round3(p.at[0]), round3(-p.at[1])], move_m: round3(p.move_m), area_m2: round3(p.area_m2), excess_m3: round3(p.excess_m3),
+        box: [round3(p.box[0]), round3(-p.box[3]), round3(p.box[2]), round3(-p.box[1])],
+        by: p.by.map((b) => ({ key: b.key, move_m: round3(b.move_m) })),
+        step_m: round3(p.step_m), step_at: p.step_at ? [round3(p.step_at[0]), round3(-p.step_at[1])] : null,
+      };
+      patchGround.set(patch, p.xy);
+      return patch;
+    };
     for (const item of [...structureItems, ...wallItems, ...coveredItems, ...movedItems]) {
       const size = sizes.get(item.id);
       const sizeBefore = before?.sizes.get(item.id);
@@ -234,6 +245,6 @@ export function findIssues({
 
   return {
     viewField, outlineRange, maxMove, structureItems, wallItems, deckSmears, mapGeometryOf, coveredItems, movedItems, groundItems, holeItems,
-    groundOf, sizeBeforeOf,
+    groundOf, sizeBeforeOf, patchGround,
   };
 }

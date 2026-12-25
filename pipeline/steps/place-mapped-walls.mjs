@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { MATERIALS } from "../lib/tile-meshes.mjs";
 import { extract, planNoWalls } from "../walls/transfer/tiles.mjs";
 
 /** Reconcile the whole fit with actual roads, decks, roofs and openings.
@@ -13,7 +14,7 @@ export async function placeMappedWalls({ workers, fit, site, layers, plans, wall
     origin: site.place.origin, clip: site.builtLand, barrierLines: walls.barrierLines,
     ...(site.builtLand !== site.wholeLand && { placeClip: site.wholeLand }),
     tubeOpenings: plans.tubeOpenings.map(o => o.polygon),
-    openings: layers.openings, materials: writer.materials,
+    openings: layers.openings, materials: MATERIALS,
   }, { tiles: writer.worldTiles, metadata: null });
   const stock = join(root, "stock"), dir = join(root, "placement");
   if (!fit.survey.ways) planNoWalls(scene, dir);

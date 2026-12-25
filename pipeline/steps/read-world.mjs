@@ -9,6 +9,14 @@ import { compareSourceKeys } from "../lib/util.mjs";
 import { checkFootprints, pieceGround, pieceMesh, readPiece } from "../lib/pieces.mjs";
 import { readDecks, readRoofShapes, readTrees, loadWorldTree, readHeights } from "../lib/world-tree.mjs";
 
+/** The world tree (docs/WORLD.md): the place's decisions, pieces and buildings,
+ * one folder each, in T2 squares; --world=<folder> stands in for the place's
+ * `world` (a scratch copy of the tree). Null without one. */
+export function readTree({ option, place, placeCodes, seaCodes }) {
+  const root = option("world") ?? place.world ?? null;
+  return root ? loadWorldTree(root, { origin: place.origin, placeId: place.id, placeCells: [...placeCodes, ...seaCodes] }) : null;
+}
+
 /** Resolve hand work, derived inputs, start cells and the build extent. */
 export function readWorld({
   site: {
@@ -16,11 +24,9 @@ export function readWorld({
     keepOffOf, gridCells, codes, startable,
   },
 }) {
-  // The world tree (docs/WORLD.md): the place's decisions and pieces, one
-  // folder each, in T2 squares; --world=<folder> stands in for the
-  // place's `world` (a scratch copy of the tree).
-  const worldRoot = option("world") ?? place.world ?? null;
-  const tree = worldRoot ? loadWorldTree(worldRoot, { origin: place.origin, placeId: place.id, placeCells: [...placeCodes,...seaCodes] }) : null;
+  // The land is made without the buildings' folders: none of them can change it.
+  const { buildingFolders: _, buildingFiles: __, lookFiles: ___, memberFiles: ____, ...land } = readTree({ option, place, placeCodes, seaCodes }) ?? {};
+  const tree = land.root ? land : null;
   const decisions = tree?.decisions ?? {};
   const wallPurposes = tree ? readWallPurposes(tree.root, place, [...placeCodes,...seaCodes]) : [];
   // The measured roof heights (docs/HEIGHTS.md): the tree's heights files,
@@ -97,8 +103,8 @@ export function readWorld({
   const outlineShiftM = levelsOutlineShiftM(place.far_levels);
   const surveyGapsFound = surveyGaps({ surface: rawSurface, gridM: place.terrain_grid_m, cells: gridCells.map((cell) => ({ code: cell.id, rect: cell.rect.map((v) => v / 1000) })), clip, water, projection, outlineShiftM, knownSea: seaCodes.map((code) => seaRects.get(code).map((v) => v / 1000)) });
   if (surveyGapsFound.land.length) throw new Error(surveyGapsText(surveyGapsFound.land, { water, marginM: surveyGapsFound.marginM, seaCells: isSea }));
-  const noDataOutside = Object.values(surveyGapsFound.outside).reduce((sum, n) => sum + n, 0);
-  if (noDataOutside) console.log(`no data in the survey outside the outline, drawn as sea (todo.json no_data_outside_outline): ${noDataOutside} vertices in ${Object.keys(surveyGapsFound.outside).length} cells`);
+  const noDataOutside = { vertices: Object.values(surveyGapsFound.outside).reduce((sum, n) => sum + n, 0), cells: surveyGapsFound.outside };
+  if (noDataOutside.vertices) console.log(`no data in the survey outside the outline, drawn as sea (todo.json no_data_outside_outline): ${noDataOutside.vertices} vertices in ${Object.keys(noDataOutside.cells).length} cells`);
   // The x2 and x4 blocks with data: every cell of each a unit of the coarse
   // levels' partitions, labelled by kind ("pad" for a cell without data).
   // The T3 and T4 tiles (grid levels 15 and 14) over the grid cells built.
@@ -133,6 +139,6 @@ export function readWorld({
 
   return {
     tree, decisions, wallPurposes, heightsRead, heights, roofsRead, roofShapes, roofChoices, decksRead, decksMeasured, decksSurveyDiffers, treesRead, pieces, piecesElsewhere,
-    startCodes, kindOf, fullCodes, quarters, surveyGapsFound, noDataOutside, x2Blocks, x4Blocks, near, whole,
+    startCodes, kindOf, fullCodes, quarters, noDataOutside, x2Blocks, x4Blocks, near, whole,
   };
 }

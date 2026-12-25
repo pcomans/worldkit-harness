@@ -16,6 +16,15 @@ import { applyDeckProfiles } from "../lib/deck-profile.mjs";
 import { checkCarried, tubeWays } from "../lib/structure-file.mjs";
 import { hiddenUnder, decksBetween, guessedDecksOverPassages, deckWays, decksOnGround, maxheightNotRead, stretchesBetween } from "../lib/decks.mjs";
 
+/** Whether a mapped line or area is on the land `clip`. A block that is only
+ * sea has no land for a feature to be on. */
+export function featureIn(clip) {
+  const clipBox = clip.length ? bounds(clip) : null;
+  return (f) => clipBox != null && (f.line
+    ? boundsOverlap(bounds([[f.line]]), clipBox) && clipLine(f.line, clip).length > 0
+    : boundsOverlap(bounds(f.area), clipBox) && (f.area.some((polygon) => polygon[0].some((p) => pointInMultiPolygon(p, clip))) || pointInMultiPolygon(clip[0][0][0], f.area)));
+}
+
 /** Classify source features and assign ground, road, structure and building ownership. */
 export function mapLayers({
   site: { place, water, projection, surface, mapFeatures, clip, piers, placeCodes, seaCodes, deckInPlace, builtIds },
@@ -175,9 +184,7 @@ export function mapLayers({
   // rules do not know is a listed fault, never a silent hole.
   // A block that is only sea has no land for a feature to be on.
   const clipBox = clip.length ? bounds(clip) : null;
-  const featureInPlace = (f) => clipBox != null && (f.line
-    ? boundsOverlap(bounds([[f.line]]), clipBox) && clipLine(f.line, clip).length > 0
-    : boundsOverlap(bounds(f.area), clipBox) && (f.area.some((polygon) => polygon[0].some((p) => pointInMultiPolygon(p, clip))) || pointInMultiPolygon(clip[0][0][0], f.area)));
+  const featureInPlace = featureIn(clip);
   // What the map puts below the ground (classify.mjs belowGround,
   // belowGroundDrops; docs/SHAPES.md, Buildings (h)): every building,
   // barrier, steps or area in the place a rule draws as nothing for it,

@@ -1,5 +1,5 @@
-// Reuse the real graded context, tile writer and player. Work only from
-// pre-serialization data, verifying a byte-identical control first.
+// The scene the build recorded: read for the wall fitter, and written again
+// with its walls placed.
 import fs from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
@@ -7,9 +7,6 @@ import { createHash } from "node:crypto";
 import { deserialize } from "node:v8";
 import { zstdDecompressSync } from "node:zlib";
 import { createProjection } from "../../lib/projection.mjs";
-import {
-  tileGlb,
-} from "../../lib/tiles3d-write.mjs";
 import { barrierOpenings } from "../../lib/lines-and-points.mjs";
 import { barrierStretches } from "../../lib/severe-barriers.mjs";
 
@@ -347,9 +344,6 @@ function facesOf(stage, node, colours) {
 /** One tile as the wall fitter reads it: its ground in a file in dst, and its record. */
 export function stockTile({ load }, dst, row) {
   const { stage, args, barriers } = load(row);
-  const baseline = tileGlb(stage, args);
-  if (digest(baseline) !== row.sha256)
-    throw Error("Control replay differs on " + row.id);
   const owners = barrierOwners(barriers);
   removeReplaced(stage, owners, new Set());
   const land = [];
@@ -395,7 +389,6 @@ export async function extract(dir, dst, workers) {
     records,
   });
   fs.writeFileSync(join(dst, "input.sha256"), inputHash + "\n", { flag: "wx" });
-  console.log("All control tiles reproduced exactly", records.length);
 }
 
 /** The fitter's plan for a scene, checked against it, with the scene opened. */
@@ -405,13 +398,12 @@ export function openPlacement({ dir, input }) {
   return { origin: context.origin, load, materials, input, plan, selected: new Set(plan.ways) };
 }
 
-/** One tile with its fitted walls and ground: { stage, edit (its part of the
- * plan, or null), originals (the replaced ground's own positions), barriers,
- * glb (null where nothing changed: the tile the build has stands) }. */
+/** One tile with its fitted walls and ground: { stage, args, edit (its part of
+ * the plan, or null), originals (the replaced ground's own positions),
+ * barriers }. */
 export function fitTile({ load, materials, input, plan, selected }, row) {
   const { stage, args, barriers } = load(row);
   const edit = Object.hasOwn(plan.tiles, row.id) ? planTile(input, plan, row.id) : null;
-  const boxes = stage.barrier_boxes;
   removeReplaced(stage, barrierOwners(barriers), selected);
   // replaceGround assigns new buffers: these are the old ones.
   const originals = edit?.ground.map(e => stage.parts[e.part]?.positions);
@@ -419,33 +411,29 @@ export function fitTile({ load, materials, input, plan, selected }, row) {
     replaceGround(stage, edit.ground);
     addPieces(stage, edit.pieces, materials);
   }
-  // A removed barrier can change a tile even without a plan entry.
-  const unchanged = !edit && stage.barrier_boxes === boxes;
-  return { stage, edit, originals, barriers, glb: unchanged ? null : tileGlb(stage, args) };
+  return { stage, args, edit, originals, barriers };
 }
 
-/** Every tile of the scene with its walls placed, fitted and read back on the
- * workers (placed-tile.mjs). stock: the build's own tiles in index order
- * (the recorder verified them and extract replayed them). ask(row): what
- * else the tile's task needs; inspect(row, placed, glb): each, in order. */
-export async function fitTiles(dir, input, { workers, stock, ask, inspect }) {
+/** Every tile of the scene with its walls placed, fitted, read back and
+ * written to the folder `land` on the workers (placed-tile.mjs). ask(row):
+ * what else the tile's task needs; inspect(row, placed): each, in order.
+ * Returns the number of pieces placed. */
+export async function fitTiles(dir, input, { workers, land, ask, inspect }) {
   const { context, sourceHash } = openScene(dir);
   const { plan } = readPlan(input, sourceHash);
-  const tiles = [], seen = new Set();
+  const seen = new Set();
   let pieces = 0;
   using placement = workers.share("wall placement", { dir, input });
   await workers.inOrder(context.index.length, (k) => {
     const row = context.index[k];
-    return { name: `walls placed on tile ${row.id}`, task: "placeWalls", data: { placement, row, ...ask?.(row) } };
+    return { name: `walls placed on tile ${row.id}`, task: "placeWalls", data: { placement, row, land, ...ask?.(row) } };
   }, (k, placed) => {
-    const row = context.index[k], { L, x, y } = row;
+    const row = context.index[k];
     if (placed.pieces !== null) {
       seen.add(row.id);
       pieces += placed.pieces;
     }
-    const glb = placed.glb ? Buffer.from(placed.glb.buffer, placed.glb.byteOffset, placed.glb.length) : stock[k].glb;
-    inspect?.(row, placed, glb);
-    tiles.push({ L, x, y, glb });
+    inspect?.(row, placed);
   });
   if (seen.size !== Object.keys(plan.tiles).length)
     throw Error("Unplaced tiles");
@@ -454,7 +442,7 @@ export async function fitTiles(dir, input, { workers, stock, ask, inspect }) {
     if (coverage.length !== plan.ways.length || coverage.some(row => row.sections !== 0))
       throw Error("Empty plan for a nonempty placement");
   }
-  return { tiles, pieces };
+  return pieces;
 }
 
 if (import.meta.main) {

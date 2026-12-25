@@ -602,7 +602,8 @@ test("TF2-11b: a level running the frame's way: its u_m to its own left, the fra
 // shell, along a level's way or a way meeting it at an end, within the
 // shell's half width); anything else other, so a new spot shows.
 test("TF2-11c, seeThroughClasses: roof inside the shell at its top; approach along a level's way or one meeting it, outside the shell; other elsewhere", () => {
-  const tube = { frame: { line: [[0, 0], [100, 0]] }, ends: [0, 100], H: 6.8, levels: [{ line: [[0, 0], [100, 0]] }, { line: [[100, -1], [0, -1]] }], sectionOf: () => ({ top: 16 }) };
+  const levels = [[[0, 0], [100, 0]], [[100, -1], [0, -1]]].map((line, k) => ({ line, S: [0, 100], clear_m: 5, plan: { stations: [0, 100].map((s) => ({ s, z: 5 * (k + 1) })) } }));
+  const tube = { frame: levels[0], ends: [0, 100], H: 6.8, levels, roof: 1 };
   const ways = [{ key: "w1", line: [[-60, -1], [0, -1]] }, { key: "w2", line: [[100, 0], [160, 0]] }, { key: "w3", line: [[-60, 40], [0, 40]] }];
   const classOf = seeThroughClasses([tube], ways);
   assert.equal(classOf({ at: [50, 3], top_m: 16 }), "roof");

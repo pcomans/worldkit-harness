@@ -508,8 +508,9 @@ test("the CLI refuses a wrong command", () => {
   }
 });
 
-test("a run that stopped leaves its checkpoints to the next run of the same inputs, never to other inputs, and a complete build none", async () => {
-  const w = world();
+test("a stopped run leaves its checkpoints, and a complete one its land, to runs that differ only in buildings", async () => {
+  const hero = "made-up-place/world/16/54614/47331/buildings/w200/building.json";
+  const w = world({ [hero]: "{}" });
   try {
     // Saves one step, then stops the first time; the next run lists what it was given.
     const script = `
@@ -517,8 +518,9 @@ test("a run that stopped leaves its checkpoints to the next run of the same inpu
       const dir = process.env.WK_CHECKPOINTS;
       const given = existsSync(dir) ? readdirSync(dir) : [];
       appendFileSync(${JSON.stringify(join(w.root, "given.log"))}, JSON.stringify(given) + "\\n");
-      mkdirSync(dir + "/tiles", { recursive: true });
+      if (!given.includes("land")) mkdirSync(dir + "/tiles", { recursive: true });
       if (process.env.FAKE_BUILD === "stop") { mkdirSync(dir + "/.tiles-cut"); process.exit(3); }
+      if (process.env.FAKE_BUILD === "ok") mkdirSync(dir + "/land", { recursive: true });
       if (process.env.FAKE_BUILD === "change-data") writeFileSync(process.env.FAKE_BUILD_DATA, "changed while building");
       mkdirSync(process.argv.at(-1), { recursive: true });
       writeFileSync(process.argv.at(-1) + "/world.json", "{}");
@@ -526,22 +528,37 @@ test("a run that stopped leaves its checkpoints to the next run of the same inpu
     `.replaceAll("\\\\n", "\\n");
     const command = (_src, _place, out) => [process.execPath, "--input-type=module", "-e", script, out];
     const given = () => readFileSync(join(w.root, "given.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const lands = () => readdirSync(join(w.store, "checkpoints"));
     const stopped = await w.run("stop", { command });
     assert.equal(stopped.state, "failed");
-    assert.deepEqual(readdirSync(join(w.store, "checkpoints")), [stopped.key]);
+    const [first] = lands();
     // Other inputs: its own folder, and the stopped run's is gone.
     const other = await w.run("stop", { command, start: "MADEUP23+" });
     assert.notEqual(other.key, stopped.key);
-    assert.deepEqual(readdirSync(join(w.store, "checkpoints")), [other.key]);
+    assert.equal(lands().length, 1);
+    assert.notEqual(lands()[0], first);
     const built = await w.run("ok", { command, start: "MADEUP23+" });
     assert.equal(built.state, "built", w.lines.join("\n"));
     assert.ok(w.lines.some((l) => /^GOING ON from tiles:/.test(l)));
     assert.deepEqual(given(), [[], [], ["tiles"]]);
-    assert.deepEqual(readdirSync(join(w.store, "checkpoints")), []);
-    // Data that changed under a run: what it saved may be of either.
+    // Another hero on the same land.
+    const [land] = lands();
+    w.commit(w.placesUp, hero, '{"taller":true}');
+    const swapped = await w.run("ok", { command, start: "MADEUP23+" });
+    assert.notEqual(swapped.key, built.key);
+    assert.deepEqual(given().at(-1), ["land"]);
+    assert.deepEqual(lands(), [land]);
+    // Data that changed under a run that only read the land: the land was made of what its key says.
+    w.commit(w.placesUp, hero, '{"taller":false}');
+    const tile = join(w.data, "cloud", "tiles", "0-0-0.laz"), was = readFileSync(tile);
+    const read = await w.run("change-data", { command, start: "MADEUP23+" });
+    assert.match(read.why, /changed during the build/);
+    assert.deepEqual([given().at(-1), lands()], [["land"], [land]]);
+    writeFileSync(tile, was);
+    // Under one that made it: what it saved may be of either.
     const changed = await w.run("change-data", { command });
     assert.match(changed.why, /changed during the build/);
-    assert.deepEqual(readdirSync(join(w.store, "checkpoints")), []);
+    assert.deepEqual(lands(), [land]);
   } finally {
     w.done();
   }

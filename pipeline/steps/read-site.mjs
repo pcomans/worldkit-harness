@@ -18,8 +18,24 @@ export class UsageError extends Error {
   name = "UsageError";
 }
 
-/** Read and validate the place, survey, map and requested grid. */
-export function readSite({ args, observer, command, inputs }) {
+/** given(name): the value of the option --name=, or undefined. */
+export const givenIn = (args) => (name) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
+
+/** What is asked of the place's plan points and outlines. clip: its land as
+ * built from; wholeLand: all of it. */
+export function siteQueries({ clip, wholeLand }) {
+  return {
+    // A plan point on the place's land: inside its outline.
+    inPlace: (p) => pointInMultiPolygon(p, clip),
+    // A mapped building of the place that is another block's: what the world
+    // tree holds for it is not judged here.
+    elsewhere: ({ area: footprint }) => pointInMultiPolygon(centroid(footprint), wholeLand) && !pointInMultiPolygon(centroid(footprint), clip),
+  };
+}
+
+/** What a build is asked for: { args, given, gradeTolerance, recipe, out,
+ * started, assets: the world's own asset folder, or undefined for the checkout's }. */
+export function readArgs({ args, observer, command }) {
   // The options the build knows: refused, named, before anything is read
   // when one is not among them or one that takes a value has none (never
   // ignored: an option ignored gives a build other than the one asked for).
@@ -37,11 +53,8 @@ export function readSite({ args, observer, command, inputs }) {
   const grade = args.find((arg) => arg === "--grade" || arg.startsWith("--grade="));
   const gradeTolerance = grade == null ? null : grade.includes("=") ? Number(grade.slice(8)) : 0.01;
   if (grade && !(gradeTolerance > 0)) throw new Error(`--grade: the tolerance must be positive, not ${grade.slice(8)}`);
-  const given = (name) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
-  // --block names its cells once the place's are known (below).
-  let cellsNamed = given("cells");
-  const option = (name) => (name === "cells" ? cellsNamed : given(name));
-  if (cellsNamed != null && given("block") != null) throw new UsageError("build-slice: --cells or --block, not both");
+  const given = givenIn(args);
+  if (given("cells") != null && given("block") != null) throw new UsageError("build-slice: --cells or --block, not both");
   if (given("start") != null && given("block") != null) throw new UsageError("build-slice: --start is for a whole place: a block's build finds a road to start on itself");
   const [recipe, out] = args.filter((arg) => !arg.startsWith("--"));
   // A real place is built only under the machine lock (docs/PRACTICES.md, Running the tests).
@@ -49,6 +62,14 @@ export function readSite({ args, observer, command, inputs }) {
   if (refusal) throw new UsageError(refusal);
   const started = performance.now();
   observer.begin?.(recipe);
+  return { args, given, gradeTolerance, recipe, out, started };
+}
+
+/** Read and validate the place, survey, map and requested grid. */
+export function readSite({ run: { args, given, gradeTolerance, recipe, out, started, assets }, inputs }) {
+  // --block names its cells once the place's are known (below).
+  let cellsNamed = given("cells");
+  const option = (name) => (name === "cells" ? cellsNamed : given(name));
   const { placePath, downloadId, place } = inputs.recipe(recipe);
   validatePlace(place, { files:false, path:placePath });
   validatePlace(place, { path: placePath });
@@ -207,9 +228,7 @@ export function readSite({ args, observer, command, inputs }) {
     const held = gridCells.flatMap((cell) => rectM(cell.rect));
     [clip, terrainClip] = [intersect(clip, held), intersect(terrainClip, held)];
   }
-  // A mapped building of the place that is another block's: what the world
-  // tree holds for it is not judged here.
-  const elsewhere = ({ area: footprint }) => pointInMultiPolygon(centroid(footprint), wholeLand) && !pointInMultiPolygon(centroid(footprint), clip);
+  const { inPlace, elsewhere } = siteQueries({ clip, wholeLand });
   // A plan point (metres) in a grid cell built: by the lattice's lines.
   const builtIds = new Set(gridCells.map((cell) => cell.id));
   const inBuilt = (p) => builtIds.has(gridIdAt(p));
@@ -217,15 +236,13 @@ export function readSite({ args, observer, command, inputs }) {
   // deckInPlace (above), anywhere in the place's grid cells, built here or
   // not. A deck leaving them ends at the place's edge. Its square in the
   // world tree is still read on the outline (inPlace, deckSquare below).
-  // A plan point on the place's land: inside its outline.
-  const inPlace = (p) => pointInMultiPolygon(p, clip);
   // The land the build builds: the place's, within the grid cells built.
   const builtLand = given("cells") == null ? clip : intersect(clip, gridCells.flatMap((cell) => rectM(cell.rect)));
   const codes = placeCodes.filter(code => builtIds.has(code));
   const startable = codes;
 
   return {
-    downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
+    assets, downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
     elsewhere, wholeLand, outline, terrainClip, piers, placeCodes, lattice, seaArea, seaCodes, seaRects, gridIdAt, deckInPlace, isSea, keepOffOf, rectM, gridCells, builtIds,
     inBuilt, inPlace, codes, startable,
   };

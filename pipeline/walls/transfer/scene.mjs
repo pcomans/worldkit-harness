@@ -1,4 +1,4 @@
-// Observe the same build and the exact GLBs the regular writer receives.
+// Record every tile of the build as its writer composed it, before the walls.
 // Retain the study's portable record of each barrier's map ownership.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -52,7 +52,7 @@ export function capture(dir) {
       code = sources();
       mkdirSync(dir);
     },
-    tile(opts, stage, rows, glb) {
+    tile(opts, stage, rows) {
       const id = [opts.L, opts.x, opts.y].join("-");
       const barriers = rows.map(({ source_key, ...record }) => {
         if (!source_key) throw Error("Missing barrier provenance on " + id);
@@ -60,7 +60,7 @@ export function capture(dir) {
       });
       const bytes = zstdCompressSync(serialize({ opts, stage, barriers }));
       const stageSha256 = save(id + ".zst", bytes);
-      index.push({ ...opts, id, sha256: sha(glb), stageSha256 });
+      index.push({ ...opts, id, stageSha256 });
     },
     /** Puts the tiles so far in a new folder; returns their index, for restore. */
     save(to) {
@@ -81,7 +81,6 @@ export function capture(dir) {
       assert.deepEqual(code, sources());
       for (const [i, tile] of tiles.entries()) {
         assert.equal(index[i].id, [tile.L, tile.x, tile.y].join("-"));
-        assert.equal(index[i].sha256, sha(tile.glb));
       }
       const mapHash = json("map.json", site);
       const materialsHash = save(

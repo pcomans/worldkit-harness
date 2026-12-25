@@ -1,8 +1,9 @@
-// What one build has finished, kept so that a restart of the same build goes
-// on from there. main-build.mjs gives the folder (WK_CHECKPOINTS), named by
-// the build's key: its code, place, data, tools and options. So nothing here
-// is checked again, and nothing in it can be another build's. It removes the
-// folder once the build is complete. A build run without one saves nothing.
+// What a build has finished of its land, kept so that another build of the same
+// land goes on from there: one that was stopped, or one with other buildings.
+// main-build.mjs gives the folder (WK_CHECKPOINTS), named by all the land is
+// made from: the code, the place but its buildings, the data, tools and
+// options. So nothing here is checked again. Once the land is whole
+// (saved-land.mjs) only it is kept. A build run without a folder saves nothing.
 // (What outlives a change to the code is in the machine's cache, solve-cache.mjs.)
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";

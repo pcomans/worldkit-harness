@@ -1,3 +1,4 @@
+import { drawnBy } from "../lib/structure-file.mjs";
 import { ancestors } from "../lib/quad-grid.mjs";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,13 +12,14 @@ import { buildIdentity } from "../lib/suspects.mjs";
 /** Write the build inventory and mark earlier suspect lists stale. */
 export function writeTodo({
   site: { option, out, water, projection, clip, seaArea, inPlace, codes },
-  world: { tree, heights, roofShapes, decksMeasured, decksSurveyDiffers, pieces, surveyGapsFound, noDataOutside },
+  world: { tree, heights, roofShapes, decksMeasured, decksSurveyDiffers, pieces, noDataOutside },
   layers: { all, belowGround, roadTypes, buildingsOverWater, allBuildings, piersListed },
   files: { fileBuildings },
   plans: { deckPlan, structuresPlanned, entrances, vehicleEntrances, railRamps, bankWalls, stairs, stairsLeft },
   walls: { omittedBarriers, flaggedBarriers },
-  decks: { carriedListing, inventoryListed, betweenListed, deckSquare, roadEdges },
-  buildings: { piecesNotShipped, fileEntries, lookEntries, inferredEntries, inferredRefused, buildingsLifted },
+  decks: { inventoryListed, betweenListed, deckSquare, roadEdges },
+  pieces: { piecesNotShipped },
+  buildings: { fileEntries, lookEntries, inferredEntries, inferredRefused, buildingsLifted },
   buildingLists: { heightEntries, roofEntries, measuredElsewhere, buildingsLowBase, buildingRules, passagesListed },
   objects: { judged, treeList },
   nearTiles: { objectsDrawn, objectsListed, objectsTagsNotRead },
@@ -25,6 +27,12 @@ export function writeTodo({
   review: { pieceReports, elsewhere, todo, worldNotChecked, photosNeeded },
   drive: { structuresListing, driveChecked, groundInRoom },
 }) {
+  // A borne way's listing: its status and structure as any deck's; the
+  // file bearing it (the ids where several do), and who draws which stations.
+  const carriedListing = (plan) => {
+    const ids = [...new Set(structuresPlanned.owners.get(plan.key).map((o) => o.stretch.file.id))];
+    return { structure_file: ids.length === 1 ? ids[0] : ids, drawn_by: drawnBy(plan, structuresPlanned.owners.get(plan.key)) };
+  };
   // Areas the map puts above the ground (a layer or level above 0, a roof)
   // are drawn draped on the ground like every area: not solved, listed
   // (todo.json areas_above_ground; docs/CHUNK_FORMAT.md, Areas above the
@@ -55,7 +63,7 @@ export function writeTodo({
     buildings: buildingRules,
     // With a water level: the survey vertices with no data outside the
     // outline, drawn as sea, per cell (survey-gaps.mjs). None listed, none.
-    ...(noDataOutside ? { no_data_outside_outline: { vertices: noDataOutside, cells: surveyGapsFound.outside } } : {}),
+    ...(noDataOutside.vertices ? { no_data_outside_outline: noDataOutside } : {}),
     // With a sea area (docs/PLACE.md, sea_area): its cells off the outline,
     // sorted by what the map says each is; the refused water cells with what
     // is mapped in them, and their count by kind.

@@ -1,6 +1,7 @@
 import { centroid } from "../lib/geometry.mjs";
 import { round3 } from "../lib/util.mjs";
 import { buildVerdict } from "../lib/build-verdict.mjs";
+import { withCovers } from "../lib/unsolved.mjs";
 import { annotateTouched, itemGeometry, pieceAcknowledgements } from "../lib/piece-spots.mjs";
 import {
   DECK_SPOT, HEIGHT_SPOT, cellsTouched, coversSquare, geometryMeetsRects, lonLatOf, notCoveredText, pieceEvidence, pieceFolderOf, locationOfPlan,
@@ -20,9 +21,11 @@ export function reviewIssues({
   objects: { treeListFailures },
   issues: {
     viewField, outlineRange, maxMove, structureItems, wallItems, mapGeometryOf, coveredItems, movedItems, groundItems, holeItems, groundOf,
-    sizeBeforeOf,
+    sizeBeforeOf, patchGround,
   },
 }) {
+  // An accept is held against a patch's own ground, not its box.
+  for (const [patch, xy] of patchGround) withCovers(patch, xy, ([x, z]) => [x, -z]);
   // Each item's geometry, plan (piece-spots.mjs itemGeometry; docs/PIECES.md,
   // What a footprint touches): its point and ends, every way's line (a wall's
   // or a bridge's ways, a tunnel, a road, a water's outline), its ground past

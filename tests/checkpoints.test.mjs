@@ -33,7 +33,7 @@ function parts() {
   const farGround = [];
   return {
     scene,
-    writer: { worldTiles: [], statsRows: [], waterCandidates: new Map(), beyondBound: [], meshSeconds: [], farGround, worst: [0, 0, 0, 0, 0], keptOffSides: [0, 0, 0, 0, 0], levelSeconds: {}, checks },
+    writer: { worldTiles: [], statsRows: [], waterCandidates: new Set(), beyondBound: [], meshSeconds: [], farGround, worst: [0, 0, 0, 0, 0], keptOffSides: [0, 0, 0, 0, 0], levelSeconds: {}, checks },
     fit: { recorder: capture(scene), partition: new Map(), ids: new WeakMap() },
     objects: { judged: { counts: { bench: { drawn: 2, listed: {} } } } },
   };
@@ -46,12 +46,11 @@ test("restored tiles leave the build as making them did", () => {
   const start = { name: "18/1/2", bounds: [0, 0, 8, 8], ...square, pieces: [{ heightAt: () => 0 }] };
   for (const [k, id] of [[0, [18, 1, 2]], [1, [18, 1, 3]], [2, [15, 0, 0]]]) {
     const [L, x, y] = id;
-    const glb = Buffer.from(`tile ${k}`.repeat(k + 1));
-    writer.worldTiles.push({ L, x, y, glb });
-    writer.statsRows.push({ name: id.join("/"), level: L === 18 ? 0 : 3, bytes: glb.length });
-    fit.recorder.tile({ L, x, y }, { parts: [k] }, [{ source_key: "w1" }], glb);
+    writer.worldTiles.push({ L, x, y });
+    writer.statsRows.push({ name: id.join("/"), level: L === 18 ? 0 : 3, bytes: null });
+    fit.recorder.tile({ L, x, y }, { parts: [k] }, [{ source_key: "w1" }]);
   }
-  writer.waterCandidates.set("18/1/3", writer.worldTiles[1].glb);
+  writer.waterCandidates.add("18/1/3");
   writer.beyondBound.push("level 0, tile 18/1/2");
   writer.worst[3] = 0.4;
   writer.levelSeconds.levels_0_1_2 = 7;
@@ -67,7 +66,6 @@ test("restored tiles leave the build as making them did", () => {
   const back = restoreTiles(checkpoints(dir).saved("tiles"), again);
 
   for (const name of ["worldTiles", "statsRows", "waterCandidates", "beyondBound", "farGround", "worst", "keptOffSides", "levelSeconds"]) assert.deepEqual(again.writer[name], writer[name], name);
-  assert.equal(again.writer.waterCandidates.get("18/1/3"), again.writer.worldTiles[1].glb);
   assert.deepEqual(again.fit.partition, fit.partition);
   assert.deepEqual(again.objects, objects);
   assert.deepEqual([back.objectsDrawn, back.objectsListed, back.objectsTagsNotRead], [nearTiles.objectsDrawn, nearTiles.objectsListed, []]);

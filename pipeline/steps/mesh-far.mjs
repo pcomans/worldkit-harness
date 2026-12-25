@@ -15,9 +15,6 @@ export async function meshFar({
   decks: { quarterDecks, drawnRoads, quarterSupports },
   workers,
   writer: { windows, L3, L4, farGround, worst, judgeBound, levelSeconds, writeTile },
-  shapes: { quarterRecords },
-  buildings: { quarterFileSolids },
-  boxes: { shellsAt, farFileSolids },
   nearTiles: { tick, unitsOf },
 }) {
   // Levels 3 and 4: per level, the source generalised (far-levels.mjs
@@ -77,10 +74,8 @@ export async function meshFar({
         // The decks of its cells (docs/DECKS.md): far levels draw them too.
         // The far levels draw no tube (its ground is whole there).
         mesh.decks = names.flatMap((name) => quarterDecks.get(name) ?? []).filter((d) => !d.tube);
-        // The building files' far forms (docs/BUILDINGS.md, In the build).
-        mesh.pieces = [...names.flatMap((name) => quarterSupports.get(name) ?? []).filter(p => (p.through ?? 4) >= settings.level),
-          ...farFileSolids(names.flatMap((name) => quarterFileSolids.get(name) ?? []), settings)];
-        mesh.buildings = shellsAt(names.flatMap((name) => quarterRecords.get(name) ?? []), settings);
+        mesh.pieces = names.flatMap((name) => quarterSupports.get(name) ?? []).filter(p => (p.through ?? 4) >= settings.level);
+        mesh.buildings = [];
         writeTile(block, mesh, settings, { cells: full.length });
         tick(`T${settings.level} tiles`, k, blocks.length, seconds);
       },

@@ -15,13 +15,14 @@ import { buildInputs } from "./lib/shared-cache.mjs";
 import { groundScope } from "./lib/ground-scope.mjs";
 import { scopeInputs } from "./steps/grade-ground.mjs";
 import { mapLayers } from "./steps/map-layers.mjs";
-import { readSite } from "./steps/read-site.mjs";
+import { readArgs, readSite } from "./steps/read-site.mjs";
 import { readWorld } from "./steps/read-world.mjs";
 
 function read(file) {
   using inputs = buildInputs();
   const args = [file, "--grade"];
-  const site = readSite({ inputs, args, observer: {}, command: ["node", "pipeline/terrain-scope.mjs", ...process.argv.slice(2)] });
+  const run = readArgs({ args, observer: {}, command: ["node", "pipeline/terrain-scope.mjs", ...process.argv.slice(2)] });
+  const site = readSite({ run, inputs });
   const world = readWorld({ site });
   return scopeInputs({ site, world, layers: mapLayers({ site, world }) });
 }

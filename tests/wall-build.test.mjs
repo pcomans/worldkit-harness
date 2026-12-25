@@ -189,13 +189,14 @@ test("report the measured change inside authored ground without changing the fit
   assert.deepEqual(groundEdits, before);
 });
 
-test("wall fitting reuses an untouched tile but never an edited one", async () => {
+test("the land takes every tile with its fitted walls, and a wall gone missing stops it", async () => {
   const { createHash } = await import("node:crypto");
   const { serialize } = await import("node:v8");
   const { zstdCompressSync } = await import("node:zlib");
   const { createProjection } = await import("../pipeline/lib/projection.mjs");
-  const { tileGlb, tileLinesMm } = await import("../pipeline/lib/tiles3d-write.mjs");
+  const { tileLinesMm } = await import("../pipeline/lib/tiles3d-write.mjs");
   const { workerPool } = await import("../pipeline/lib/worker-pool.mjs");
+  const { readLand } = await import("../pipeline/lib/land-tiles.mjs");
   const { fitTiles, planNoWalls } = await import("../pipeline/walls/transfer/tiles.mjs");
   const { flatTile } = await import("./cesium/make-worlds.mjs");
   const dir = temporaryDir(), input = temporaryDir();
@@ -209,29 +210,35 @@ test("wall fitting reuses an untouched tile but never an edited one", async () =
   const L = 18, x = 2 ** L, y = x / 2, id = [L, x, y].join("-");
   const rectMm = tileLinesMm(L, x, y, projection).map(Math.round);
   const opts = { L, x, y, rectMm }, stage = { ...flatTile(0, rectMm), barrier_boxes: 0 };
-  const glb = tileGlb(stage, { ...opts, projection, materials });
-  const stock = [{ L, x, y, glb }];
-  const stageSha256 = save(dir, id + ".zst", zstdCompressSync(serialize({ stage, opts, barriers: [] })));
-  const sha256 = createHash("sha256").update(glb).digest("hex");
+  // The walls are fitted beside a building's basic massing, here a sloped roof's; the land keeps none of it.
+  const roof = { node: "buildings", feature: "swatch_roof.0", group: 0, positions: Float64Array.of(1, 9, -1, 2, 9, -1, 1, 9, -2), normals: Float64Array.of(0, 1, 0, 0, 1, 0, 0, 1, 0), indices: Int32Array.of(0, 1, 2) };
+  const stageSha256 = save(dir, id + ".zst", zstdCompressSync(serialize({ stage: { ...stage, buildings: 1, parts: [...stage.parts, roof] }, opts, barriers: [] })));
   const sourceHash = save(dir, "index.json", {
-    node: process.version, origin, identity: { origin }, index: [{ ...opts, id, stageSha256, sha256 }],
+    node: process.version, origin, identity: { origin }, index: [{ ...opts, id, stageSha256 }],
     mapHash: save(dir, "map.json", { origin }), materialsHash: save(dir, "materials.zst", zstdCompressSync(serialize(materials))),
   });
   const plan = { sourceHash, ways: ["w1"], tiles: {}, coverage: save(input, "coverage.json", { w1: { sections: 0 } }),
     sections: save(input, "sections.npy", []), surface: save(input, "surface.json", {}) };
   save(input, "plan.json", plan);
   await using workers = workerPool({ size: 1 });
-  const placed = async () => (await fitTiles(dir, input, { workers, stock })).tiles[0].glb;
-  assert.ok(await placed() === glb, "untouched tile was serialized again");
-  plan.tiles[id] = save(input, id + ".json", { ground: [], pieces: [] });
+  const placed = async (from) => {
+    const land = temporaryDir();
+    return { pieces: await fitTiles(dir, from, { workers, land }), tile: readLand(land, { L, x, y }) };
+  };
+  assert.deepEqual((await placed(input)).tile, { opts, stage: { ...stage, buildings: 0 }, barriers: [] });
+  const face = { key: "w1", material: "wall", changed: true, support: false, vertices: [0, 0, 5, 1, 0, 5, 0, 0, 7] };
+  plan.tiles[id] = save(input, id + ".json", { ground: [], pieces: [face] });
   save(input, "plan.json", plan);
-  assert.ok(await placed() !== glb);
+  const fitted = await placed(input);
+  assert.equal(fitted.pieces, 1);
+  assert.deepEqual(fitted.tile.stage.parts.slice(0, -1), stage.parts);
+  assert.deepEqual(fitted.tile.stage.palette.at(-1), ["fit/w1", "piece"]);
 
   // A place or block with no wall to fit keeps every tile; a wall gone missing still stops it.
   const none = join(temporaryDir(), "placement");
   planNoWalls(dir, none);
-  const kept = await fitTiles(dir, none, { workers, stock });
-  assert.ok(kept.tiles[0].glb === glb && kept.pieces === 0);
+  const kept = await placed(none);
+  assert.deepEqual([kept.pieces, kept.tile.stage.parts], [0, stage.parts]);
   save(none, "plan.json", { ...JSON.parse(readFileSync(join(none, "plan.json"))), ways: ["w1"] });
-  await assert.rejects(fitTiles(dir, none, { workers, stock }), /Empty plan for a nonempty placement/);
+  await assert.rejects(placed(none), /Empty plan for a nonempty placement/);
 });

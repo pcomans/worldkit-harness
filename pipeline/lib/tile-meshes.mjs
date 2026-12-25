@@ -33,7 +33,8 @@ import { MIN_EAVE_M, roofHeightAt } from "./roof-shapes.mjs";
 import { tileId } from "./quad-grid.mjs";
 import { FLAT_SWATCH_MATERIALS, swatchMaterial } from "./swatch-library.mjs";
 
-const MATERIALS = JSON.parse(readFileSync(new URL("../../assets/materials.json", import.meta.url), "utf8")).materials;
+/** The game's own materials, without the buildings' textures. */
+export const MATERIALS = JSON.parse(readFileSync(new URL("../../assets/materials.json", import.meta.url), "utf8")).materials;
 export const BARRIER_CLASSES = Object.freeze(["fence", "wall", "retaining_wall", "hedge", "guard_rail"]);
 const HEIGHT_UNITS = 10_000;
 const KINDS = ["pieces", "decks"];
@@ -741,7 +742,7 @@ function quad(verts, normals, a, b, c, d, n) {
  * when the triangles do not cover exactly its area (outer less holes): a
  * ring crossing itself or another.
  */
-function triangulate(rings, where) {
+export function triangulate(rings, where) {
   const coords = [];
   const holes = [];
   for (const [k, ring] of rings.entries()) {

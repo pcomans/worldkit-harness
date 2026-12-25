@@ -9,7 +9,7 @@ import { mappedSupport } from "../lib/piers.mjs";
 import { compareSourceKeys } from "../lib/util.mjs";
 import { squareOfPoints } from "../lib/world-tree.mjs";
 
-/** Refuse incompatible building definitions before solving terrain. */
+/** Read the building files, and refuse those that do not fit the map. */
 export function resolveBuildingFiles({
   readRecord = (path) => JSON.parse(readFileSync(path, "utf8")),
   site: { projection, mapFeatures, piers, elsewhere },

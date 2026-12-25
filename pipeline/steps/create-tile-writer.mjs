@@ -1,24 +1,22 @@
 import { meshSession } from "../lib/contributor-mesh.mjs";
 import { openWater } from "../lib/open-water.mjs";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { PALETTE } from "../lib/look-file.mjs";
-import { readSwatchLibrary, tileMaterials } from "../lib/swatch-library.mjs";
 import { farLevelSettings } from "../lib/far-levels.mjs";
 import { tileId } from "../lib/quad-grid.mjs";
 import { tileStage } from "../lib/tile-meshes.mjs";
-import { tileGlb } from "../lib/tiles3d-write.mjs";
+import { writeLand } from "../lib/land-tiles.mjs";
 import { offSides } from "../lib/tile-sides.mjs";
 import { sliceStats } from "../lib/slice-stats.mjs";
 import { LEVELS } from "../lib/slice.mjs";
 import { round3 } from "../lib/util.mjs";
 import { groundCheck } from "../lib/ground-check.mjs";
 
-/** Prepare the levels, shared-side policy, materials and GLB writer. */
+/** Prepare the levels, the shared-side policy and the land's tile writer. */
 export function createTileWriter({
-  site: { assets, out, place, water, projection, lattice, keepOffOf },
+  site: { out, place, water, lattice, keepOffOf },
   plans: { materialOf },
-  fit, observer,
+  fit, land, observer,
 }) {
   rmSync(join(out, "t"), { recursive: true, force: true });
   rmSync(join(out, "b"), { recursive: true, force: true });
@@ -70,16 +68,15 @@ export function createTileWriter({
   };
   const meshSeconds = [];
   const levelSeconds = {};
-  // The tiles written, for the world tree (tiles3d-write.mjs writeWorld).
+  // The tiles written; steps/add-buildings.mjs gives each its GLB, for the
+  // world tree (tiles3d-write.mjs writeWorld).
   const worldTiles = [];
-  const waterCandidates = new Map();
+  const waterCandidates = new Set(); // ids of tiles of open water alone
   // Per tile level, the ground and water points kept off a tile's side (tile-sides.mjs offSides).
   const keptOffSides = [0, 0, 0, 0, 0];
-  // The tiles' materials: the game's table and one per textured swatch (swatch-library.mjs).
-  const materials = tileMaterials(JSON.parse(readFileSync(new URL("../../assets/materials.json", import.meta.url), "utf8")).materials, PALETTE, readSwatchLibrary(PALETTE, assets ? join(assets, "textures/swatches") : undefined));
   // A tile at one level written (docs/TILES3D_FORMAT.md): its
-  // meshes as drawn (tile-meshes.mjs tileStage), then its GLB (tiles3d-write.mjs
-  // tileGlb) on its grid address and its plan rectangle; its row of stats.
+  // meshes as drawn (tile-meshes.mjs tileStage), for the wall fit to finish or
+  // as the land's tile; its row of stats.
   const closures = new WeakMap();
   function writeTile(tile, mesh, settings, extra = {}) {
     const id = tileId(tile.L, tile.x, tile.y);
@@ -91,31 +88,32 @@ export function createTileWriter({
     const kept = offSides(mesh, { rect, keepOff: keepOffOf(tile.L, tile.x, tile.y), verticalM: settings.vertical_tolerance_m, name: id });
     keptOffSides[settings.level] += kept.moved;
     const stage = tileStage(kept.mesh, { level: settings.level, rect, skirt_m: settings.skirt_m, name: id });
-    // A building can span materials, and a material can span buildings.
+    // A hand-made piece can span materials, and a material can span pieces.
     // Keep the owner on every part before the writer welds their vertices.
     for (const part of stage.parts) {
       if (part.node !== "pieces") continue;
       const key = kept.mesh.pieces[part.group].source_key;
       if (key !== undefined) part.feature = stage.palette.push([key, part.feature]) - 1;
     }
-    const glb = tileGlb(stage, { L: tile.L, x: tile.x, y: tile.y, rectMm: rect, projection, materials });
     const opts = { L: tile.L, x: tile.x, y: tile.y, rectMm: rect };
+    const barriers = kept.mesh.barriers ?? [];
     if (fit) {
       const key = [tile.L, tile.x, tile.y].join("-");
-      fit.recorder.tile(opts, stage, kept.mesh.barriers ?? [], glb);
+      fit.recorder.tile(opts, stage, barriers);
       if (settings.level <= 2) {
         fit.partition.set(key, { name: id, bounds: rect, openings: closures.get(mesh) });
         fit.ids.set(mesh, key);
       }
     } else {
-      observeTile(observer, opts, stage, kept.mesh.barriers ?? [], glb);
+      writeLand(land.tiles, { opts, stage, barriers });
     }
-    if (openWater(kept.mesh, stage, water, rect)) waterCandidates.set(id, glb);
-    worldTiles.push({ L: tile.L, x: tile.x, y: tile.y, glb });
+    if (openWater(kept.mesh, stage, water, rect)) waterCandidates.add(id);
+    worldTiles.push({ L: tile.L, x: tile.x, y: tile.y });
     const stats = sliceStats([mesh]);
     statsRows.push({
       name: id, level: settings.level, tag: `l${settings.level}`, triangles: stats.triangles, vertices: stats.vertices, triangles_by_key: stats.quarters[0].triangles_by_key,
-      buildings: mesh.buildings.length, bytes: glb.length, brotli_bytes: null, // measure-tiles.mjs
+      buildings: 0, bytes: null, // add-buildings.mjs
+      brotli_bytes: null, // measure-tiles.mjs
       worst_tolerances: round3(mesh.worst ?? 0), objects: stage.objects?.length ?? 0,
       ...(mesh.openings?.length ? { openings: mesh.openings } : {}), ...extra,
     });
@@ -140,12 +138,6 @@ export function createTileWriter({
 
   return {
     windows: { lookup: meshSession(), observe: observer?.window },
-    fitting: !!fit, materials, L2, L3, L4, ALL_LEVELS, statsRows, checks, farGround, checkFarGround, worst, beyondBound, judgeBound, meshSeconds, levelSeconds, worldTiles, waterCandidates, keptOffSides, writeTile, openGround,
+    fitting: !!fit, L2, L3, L4, ALL_LEVELS, statsRows, checks, farGround, checkFarGround, worst, beyondBound, judgeBound, meshSeconds, levelSeconds, worldTiles, waterCandidates, keptOffSides, writeTile, openGround,
   };
-}
-
-// An observer gets an independent snapshot of the final authoring data.
-// It must never change the geometry or the bytes sent to the game.
-export function observeTile(observer, opts, stage, barriers, glb) {
-  observer.tile?.(structuredClone(opts), structuredClone(stage), structuredClone(barriers), Buffer.from(glb));
 }

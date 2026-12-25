@@ -1,26 +1,23 @@
-import { pierUnder } from "../lib/pier-decks.mjs";
 import { createHash } from "node:crypto";
 import { intersect } from "../lib/booleans.mjs";
 import { liftRecord } from "../lib/buildings.mjs";
 import { migratedWords } from "../lib/look-file.mjs";
 import { STEP_LISTED_M, edgeSteps } from "../lib/building-draw.mjs";
-import { polysOf } from "../lib/building-parts.mjs";
 import { area, centroid, bounds, boundsOverlap, pointInMultiPolygon } from "../lib/geometry.mjs";
 import { OPENING_MARGIN_M, PIECE_M, overGuess, wallsAcrossWays, SLAB_M } from "../lib/passages.mjs";
 import { compareSourceKeys, round3, stableJson } from "../lib/util.mjs";
 import { cellsTouched, locationOfPlan, squareOfPoints } from "../lib/world-tree.mjs";
 
-/** Place buildings and authored pieces and assign them to quarters. */
+/** Assign the buildings drawn from their files to quarters, and list what was drawn. */
 export function buildBuildings({
-  site: { piers, option, projection, cellRect, cellIndex, gridIdAt, rectM, gridCells, codes },
-  world: { tree, pieces, kindOf },
-  layers: { allBuildings, buildings, areas },
+  site: { projection, cellRect, cellIndex, gridIdAt, codes },
+  world: { tree, kindOf },
+  layers: { allBuildings, areas },
   files: { fileBuildings },
   plans: { nearGridM, groundHeight },
-  decks: { ownerAt, quarterSupports, drawnRoads, cornerParts },
+  decks: { ownerAt, drawnRoads, cornerParts },
   shapes: {
-    quarterRecords, raisedOf, boxOf, bandsOf, canopyOf, roofOf, worldAt, openingsOf, pieceList, passageOf,
-    lookListedOf, lookBandsOf, inferredRefused,
+    boxOf, worldAt, pieceList, passageOf, lookListedOf, inferredRefused,
   },
 }) {
   // The pieces listed per way and building (passagesListed.openings).
@@ -55,71 +52,6 @@ export function buildBuildings({
   for (const x of wallsAcross) console.log(`  fails the build: ${x.text}`);
   const authored = (key) => fileBuildings.has(key) && !fileBuildings.get(key).inferred;
   const liftedBoxes = allBuildings.filter(({ feature }) => boxOf.get(feature.source_key).lift && !authored(feature.source_key)).map(({ feature, footprint }) => ({ source_key: feature.source_key, footprint, lift: boxOf.get(feature.source_key).lift }));
-  for (const { feature, footprint, drawn } of buildings) {
-    // A hero, drawn from its building file, has no record (below); a look's
-    // building has its record as the plain build's, drawn from T1 to T4 in
-    // its look's colours (`look`, `surfaces`), its building file at T0.
-    const file = fileBuildings.get(feature.source_key);
-    if (file && !file.look) continue;
-    // Nothing left to draw: wholly inside larger outlines (rule b), a
-    // raised base its top does not stand over (rule c), or a building in
-    // parts with no band (rule e); each listed.
-    const banded = bandsOf.get(feature.source_key) ?? lookBandsOf.get(feature.source_key);
-    if (drawn.length === 0 || (banded ? !banded.bands.length : raisedOf.get(feature.source_key)?.drawable === false)) continue;
-    const [x, y] = centroid(footprint);
-    const painted = file ? { look: true, surfaces: file.surfaces } : {};
-    const pier = pierUnder(footprint, piers.decks);
-    const record = () => {
-      const box = boxOf.get(feature.source_key);
-      // A building in parts (rule e): its bands, from its foot; `polys`, every band's polygons.
-      if (banded) {
-        const canopy = !file && drawn === footprint && canopyOf(feature, footprint, banded);
-        if (!file && !canopy) roofOf(feature, footprint, { parts: true });
-        const shapes = openingsOf.get(feature.source_key);
-        return { pier, source_key: feature.source_key, footprint: drawn, base_elevation_m: banded.foot_m, height_m: banded.bands.at(-1).hi_m, polys: polysOf({ footprint, drawn }, banded), bands: banded.bands,
-          ...(shapes ? { near: shapes } : {}), ...(canopy ? { canopy } : {}), ...painted };
-      }
-      // A footprint a rule changed is drawn one polygon a box (a tile's
-      // building is one polygon with its holes: `polys`); an unchanged one as before.
-      const changed = drawn !== footprint;
-      const shapes = openingsOf.get(feature.source_key);
-      const roof = file ? file.gable : roofOf(feature, footprint, { changed, openings: !!shapes, box });
-      return { pier, source_key: feature.source_key, footprint: drawn, base_elevation_m: box.base_elevation_m, height_m: box.height_m, polys: polysOf({ footprint, drawn }), ...(box.raised ? { raised: true } : {}),
-        ...(shapes ? { near: shapes } : {}), ...(roof ? { roof } : {}), ...painted };
-    };
-    const quarter = ownerAt(x, y);
-    if (quarter) {
-      if (!quarterRecords.has(quarter.name)) quarterRecords.set(quarter.name, []);
-      quarterRecords.get(quarter.name).push(record());
-    }
-  }
-  // Each piece's solids belong to the quarter holding its footprint's
-  // centroid, shipped at levels 0 and 1 and in that cell at level 2, drawn
-  // whole by whichever of them is drawn (as a building).
-  const quarterPieces = new Map([...quarterSupports].map(([name, solids]) => [name, [...solids]])); // quarter name -> piece meshes
-  const piecesNotShipped = []; // a cut-down build's pieces whose solids it does not ship
-  for (const { ground, mesh } of pieces) {
-    const [x, y] = centroid(ground.footprint);
-    const quarter = ownerAt(x, y);
-    // A cut-down build that does not build the piece's quarter does not ship
-    // its solids (its ground is the field's, solved whole, all the same):
-    // said, per piece, naming the grid cells (the build's units: those its
-    // ground lies in, the one its solids ship with), so a bare trench is not
-    // taken for the piece.
-    if (!quarter && option("cells") != null) {
-      const solidsCell = gridIdAt([x, y]);
-      const groundCells = gridCells.filter((cell) => area(intersect(rectM(cell.rect), ground.footprint)) > 0).map((cell) => cell.id);
-      const why = `its solids ship with cell ${solidsCell}, which this build does not build — add that cell to see the piece`;
-      const text = `piece ${ground.id}: ${groundCells.length ? `its ground is in built cell${groundCells.length > 1 ? "s" : ""} ${groundCells.join(", ")}` : "none of its ground is in a cell built"}; ${why}`;
-      piecesNotShipped.push({ piece: ground.id, ground_in_built_cells: groundCells, solids_cell: solidsCell, why: text });
-      console.log(text);
-      continue;
-    }
-    if (!quarter) throw new Error(`the piece ${ground.id}: its footprint's centroid lies in no full quarter of the build`);
-    if (!quarterPieces.has(quarter.name)) quarterPieces.set(quarter.name, []);
-    quarterPieces.get(quarter.name).push({ id: ground.id, ...mesh });
-    console.log(`piece ${ground.id}: ${mesh.groups.reduce((n, g) => n + g.triangles.length, 0)} triangles of solids, in ${quarter.name}`);
-  }
   // Each building file's solids (building-draw.mjs; docs/BUILDINGS.md, In the
   // build): one object, owned as its building's record would be, by the
   // quarter holding its outline's centroid (in a context cell: that cell):
@@ -136,9 +68,9 @@ export function buildBuildings({
   const quarterFileSolids = new Map(); // quarter name -> [{ key, near, far, area_m2 }] (heroes)
   const quarterLookSolids = new Map(); // quarter name -> [{ key, near }] (looks)
   const contextFileSolids = new Map(); // context cell code -> [...]
-  // Detached parking shares the member owner. Its pads enter the normal
-  // ground partition after grading, below roads and paths and clear of mapped water.
-  const parkingAreas = [], reserved = [];
+  // Detached parking shares the member owner. Its pads are painted on the
+  // land's own ground (land-tiles.mjs), below roads and paths and clear of mapped water.
+  const quarterPads = new Map(), quarterShelters = new Map(), reserved = [];
   const fileEntries = [];
   const lookEntries = [];
   const inferredEntries = [];
@@ -179,9 +111,8 @@ export function buildBuildings({
         if (other || conflict) throw Error(p.id + ": parking overlaps " + (other?.feature.source_key ?? conflict.id));
         if (p.posts.some(point => pointInMultiPolygon(point, roads))) throw Error(p.id + ": post on a mapped road or path");
         reserved.push(p);
-        parkingAreas.push(...p.areas);
-        if (!quarterPieces.has(quarter.name)) quarterPieces.set(quarter.name, []);
-        quarterPieces.get(quarter.name).push({ ...p.mesh, source_key: f.key });
+        quarterPads.set(quarter.name, [...(quarterPads.get(quarter.name) ?? []), ...p.areas]);
+        quarterShelters.set(quarter.name, [...(quarterShelters.get(quarter.name) ?? []), { ...p.mesh, source_key: f.key }]);
       }
     }
     const ownerCell = gridIdAt(f.middle);
@@ -261,9 +192,8 @@ export function buildBuildings({
     for (const l of buildingsLifted) console.log(`  ${l.text}`);
   }
 
-  if (parkingAreas.length) areas.unshift(...parkingAreas);
   return {
-    openingsByWay, wallsAcross, quarterPieces, piecesNotShipped, quarterFileSolids, quarterLookSolids, fileEntries, lookEntries, inferredEntries, inferredRefused,
+    openingsByWay, wallsAcross, quarterPads, quarterShelters, quarterFileSolids, quarterLookSolids, fileEntries, lookEntries, inferredEntries, inferredRefused,
     buildingsLifted,
   };
 }

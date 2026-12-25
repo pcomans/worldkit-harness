@@ -2,11 +2,10 @@ import { buildTerrain } from "../lib/mesh-window.mjs";
 import { blendEntrances } from "./plan-entrances.mjs";
 import { seatCrossings } from "./road-edges.mjs";
 import { acceptGround } from "../walls/ground.mjs";
-import { paintBoxes } from "../lib/building-parts.mjs";
 import { farBarrier } from "../lib/far-levels.mjs";
 import { tileId, tilesUnder } from "../lib/quad-grid.mjs";
 import { LEVELS, levelTolerances, quarterBarriers } from "../lib/slice.mjs";
-import { compareSourceKeys, round3 } from "../lib/util.mjs";
+import { round3 } from "../lib/util.mjs";
 import { boxOf, boxesMeet, grow } from "../lib/way-geometry.mjs";
 import { compareIds } from "../lib/street-objects.mjs";
 
@@ -19,22 +18,71 @@ export function tileBarriers(barrierLines, lower) {
   };
 }
 
+// How many vertices a border would keep if each side were simplified by
+// height alone (Douglas–Peucker at the level's vertical tolerance, keeping
+// every point where the owner along it changes): the cost of exact borders.
+function simplifiedBorder(mesh, [x0, y0, x1, y1], tolerance) {
+  let kept = 0;
+  for (const [axis, value, low, high] of [[0, y0, x0, x1], [0, y1, x0, x1], [1, x0, y0, y1], [1, x1, y0, y1]]) {
+    const other = 1 - axis;
+    const along = new Map(); // position -> { height, keys }
+    for (const t of mesh.triangles) {
+      if (t.key === "skirt") continue;
+      for (const v of t.corners) {
+        const { point, height } = mesh.vertices[v];
+        if (point[other] !== value || point[axis] < low || point[axis] > high) continue;
+        const at = along.get(point[axis]) ?? { height: -Infinity, keys: new Set() };
+        at.height = Math.max(at.height, height);
+        at.keys.add(t.key);
+        along.set(point[axis], at);
+      }
+    }
+    const points = [...along].sort((p, q) => p[0] - q[0]);
+    const keep = points.map(([, at], k) => k === 0 || k === points.length - 1 || at.keys.size > 1);
+    const stack = [];
+    let from = 0;
+    for (let k = 1; k < points.length; k += 1) {
+      if (!keep[k]) continue;
+      stack.push([from, k]);
+      from = k;
+    }
+    while (stack.length > 0) {
+      const [a, b] = stack.pop();
+      let [worstOff, at] = [tolerance, -1];
+      for (let k = a + 1; k < b; k += 1) {
+        const t = (points[k][0] - points[a][0]) / (points[b][0] - points[a][0]);
+        const off = Math.abs(points[k][1].height - (points[a][1].height + t * (points[b][1].height - points[a][1].height)));
+        if (off > worstOff) [worstOff, at] = [off, k];
+      }
+      if (at >= 0) {
+        keep[at] = true;
+        stack.push([a, at], [at, b]);
+      }
+    }
+    kept += keep.filter(Boolean).length;
+  }
+  return kept - 4; // the corners, counted on two sides each
+}
+const onBorder = (mesh, [x0, y0, x1, y1]) => [...new Set(mesh.triangles.filter((t) => t.key !== "skirt").flatMap((t) => t.corners))]
+  .filter((v) => {
+    const [x, y] = mesh.vertices[v].point;
+    return x === x0 || x === x1 || y === y0 || y === y1;
+  }).length;
+
 /** Mesh levels 0 to 2 on a shared partition. Retain the actual road triangles for the gate. */
 export async function meshNear({
   site: { place, water, cellRect, cellIndex, terrainClip, lattice, keepOffOf, gridCells },
   world: { quarters },
   starts,
   layers: { areas },
-  files: { fileBuildings },
   terrain: { sea, nearSurface, tolerances, graded },
   plans: { tubeOpenings, entrances },
   walls: { barrierLines },
   decks: { quarterDecks, drawnRoads, cornerParts },
   workers,
   writer: { windows, fitting, L2, ALL_LEVELS, checks, worst, judgeBound, meshSeconds, levelSeconds, writeTile, openGround },
-  shapes: { quarterRecords },
-  buildings: { quarterPieces, quarterFileSolids, quarterLookSolids },
-  boxes: { shellsAt, nearBoxes, simplifiedBorder, onBorder, farFileSolids },
+  massing,
+  pieces: { quarterPieces },
   objects: { judged, quarterObjects },
 }) {
   // Levels 0, 1 and 2: one exact partition of the full cells' quarters, each
@@ -84,15 +132,11 @@ export async function meshNear({
       blendEntrances(mesh, entrances);
       if (!fitting) acceptGround(checks[0], mesh, graded);
       openGround(mesh);
-      // Walls start a tolerance below the survey under the building, so they
-      // reach the mesh, and its roof stays.
-      // At T0 looks use their solids plus any retained passage base.
-      mesh.buildings = (quarterRecords.get(unit.name) ?? []).flatMap((record) => record.look
-        ? paintBoxes(record, fileBuildings.get(record.source_key).passageBase ?? [])
-        : nearBoxes(record, LEVELS[0].vertical_tolerance_m));
+      // The basic massing, for the wall fit (a roof over a deck); the land
+      // keeps none of it.
+      mesh.buildings = fitting ? massing(unit.name) : [];
       mesh.barriers = barriersOf(mesh);
-      // A building file's near form at T0 (docs/BUILDINGS.md), a hero's or a look's.
-      mesh.pieces = [...seatCrossings(quarterPieces.get(unit.name) ?? [], mesh), ...(quarterFileSolids.get(unit.name) ?? []).map((f) => f.near), ...(quarterLookSolids.get(unit.name) ?? []).map((f) => f.near)];
+      mesh.pieces = seatCrossings(quarterPieces.get(unit.name) ?? [], mesh);
       mesh.decks = quarterDecks.get(unit.name) ?? [];
       mesh.objects = quarterObjects(unit.name, mesh, 0);
       writeTile(unit, mesh, { level: 0, skirt_m: ALL_LEVELS[0].skirt_m }, {
@@ -114,17 +158,14 @@ export async function meshNear({
       blendEntrances(mesh, entrances);
       if (!fitting) checks[level].add({ ...mesh, name: `${id} l${level}` });
       openGround(mesh);
-      const records = names.flatMap((name) => quarterRecords.get(name) ?? []);
+      mesh.buildings = [];
       if (level === 1) {
-        mesh.buildings = records.flatMap((record) => nearBoxes(record, LEVELS[1].vertical_tolerance_m));
         mesh.barriers = barriersOf(mesh);
-        // At T1 a hero's far form, the stand-in T2 to T4 draw (the cheap T1 form, docs/BUILDINGS.md); a look's building is its record's boxes.
-        mesh.pieces = names.flatMap((name) => [...(quarterPieces.get(name) ?? []).filter(p => (p.through ?? 4) >= 1), ...(quarterFileSolids.get(name) ?? []).map((f) => f.far)]);
+        mesh.pieces = names.flatMap((name) => (quarterPieces.get(name) ?? []).filter(p => (p.through ?? 4) >= 1));
         mesh.objects = names.flatMap((name) => quarterObjects(name, mesh, 1));
       } else {
-        mesh.buildings = shellsAt(records, L2);
         mesh.barriers = barriersOf(mesh).map((b) => farBarrier(b, L2)).filter(Boolean);
-        mesh.pieces = [...names.flatMap((name) => quarterPieces.get(name) ?? []).filter(p => (p.through ?? 4) >= 2), ...farFileSolids(names.flatMap((name) => quarterFileSolids.get(name) ?? []), L2)];
+        mesh.pieces = names.flatMap((name) => quarterPieces.get(name) ?? []).filter(p => (p.through ?? 4) >= 2);
         mesh.objects = []; // street objects: levels 0 and 1 only (docs/CHUNK_FORMAT.md, Street objects)
       }
       mesh.decks = names.flatMap((name) => quarterDecks.get(name) ?? []);
