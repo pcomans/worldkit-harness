@@ -3,6 +3,7 @@
 import { buildInputs } from "./lib/shared-cache.mjs";
 import { workerPool } from "./lib/worker-pool.mjs";
 import { prepareAssets } from "../tools/world-assets.mjs";
+import { refuseRoadless } from "./lib/start-stretch.mjs";
 import { readSite } from "./steps/read-site.mjs";
 import { readWorld } from "./steps/read-world.mjs";
 import { mapLayers } from "./steps/map-layers.mjs";
@@ -53,6 +54,7 @@ export async function buildWorld(args, observer, command) {
   const world = readWorld({ site });
   took("the place and its world read");
   const layers = mapLayers({ site, world });
+  refuseRoadless(site, layers.roads, world.startCodes);
   const files = resolveBuildingFiles({ site, world, layers });
   // The wall survey reads the original map and raster. Fail on invalid
   // observations before the whole-place road solve. Seating still runs last.

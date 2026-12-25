@@ -118,6 +118,7 @@ test("a place with no vehicle road gets no start: the build refuses, naming the 
   const run = await build(place, join(dir, "out"));
   assert.notEqual(run.code, 0, run.output.slice(-3000));
   assert.match(run.output, new RegExp(`Error: the start cell ${CELLS.E} has no stretch of vehicle road on the ground the car may use: pass --start=<a cell with one>`, "u"));
+  assert.doesNotMatch(run.stdout, /^step: the ground graded/m, "refused only after the long steps");
   assert.equal(existsSync(join(dir, "out", "tiles", "tileset.json")), false, "a world tree was written");
   assert.equal(existsSync(join(dir, "out", "world.json")), false, "world.json was written");
 });

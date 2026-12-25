@@ -277,6 +277,29 @@ cell …, which this build does not build — add that cell to see the piece".
 A building file whose owner grid cell is not built says the same ("not
 shipped: its owner, grid cell …, is not built here").
 
+## Building in blocks
+
+A block is a T4 tile, 4 × 4 cells. Blocks can be built on separate
+machines, each with `--cells` naming its own cells and every cell round
+them, and put together with
+
+```sh
+node pipeline/join-blocks.mjs <output-dir> 14/<x>/<y>=<build-dir> ...
+```
+
+The cells round a block are there so that its edge is drawn as its
+neighbour draws it. They are left out of the joined world: each cell comes
+from its own block's build. Nothing is moved to make blocks fit.
+[The join](../pipeline/lib/join-blocks.mjs) refuses blocks built with
+different settings, a block built without a neighbouring cell the world
+has, and any two tiles whose shared side differs, open water included.
+It names neighbouring blocks that were not given: the world ends there. It
+cannot tell whether two builds read the same map or ran the same code.
+
+The blocks need one origin, and a car start in at least one block's own
+cells. The joined world holds `tiles/` and `world.json`. The lists each
+build writes stay with that build.
+
 ## The generated lists
 
 Every build with a tree writes, for each cell it builds:

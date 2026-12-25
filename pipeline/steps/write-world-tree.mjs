@@ -3,8 +3,7 @@ import { tileId } from "../lib/quad-grid.mjs";
 import { rmSync, writeFileSync } from "node:fs";
 import { OBJECT_LIBRARY_FILE, objectLibrary } from "../lib/object-models.mjs";
 import { join } from "node:path";
-import { carMayUse } from "../lib/classify.mjs";
-import { pointInMultiPolygon } from "../lib/geometry.mjs";
+import { startStretch } from "../lib/start-stretch.mjs";
 import { writeWorld } from "../lib/tiles3d-write.mjs";
 import { refuseDifferingSides } from "../lib/tile-sides.mjs";
 import { drapeOnMesh, mergedMesh } from "../lib/slice.mjs";
@@ -12,7 +11,7 @@ import { round3, stableJson } from "../lib/util.mjs";
 
 /** Set starts, check shared sides and publish the complete local tree. */
 export function writeWorldTree({
-  site: { option, out, water, projection, cellRect, cellIndex, clip, gridCells, inBuilt, codes },
+  site,
   world: { startCodes },
   layers: { seaBuilt },
   decks: { drawnRoads },
@@ -20,21 +19,14 @@ export function writeWorldTree({
   nearTiles: { startQuarters },
   objects: { treeModels },
 }) {
+  const { out, water, projection, gridCells, codes } = site;
   const meshed = performance.now();
 
   // Where a car can start: in each start cell, the middle of the longest
-  // straight stretch of a vehicle road the player's car may use (by the
-  // map's access tags, classify.mjs carMayUse: not one tagged no, private or
-  // permit, nor a busway its tags do not open) inside it, facing along it.
-  const rectOfCell = (code) => cellRect(...cellIndex(code)).map((v) => v / 1000);
-  const vehicleLines = drawnRoads.filter((road) => road.road_class === "vehicle" && carMayUse(road.feature.tags)).flatMap((road) => road.feature.line.slice(1).map((b, k) => [road.feature.line[k], b]));
+  // straight stretch of road there (start-stretch.mjs), facing along it.
+  const stretchIn = startStretch(site, drawnRoads);
   const carStarts = startCodes.map((code) => {
-    const rect = rectOfCell(code);
-    // In the cell, 5 m off its sides, on the place's land, in a grid cell built.
-    const inside = ([x, y]) => x > rect[0] + 5 && x < rect[2] - 5 && y > rect[1] + 5 && y < rect[3] - 5 && pointInMultiPolygon([x, y], clip) && inBuilt([x, y]);
-    const longest = vehicleLines.filter(([a, b]) => inside(a) && inside(b)).sort(([a, b], [c, d]) => Math.hypot(d[0] - c[0], d[1] - c[1]) - Math.hypot(b[0] - a[0], b[1] - a[1]))[0];
-    if (!longest) throw new Error(`the start cell ${code} has no stretch of vehicle road on the ground the car may use${option("cells") == null ? "" : " in the grid cells built"}: pass --start=<a cell with one>`);
-    const [from, to] = longest;
+    const [from, to] = stretchIn(code);
     const middle = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
     const [start] = drapeOnMesh([middle, [middle[0] + (to[0] - from[0]) * 1e-3, middle[1] + (to[1] - from[1]) * 1e-3]], mergedMesh(startQuarters.get(code)));
     if (!start) throw new Error(`the start cell ${code}: no drawn ground under the middle of its longest stretch of vehicle road (plan ${round3(middle[0])}, ${round3(middle[1])}): pass --start=<another cell>`);

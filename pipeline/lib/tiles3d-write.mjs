@@ -820,9 +820,10 @@ export function writeWorld({ out, tiles, metadata }) {
  * between its points. Refused, by
  * tile: a tile with no built cell under it among the tiles given (for a T0
  * or T1 tile, its cell), and a point on a side lying over its own tile's
- * cells not built only (a tile's ground covers only its built cells).
+ * cells not built only (a tile's ground covers only its built cells). An open
+ * water tile, which has no file, is its four corners at the level `water`.
  */
-export function sideMismatches(tiles) {
+export function sideMismatches(tiles, water) {
   const built = new Set(tiles.filter((t) => t.L === 16).map((t) => `${t.x}/${t.y}`));
   const isBuilt = ([cx, cy]) => built.has(`${cx}/${cy}`);
   // The cell along tile t's side at stretch j (west and east sides: j from
@@ -854,7 +855,8 @@ export function sideMismatches(tiles) {
     if (!cells.some(isBuilt)) throw new Error(`tile ${id}: no built cell (a T2 tile) under it among the tiles given: the side check reads which cells are built from their T2 tiles, so give it the world's tiles at every level`);
     const s = { west: new Map(), east: new Map(), north: new Map(), south: new Map() };
     let step = 0;
-    for (const m of readTile(t.glb, t).meshes()) {
+    if (t.openWater) for (const side of Object.values(s)) for (const q of [0, Q_MAX]) side.set(q, { h: water, water });
+    else for (const m of readTile(t.glb, t).meshes()) {
       if (!CUT_ON_SIDES.has(m.kind)) continue;
       step = Math.max(step, m.scale[1]);
       const put = (side, q, h) => {
