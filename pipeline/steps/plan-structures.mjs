@@ -12,7 +12,7 @@ import { pieceReplacements } from "../lib/pieces.mjs";
 import { DECK_SPOT } from "../lib/world-tree.mjs";
 import { checkPlanned } from "../lib/structure-file.mjs";
 import { faceFootprint, piecesInShells, planTubes } from "../lib/tube.mjs";
-import { clearanceOf, maxheightOf, planDecks, roadNetwork } from "../lib/decks.mjs";
+import { clearanceOf, deckTopAt, maxheightOf, planDecks, roadNetwork } from "../lib/decks.mjs";
 
 /** A pinned view of a point on a way (docs/GRADING.md, The gate on the
  * shipped road): world [x, height, z] of the point, the way's direction
@@ -145,7 +145,7 @@ export function planStructures({
   const bankWalls = !graded ? [] : planBankWalls({
     roads: [...all.roads.filter(({ feature: f }) => !f.passage && !belowGround(f.tags) && !structures.ways.has(f.source_key)), ...cuttingRoads(features)],
     height: groundHeight, survey: (x, y) => raster.sampleLonLat(...projection.toLonLat([x, y])), inPlace,
-    doors: vehicleEntrances.map((e) => ({ way: e.report.way, at: e.footprint[0][0] })),
+    doors: vehicleEntrances.map((e) => ({ way: e.report.way, at: e.footprint[0][0] })), deckOver: deckTopAt(deckPlan.decks),
     ...inTheWay({ features, buildings: allBuildings.map((b) => b.drawn), water: all.areas.filter((a) => a.material === "area_water").map((a) => a.shape),
       pieces: pieces.map((p) => p.ground.footprint), openings: [...tubeOpenings.map((o) => o.polygon), ...[...entrances, ...railRamps.mouths].map((e) => e.footprint), ...vehicleEntrances.flatMap((e) => [e.footprint, ...e.sides])] }),
   });

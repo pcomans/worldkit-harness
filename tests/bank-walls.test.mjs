@@ -63,6 +63,88 @@ test("the bank beside an underground garage's door is walled though the survey b
   assert.deepEqual(plan((x, y) => -slope(x, y), { doors: [door] }), []); // the ground falls away
 });
 
+test("under a bridge the bank is walled though the survey blurs it into a slope, also behind a sidewalk", () => {
+  // A bridge 10 m wide across the middle of the road, 6 m up.
+  const slope = bank(6, 5), deckOver = ([x]) => (Math.abs(x - 100) <= 5 ? 6 : null), long = [[0, 0], [200, 0]];
+  const [wall, ...more] = plan(slope, { deckOver, roads: [roadOf(long)] });
+  assert.deepEqual([wall?.report.side, more.length], ["left", 0]);
+  // The bridge and a wing on either side of it, not the whole street.
+  assert.ok(xs(wall)[0] > 70 && xs(wall)[0] < 90 && xs(wall)[1] > 110 && xs(wall)[1] < 130, `${xs(wall)}`);
+  assert.deepEqual(plan(slope, { deckOver: (p) => (deckOver(p) ? 1 : null), roads: [roadOf(long)] }), []); // no room to pass under it
+  assert.deepEqual(plan(bank(4, 8), { deckOver, roads: [roadOf(long)] }), []); // earth can hold it
+  assert.deepEqual(plan((x, y) => slope(x, y) - 20, { roads: [roadOf(long)] }), []); // no bridge, on ground below sea level
+  // The bank starts within the sidewalk's mapped width: the wall stands at its foot all the same. Another path stops it.
+  const walk = (tags) => ({ feature: { source_key: "w2", line: long.map(([x]) => [x, 5]), tags: { highway: "footway", ...tags } }, road_class: "pedestrian", width_m: 2, parts: ribbonParts(long.map(([x]) => [x, 5]), 2, "w2") });
+  const behind = (tags) => plan((x, y) => slope(x, y - 2), { deckOver, roads: [roadOf(long), walk(tags)] });
+  const [back, ...others] = behind({ footway: "sidewalk" });
+  assert.equal(others.length, 0);
+  assert.ok(Math.abs(topAt(back) - 6) < 0.2 && Math.min(...back.footprint[0].map((p) => p[1])) > 4.5, JSON.stringify(back.report));
+  assert.deepEqual(behind({}), []);
+});
+
+test("under a bridge a wall holds up the road on top of its bank, and stops at one across it", () => {
+  const long = [[0, 0], [200, 0]], deckOver = ([x]) => (Math.abs(x - 100) <= 5 ? 9 : null), height = bank(6, 2);
+  const upper = roadOf([[0, 7], [200, 7]], 5, "w2"); // its edge 1.5 m up the 2 m slope
+  const walls = plan(height, { deckOver, survey: bank(6, 5), roads: [roadOf(long), upper] });
+  assert.equal(walls.length, 1);
+  // As high as the road on it, and not through its surface.
+  assert.ok(topAt(walls[0]) < 6 && topAt(walls[0]) > 5.9, `${topAt(walls[0])}`);
+  const across = roadOf([[100, -40], [100, 40]], 5, "w3");
+  assert.ok(plan(height, { deckOver, survey: bank(6, 5), roads: [roadOf(long), across] }).every((wall) => area(intersect([wall.footprint], across.parts[0])) === 0));
+});
+
+const long = [[0, 0], [200, 0]];
+const deckAt = (z) => ([x]) => (Math.abs(x - 100) <= 5 ? z : null);
+const sidewalk = (line) => ({ feature: { source_key: "w3", line, tags: { highway: "footway", footway: "sidewalk" } }, road_class: "pedestrian", width_m: 2, parts: ribbonParts(line, 2, "w3") });
+const crestAt = (walls, x) => Math.max(...walls.flatMap((w) => w.solid.positions).filter((p) => Math.abs(p[0] - x) < 0.6).map((p) => p[1]));
+
+test("a wall under a bridge does not come through the road on it", () => {
+  // The bank reaches the deck's top, level or sloping away from the road.
+  for (const top of [() => 6, (y) => 5.4 + 0.06 * (y - 3)]) {
+    const walls = plan(bank(6, 5), { deckOver: ([x, y]) => (Math.abs(x - 100) <= 5 ? top(y) : null), roads: [roadOf(long)] });
+    assert.ok(walls.length > 0 && crestAt(walls, 100) < top(3) && crestAt(walls, 100) > top(3) - 0.1, `${crestAt(walls, 100)}`);
+  }
+  // Nor where the deck's edge lies between two of the wall's rows.
+  const edge = plan(bank(6, 5), { deckOver: ([x]) => (x >= 94.1 && x <= 105 ? 5.4 : null), roads: [roadOf(long)] });
+  assert.ok(crestAt(edge, 94) < 5.4 && crestAt(edge, 92) > 6, `${crestAt(edge, 94)}`);
+});
+
+test("a tunnel under a road, the road's own deck, or a low one beside it does not lower its wall", () => {
+  const solids = (deckOver) => plan(bank(4, 1), { deckOver, roads: [roadOf(long)] }).map((w) => w.solid.positions);
+  for (const top of [-8, 0, 1]) assert.deepEqual(solids(deckAt(top)), solids(() => null), `a deck at ${top} m`);
+});
+
+test("under a bridge only the sidewalk at the bank's foot lets a wall by", () => {
+  const under = (line) => plan(bank(6, 2), { deckOver: deckAt(9), survey: bank(6, 5), roads: [roadOf(long), sidewalk(line)] });
+  // On top of the bank it is held up like a road there.
+  const above = under([[0, 5.8], [200, 5.8]]);
+  assert.ok(above.length === 1 && topAt(above[0]) < 6 && topAt(above[0]) > 5.9, `${above.map(topAt)}`);
+  // Also where its guessed width hangs over the slope.
+  assert.equal(under([[0, 5], [200, 5]]).length, 1);
+  // Up the bank and across it, it is not built over.
+  const walls = under([[108, -20], [108, 40]]), strip = ribbonParts([[108, -20], [108, 40]], 2, "w3")[0];
+  assert.ok(walls.length > 0 && walls.every((wall) => area(intersect([wall.footprint], strip)) === 0));
+});
+
+test("under a bridge a bank at the road's edge keeps its own wall, whatever rises behind it", () => {
+  const step = (y, from, run) => Math.max(0, Math.min(1, (y - from) / run));
+  // A terrace between two banks, and a drop with a bank past it.
+  for (const height of [(x, y) => 1.5 * step(y, 3, 0.5) + 3 * step(y, 9, 1), (x, y) => -2 * step(y, 3, 1) + 4 * step(y, 8, 1.5)]) {
+    const shapes = [{}, { deckOver: deckAt(9) }].map((rest) => plan(height, { roads: [roadOf(long)], ...rest }).map((w) => w.solid.positions));
+    assert.ok(shapes[0].length > 0);
+    assert.deepEqual(shapes[1], shapes[0]);
+  }
+  // Where the lower bank grows too low to need one, the wall goes on at the upper bank, and the terrace stays open.
+  const fading = (x, y) => (x < 100 ? 1.5 : 0.9) * step(y, 3, 0.5) + 3 * step(y, 9, 1);
+  const walls = plan(fading, { roads: [roadOf(long)], deckOver: deckAt(9) });
+  assert.ok(walls.length > 1 && walls.every((w) => { const y = w.footprint[0].map((p) => p[1]); return Math.max(...y) < 6 || Math.min(...y) > 7; }), JSON.stringify(walls.map((w) => w.report)));
+});
+
+test("a deck over ground nobody measured is no bridge over the road", () => {
+  const height = (x, y) => (Math.abs(x - 100) <= 6 ? null : 38 + bank(6, 5)(x, y));
+  assert.deepEqual(plan(height, { deckOver: deckAt(40), roads: [roadOf(long)] }), []);
+});
+
 test("a wall ends where its bank eases to a slope earth can stand at", () => {
   // Two steep metres, then 1 in 1.5 to the end of the reach and beyond.
   const eased = (x, y) => { const d = Math.max(0, y - 3); return d < 1 ? 2 * d : 2 + (d - 1) / 1.5; };

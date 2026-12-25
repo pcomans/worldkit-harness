@@ -602,6 +602,16 @@ since a mapped width is a guess. A fence is not in its way.
 A bank that rises within 8 m of an underground garage's door, beside the
 door's own road, needs no such step, up to 30 m along the ramp: a ramp is cut between walls, and a
 survey blurs a cut that narrow into a slope.
+Nor does one where the road passes under a bridge deck with at least 3 m
+between the road and the deck's top, or within 20 m along the road from there: a survey from the
+air cannot see the ground under a deck, so its slope there is a guess, and a
+deck's end is held by concrete. There the bank is looked for within 12 m of the road's
+edge, unless one at the edge itself holds and level ground parts it from the next. A sidewalk
+(`footway=sidewalk`) that runs beside the road at the foot of the bank does not stop
+the wall: it stands at the foot of the bank, also where that lies within the
+sidewalk's mapped width, which is a guess. Nor does a road or path on top of the
+bank stop it: the wall holds that up, and ends just under it. Under the deck
+it ends inside the slab. The same goes for a railway in a cutting.
 
 The wall is inferred: the survey shows the drop, not what holds it. Each is
 listed in `todo.json` (`bank_walls`: its way, the side of it, where, its

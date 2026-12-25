@@ -46,10 +46,10 @@ test("both blocks give a building on their border the same guessed front, howeve
 
 const road = (key, line, width = 6) => ({ feature: { source_key: key, line, tags: { highway: "residential" } }, road_class: "vehicle", width_m: width, parts: ribbonParts(line, width, key) });
 /** The walls in each block, those in the border's tiles, corner by corner and in order. A block has the roads that run into it, each whole. */
-const wallsAtBorder = ({ roads, ...ground }) => both((held) => planBankWalls({ inPlace: held, obstacles: [], barriers: [], rails: [], ...ground, roads: roads.filter((r) => r.feature.line.some(held)) })
+const wallsAtBorder = ({ roads, deckOver = () => null, ...ground }) => both((held) => planBankWalls({ inPlace: held, obstacles: [], barriers: [], rails: [], ...ground, deckOver: (p) => (held(p) ? deckOver(p) : null), roads: roads.filter((r) => r.feature.line.some(held)) })
   .flatMap(({ report, solid }) => solid.positions.filter(([x]) => x > -TILE && x < TILE).map((p) => `${report.way} ${report.side} ${p}`)));
 
-test("both blocks draw the walls on their border alike, whatever the banks, roads, doors and buildings along them", () => {
+test("both blocks draw the walls on their border alike, whatever the banks, roads, doors, bridges and buildings along them", () => {
   let seed = 1, walled = 0;
   const random = (low, high) => low + (high - low) * ((seed = (seed * 48271) % 2147483647) / 2147483647);
   const some = (low, high, make) => Array.from({ length: Math.floor(random(low, high + 1)) }, make);
@@ -70,7 +70,9 @@ test("both blocks draw the walls on their border alike, whatever the banks, road
     }).map((way) => [random(0, 1), way]).sort(([a], [b]) => a - b).map(([, way]) => way);
     const obstacles = some(0, 6, () => { const [x, y] = [random(-250, 850), random(15, 65)]; return rectangle(x, y, x + 3, y + 3); });
     const doors = some(0, 3, () => { const { source_key, line } = roads[Math.floor(random(0, roads.length))].feature; return { way: source_key, at: [line[0][0] + 2, line[0][1] + 5] }; });
-    const [west, east] = wallsAtBorder({ roads, height: level("ground"), survey: level("survey"), obstacles, doors });
+    const bridges = some(0, 3, () => { const x = random(-250, 850); return [x, x + random(3, 25)]; });
+    const deckOver = ([x]) => (bridges.some(([from, to]) => x >= from && x <= to) ? 12 : null);
+    const [west, east] = wallsAtBorder({ roads, height: level("ground"), survey: level("survey"), obstacles, doors, deckOver });
     walled += west.length > 0;
     assert.deepEqual(west, east, `round ${round}`);
   }
@@ -86,7 +88,7 @@ test("both blocks draw a wall alike where the road comes back beside itself from
 
 test("a rule that looks farther than two blocks both see is refused, by its name and the distance", () => {
   assert.throws(() => within(300, [[0, 0]], [], "a made-up rule"), /a made-up rule looks 300 m away.*150 m/);
-  assert.throws(() => planBankWalls({ roads: [], obstacles: [], barriers: [], rails: [], settings: { ...BANK_WALLS, evidence_m: 200 } }), /a wall beside a road looks 200 m away/);
+  assert.throws(() => planBankWalls({ roads: [], obstacles: [], barriers: [], rails: [], settings: { ...BANK_WALLS, evidence_m: 200 } }), /a wall beside a road looks 232 m away/);
   assert.deepEqual(within(REACH_M, [[0, 0], [10, 0]], [{ at: [150, 0] }, { at: [-145, 0] }], "a made-up rule"), [{ at: [150, 0] }]);
 });
 
