@@ -508,8 +508,10 @@ function solveField(grid, { fit, lines, roads, clip, sea, buildings, water, piec
     // Off the fit's triangles: the nearest point of them within its way's
     // half width and a cell's diagonal; the triangles by 4 m cells.
     const grid = new Map();
+    const bounds = new Float64Array((T.length / 3) * 4); // each triangle's west, south, east, north
     for (let t = 0; t < T.length / 3; t += 1) {
       const P = [0, 1, 2].map((m) => corner(t, m));
+      bounds.set([Math.min(...P.map((p) => p[0])), Math.min(...P.map((p) => p[1])), Math.max(...P.map((p) => p[0])), Math.max(...P.map((p) => p[1]))], 4 * t);
       for (let i = Math.floor(Math.min(...P.map((p) => p[0])) / 4); i <= Math.floor(Math.max(...P.map((p) => p[0])) / 4); i += 1) {
         for (let j = Math.floor(Math.min(...P.map((p) => p[1])) / 4); j <= Math.floor(Math.max(...P.map((p) => p[1])) / 4); j += 1) {
           const key = `${i},${j}`;
@@ -537,6 +539,10 @@ function solveField(grid, { fit, lines, roads, clip, sea, buildings, water, piec
               if (seen.has(t)) continue;
               seen.add(t);
               const key = mesh.triangleWay[t];
+              // Most lie too far off for their bounds alone to reach (a
+              // micrometre over, for the rounding of the distance below).
+              const reach = extend(key) + 1e-6;
+              if (p[0] < bounds[4 * t] - reach || p[1] < bounds[4 * t + 1] - reach || p[0] > bounds[4 * t + 2] + reach || p[1] > bounds[4 * t + 3] + reach) continue;
               const q = nearestInTriangle([0, 1, 2].map((m) => corner(t, m)), p);
               const known = nearest.get(key);
               if (q.d <= extend(key) && (!known || q.d < known.d || (q.d === known.d && t < known.t))) nearest.set(key, { ...q, t });

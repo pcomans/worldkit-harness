@@ -22,11 +22,9 @@ const transfer = finish && ["transfer","regional-read"].includes(process.env.WK_
 export let reader;
 const shadow = process.env.WK_MESH_TRIAL === "shadow";
 const reference = process.env.WK_MESH_TRIAL === "reference";
-const originalCache = process.env.WK_MESH_TRIAL === "original";
 // The steps record each tile's seconds on its worker: none here.
 const untimed = ({onQuarter, onGroup, ...options}) => ({...options,
   ...(onQuarter && {onQuarter: (k, built) => onQuarter(k, built, 0)}), ...(onGroup && {onGroup: (k, built) => onGroup(k, built, 0)})});
-export const fastCache = stage => !originalCache && ["window","terrain","stage","glb"].includes(stage);
 const shadowWindows = {};
 const meshKeys = {}, meshMisses = [], taskKeys = {};
 const boundaries = {};

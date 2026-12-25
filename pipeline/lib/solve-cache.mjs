@@ -13,29 +13,38 @@ import { readArchive, writeArchive } from "./solution-archive.mjs";
 // references. Keep the binary serializer for the actual solved arrays.
 export function fingerprint(inputs) {
   const code = createHash("sha256");
+  // Hashed a piece at a time: a call for every number took most of the time.
+  let piece = "";
+  const say = (text) => {
+    piece += text;
+    if (piece.length > 65536) {
+      code.update(piece);
+      piece = "";
+    }
+  };
   function visit(v) {
     if (v instanceof Map) {
-      code.update("m");
+      say("m");
       for (const [key, value] of v) { visit(key); visit(value); }
-      code.update(";");
+      say(";");
     } else if (Array.isArray(v)) {
-      code.update("[");
+      say("[");
       for (const item of v) visit(item);
-      code.update("]");
+      say("]");
     } else if (v && typeof v === "object") {
       const proto = Object.getPrototypeOf(v);
       if (proto && proto !== Object.prototype) throw Error("Unexpected object in solve inputs");
-      code.update("{");
+      say("{");
       for (const key of Object.keys(v)) { visit(key); visit(v[key]); }
-      code.update("}");
+      say("}");
     } else if (typeof v === "number") {
-      code.update(Object.is(v, -0) ? "-0," : String(v) + ",");
-    } else if (v === undefined) code.update("u");
-    else if (v === null || typeof v === "string" || typeof v === "boolean") code.update(JSON.stringify(v));
+      say(Object.is(v, -0) ? "-0," : String(v) + ",");
+    } else if (v === undefined) say("u");
+    else if (v === null || typeof v === "string" || typeof v === "boolean") say(JSON.stringify(v));
     else throw Error(`Unexpected ${typeof v} in solve inputs`);
   }
   visit(inputs);
-  return code.digest("hex");
+  return code.update(piece).digest("hex");
 }
 
 const GROUPS = { roads: "grading", run: "section", field: "grading", automatic: "grading", walls: "walls", window: "window", partition: "partition" };

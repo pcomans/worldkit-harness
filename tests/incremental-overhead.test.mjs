@@ -4,15 +4,13 @@ import { mkdtempDisposableSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { windowOverhead, bufferedHash, profileCache } from "./bench/cache-overhead.mjs";
+import { fingerprint } from "../pipeline/lib/solve-cache.mjs";
+import { windowOverhead, profileCache } from "./bench/cache-overhead.mjs";
 
-test("buffering preserves the ordered fingerprint token stream across flushes", () => {
-  const original=createHash("sha256"), candidate=bufferedHash();
-  for (const token of ["{","-0,",JSON.stringify("🌲".repeat(33000)),"]","u","1,","0,",JSON.stringify("\ud800"),"x".repeat(70000),"}"]) {
-    original.update(token);
-    candidate.update(token);
-  }
-  assert.equal(candidate.digest("hex"),original.digest("hex"));
+test("a fingerprint is the hash of its inputs written out, however long they are", () => {
+  const texts = ["🌲".repeat(33_000), "\ud800", "x".repeat(70_000)];
+  const written = `[${texts.map((text) => JSON.stringify(text)).join("")}-0,1,u]`;
+  assert.equal(fingerprint([...texts, -0, 1, undefined]), createHash("sha256").update(written).digest("hex"));
 });
 
 test("the cache profiler refuses drift in the checked implementation",()=>{

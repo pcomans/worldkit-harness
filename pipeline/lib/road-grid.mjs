@@ -3,7 +3,7 @@
 // travel line even when neither fitted strip has one. Work in the same
 // piecewise-linear height basis as the terrain. Only road anchors move,
 // before the bank brush, water or authored piece is applied.
-import { changeAt, changeTerms, forEachRow, MERGE_M } from "./way-lines.mjs";
+import { changeTerms, forEachRow, MERGE_M, spanAt } from "./way-lines.mjs";
 import { DEFAULT_LIMITS } from "./pavement-ways.mjs";
 
 // Break a travel line at the sides and SW–NE diagonal of each cell.
@@ -136,24 +136,39 @@ function segments({ points, cyclic }, x, y) {
   return out;
 }
 
+const ROW = 11;
+
 export function settleRoadGrid(grid, travel, height, fitted, outer) {
   const { grade_change: grade, grade_change_least_m: least, grade_change_base_m: base } = DEFAULT_LIMITS;
   const target = 1.5 * grade;
   const pathSet = new Set();
   const areas = new Map();
   const values = line => line.weights.map(w => w.length ? dot(w, height) : NaN);
-  function scan(line, visit) {
-    const h = values(line);
+  // Where a line's changes of grade are read (forEachRow) and between which
+  // breakpoints (way-lines.mjs changeAt): the same for every height, so
+  // found once a patch. ROW numbers a reading, in one array: an object each
+  // took longer to collect than the readings took to find.
+  function rowsOf(line) {
+    const rows = [];
     forEachRow(line, least, base, (s, b) => {
       if ((line.cutStart && s < b) || (line.cutEnd && s + b > line.length)) return;
-      const v = changeAt(line, h, s, b);
-      if (Math.abs(v) > target + 0.001) visit(s, b);
+      const [i, j, f] = spanAt(line, s + b), [k, l, g] = spanAt(line, s), [m, n, e] = spanAt(line, s - b);
+      rows.push(s, b, i, j, f, k, l, g, m, n, e); // ROW of them
     });
+    return rows;
+  }
+  function scan(line, rows, visit) {
+    const h = values(line);
+    for (let r = 0; r < rows.length; r += ROW) {
+      const b = rows[r + 1], f = rows[r + 4], g = rows[r + 7], e = rows[r + 10];
+      const v = ((1 - f) * h[rows[r + 2]] + f * h[rows[r + 3]] - 2 * ((1 - g) * h[rows[r + 5]] + g * h[rows[r + 6]]) + ((1 - e) * h[rows[r + 8]] + e * h[rows[r + 9]])) / b;
+      if (Math.abs(v) > target + 0.001) visit(rows[r], b);
+    }
   }
   for (const path of travel) {
     const line = profile(grid, path, fitted);
     if (!line) continue;
-    scan(line, (s, b) => {
+    scan(line, rowsOf(line), (s, b) => {
       for (const [k, weight] of changeTerms(line, s, b)) if (weight) {
         const [x, y] = line.xy[k].map(q => Math.floor(q / SIDE) * SIDE);
         areas.set(x + "," + y, [x, y]);
@@ -180,18 +195,26 @@ export function settleRoadGrid(grid, travel, height, fitted, outer) {
       areas.set(x + "," + y, [x, y]);
     }
   }
+  const boxes = travel.map(({ points }) => [0, 1].flatMap(axis => {
+    const at = points.map(p => p[axis]);
+    return [at.reduce((a, b) => Math.min(a, b)), at.reduce((a, b) => Math.max(a, b))];
+  }));
   const result = new Map();
   let largest = 0;
   for (const [x, y] of areas.values()) {
     const inside = ([a, b]) => a >= x && a < x + SIDE && b >= y && b < y + SIDE;
     const lines = [], keep = new Set();
-    for (const path of travel) {
+    const near = travel.filter((_, k) => {
+      const [left, right, bottom, top] = boxes[k];
+      return right >= x - BUFFER && left <= x + SIDE + BUFFER && top >= y - BUFFER && bottom <= y + SIDE + BUFFER;
+    });
+    for (const path of near) {
       for (const part of segments(path, x, y)) {
         const line = profile(grid, part, fitted);
         if (!line) continue;
         line.cutStart = part.cutStart;
         line.cutEnd = part.cutEnd;
-        lines.push([line, path]);
+        lines.push([line, rowsOf(line), path]);
         for (const row of line.weights) for (const [c, , a, b] of row) if (inside([a, b])) keep.add(c);
       }
     }
@@ -203,8 +226,8 @@ export function settleRoadGrid(grid, travel, height, fitted, outer) {
     const original = new Map();
     for (let pass = 0; pass < 20; pass++) {
       let changed = false;
-      for (const [line, path] of lines) {
-        scan(line, (s, b) => {
+      for (const [line, rows, path] of lines) {
+        scan(line, rows, (s, b) => {
           changed = true;
           pathSet.add(path);
           correct(line, s, b, height, target, original);

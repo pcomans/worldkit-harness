@@ -1,38 +1,16 @@
 // Synthetic finish rehearsal only. Keep the ordered key stream and every
 // before/after check of the inputs in solve-cache.mjs.
-import { createHash } from "node:crypto";
 import { digest } from "../../pipeline/lib/file-inventory.mjs";
 
-// The fingerprint writer emits complete JSON strings or ASCII tokens.
-// Buffer whole tokens only, keeping the exact UTF-8 input to SHA-256.
-export function bufferedHash() {
-  const hash=createHash("sha256");
-  let pending="";
-  return {
-    update(token) {
-      pending+=token;
-      if (pending.length>=32768) {
-        hash.update(pending);
-        pending="";
-      }
-    },
-    digest(format) { return hash.update(pending).digest(format); },
-  };
-}
-
 export function profileCache(source) {
-  if (digest(source)!=="1031287fa086d9e4c7c9fd34bc179fdc87b69c69c835ef639acf489f9c2882a7")
+  if (digest(source)!=="7f4d444dd3ed2f85788fe73ea7f95dd741088f90fcb8d0c58ae161174931f4de")
     throw Error("Review solve-cache.mjs before profiling its checks");
-  // The original control and candidate receive identical timer boundaries.
-  const imports = 'import {bufferedHash} from '+JSON.stringify(import.meta.url)
-    +'; import {measure,fastCache} from '+JSON.stringify(new URL("./incremental-profile.mjs",import.meta.url).href)+';\n';
+  const imports = 'import {measure} from '+JSON.stringify(new URL("./incremental-profile.mjs",import.meta.url).href)+';\n';
   // The rehearsal's own stages, bound like the steps they save.
   return imports+source
     .replace('partition: "partition" };','partition: "partition", terrain: "grading", stage: "grading", glb: "grading" };')
-    .replace('function fingerprint(inputs) {\n  const code = createHash("sha256");',
-      'function fingerprint(inputs,fast=false) {\n  const code = fast ? bufferedHash() : createHash("sha256");')
     .replace("() => fingerprint([version, place.id, place.origin.lon, place.origin.lat, inputs])",
-      '() => measure("key."+stage,()=>fingerprint([version,place.id,place.origin.lon,place.origin.lat,inputs],fastCache(stage)))')
+      '() => measure("key."+stage,()=>fingerprint([version,place.id,place.origin.lon,place.origin.lat,inputs]))')
     .replace("const local = load(file);",'const local = measure("load."+stage,()=>load(file));')
     .replace("data ? decode(data) : solve()", 'data ? measure("decode."+stage,()=>decode(data)) : solve()');
 }
