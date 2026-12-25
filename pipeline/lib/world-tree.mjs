@@ -749,8 +749,9 @@ export const structureFolderOf = (square, id) => under(square, "structures", id)
  * right one; a spot's folder with notes only (no decision) whose spot the
  * build no longer finds (a stale decision fails through unsolved.mjs).
  * spots: [{ id, square }] (every spot the build finds); pieces: [{ id,
- * square }]; buildings: [{ key, square }] (each building file's building,
- * the square of its outline); graded: whether the build grades (a build that does not finds
+ * square }]; buildings: [{ key, cells }] (each building file's building,
+ * the cells its outline touches, which its coverage must name: a build of a
+ * block is given a building's folder by them, tools/lib/place-files.mjs); graded: whether the build grades (a build that does not finds
  * no moves of the ground, and only reports a folder it does not find);
  * covers(code): whether the build covers a square (coversSquare): a folder
  * for a spot not found in a square it does not cover is not checked, never
@@ -772,8 +773,10 @@ export function treeFailures(tree, { spots, pieces, buildings = [], deckProfiles
     const folder = tree.pieceFolders.get(id);
     if (folder && folder.code !== square) failures.push(`the folder ${folder.folder} is in the wrong square: the piece "${id}"'s footprint lies in ${square === "" ? "the shared root" : `the ${levelOf(square)} square ${square}`}; move it to ${pieceFolderOf(square, id)}`);
   }
-  for (const { key, square } of buildings) {
+  for (const { key, cells } of buildings) {
     const folder = tree.buildingFolders.get(key);
+    const square = commonSquare(cells);
+    if (folder?.code === square && [...folder.cells].sort().join() !== [...cells].sort().join()) failures.push(`${folder.folder}/coverage.json names ${folder.cells.join(", ")}, but the building ${key}'s outline touches ${cells.join(", ")}: write those`);
     if (folder && folder.code !== square) failures.push(`the folder ${folder.folder} is in the wrong square: the building ${key}'s outline lies in ${square === "" ? "the shared root" : `the ${levelOf(square)} square ${square}`}; move it to ${buildingFolderOf(square, key)}`);
   }
   for (const { key, square } of deckProfiles) {

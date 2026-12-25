@@ -35,17 +35,19 @@ export function readSeaRecord(place, placePath, projection) {
   return record.map((polygon) => polygon.map((ring) => ring.map((point) => projection.toPlan(point))));
 }
 
-/** The cells a build of block `id` (14/<x>/<y>, a T4 tile) holds: its own and
- * those round it (reach.mjs ringCells), of `held`, the place's
- * (16/<x>/<y>); lattice: the place's plan lattice. */
-export function blockCells(id, held, lattice) {
+/** The cells of block `id` (14/<x>/<y>, a T4 tile), and with `round` those round it (reach.mjs ringCells) too; lattice: the place's plan lattice. */
+export function cellsRound(id, lattice, round = true) {
   const [, x, y] = /^14\/(\d+)\/(\d+)$/u.exec(id) ?? [];
   if (id !== `14/${Number(x)}/${Number(y)}`) throw new Error(`--block=${id}: a block is a grid tile of level 14, 14/<x>/<y>`);
-  const row = (from, count) => Array.from({ length: count }, (_, k) => from + k);
-  const cells = (from, count) => row(4 * y + from, count).flatMap((j) => row(4 * x + from, count).map((i) => `16/${(i + 2 ** 17) % 2 ** 17}/${j}`)).filter((cell) => held.has(cell));
-  if (!cells(0, 4).length) throw new Error(`--block=${id}: none of its cells is one of the place's`);
-  const ring = ringCells(lattice.rect(16, 4 * x, 4 * y));
-  return cells(-ring, 4 + 2 * ring);
+  const ring = round ? ringCells(lattice.rect(16, 4 * x, 4 * y)) : 0;
+  const along = (first) => Array.from({ length: 4 + 2 * ring }, (_, k) => first - ring + k);
+  return along(4 * y).flatMap((j) => along(4 * x).map((i) => `16/${(i + 2 ** 17) % 2 ** 17}/${j}`));
+}
+
+/** The cells a build of block `id` holds: its own and those round it, of `held`, the place's (16/<x>/<y>). */
+export function blockCells(id, held, lattice) {
+  if (!cellsRound(id, lattice, false).some((cell) => held.has(cell))) throw new Error(`--block=${id}: none of its cells is one of the place's`);
+  return cellsRound(id, lattice).filter((cell) => held.has(cell));
 }
 
 /**

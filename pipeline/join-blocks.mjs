@@ -4,7 +4,8 @@
 //
 // Each block is a T4 tile, built on any machine by tools/main-build.mjs
 // --block. A block build is its folder in that store, with complete.json: the
-// code, place, data and tools it names must be the same for all. The output
+// code, place, data and tools it names must be the same for all, and so must a
+// building's files in the blocks that hold it. The output
 // holds what the player reads (tiles/) and world.json; the builds' lists (todo.json,
 // walls.json) are not joined. Blocks that do not meet are refused
 // (lib/join-blocks.mjs).

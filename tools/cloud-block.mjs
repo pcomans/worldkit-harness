@@ -14,7 +14,11 @@
 // of the base drive, which --base fills with the tools and the pinned data.
 //
 // The build is of origin/main of the harness and of the places, as they are
-// when the command is given, on every machine it takes. When a
+// when the command is given, on every machine it takes. --harness=<commit>
+// names another commit of the harness: after an edit to a building, the one
+// the other blocks were built from. Given for every block with their --to, the
+// command then builds those that hold the building: a block whose build is in
+// --to and would come out the same is REUSED, and no machine is started. When a
 // machine is lost, or its time is up, the next one takes the drive and goes
 // on. The same command given again follows a build that was started. The
 // finished build is copied to <folder>/<key>, for pipeline/join-blocks.mjs,
@@ -26,6 +30,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { cacheRoot } from "../pipeline/lib/shared-cache.mjs";
+import { blockIn } from "./main-build.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const DRIVE = "/drive";
@@ -86,10 +91,10 @@ function cloud({ scope, project }) {
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"] }).trim();
 
-/** [name, repository, commit] of what is built: origin/main now. */
-const mains = (places) => [["harness", ROOT], ["places", places]].map(([name, repo]) => {
+/** [name, repository, commit] of what is built: origin/main now, or the harness commit asked for. */
+const mains = ({ places, harness }) => [["harness", ROOT, harness], ["places", places]].map(([name, repo, commit]) => {
   git("-C", repo, "fetch", "-q", "origin");
-  return [name, repo, git("-C", repo, "rev-parse", "refs/remotes/origin/main")];
+  return [name, repo, git("-C", repo, "rev-parse", "--verify", `${commit ?? "refs/remotes/origin/main"}^{commit}`)];
 });
 
 /** Sends the commits to build, the setup and the pinned data the
@@ -143,7 +148,7 @@ const PROGRESS = /^(step|checkpoint): |^(BUILT|REUSED|NOT COMPLETE|GOING ON|OVER
 
 /** Builds block o.block with the machines of `box` (cloud), looking in every `every` seconds. */
 export async function buildBlock(box, o, every = 20) {
-  let commits;
+  let { commits } = o;
   const drive = `${o.drive}-${o.block.replaceAll("/", "-")}`;
   if (!box.drive(o.drive)) throw new Error(`there is no base drive ${o.drive}: make it with --base`);
   if (!box.drive(drive)) {
@@ -162,7 +167,7 @@ export async function buildBlock(box, o, every = 20) {
       say(`${machine} is building this block: following it`);
     } else {
       if (machine) box.stop(machine);
-      machine = await box.machine(drive, minutes + 15, (name) => prepare(box, name, commits ??= mains(o.places), o.place));
+      machine = await box.machine(drive, minutes + 15, (name) => prepare(box, name, commits ??= mains(o), o.place));
       if (!machine) {
         lost += 1;
         say("the machine was lost while it was set up");
@@ -212,14 +217,14 @@ export async function buildBlock(box, o, every = 20) {
 }
 
 function usage(why) {
-  console.error(`usage: node tools/cloud-block.mjs --scope=<team> --project=<project> --drive=<base drive> --places=<checkout> --place=<folder> (--base | --block=14/<x>/<y> --budget-min=<minutes> --to=<folder>) (${why})`);
+  console.error(`usage: node tools/cloud-block.mjs --scope=<team> --project=<project> --drive=<base drive> --places=<checkout> --place=<folder> [--harness=<commit>] (--base | --block=14/<x>/<y> --budget-min=<minutes> --to=<folder>) (${why})`);
   process.exit(2);
 }
 
 async function main() {
   const o = {};
   for (const arg of process.argv.slice(2)) {
-    const [, name, value] = /^--(base|(?:scope|project|drive|places|place|block|budget-min|to)(?==))(?:=(.+))?$/.exec(arg) ?? usage(`unknown or empty argument ${arg}`);
+    const [, name, value] = /^--(base|(?:scope|project|drive|places|place|harness|block|budget-min|to)(?==))(?:=(.+))?$/.exec(arg) ?? usage(`unknown or empty argument ${arg}`);
     o[name] = value ?? true;
   }
   for (const name of ["scope", "project", "drive", "places", "place", ...(o.base ? [] : ["block", "budget-min", "to"])]) if (!o[name]) usage(`no --${name}`);
@@ -232,13 +237,17 @@ async function main() {
       const left = box.drive(o.drive).currentSandboxName;
       if (left) box.stop(left);
       // Stopping the machine is what saves the drive for the copies to come.
-      const machine = await box.machine(o.drive, 60, (name) => prepare(box, name, mains(o.places), o.place));
+      const machine = await box.machine(o.drive, 60, (name) => prepare(box, name, mains(o), o.place));
       if (!machine) throw new Error("the machine was lost: give the same command again, and it goes on");
       box.stop(machine);
       say(`base drive ${o.drive} is ready`);
     } else {
       o.to = resolve(o.to);
-      await buildBlock(box, o);
+      o.commits = mains(o);
+      const [harness, places] = o.commits.map(([, , commit]) => commit);
+      const done = blockIn(o.to, { harness, repo: o.places, places, place: o.place, block: o.block });
+      if (done) say(`REUSED ${done}: nothing block ${o.block} is built from has changed`);
+      else await buildBlock(box, o);
     }
   } catch (e) {
     console.error(`REFUSED: ${e.message}`);

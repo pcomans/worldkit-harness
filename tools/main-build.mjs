@@ -19,9 +19,10 @@
 // --block=14/<x>/<y> builds one block of the place, on any machine, for
 // pipeline/join-blocks.mjs: passed on and part of the key in the same way.
 //
-// The key is the SHA-256 of: the harness commit, the places commit, the
-// place's folder, the data's digest (dataDigest: every file's bytes, nested
-// ones too), the toolchain (toolchainNow: node's version, osmium's first
+// The key is the SHA-256 of: the harness commit, the place's folder, the
+// place's files the build is given (lib/place-files.mjs: a block is given the
+// buildings in the cells it holds, no others), the data's digest (dataDigest:
+// every file's bytes, nested ones too), the toolchain (toolchainNow: node's version, osmium's first
 // line) and the build's options (buildFlags). A run fetches both
 // repositories (`git fetch origin`) and keys origin/main of each.
 //
@@ -34,7 +35,7 @@
 //                       while one runs)
 //     inputs.json       the inputs and when the run started
 //     src/              the harness commit's tree, its npm ci done (compare-builds takeTree)
-//     places/           the places commit's tree; <place>/data a link to --data
+//     places/           those of the places commit's files; <place>/data a link to --data
 //     out/              the build's output (pipeline/build-slice.mjs <place.json> out --grade)
 //     build.out.log, build.err.log
 //     complete.json     the inputs, its verdict, its size (also in <key>/)
@@ -90,6 +91,7 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 
 import { archive, buildResult, takeTree } from "./compare-builds.mjs";
+import { placeFiles } from "./lib/place-files.mjs";
 import { installAssets } from "./world-assets.mjs";
 import { lockPath, running, startTime } from "./machine-lock.mjs";
 
@@ -115,10 +117,25 @@ export const KEEP = 3;
 const COMPLETE = /^[0-9a-f]{64}$/;
 const RUN = /^([0-9a-f]{64})\.(\d+)$/;
 
-/** The key of a build's inputs {harness, places (commits), place (its
- * folder), data (dataDigest), toolchain (toolchainNow), flags}: SHA-256 hex. */
-export function inputKey({ harness, places, place, data, toolchain, flags }) {
-  return createHash("sha256").update(JSON.stringify({ harness, places, place, data, toolchain, flags })).digest("hex");
+/** The key of a build's inputs {harness (commit), place (its folder), shared,
+ * buildings (lib/place-files.mjs), data (dataDigest), toolchain
+ * (toolchainNow), flags}: SHA-256 hex. */
+export function inputKey({ harness, place, shared, buildings, data, toolchain, flags }) {
+  return createHash("sha256").update(JSON.stringify({ harness, place, shared, buildings, data, toolchain, flags })).digest("hex");
+}
+
+/** The folder in `folder` (cloud-block.mjs --to) that holds the build of a
+ * block from these commits, by all of its record but the machine's tools; or
+ * undefined. The data is the one the place's files pin. */
+export function blockIn(folder, { harness, repo, places, place, block }) {
+  if (!existsSync(folder)) return undefined;
+  const { shared, buildings } = placeFiles(repo, places, place, block);
+  const wanted = JSON.stringify([harness, place, shared, buildings, buildFlags({ block })]);
+  return readdirSync(folder).map((name) => join(folder, name)).find((dir) => {
+    if (!existsSync(join(dir, "complete.json"))) return false;
+    const c = JSON.parse(readFileSync(join(dir, "complete.json"), "utf8"));
+    return JSON.stringify([c.harness, c.place, c.shared, c.buildings, c.flags]) === wanted;
+  });
 }
 
 /** The tools whose versions can change a build's output: node's version and
@@ -299,8 +316,9 @@ function keyed({ harness, harnessSha, placesSha, places, place, data, toolchain,
       data = snapshotData(downloads);
     }
   }
-  const inputs = { harness: harnessSha, places: placesSha, place, data: dataDigest(data), toolchain, flags: buildFlags({ block, start }) };
-  return { inputs, key: inputKey(inputs), downloads, assets };
+  const { paths, without, ...files } = placeFiles(places, placesSha, place, block);
+  const inputs = { harness: harnessSha, places: placesSha, place, ...files, data: dataDigest(data), toolchain, flags: buildFlags({ block, start }) };
+  return { inputs, key: inputKey(inputs), downloads, assets, paths, without };
 }
 
 /** The lookup (header): the line of the build of the current mains, or with
@@ -326,7 +344,7 @@ export function lookup({ harness = ROOT, places, place, data, store, block, star
 export async function mainBuild({ harness = ROOT, places, place, data, store, block, start, env = process.env, command, budgetMin, captureMeshes = false, say = console.log, keep = KEEP, toolchain = toolchainNow(), wallToolchain = wallEnvironment }) {
   if (captureMeshes && [process.env,env].some(vars=>Object.keys(vars).some(k=>/BLOB_READ_WRITE_TOKEN|VERCEL_OIDC_TOKEN|VERCEL_TOKEN/.test(k))))
     throw Error("The capture job must not receive upload credentials");
-  const { inputs, key, downloads, assets } = keyed({ harness, env, wallToolchain, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, block, start });
+  const { inputs, key, downloads, assets, paths, without } = keyed({ harness, env, wallToolchain, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, block, start });
   if (captureMeshes) {
     if (!downloads || !assets) throw Error("Mesh capture requires pinned downloads and assets");
     if (existsSync(store) && readdirSync(store).length) throw Error("Mesh capture requires a fresh empty store. Refusing reuse.");
@@ -367,7 +385,8 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, bl
   const started = new Date().toISOString();
   writeFileSync(join(runDir, "inputs.json"), JSON.stringify({ key, ...inputs, started }, null, 1));
   async function buildIn(runDir) {
-    archive(inputs.places, join(runDir, "places"), places);
+    archive(inputs.places, join(runDir, "places"), places, paths);
+    for (const folder of without) rmSync(join(runDir, "places", folder), { recursive: true });
     const placeDir = join(runDir, "places", place);
     if (existsSync(join(placeDir, "data"))) return fail(`the places' origin/main holds ${place}/data itself; the data folder is given with --data`);
     if (!captureMeshes) symlinkSync(resolve(data), join(placeDir, "data"));

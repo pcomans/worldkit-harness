@@ -123,6 +123,16 @@ test("a folder in the wrong square fails, naming the right one; a notes-only fol
   assert.equal(spotFolderOf("", "retaining_wall:w5"), "spots/retaining_wall.w5");
 });
 
+test("a building's folder in the wrong square, or whose coverage leaves out a cell its outline touches, fails: a block of that cell would be built without it", () => {
+  const square = squarePath(commonSquare([CELL, OTHER]));
+  const tree = loadWorldTree(writeTree({ [`${square}/buildings/w1/look.json`]: {}, [`${squarePath(CELL)}/buildings/w2/look.json`]: {} }), { origin: SIX, placeId: "test-place", placeCells: [CELL, OTHER] });
+  const failuresOf = (one, two) => treeFailures(tree, { spots: [], pieces: [], buildings: [{ key: "w1", cells: one }, { key: "w2", cells: two }], graded: true }).failures;
+  assert.deepEqual(failuresOf([OTHER, CELL], [CELL]), []);
+  const third = cellAt(SIX, [10, 310]);
+  assert.match(failuresOf([CELL, OTHER, third], [CELL])[0], /w1.coverage\.json names .*, but the building w1's outline touches .*: write those/u);
+  assert.match(failuresOf([CELL, OTHER], [CELL, OTHER])[0], /buildings\/w2 is in the wrong square/u);
+});
+
 test("a piece's folder in the wrong square fails, naming the right one", () => {
   const root = writeTree({
     [`${squarePath(CELL)}/pieces/portal/piece.json`]: { id: "portal" },

@@ -324,9 +324,19 @@ whole of it, and which of two things gives way is read off those two alone.
 [block-locality.test.mjs](../tests/block-locality.test.mjs) asks rules from
 both sides of a border, on places made at random, in seconds: add yours there.
 
+**After an edit to a building** (`buildings/<key>/`), only the blocks that
+hold it are built again, seldom more than four. A block's build is given the
+building folders of the cells it holds and no others
+([place-files.mjs](../tools/lib/place-files.mjs)), so a rule cannot read one
+farther off. Give the cloud command for every block with their `--to` folder
+and `--harness=<the commit they were built from>`: it says `REUSED` for a block
+that would come out the same, without starting a machine. Then join. Any other
+file of the place, such as a bridge's or the assets pin, is every block's, and so is
+the code.
+
 [The
 join](../pipeline/lib/join-blocks.mjs) refuses builds of different code,
-places, data or tools, by the record each build keeps (`complete.json`), a
+places, data or tools, or of different files of a building both hold, by the record each build keeps (`complete.json`), a
 block built without a neighbouring cell the world has, any two tiles whose
 shared side differs, open water included, and any tile at a block's side that
 the two blocks' builds draw more than 3 cm apart, as near as a T0 tile keeps

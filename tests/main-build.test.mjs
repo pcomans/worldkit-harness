@@ -14,7 +14,7 @@ import { tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { BUILD_ARGS, HEAP, dataDigest, inputKey, keepNewest, lockedBuild, lookup, mainBuild, readStore, toolchainNow } from "../tools/main-build.mjs";
+import { blockIn, BUILD_ARGS, HEAP, dataDigest, inputKey, keepNewest, lockedBuild, lookup, mainBuild, readStore, toolchainNow } from "../tools/main-build.mjs";
 import { pinOf } from "../tools/world-assets.mjs";
 import { ownEnv } from "./own-env.mjs";
 
@@ -79,7 +79,7 @@ function world(placesFiles = {}) {
     "pipeline/build-slice.mjs": FAKE_BUILD,
     "assets.lock.json": JSON.stringify({ commit: "a".repeat(40), files: {} }),
   });
-  const placesUp = repo("places", { "made-up-place/place.json": JSON.stringify({ id: "made-up-place", osm: "data/map.osm.pbf" }), "README.md": "made-up", ...placesFiles });
+  const placesUp = repo("places", { "made-up-place/place.json": JSON.stringify({ id: "made-up-place", osm: "data/map.osm.pbf", origin: { lon: -30, lat: 40 }, world: "world" }), "README.md": "made-up", ...placesFiles });
   const data = join(root, "data");
   mkdirSync(join(data, "cloud", "tiles"), { recursive: true });
   writeFileSync(join(data, "map.osm.pbf"), "made-up map");
@@ -120,11 +120,11 @@ function world(placesFiles = {}) {
 const record = (dir) => JSON.parse(readFileSync(join(dir, "complete.json"), "utf8"));
 
 test("the key: the same inputs give the same key; each input changed gives another", () => {
-  const base = { harness: "a".repeat(40), places: "b".repeat(40), place: "p", data: { files: 1, sha256: "c" }, toolchain: TOOLS, flags: ["--grade"] };
+  const base = { harness: "a".repeat(40), place: "p", shared: "b", buildings: {}, data: { files: 1, sha256: "c" }, toolchain: TOOLS, flags: ["--grade"] };
   const k = inputKey(base);
   assert.match(k, KEY);
   assert.equal(inputKey({ ...base }), k);
-  for (const changed of [{ harness: "d".repeat(40) }, { places: "e".repeat(40) }, { place: "q" }, { data: { files: 1, sha256: "f" } }, { toolchain: { ...TOOLS, node: "v1" } }, { toolchain: { ...TOOLS, osmium: "osmium version 9" } }, { flags: [] }, { flags: ["--grade=0.02"] }]) {
+  for (const changed of [{ harness: "d".repeat(40) }, { shared: "e" }, { buildings: { w1: { cells: ["16/1/1"], sha256: "f" } } }, { place: "q" }, { data: { files: 1, sha256: "f" } }, { toolchain: { ...TOOLS, node: "v1" } }, { toolchain: { ...TOOLS, osmium: "osmium version 9" } }, { flags: [] }, { flags: ["--grade=0.02"] }]) {
     assert.notEqual(inputKey({ ...base, ...changed }), k, JSON.stringify(changed));
   }
 });
@@ -139,6 +139,36 @@ test("a block (--block): passed to the build, in the key and the record; the loo
     assert.deepEqual(record(built.dir).flags, [...BUILD_ARGS, "--block=14/6/2"]);
     assert.match(w.find({ block: "14/6/2" }), new RegExp(`^${join(built.dir, "out")}\\t`));
     assert.throws(() => w.find({ block: "14/6/3" }), /never built/);
+  } finally {
+    w.done();
+  }
+});
+
+test("an edit to a building asks for the blocks that hold it to be built again, no others: each is given the buildings in its cells and those round it", async () => {
+  // Blocks side by side, [13653, 11833] and the next but one; buildings by the cells they stand in.
+  const [near, far] = ["14/13653/11833", "14/13655/11833"];
+  const cell = (dx) => `16/${4 * 13653 + dx}/${4 * 11833 + 1}`;
+  const folder = (square, key) => `made-up-place/world/${square}/buildings/${key}`;
+  const [inNear, inRing, spanning, inFar] = [folder(cell(1), "w1"), folder(cell(4), "w2"), folder(`15/${2 * 13653 + 1}/${2 * 11833}`, "w3"), folder(cell(9), "w4")];
+  const coverage = JSON.stringify([cell(2), cell(3)]);
+  const w = world({ ...Object.fromEntries([inNear, inRing, spanning, inFar].map((f) => [`${f}/look.json`, "{}"])), [`${spanning}/coverage.json`]: coverage, "made-up-place/world/wall-purposes.json": "{}" });
+  try {
+    const both = async () => [await w.run("ok", { block: near }), await w.run("ok", { block: far })];
+    const first = await both();
+    assert.deepEqual(first.map((r) => r.state), ["built", "built"]);
+    const given = (r) => [inNear, inRing, spanning, inFar].filter((f) => existsSync(join(r.dir, "places", f, "look.json")));
+    assert.deepEqual(first.map(given), [[inNear, inRing, spanning], [inFar]]);
+    w.commit(w.placesUp, `${inFar}/look.json`, '{"made":"up"}');
+    assert.deepEqual((await both()).map((r) => r.state), ["reused", "built"]);
+    w.commit(w.placesUp, `${spanning}/look.json`, '{"made":"up"}');
+    assert.deepEqual((await both()).map((r) => r.state), ["built", "reused"]);
+    // Everything else is every block's.
+    const places = w.commit(w.placesUp, "made-up-place/world/wall-purposes.json", '{"made":"up"}');
+    const last = await both();
+    assert.deepEqual(last.map((r) => r.state), ["built", "built"]);
+    const asked = { harness: record(last[0].dir).harness, repo: join(w.root, "places"), places, place: "made-up-place" };
+    assert.equal(blockIn(w.store, { ...asked, block: near }), last[0].dir);
+    assert.equal(blockIn(w.store, { ...asked, harness: "f".repeat(40), block: near }), undefined);
   } finally {
     w.done();
   }
@@ -227,7 +257,9 @@ test("each input moved builds anew: harness main, places main, the data, the too
     assert.equal(h.state, "built", w.lines.join("\n"));
     assert.equal(record(h.dir).harness, sha, "origin/main fetched");
     keys.add(h.key);
-    const docs = w.commit(w.placesUp, "README.md", "changed");
+    w.commit(w.placesUp, "README.md", "changed");
+    assert.equal((await w.run()).state, "reused", "a file outside the place is given to no build");
+    const docs = w.commit(w.placesUp, "made-up-place/notes.md", "changed");
     const updated = await w.run();
     assert.equal(updated.state, "built", w.lines.join("\n"));
     assert.equal(record(updated.dir).places, docs);

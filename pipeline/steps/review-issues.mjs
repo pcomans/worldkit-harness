@@ -9,9 +9,9 @@ import {
 
 /** Match unresolved spots to hand work and report what this build could check. */
 export function reviewIssues({
-  site: { option, projection, placeCodes, gridCells, inPlace, codes },
+  site: { option, projection, mapFeatures, placeCodes, gridCells, inPlace, codes },
   world: { tree, decisions, heights, pieces, piecesElsewhere },
-  layers: { all, ruledBuildings, features },
+  layers: { all, features },
   terrain: { graded },
   plans: { viewOf, deckPlan },
   decks: { drawnDecks, deckSquare, deckFailures },
@@ -134,14 +134,14 @@ export function reviewIssues({
     // A deck's landmark folder (docs/DECKS.md): the smallest square holding its line in the place.
     heightSpots.push(...drawnDecks.map((plan) => ({ id: `${DECK_SPOT}:${plan.key}`, square: deckSquare(plan) })));
     // Every building file folder of a building the map has, anywhere in the
-    // tree: in the square of its outline (docs/BUILDINGS.md, Where files live).
-    const outlineOfMapped = new Map(ruledBuildings.map((b) => [b.feature.source_key, b.feature.area]));
-    const buildingSquares = [...tree.buildingFolders.keys()].filter((k) => outlineOfMapped.has(k)).map((key) => ({ key, square: squareOfPoints(projection, outlineOfMapped.get(key).flatMap((polygon) => polygon[0])) }));
+    // tree: filed by the cells of its outline (docs/BUILDINGS.md, Where files
+    // live), another block's building too.
+    const buildingCells = mapFeatures.filter((f) => f.area && tree.buildingFolders.has(f.source_key)).map((f) => ({ key: f.source_key, cells: cellsTouched(projection, { rings: f.area.map((polygon) => polygon[0]) }) }));
     // A deck's hand profile folder (docs/DECKS.md, A hand deck profile): filed
     // as its landmark folder is; every folder of a deck of this place, anywhere
     // in the tree (one outside the place's squares is not read: it fails here).
     const deckProfileSquares = [...tree.deckProfileFolders.keys()].flatMap((key) => deckPlan.decks.filter((plan) => plan.key === key).map((plan) => ({ key, square: deckSquare(plan) })));
-    const checkedTree = treeFailures(tree, { spots: [...spotItems.map((item) => ({ id: item.id, square: squareOf.get(item.id) })), ...heightSpots], pieces: pieceEntries, buildings: buildingSquares, deckProfiles: deckProfileSquares, graded: graded != null, covers });
+    const checkedTree = treeFailures(tree, { spots: [...spotItems.map((item) => ({ id: item.id, square: squareOf.get(item.id) })), ...heightSpots], pieces: pieceEntries, buildings: buildingCells, deckProfiles: deckProfileSquares, graded: graded != null, covers });
     worldFailures.push(...heightFailures);
     worldFailures.push(...treeListFailures);
     worldFailures.push(...deckFailures);

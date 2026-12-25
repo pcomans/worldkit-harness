@@ -193,12 +193,12 @@ export function judge(places) {
   return { lines, ok };
 }
 
-/** Commit `sha`'s tree of the repository at `root`, written into `dir`
- * (emptied first) with `git archive`. */
-export function archive(sha, dir, root = ROOT) {
+/** Commit `sha`'s tree of the repository at `root`, or `paths` of it, written
+ * into `dir` (emptied first) with `git archive`. */
+export function archive(sha, dir, root = ROOT, paths = []) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
-  execFileSync("sh", ["-c", 'git archive "$0" | tar -x -C "$1"', sha, dir], { cwd: root });
+  execFileSync("sh", ["-c", 'dir=$1; shift; git archive "$0" -- "$@" | tar -x -C "$dir"', sha, dir, ...paths], { cwd: root });
 }
 
 /** Commit `sha`'s tree of the repository at `root` in `src` (archive), its

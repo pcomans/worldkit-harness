@@ -72,7 +72,7 @@ function stored(name, block, out, changed = {}) {
   const dir = join(root, name);
   mkdirSync(dir);
   cpSync(out, join(dir, "out"), { recursive: true });
-  const inputs = { harness: "a", places: "b", place: "made-up", data: { files: 1, sha256: "c" }, toolchain: { node: "v0" }, flags: ["--grade", ...(block ? [`--block=${block}`] : []), "--start=made-up"] };
+  const inputs = { harness: "a", place: "made-up", shared: "b", buildings: {}, data: { files: 1, sha256: "c" }, toolchain: { node: "v0" }, flags: ["--grade", ...(block ? [`--block=${block}`] : []), "--start=made-up"] };
   writeFileSync(join(dir, "complete.json"), JSON.stringify({ key: name, ...inputs, ...changed }));
   return dir;
 }
@@ -128,6 +128,16 @@ test("a join refuses builds of other code or data, a build of no block, and a bl
   assert.throws(() => builtBlocks([first, stored("other-data", EAST, east, { data: { files: 1, sha256: "e" } })]), /a different data/);
   assert.throws(() => builtBlocks([first, stored("whole", null, east)]), /whole is not the build of a block/);
   assert.throws(() => builtBlocks([first, first]), new RegExp(`block ${WEST} is given twice`));
+});
+
+test("a join takes blocks built before and after an edit to a building only one of them holds, and refuses it when both do", () => {
+  const building = (cell, sha256) => ({ buildings: { "made-up/buildings/w1": { cells: [cell], sha256 } } });
+  const [inner, border] = [tileId(16, 4 * X + 1, 4 * Y), tileId(16, 4 * X + 3, 4 * Y)];
+  const pair = (name, mine, theirs) => [stored(`${name}-west`, WEST, west, mine), stored(`${name}-east`, EAST, east, theirs)];
+  assert.equal(builtBlocks(pair("apart", building(inner, "new"), {})).builds.size, 2);
+  assert.equal(builtBlocks(pair("same", building(border, "new"), building(border, "new"))).builds.size, 2);
+  assert.throws(() => builtBlocks(pair("edited", building(border, "new"), building(border, "old"))), /were built with different files in made-up.buildings.w1: build the older one again/);
+  assert.throws(() => builtBlocks(pair("removed", {}, building(border, "old"))), /different files in made-up.buildings.w1/);
 });
 
 test("a block's build holds its own cells and the place's cells round it", () => {
