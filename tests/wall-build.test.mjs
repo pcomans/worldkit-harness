@@ -195,6 +195,7 @@ test("wall fitting reuses an untouched tile but never an edited one", async () =
   const { zstdCompressSync } = await import("node:zlib");
   const { createProjection } = await import("../pipeline/lib/projection.mjs");
   const { tileGlb, tileLinesMm } = await import("../pipeline/lib/tiles3d-write.mjs");
+  const { workerPool } = await import("../pipeline/lib/worker-pool.mjs");
   const { fitTiles } = await import("../pipeline/walls/transfer/tiles.mjs");
   const { flatTile } = await import("./cesium/make-worlds.mjs");
   const dir = temporaryDir(), input = temporaryDir();
@@ -219,8 +220,10 @@ test("wall fitting reuses an untouched tile but never an edited one", async () =
   const plan = { sourceHash, ways: [], tiles: {}, coverage: save(input, "coverage.json", { w1: { sections: 0 } }),
     sections: save(input, "sections.npy", []), surface: save(input, "surface.json", {}) };
   save(input, "plan.json", plan);
-  assert.ok(fitTiles(dir, input, { stock }).tiles[0].glb === glb, "untouched tile was serialized again");
+  await using workers = workerPool({ size: 1 });
+  const placed = async () => (await fitTiles(dir, input, { workers, stock })).tiles[0].glb;
+  assert.ok(await placed() === glb, "untouched tile was serialized again");
   plan.tiles[id] = save(input, id + ".json", { ground: [], pieces: [] });
   save(input, "plan.json", plan);
-  assert.ok(fitTiles(dir, input, { stock }).tiles[0].glb !== glb);
+  assert.ok(await placed() !== glb);
 });

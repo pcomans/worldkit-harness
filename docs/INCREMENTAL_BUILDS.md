@@ -65,6 +65,10 @@ place's ground call the same steps in turn (`buildQuarters`). In order:
 - **A failure stops the build.** An error in a tile, a worker that exits and
   one that runs out of memory all end the build and name the tile or the
   band.
+- **The fitted walls too.** Each tile is read for the wall fitter, and
+  refitted and read back, on the workers
+  ([placed-tile.mjs](../pipeline/walls/placed-tile.mjs)). Only the fit
+  between the two is one process.
 - **Compressed sizes last.** `brotli_bytes` in `stats.json` is measured on
   the workers after the last step that changes a tile
   ([measure-tiles.mjs](../pipeline/steps/measure-tiles.mjs)).

@@ -6,7 +6,7 @@ import { extract } from "../walls/transfer/tiles.mjs";
 /** Reconcile the whole fit with actual roads, decks, roofs and openings.
  * Only now can the solver know which side of a deck to seat a wall on.
  * Both inputs live in this build's private directory. */
-export function placeMappedWalls({ fit, site, layers, plans, walls, writer }) {
+export async function placeMappedWalls({ workers, fit, site, layers, plans, walls, writer }) {
   if (!fit) return null;
   const { scene, root, recorder } = fit;
   recorder.finish({
@@ -16,7 +16,7 @@ export function placeMappedWalls({ fit, site, layers, plans, walls, writer }) {
     openings: layers.openings, materials: writer.materials,
   }, { tiles: writer.worldTiles, metadata: null });
   const stock = join(root, "stock"), dir = join(root, "placement");
-  extract(scene, stock);
+  await extract(scene, stock, workers);
   const script = resolve(import.meta.dirname, "../walls/transfer/apply.py");
   execFileSync("python3", ["-IBu", script, join(root, "fitted"), scene, stock, dir, "--osm", site.place.osm], {
     stdio: "inherit",

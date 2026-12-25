@@ -72,8 +72,8 @@ export async function buildWorld(args, observer, command) {
   }
   writer.checkFarGround();
   took(tiles ? "the tiles read back" : "the far tiles made");
-  const placement = placeMappedWalls({ fit, site, layers, plans, walls, writer });
-  const placedWalls = meshWallTerrain({ fit, placement, walls, site, world, terrain, writer, nearTiles, observer });
+  const placement = await placeMappedWalls({ workers, fit, site, layers, plans, walls, writer });
+  const placedWalls = await meshWallTerrain({ workers, fit, placement, walls, site, world, terrain, writer, nearTiles, observer });
   await measureTiles({ workers, writer });
   took("walls placed and tiles measured");
   const roadChecks = await checkRoads({ workers, site, world, terrain, plans, decks, writer, done });

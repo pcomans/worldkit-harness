@@ -99,7 +99,7 @@ function normals(P, I) {
   return N;
 }
 
-export function addPieces(stage, rows, materials, highlight) {
+export function addPieces(stage, rows, materials) {
   for (const {
     key,
     material,
@@ -122,9 +122,7 @@ export function addPieces(stage, rows, materials, highlight) {
     const rgb =
       material === "deck"
         ? bearingColour
-        : highlight && changed && !support
-          ? highlight
-          : materials[material].colour;
+        : materials[material].colour;
     for (let i = 0; i < vertices.length; i += 3) {
       positions[i] = vertices[i];
       positions[i + 1] = vertices[i + 2];
@@ -243,7 +241,8 @@ export function planTile(input, plan, id) {
   return JSON.parse(checkedFile(input, id + ".json", plan.tiles[id]));
 }
 
-function capture(dir) {
+/** The scene observe captured, read back: load(row) is one tile before it was written. */
+export function openScene(dir) {
   const { context, materials: bytes, sourceHash } = readScene(dir);
   const projection = createProjection(context.origin);
   const materials = deserialize(zstdDecompressSync(bytes));
@@ -332,46 +331,52 @@ function facesOf(stage, node, colours) {
   return faces;
 }
 
-export function extract(dir, dst) {
-  const { context, load, sourceHash } = capture(dir);
+/** One tile as the wall fitter reads it: its ground in a file in dst, and its record. */
+export function stockTile({ load }, dst, row) {
+  const { stage, args, barriers } = load(row);
+  const baseline = tileGlb(stage, args);
+  if (digest(baseline) !== row.sha256)
+    throw Error("Control replay differs on " + row.id);
+  const owners = barrierOwners(barriers);
+  removeReplaced(stage, owners, new Set());
+  const land = [];
+  for (const [i, p] of stage.parts.entries())
+    if (!p.skirt && ["ground", "water"].includes(p.node)) {
+      land.push({
+        node: p.node,
+        part: i,
+        key: stage.palette[p.feature][0],
+        positions: Array.from(p.positions),
+        indices: Array.from(p.indices),
+      });
+    }
+  const landHash =
+    land.length && stage.level <= 2
+      ? write(join(dst, row.id + ".json"), land)
+      : null;
+  const deckColours = [];
+  return {
+    id: row.id,
+    L: row.L,
+    rect: args.rectMm,
+    land: !!land.length,
+    landHash,
+    decks: deckCaps(stage, deckColours),
+    roofs: roofCaps(stage),
+    upright: uprightFaces(stage),
+    deckColours,
+    boxes: stage.level === 0 ? owners : [],
+  };
+}
+
+export async function extract(dir, dst, workers) {
+  const { context, sourceHash } = openScene(dir);
   fs.mkdirSync(dst);
   const records = [];
-  for (const row of context.index) {
-    const { stage, args, barriers } = load(row);
-    const baseline = tileGlb(stage, args);
-    if (digest(baseline) !== row.sha256)
-      throw Error("Control replay differs on " + row.id);
-    const owners = barrierOwners(barriers);
-    removeReplaced(stage, owners, new Set());
-    const land = [];
-    for (const [i, p] of stage.parts.entries())
-      if (!p.skirt && ["ground", "water"].includes(p.node)) {
-        land.push({
-          node: p.node,
-          part: i,
-          key: stage.palette[p.feature][0],
-          positions: Array.from(p.positions),
-          indices: Array.from(p.indices),
-        });
-      }
-    const landHash =
-      land.length && stage.level <= 2
-        ? write(join(dst, row.id + ".json"), land)
-        : null;
-    const deckColours = [];
-    records.push({
-      id: row.id,
-      L: row.L,
-      rect: args.rectMm,
-      land: !!land.length,
-      landHash,
-      decks: deckCaps(stage, deckColours),
-      roofs: roofCaps(stage),
-      upright: uprightFaces(stage),
-      deckColours,
-      boxes: stage.level === 0 ? owners : [],
-    });
-  }
+  using scene = workers.share("wall scene", dir);
+  await workers.inOrder(context.index.length, (k) => ({
+    name: `tile ${context.index[k].id}`, task: "stockTile", data: { scene, dst, row: context.index[k] },
+  }), (_, record) => records.push(record));
   const inputHash = write(join(dst, "input.json"), {
     sourceHash,
     records,
@@ -380,35 +385,55 @@ export function extract(dir, dst) {
   console.log("All control tiles reproduced exactly", records.length);
 }
 
+/** The fitter's plan for a scene, checked against it, with the scene opened. */
+export function openPlacement({ dir, input }) {
+  const { context, load, materials, sourceHash } = openScene(dir);
+  const { plan } = readPlan(input, sourceHash);
+  return { origin: context.origin, load, materials, input, plan, selected: new Set(plan.ways) };
+}
 
-// Apply once, before the caller writes the tree. The regular build and the
-// research colour comparison use the same surfaces, placements and collision.
-export function fitTiles(dir, input, { highlight, inspect, stock } = {}) {
-  const { context, load, materials, sourceHash } = capture(dir);
-  const { plan, planHash } = readPlan(input, sourceHash);
-  const selected = new Set(plan.ways), tiles = [], seen = new Set();
-  let pieces = 0;
-  for (const row of context.index) {
-    const { stage, args, barriers } = load(row);
-    const edit = Object.hasOwn(plan.tiles, row.id) ? planTile(input, plan, row.id) : null;
-    const boxes = stage.barrier_boxes;
-    removeReplaced(stage, barrierOwners(barriers), selected);
-    // replaceGround assigns new buffers. Hold the old ones through the
-    // readback so the ordinary builder can report authored ground edits.
-    const originals = inspect && edit?.ground.map(e => stage.parts[e.part]?.positions);
-    if (edit) {
-      seen.add(row.id);
-      replaceGround(stage, edit.ground);
-      addPieces(stage, edit.pieces, materials, highlight);
-      pieces += edit.pieces.length;
-    }
-    // The recorder verified the stock array in index order and extract
-    // replayed it. A removed barrier can change a tile even without a plan entry.
-    const unchanged = !edit && stage.barrier_boxes === boxes;
-    const glb = stock && unchanged ? stock[tiles.length].glb : tileGlb(stage, args);
-    inspect?.({ row, stage, args, edit, glb, barriers, selected, originals });
-    tiles.push({ L: row.L, x: row.x, y: row.y, glb });
+/** One tile with its fitted walls and ground: { stage, edit (its part of the
+ * plan, or null), originals (the replaced ground's own positions), barriers,
+ * glb (null where nothing changed: the tile the build has stands) }. */
+export function fitTile({ load, materials, input, plan, selected }, row) {
+  const { stage, args, barriers } = load(row);
+  const edit = Object.hasOwn(plan.tiles, row.id) ? planTile(input, plan, row.id) : null;
+  const boxes = stage.barrier_boxes;
+  removeReplaced(stage, barrierOwners(barriers), selected);
+  // replaceGround assigns new buffers: these are the old ones.
+  const originals = edit?.ground.map(e => stage.parts[e.part]?.positions);
+  if (edit) {
+    replaceGround(stage, edit.ground);
+    addPieces(stage, edit.pieces, materials);
   }
+  // A removed barrier can change a tile even without a plan entry.
+  const unchanged = !edit && stage.barrier_boxes === boxes;
+  return { stage, edit, originals, barriers, glb: unchanged ? null : tileGlb(stage, args) };
+}
+
+/** Every tile of the scene with its walls placed, fitted and read back on the
+ * workers (placed-tile.mjs). stock: the build's own tiles in index order
+ * (the recorder verified them and extract replayed them). ask(row): what
+ * else the tile's task needs; inspect(row, placed, glb): each, in order. */
+export async function fitTiles(dir, input, { workers, stock, ask, inspect }) {
+  const { context, sourceHash } = openScene(dir);
+  const { plan } = readPlan(input, sourceHash);
+  const tiles = [], seen = new Set();
+  let pieces = 0;
+  using placement = workers.share("wall placement", { dir, input });
+  await workers.inOrder(context.index.length, (k) => {
+    const row = context.index[k];
+    return { name: `walls placed on tile ${row.id}`, task: "placeWalls", data: { placement, row, ...ask?.(row) } };
+  }, (k, placed) => {
+    const row = context.index[k], { L, x, y } = row;
+    if (placed.pieces !== null) {
+      seen.add(row.id);
+      pieces += placed.pieces;
+    }
+    const glb = placed.glb ? Buffer.from(placed.glb.buffer, placed.glb.byteOffset, placed.glb.length) : stock[k].glb;
+    inspect?.(row, placed, glb);
+    tiles.push({ L, x, y, glb });
+  });
   if (seen.size !== Object.keys(plan.tiles).length)
     throw Error("Unplaced tiles");
   if (!pieces) {
@@ -416,7 +441,7 @@ export function fitTiles(dir, input, { highlight, inspect, stock } = {}) {
     if (!coverage.length || coverage.some(row => row.sections !== 0))
       throw Error("Empty plan for a nonempty placement");
   }
-  return { context, plan, planHash, tiles, pieces };
+  return { tiles, pieces };
 }
 
 if (import.meta.main) {

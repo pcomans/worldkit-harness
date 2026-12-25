@@ -1,13 +1,10 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readTile } from "../lib/glb-read.mjs";
 import { tileId } from "../lib/quad-grid.mjs";
-import { sliceStats } from "../lib/slice-stats.mjs";
-import { tileLinesMm } from "../lib/tiles3d-write.mjs";
 import { reportPurposes } from "../walls/purposes.mjs";
 import { finalBarriers, groundOverlap } from "../walls/diagnostics.mjs";
-import { acceptGround, checkedSurface } from "../walls/ground.mjs";
-import { checkGeometry, checkPiecesCollision, labels, wallTriangles } from "../walls/transfer/readback.mjs";
+import { acceptGround } from "../walls/ground.mjs";
+import { wallTriangles } from "../walls/transfer/readback.mjs";
 import { fitTiles } from "../walls/transfer/tiles.mjs";
 import { observeTile } from "./create-tile-writer.mjs";
 
@@ -23,19 +20,9 @@ function checkSurface(mesh, openings, check, graded) {
   mesh.triangles.length = m;
 }
 
-function readBack({ row, edit, glb }, projection, groups) {
-  const tile = readTile(glb, row), meshes = tile.meshes();
-  checkGeometry(tile, meshes, edit, tileLinesMm(row.L, row.x, row.y, projection));
-  const counts = labels(tile, meshes, edit.pieces);
-  if (row.L === 18) {
-    if (edit.pieces.length) checkPiecesCollision(meshes, tile.collision());
-    for (const [key, count] of counts) groups.set(key, (groups.get(key) ?? 0) + count);
-  }
-}
-
 /** Replace exactly the owned barrier runs and reshape the ground. Read
  * the new triangles back before the road gate, car starts and world tree. */
-export function meshWallTerrain({ fit, placement, walls, site, world, terrain, writer, nearTiles, observer }) {
+export async function meshWallTerrain({ workers, fit, placement, walls, site, world, terrain, writer, nearTiles, observer }) {
   if (!fit) {
     if (world.wallPurposes.length) console.log("Saved wall purposes need a surveyed wall fit. No decisions applied.");
     return walls;
@@ -46,36 +33,30 @@ export function meshWallTerrain({ fit, placement, walls, site, world, terrain, w
     for (const mesh of meshes) starts.set(fit.ids.get(mesh), mesh);
   const groups = new Map(), overlap = groundOverlap(world.pieces);
   let checked = 0, index = 0;
-  const { tiles, pieces } = fitTiles(fit.scene, dir, {
-    stock: writer.worldTiles,
-    inspect(data) {
-      const { row, stage, edit, glb, barriers, selected } = data;
-      const { L, x, y, rectMm, id } = row;
+  const { tiles, pieces } = await fitTiles(fit.scene, dir, {
+    workers, stock: writer.worldTiles,
+    ask: ({ L, id }) => {
+      const { name, bounds } = L >= 16 ? fit.partition.get(id) : {};
+      return { partition: name && { name, bounds }, observed: !!observer.tile };
+    },
+    inspect({ L, x, y, rectMm, id }, { mesh, triangles, ground, counts, stage, barriers }, glb) {
       const stats = writer.statsRows[index++];
       if (stats.name !== tileId(L, x, y)) throw Error("Different tile order on " + id);
       stats.bytes = glb.length;
-      if (L >= 16) {
-        const partition = fit.partition.get(id);
-        const mesh = checkedSurface(stage, partition);
-        checkSurface(mesh, partition.openings, writer.checks[stats.level], L === 18 ? terrain.graded : null);
+      if (mesh) {
+        checkSurface(mesh, fit.partition.get(id).openings, writer.checks[stats.level], L === 18 ? terrain.graded : null);
         if (starts.has(id)) Object.assign(starts.get(id), mesh);
-        if (edit?.ground.length) {
-          overlap.measure(stats.level, id, data.originals, edit.ground);
-          const { triangles, vertices, triangles_by_key } = sliceStats([mesh]).quarters[0];
-          Object.assign(stats, { triangles, vertices, triangles_by_key });
-        }
       }
-      if (edit) {
-        try {
-          readBack(data, site.projection, groups);
-          checked++;
-        } catch (cause) {
-          throw Error("Wall or terrain readback failed on " + id, { cause });
-        }
+      if (ground) {
+        overlap.measure(stats.level, id, ground.map((g) => g.before), ground);
+        Object.assign(stats, triangles);
       }
-      if (observer.tile) {
-        const kept = barriers.filter(b => !selected.has(b.researchKey))
-          .map(({ researchKey, ...b }) => ({ source_key: researchKey, ...b }));
+      if (counts) {
+        checked++;
+        if (L === 18) for (const [key, count] of counts) groups.set(key, (groups.get(key) ?? 0) + count);
+      }
+      if (stage) {
+        const kept = barriers.map(({ researchKey, ...b }) => ({ source_key: researchKey, ...b }));
         observeTile(observer, { L, x, y, rectMm }, stage, kept, glb);
       }
     },

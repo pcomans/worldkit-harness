@@ -10,6 +10,8 @@ import { meshPlanned, traceBorders } from "./lib/slice.mjs";
 import { cachedMesher, savedBand } from "./lib/mesh-window.mjs";
 import { openSurface } from "./lib/shared-surface.mjs";
 import { round3 } from "./lib/util.mjs";
+import { openWalls, placedTile } from "./walls/placed-tile.mjs";
+import { openScene, stockTile } from "./walls/transfer/tiles.mjs";
 
 const shared = new Map(); // id -> { value, opened }
 
@@ -47,6 +49,9 @@ const tasks = {
   },
   // A stretch of the shipped roads (grade-gate-areas.mjs).
   readRoads: ({ gate, stretch }) => readStretch(sharedValue(gate, openGate), stretch),
+  // One tile for the wall fitter, and with its fitted walls and ground.
+  stockTile: ({ scene, dst, row }) => stockTile(sharedValue(scene, openScene), dst, row),
+  placeWalls: ({ placement, ...tile }) => placedTile(sharedValue(placement, openWalls), tile),
   compressedSize: ({ glb }) => brotliCompressSync(glb).length,
 };
 
