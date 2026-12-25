@@ -1,5 +1,9 @@
 import { planVehicleEntrances } from "./plan-vehicle-entrances.mjs";
 import { planEntrances } from "./plan-entrances.mjs";
+import { STEPS_WIDTH_M, belowGround, classify } from "../lib/classify.mjs";
+import { planStairs } from "../lib/stairs.mjs";
+import { inTheWay, planBankWalls } from "../lib/bank-walls.mjs";
+import { cuttingRoads, planRailRamps } from "./plan-rail-ramps.mjs";
 import { lineCrossings } from "../lib/geometry.mjs";
 import { compareSourceKeys, round3 } from "../lib/util.mjs";
 import { project } from "../lib/ground-moves.mjs";
@@ -11,13 +15,13 @@ import { clearanceOf, maxheightOf, planDecks, roadNetwork } from "../lib/decks.m
 
 /** Reconcile the ground, decks, hand-built structures and tunnel portals. */
 export function planStructures({
-  site: { place, projection, deckInPlace, piers, water, inPlace },
+  site: { place, projection, raster, deckInPlace, piers, water, inPlace },
   world: { tree, decksMeasured, pieces },
   layers: {
     all, allBuildings, surveyHeight, passagePlan, features, structureFiles, deckNewer, deckEntries, carried, decksOverPassages, betweenDecks,
     structures, deckPlanned, deckAsGround, areas,
   },
-  terrain: { nearSurface },
+  terrain: { nearSurface, graded },
 }) {
   // A pinned view of a point on a way (docs/GRADING.md, The gate on the
   // shipped road): world [x, height, z] of the point, the way's direction
@@ -140,6 +144,35 @@ export function planStructures({
     features, inPlace, height: groundHeight, roads: all.roads, buildings: allBuildings, openings: tubeOpenings,
   });
   for (const gate of vehicleEntrances) console.log("vehicle entrance", gate.report);
+  const railRamps = planRailRamps({
+    features, inPlace, height: groundHeight, roads: all.roads, buildings: allBuildings, openings: [...tubeOpenings, ...vehicleEntrances.map((e) => ({ polygon: e.footprint }))],
+  });
+  for (const mouth of railRamps.mouths) console.log("rail tunnel mouth", mouth.report);
+  for (const joint of railRamps.refused) console.log("rail tunnel mouth not built", joint);
+  // Banks beside the graded roads that no earth could hold (bank-walls.mjs).
+  const bankWalls = !graded ? [] : planBankWalls({
+    roads: [...all.roads.filter(({ feature: f }) => !f.passage && !belowGround(f.tags) && !structures.ways.has(f.source_key)), ...cuttingRoads(features)],
+    height: groundHeight, survey: (x, y) => raster.sampleLonLat(...projection.toLonLat([x, y])), inPlace,
+    doors: vehicleEntrances.map((e) => ({ way: e.report.way, at: e.footprint[0][0] })),
+    ...inTheWay({ features, buildings: allBuildings.map((b) => b.drawn), water: all.areas.filter((a) => a.material === "area_water").map((a) => a.shape),
+      pieces: pieces.map((p) => p.ground.footprint), openings: [...tubeOpenings.map((o) => o.polygon), ...[...entrances, ...railRamps.mouths].map((e) => e.footprint), ...vehicleEntrances.flatMap((e) => [e.footprint, ...e.sides])] }),
+  });
+  if (bankWalls.length) console.log(`walls beside roads (todo.json bank_walls): ${bankWalls.length}, ${round3(bankWalls.reduce((sum, w) => sum + w.report.length_m, 0))} m, the highest ${Math.max(...bankWalls.map((w) => w.report.height_m))} m`);
+  // The map's open flights on the ground (stairs.mjs).
+  const { stairs, left: stairsLeft } = planStairs({
+    flights: features.filter((f) => f.tags.highway === "steps" && f.line?.length >= 2 && f.line.some(inPlace)).map((feature) => ({ feature, width_m: classify(feature)?.width_m ?? STEPS_WIDTH_M })),
+    height: groundHeight, inPlace,
+    obstacles: [
+      ...allBuildings.map((b) => ({ what: `the building ${b.feature.source_key}`, shape: b.drawn })),
+      ...all.areas.filter((a) => a.material === "area_water").map((a) => ({ what: `the water ${a.feature.source_key}`, shape: a.shape })),
+      ...pieces.map((p) => ({ what: `the piece ${p.piece.id}`, shape: p.ground.footprint })),
+      ...all.roads.filter((r) => r.road_class === "vehicle" && !structures.ways.has(r.feature.source_key)).flatMap((r) => r.parts.map((shape) => ({ what: `the road ${r.feature.source_key}`, shape }))),
+      ...tubeOpenings.map((o) => ({ what: "a tunnel or subway opening", shape: [o.polygon] })),
+      ...railRamps.mouths.map((m) => ({ what: `the tunnel mouth of ${m.report.ways[0]}`, shape: [m.footprint] })),
+      ...[...entrances, ...vehicleEntrances].map((e) => ({ what: `the entrance ${e.report.entrance}`, shape: [e.footprint] })),
+    ],
+  });
+  if (stairs.length + stairsLeft.length) console.log(`stairs (todo.json stairs): ${stairs.length} flights built, ${stairs.reduce((sum, s) => sum + s.report.steps, 0)} steps; ${stairsLeft.length} left out (stairs_left_out)`);
   // A tube's portal face holds the map's walls as a piece's footprint does
   // (pieces.mjs pieceReplacements; docs/STRUCTURES.md, A tube; docs/PIECES.md,
   // What it replaces): each wall's stretch in its footprint (its outline's
@@ -155,6 +188,6 @@ export function planStructures({
 
   return {
     viewOf, materialOf, nearGridM, groundHeight, deckLandmarks, deckPlan, structuresPlanned, structuresOutside, tubesPlanned,
-    tubeOpenings, entrances, vehicleEntrances, facesReplaced,
+    tubeOpenings, entrances, vehicleEntrances, railRamps, bankWalls, stairs, stairsLeft, facesReplaced,
   };
 }

@@ -224,7 +224,7 @@ export function readSite({ args, observer, command, inputs }) {
   const startable = codes;
 
   return {
-    downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, surface, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
+    downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
     elsewhere, wholeLand, outline, terrainClip, piers, placeCodes, lattice, seaArea, seaCodes, seaRects, gridIdAt, deckInPlace, isSea, keepOffOf, rectM, gridCells, builtIds,
     inBuilt, inPlace, codes, startable,
   };

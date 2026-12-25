@@ -85,7 +85,7 @@ a building.
   other ways on a structure (docs/GRADING.md, Structures are not ground),
   are not ground: no ribbon is drawn for them. In the slice's tiles
   (Tiles, below) each is drawn as a deck, a plain slab of its own
-  (docs/DECKS.md). `highway=steps` is drawn as nothing (Road types).
+  (docs/DECKS.md). `highway=steps` is no road: stairs are solids of their own (docs/STRUCTURES.md, Stairs).
 
 ### Road widths
 
@@ -179,7 +179,7 @@ fails a build:
 | | `escape` | an arrester bed for runaway trucks: loose gravel, not a road surface; its ground stays the survey's |
 | | `raceway` | a racing course, from a kart track to a dirt circuit: no width or surface to default to; its ground stays the survey's |
 | | `emergency_bay` | mapped as a line along a carriageway's edge: the carriageway is drawn; mapped as an area, the area rules draw it |
-| | `steps` | a flight of steps: the build draws no steps, on the ground, on a structure or in a tunnel; the ground under one stays the survey's (a flight still opens a barrier it crosses). |
+| | `steps` | a flight of steps: drawn as stairs where it lies in the open on the ground (stairs.mjs), as nothing on a structure, indoors or in a tunnel; the ground under one stays the survey's (a flight still opens a barrier it crosses). |
 | no class | any value not documented | drawn as nothing, counted, and **fails the build**, its ways named |
 
 Any feature with a `highway` value and `area=yes`, a multipolygon (an area
@@ -198,6 +198,8 @@ on one line:
 - `areas`: per value, the features the area rules draw;
 - `not_drawn`: per value, per reason, the features drawn as nothing by a
   rule above (an area with no area to draw, or in a tunnel, among them);
+- `steps`: how many flights of steps, each listed as built or left out
+  (`stairs`, `stairs_left_out`; docs/STRUCTURES.md, Stairs);
 - `unclassified`: per value, its ways and their keys. Each value fails the
   build ("road type highway=X has no class (classify.mjs): N ways drawn as
   nothing (w1 w2 ...)").

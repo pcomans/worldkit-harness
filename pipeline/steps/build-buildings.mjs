@@ -20,7 +20,7 @@ export function buildBuildings({
   decks: { ownerAt, quarterSupports, drawnRoads, cornerParts },
   shapes: {
     quarterRecords, raisedOf, boxOf, bandsOf, canopyOf, roofOf, worldAt, openingsOf, pieceList, passageOf,
-    lookListedOf, lookBandsOf,
+    lookListedOf, lookBandsOf, inferredRefused,
   },
 }) {
   // The pieces listed per way and building (passagesListed.openings).
@@ -53,7 +53,8 @@ export function buildBuildings({
   // passage's wall too, as headroom; nothing judges a way on foot).
   const wallsAcross = wallsAcrossWays(pieceList, passageOf);
   for (const x of wallsAcross) console.log(`  fails the build: ${x.text}`);
-  const liftedBoxes = allBuildings.filter(({ feature }) => boxOf.get(feature.source_key).lift && !fileBuildings.has(feature.source_key)).map(({ feature, footprint }) => ({ source_key: feature.source_key, footprint, lift: boxOf.get(feature.source_key).lift }));
+  const authored = (key) => fileBuildings.has(key) && !fileBuildings.get(key).inferred;
+  const liftedBoxes = allBuildings.filter(({ feature }) => boxOf.get(feature.source_key).lift && !authored(feature.source_key)).map(({ feature, footprint }) => ({ source_key: feature.source_key, footprint, lift: boxOf.get(feature.source_key).lift }));
   for (const { feature, footprint, drawn } of buildings) {
     // A hero, drawn from its building file, has no record (below); a look's
     // building has its record as the plain build's, drawn from T1 to T4 in
@@ -140,6 +141,7 @@ export function buildBuildings({
   const parkingAreas = [], reserved = [];
   const fileEntries = [];
   const lookEntries = [];
+  const inferredEntries = [];
   const facesOf = (report) => report.faces.map((x) => ({ edge: x.edge, kind: x.kind, ...(x.streets ? { streets: x.streets } : {}), openings: report.openings.filter((o) => o.edge === x.edge).length }));
   for (const f of fileBuildings.values()) {
     const { solids } = f;
@@ -188,6 +190,10 @@ export function buildBuildings({
       : contextCell ? `its far form in the context part of ${contextCell}'s x4 block (a context cell): build that cell in full to see it near`
         : `not shipped: its owner, grid cell ${ownerCell}, is not built here — add that cell to see it`;
     const listed = steps.filter((s) => s.listed);
+    if (f.inferred) {
+      inferredEntries.push({ key: f.key, from: f.inferred.from, at: worldAt(f.middle), owner: quarter?.name ?? contextCell ?? null, triangles: solids.triangles.near });
+      continue;
+    }
     if (f.look) {
       // A look's entry (todo.json looks): what it is dressed from, and its report (honoured, not drawn, listed, triangles).
       const report = f.generated.report;
@@ -233,6 +239,8 @@ export function buildBuildings({
     console.log(`  steps between its base (${base} m) and the ground drawn along its ${steps.length} edges (todo.json building_files steps; nothing moved): ${listed.length} over ${STEP_LISTED_M} m`);
     for (const s of listed) console.log(`    ${s.edge} (world ${s.from.join(", ")} to ${s.to.join(", ")}): the ground drawn ${s.ground_m.join(" to ")} m${s.gap_m > STEP_LISTED_M ? `; the base stands up to ${s.gap_m} m over it (at world ${s.gap_at.join(", ")}): open beneath the wall` : ""}${s.buried_m > STEP_LISTED_M ? `; up to ${s.buried_m} m of the wall's foot in the ground` : ""}`);
   }
+  inferredEntries.sort((a, b) => compareSourceKeys(a.key, b.key));
+  if (inferredEntries.length || inferredRefused.length) console.log(`buildings dressed by a guess (todo.json inferred_looks; docs/LOOKS.md, Inferred looks): ${inferredEntries.length}, ${inferredEntries.filter((e) => e.from).length} after a building near them, ${inferredEntries.filter((e) => !e.from).length} plainly by their size; ${inferredRefused.length} left as boxes, the generator refusing them`);
   // The lifted buildings listed: where each is (its outline's middle, world
   // x, z, and location), the smallest square holding its outline and the
   // cells it touches (filed as a piece is, docs/WORLD.md), its numbers and
@@ -255,7 +263,7 @@ export function buildBuildings({
 
   if (parkingAreas.length) areas.unshift(...parkingAreas);
   return {
-    openingsByWay, wallsAcross, quarterPieces, piecesNotShipped, quarterFileSolids, quarterLookSolids, fileEntries, lookEntries,
+    openingsByWay, wallsAcross, quarterPieces, piecesNotShipped, quarterFileSolids, quarterLookSolids, fileEntries, lookEntries, inferredEntries, inferredRefused,
     buildingsLifted,
   };
 }

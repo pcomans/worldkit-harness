@@ -370,8 +370,8 @@ test("end to end: a building in parts drawn as its parts in bands at every level
       assert.ok(area(intersect(p.plan, q.plan)) < 1e-3, `level ${level}: boxes ${p.box} and ${q.box} share a volume`);
     }
   }
-  // The building with no parts: one box, 7 m, as before.
-  const plain = within(tilesOf(out, 0).flatMap((t) => t.buildings.map((x) => recordOf(x, t.file))), [150, 100, 160, 110]);
+  // The building with no parts: one box at level 1 (at level 0 it has a guessed front).
+  const plain = within(tilesOf(out, 1).flatMap((t) => t.buildings.map((x) => recordOf(x, t.file))), [150, 100, 160, 110]);
   assert.equal(plain.length, 1);
   // Two builds of one place: the same bytes, every tile, index and list.
   const files = (root) => readdirSync(root, { recursive: true }).filter((f) => /^tiles\//u.test(f) || ["world.json", "todo.json"].includes(f)).sort();

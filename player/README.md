@@ -10,6 +10,18 @@ The player requires a GPU for play, screenshots and films. If the graphics
 backend selects a CPU adapter, startup stops before the world opens and names
 the adapter. In a container, expose the GPU device and install its driver.
 
+On a Linux machine with no screen, `--shot` still needs a display that can
+show GPU frames. Weston's headless backend is one. Xvfb is not: the player
+stops there with "Fallback system failed to choose present mode".
+
+```sh
+export XDG_RUNTIME_DIR="$(mktemp -d)"
+weston --backend=headless --renderer=gl --width=1920 --height=1080 --socket=shots --idle-time=0 &
+sleep 3 # its socket has to be there first
+WAYLAND_DISPLAY=shots cargo run --release -- --world "$OUT" --size 1600x900 --shot view.png
+kill %1
+```
+
 | Key | On foot and in the air | In the car |
 | --- | --- | --- |
 | W A S D | Walk, or steer the jetpack | Drive |
@@ -46,7 +58,7 @@ either.
 
 | Option | What it does |
 | --- | --- |
-| `--at <lat,lon[,height\|ground[,heading[,pitch]]]>` | Starts there. Without it, the world in `WK_WORLD_CHANNEL` starts at the first place in `WK_PLACES`, and any other at its own first start |
+| `--at <lat,lon[,height\|ground[,heading[,pitch]]]>` | Starts there. Without it, the world in `WK_WORLD_CHANNEL` starts at the first place in `WK_PLACES`, and any other at its own first start. A number for `height` is an elevation in the world's own heights (`y`, docs/CHUNK_FORMAT.md, Units and coordinates), not a height above the ground: from inside a hill, `--shot` can save a blank, sky-coloured picture and reports no error |
 | `--graphics <name>=<value>,...` | [Graphics and detail](#level-of-detail) for a `--shot`, `--tour` or `--film`, which ignore what the menu saved |
 | `--size <width>x<height>` | Window size |
 | `--shot <png>` | Saves a picture and reports load and frame times. If the scene is still loading after 90 seconds, it saves a diagnostic picture and exits with an error. Settling and timing a loaded scene can take longer. |
@@ -161,8 +173,8 @@ and heights with positions above your world.
 - Use at least two keys. Start at zero and increase time in seconds. The last
   time sets the duration and must give a whole frame count at the chosen rate.
   This example writes 480 frames at 60 fps, with a one-second hold at the end.
-- Latitude and longitude are in degrees. Height is metres above the WGS84
-  ellipsoid, as in a fixed `--at` view. The camera does not avoid obstacles.
+- Latitude and longitude are in degrees. Height is an elevation in the world's
+  own heights, as in a fixed `--at` view. The camera does not avoid obstacles.
   Heading turns clockwise from north. Pitch is positive looking up.
 - Motion eases into and out of the route and follows the shorter turn between
   headings. Add intermediate keys for a long turn. Repeat a pose to hold it.

@@ -46,7 +46,7 @@ export function previewLook(inputs, key, look) {
     openingsPlanned: openingPlan(plan.passages.filter(p => p.status === "drawn"), outlines.filter(b => b.key === key)),
   };
   const tree = { lookFiles: { [key]: "look.json" }, buildingFolders: new Map([[key, { folder: key }]]), heightDeclarations: {} };
-  const world = { tree, heights, roofShapes: roofShapes ?? { entries: new Map() }, roofChoices: new Map() };
+  const world = { tree, heights, roofShapes: roofShapes ?? { entries: new Map() }, roofChoices: new Map(), pieces: [] };
   const files = resolveBuildingFiles({ site, world, layers, readRecord: () => look });
   shapeBuildings({ site, world, layers, files, terrain: { nearSurface: surface }, plans: { groundHeight: surface.elevationAt } });
   return {

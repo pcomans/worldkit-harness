@@ -28,6 +28,19 @@ export function groundProfile(footprint, surface) {
   return { base_elevation_m: base, max_elevation_m: max, polygons };
 }
 
+/** The ground a building stands on: the survey's exact profile, or the
+ * finished ground where grading moved it along the segment. */
+export const finishedGround = (survey, heightAt) => ({
+  profileAlong(a, b) {
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.25));
+    const drawn = Array.from({ length: n + 1 }, (_, i) => {
+      const [x, y] = [a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n];
+      return [x, heightAt(x, y), -y];
+    });
+    return drawn.every(([x, h, z]) => h == null || Math.abs(h - survey.elevationAt(x, -z)) < 0.001) ? survey.profileAlong(a, b) : drawn;
+  },
+});
+
 // --- The box on its ground: a building is never buried ----------------------
 //
 // A building is drawn as a flat-roofed box. Its foot is the lowest ground

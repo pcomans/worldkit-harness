@@ -97,7 +97,7 @@ const MOUND = (east, north) => 8 * Math.exp(-((east + 150) ** 2 + (north - 174) 
 // in the east cell, away from every road. With { layerBridge: true }: the
 // bridge w5 mapped as layer=1 only, without its bridge tag, so the build
 // draws it as a road on the ground.
-const BUILDING = { id: 11, points: [[120, 110], [130, 110], [130, 120], [120, 120], [120, 110]], tags: { building: "yes" } };
+const BUILDING = { id: 11, points: [[120, 110], [130, 110], [130, 120], [120, 120], [120, 110]], tags: { building: "shed" } };
 // With { slopes: true } (the never-buried net's tests): buildings on the
 // hill east of x 172 m, whose ground rises 0.82 m a metre east: w40, 3 m by
 // its height tag, 6 m east to west (the ground rises 4.98 m across it,
@@ -119,11 +119,12 @@ export const RAMP = (east, north) => {
   return 5 * along * across;
 };
 export const SLOPE_BUILDINGS = [
-  { id: 40, points: [[180, 100], [186, 100], [186, 106], [180, 106], [180, 100]], tags: { building: "yes", height: "3" } },
-  { id: 41, points: [[190, 100], [198, 100], [198, 108], [190, 108], [190, 100]], tags: { building: "yes" } },
-  { id: 42, points: [[200, 100], [206, 100], [206, 106], [200, 106], [200, 100]], tags: { building: "yes", "building:levels": "3" } },
-  { id: 43, points: [[130, 92], [138, 92], [138, 100], [130, 100], [130, 92]], tags: { building: "yes" } },
-  { id: 44, points: [[-6, 114], [4, 114], [4, 122], [-6, 122], [-6, 114]], tags: { building: "yes" } },
+  // (Sheds: drawn as boxes, never with a guessed front.)
+  { id: 40, points: [[180, 100], [186, 100], [186, 106], [180, 106], [180, 100]], tags: { building: "shed", height: "3" } },
+  { id: 41, points: [[190, 100], [198, 100], [198, 108], [190, 108], [190, 100]], tags: { building: "shed" } },
+  { id: 42, points: [[200, 100], [206, 100], [206, 106], [200, 106], [200, 100]], tags: { building: "shed", "building:levels": "3" } },
+  { id: 43, points: [[130, 92], [138, 92], [138, 100], [130, 100], [130, 92]], tags: { building: "shed" } },
+  { id: 44, points: [[-6, 114], [4, 114], [4, 122], [-6, 122], [-6, 114]], tags: { building: "shed" } },
 ];
 // With { roofs: true } (the measured roof heights' tests, docs/HEIGHTS.md):
 // buildings on the gentle plane, each with the roof a synthetic point
@@ -144,20 +145,20 @@ export const SLOPE_BUILDINGS = [
 // every cell under it (eaves over a lower level: its lowest returns at two
 // levels); and w63, no height, a roof at 1.6 m (a carport's clutter).
 export const ROOF_BUILDINGS = [
-  { id: 50, box: [24, 102, 44, 114], tags: { building: "yes" }, roof: () => 9 },
-  { id: 51, box: [52, 102, 68, 118], tags: { building: "yes", height: "6" }, roof: () => 8.5, trees: [{ box: [58, 108, 61, 111], over: 15 }] },
-  { id: 52, box: [76, 102, 92, 118], tags: { building: "yes" }, roof: () => 10, trees: [{ box: [77, 103, 84, 110], over: 8 }] },
-  { id: 53, box: [104, 102, 128, 114], tags: { building: "yes" }, roof: (e) => (e < 110 ? 4 : 12) },
-  { id: 54, box: [136, 102, 160, 114], tags: { building: "yes", "building:levels": "2" }, roof: (e) => (e < 142 ? 4 : 12) },
-  { id: 55, box: [24, 124, 36, 134], tags: { building: "yes" }, roof: () => null },
-  { id: 56, box: [44, 124, 48, 128], tags: { building: "yes" }, roof: () => 3 },
-  { id: 57, box: [56, 124, 70, 136], tags: { building: "yes", height: "10" }, roof: () => 10.6 },
-  { id: 58, box: [78, 124, 92, 136], tags: { building: "yes", height: "20" }, roof: () => 14 },
-  { id: 59, box: [100, 124, 114, 136], tags: { building: "yes" }, roof: () => 11 },
-  { id: 60, box: [122, 124, 136, 136], tags: { building: "yes", start_date: "2030" }, roof: () => 12 },
-  { id: 61, box: [-100, 102, -86, 114], tags: { building: "yes" }, roof: () => 7.5 },
-  { id: 62, box: [140, 124, 154, 136], tags: { building: "yes" }, roof: () => 8, under: [{ box: [147, 124, 154, 136], at: 4 }] },
-  { id: 63, box: [158, 124, 168, 136], tags: { building: "yes" }, roof: () => 1.6 },
+  { id: 50, box: [24, 102, 44, 114], tags: { building: "shed" }, roof: () => 9 },
+  { id: 51, box: [52, 102, 68, 118], tags: { building: "shed", height: "6" }, roof: () => 8.5, trees: [{ box: [58, 108, 61, 111], over: 15 }] },
+  { id: 52, box: [76, 102, 92, 118], tags: { building: "shed" }, roof: () => 10, trees: [{ box: [77, 103, 84, 110], over: 8 }] },
+  { id: 53, box: [104, 102, 128, 114], tags: { building: "shed" }, roof: (e) => (e < 110 ? 4 : 12) },
+  { id: 54, box: [136, 102, 160, 114], tags: { building: "shed", "building:levels": "2" }, roof: (e) => (e < 142 ? 4 : 12) },
+  { id: 55, box: [24, 124, 36, 134], tags: { building: "shed" }, roof: () => null },
+  { id: 56, box: [44, 124, 48, 128], tags: { building: "shed" }, roof: () => 3 },
+  { id: 57, box: [56, 124, 70, 136], tags: { building: "shed", height: "10" }, roof: () => 10.6 },
+  { id: 58, box: [78, 124, 92, 136], tags: { building: "shed", height: "20" }, roof: () => 14 },
+  { id: 59, box: [100, 124, 114, 136], tags: { building: "shed" }, roof: () => 11 },
+  { id: 60, box: [122, 124, 136, 136], tags: { building: "shed", start_date: "2030" }, roof: () => 12 },
+  { id: 61, box: [-100, 102, -86, 114], tags: { building: "shed" }, roof: () => 7.5 },
+  { id: 62, box: [140, 124, 154, 136], tags: { building: "shed" }, roof: () => 8, under: [{ box: [147, 124, 154, 136], at: 4 }] },
+  { id: 63, box: [158, 124, 168, 136], tags: { building: "shed" }, roof: () => 1.6 },
 ];
 // With { sloped: true } (the roof shapes' tests, docs/HEIGHTS.md, Roof
 // shapes; tests/fixtures/sloped-place.mjs gives each its point cloud):
@@ -171,13 +172,13 @@ export const ROOF_BUILDINGS = [
 // the lowest outline ground (point-cloud.mjs scenePoints).
 const T30 = Math.tan(Math.PI / 6);
 export const SLOPED_BUILDINGS = [
-  { id: 350, box: [30, 150, 50, 158], tags: { building: "yes" }, roof: (e, n) => 8 - T30 * Math.abs(n - 154) },
-  { id: 351, box: [60, 150, 80, 160], tags: { building: "yes" }, roof: (e, n) => 8 - T30 * Math.max(Math.abs(n - 155), Math.abs(e - 70) - 5) },
-  { id: 352, box: [30, 166, 44, 174], tags: { building: "yes" }, roof: (e, n) => 5 + Math.tan(Math.PI / 15) * (n - 166) },
-  { id: 353, box: [60, 166, 80, 174], tags: { building: "yes", "roof:shape": "flat" }, roof: (e, n) => 8 - T30 * Math.abs(n - 170) },
-  { id: 354, box: [24, 180, 60, 190], tags: { building: "yes" }, roof: (e) => 8 - T30 * Math.abs(((e - 24) % 12) - 6) },
-  { id: 355, box: [70, 180, 82, 188], tags: { building: "yes", "roof:shape": "gabled" }, roof: () => 6 },
-  { id: 356, box: [30, 196, 76, 199], tags: { building: "yes" }, roof: () => 6 },
+  { id: 350, box: [30, 150, 50, 158], tags: { building: "shed" }, roof: (e, n) => 8 - T30 * Math.abs(n - 154) },
+  { id: 351, box: [60, 150, 80, 160], tags: { building: "shed" }, roof: (e, n) => 8 - T30 * Math.max(Math.abs(n - 155), Math.abs(e - 70) - 5) },
+  { id: 352, box: [30, 166, 44, 174], tags: { building: "shed" }, roof: (e, n) => 5 + Math.tan(Math.PI / 15) * (n - 166) },
+  { id: 353, box: [60, 166, 80, 174], tags: { building: "shed", "roof:shape": "flat" }, roof: (e, n) => 8 - T30 * Math.abs(n - 170) },
+  { id: 354, box: [24, 180, 60, 190], tags: { building: "shed" }, roof: (e) => 8 - T30 * Math.abs(((e - 24) % 12) - 6) },
+  { id: 355, box: [70, 180, 82, 188], tags: { building: "shed", "roof:shape": "gabled" }, roof: () => 6 },
+  { id: 356, box: [30, 196, 76, 199], tags: { building: "shed" }, roof: () => 6 },
 ];
 const roofWay = (b, moved) => {
   const [x0, y0, x1, y1] = b.box;
@@ -331,8 +332,8 @@ const FENCES = [
 // listed (not the place's).
 export const UNDERGROUND_WAYS = [
   { id: 600, points: [[100, 100], [116, 100], [116, 116], [100, 116], [100, 100]], tags: { building: "train_station", location: "underground", layer: "-1", level: "-2;-1" } },
-  { id: 601, points: [[135, 100], [145, 100], [145, 110], [135, 110], [135, 100]], tags: { building: "yes", layer: "-1" } },
-  { id: 602, points: [[100, 125], [110, 125], [110, 135], [100, 135], [100, 125]], tags: { building: "yes", level: "-2;-1", min_level: "-2", max_level: "-1" } },
+  { id: 601, points: [[135, 100], [145, 100], [145, 110], [135, 110], [135, 100]], tags: { building: "shed", layer: "-1" } },
+  { id: 602, points: [[100, 125], [110, 125], [110, 135], [100, 135], [100, 125]], tags: { building: "shed", level: "-2;-1", min_level: "-2", max_level: "-1" } },
   { id: 603, points: [[120, 140], [150, 140]], tags: { barrier: "fence", indoor: "yes", layer: "-1", level: "-1", location: "underground" } },
   { id: 604, points: [[120, 2], [130, 2], [130, 12], [120, 12], [120, 2]], tags: { building: "yes", location: "underground" } },
   { id: 605, points: [[120, 150], [150, 150]], tags: { barrier: "fence" } },
@@ -551,7 +552,7 @@ export const PASSAGE_WAYS = [
 // 10 m tall, and inside it the parts w201 (a tower 58 m tall from (56, 106)
 // to (64, 114)), w202 (the projecting block, 12 m) and w203 (from (104,
 // 104) to (114, 114), 9 m: mapped after the file was written, so not named
-// in it); w210, a plain building 7 m tall from (140, 100) to (152, 112),
+// in it); w210, a plain shed 7 m tall from (140, 100) to (152, 112),
 // with no file. The building file (BUILDING_FILE) draws w200 whole: the
 // block (0-9 m) in two halves joined by a bridge raised from 4 to 9 m (open
 // beneath; marked guess), the projecting block (0-12 m), a tower of five
@@ -569,7 +570,7 @@ export const BUILDING_FILE_WAYS = [
   { id: 201, points: [[56, 106], [64, 106], [64, 114], [56, 114], [56, 106]], tags: { "building:part": "yes", height: "58" } },
   { id: 202, points: [[70, 92], [90, 92], [90, 100], [70, 100], [70, 92]], tags: { "building:part": "yes", height: "12" } },
   { id: 203, points: [[104, 104], [114, 104], [114, 114], [104, 114], [104, 104]], tags: { "building:part": "yes", height: "9" } },
-  { id: 210, points: [[140, 100], [152, 100], [152, 112], [140, 112], [140, 100]], tags: { building: "yes", height: "7" } },
+  { id: 210, points: [[140, 100], [152, 100], [152, 112], [140, 112], [140, 100]], tags: { building: "shed", height: "7" } },
 ];
 export const BUILDING_FILE_BASE_M = 22;
 // Level at BUILDING_FILE_BASE_M from (30, 86) to (130, 126), ramping to the
@@ -656,7 +657,7 @@ export const PART_WAYS = [
   { id: 140, points: [[-14, 200], [16, 200], [16, 220], [-14, 220], [-14, 200]], tags: { building: "yes", height: "10" } },
   { id: 141, points: [[-12, 204], [2, 204], [2, 216], [-12, 216], [-12, 204]], tags: { ...PART, height: "25" } },
   { id: 150, points: [[120, 130], [135.98, 130], [135.98, 140], [120, 140], [120, 130]], tags: { building: "roof", height: "4" } },
-  { id: 151, points: [[120, 141], [136, 141], [136, 150], [120, 150], [120, 141]], tags: { building: "yes", height: "6" } },
+  { id: 151, points: [[120, 141], [136, 141], [136, 150], [120, 150], [120, 141]], tags: { building: "shed", height: "6" } },
   { id: 152, points: [[140, 130], [146, 130], [146, 136], [140, 136], [140, 130]], tags: { building: "roof" } },
   { id: 155, points: [[150, 100], [160, 100], [160, 110], [150, 110], [150, 100]], tags: { building: "yes", height: "7" } },
   { id: 157, points: [[170, 100], [175, 100], [175, 105], [170, 105], [170, 100]], tags: PART },

@@ -205,13 +205,25 @@ export function worldFolder(address) {
   return path[1];
 }
 
+// A world is tens of thousands of requests. When the store says there were too
+// many it also says how long to wait: wait and ask again, ten times at most.
+export async function patiently(request, RateLimited, wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))) {
+  for (let left=10;;left--) {
+    try { return await request(); }
+    catch (error) {
+      if (!(error instanceof RateLimited) || left===0) throw error;
+      await wait(error.retryAfter*1000);
+    }
+  }
+}
+
 export async function blobStore(prefix,receipts) {
-  const {head,put,BlobNotFoundError} = await import("@vercel/blob");
+  const {head,put,BlobNotFoundError,BlobServiceRateLimited} = await import("@vercel/blob");
   mkdirSync(receipts,{recursive:true});
   return {
     async read(path,id) {
       let meta;
-      try { meta = await head(prefix+path); }
+      try { meta = await patiently(()=>head(prefix+path),BlobServiceRateLimited); }
       catch (error) {
         if (error instanceof BlobNotFoundError) return null;
         throw error;
@@ -236,9 +248,9 @@ export async function blobStore(prefix,receipts) {
       throw Error("Public verification failed for "+path);
     },
     async write(path,bytes,etag) {
-      const result = await put(prefix+path,bytes,{access:"public",addRandomSuffix:false,
+      const result = await patiently(()=>put(prefix+path,bytes,{access:"public",addRandomSuffix:false,
         contentType:path.endsWith(".json")?"application/json":"application/octet-stream",
-        cacheControlMaxAge:path===channel || path.startsWith("indexes/") ? 60 : 31536000,allowOverwrite:!!etag,...(etag?{ifMatch:etag}:{})});
+        cacheControlMaxAge:path===channel || path.startsWith("indexes/") ? 60 : 31536000,allowOverwrite:!!etag,...(etag?{ifMatch:etag}:{})}),BlobServiceRateLimited);
       if (path===channel) {
         console.log(result.url);
         const deadline = Date.now()+90000;

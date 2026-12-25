@@ -624,7 +624,10 @@ export function buildingPlans(building, fit, frame = buildingFrame(building, fit
   const xs = footprint.map((p) => p[0]);
   const ys = footprint.map((p) => p[1]);
   const pad = 1 + OVERHANG_M;
-  const valuesUnder = (path, skip = null) => [...building.marks].filter(([at]) => at.startsWith(`${path}.`) && !(skip && at.startsWith(`${path}.${skip}`)));
+  // The file's values by their volume (`volumes[k]`): a large file has many of both.
+  const volumeOf = (at) => at.slice(0, at.indexOf("]") + 1);
+  const byVolume = Map.groupBy(building.marks, ([at]) => volumeOf(at));
+  const valuesUnder = (path, skip = null) => (byVolume.get(volumeOf(path)) ?? []).filter(([at]) => at.startsWith(`${path}.`) && !(skip && at.startsWith(`${path}.${skip}`)));
   const base = [...building.marks].filter(([at]) => at.startsWith("fit.base."));
   const part = (id, path, plan, z, values) => {
     if (courts.length && area(intersect(plan, courts)) > 1e-7) throw new Error(`${key}: ${path} (${id}): its plan covers part of a courtyard`);

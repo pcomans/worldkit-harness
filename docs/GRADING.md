@@ -51,6 +51,7 @@ the field. Individual raster samples are still read on demand.
 | `way-surface.mjs` | The drawn place: points, heights, triangles, conformity at hosts; the mesh the check reads |
 | `way-lines.mjs` | The travel lines, the change of grade along them and where it is read, defined once |
 | `way-sample.mjs` | The ground the fit sees: the survey's heights inside the mapped width |
+| `own-side.mjs` | The survey as a road reads it past a drop inside its width |
 | `way-solve.mjs` | One run's fit: the data, the limits, the rounds, the least slack; its spots; ground it cannot fit refused by its cells |
 | `limited-least-squares.mjs` | The active-set least squares; the least-slack linear programme |
 | `way-fit.mjs` | The whole place, in order; a refused part, or a run the fit or the check as shipped refuses, drawn again without its stretch; the thinness and coverage invariants, and the whole place read as shipped |
@@ -573,8 +574,15 @@ for slivers at a host's corner, are gone.
 
 ## The ground the fit sees
 
-**The survey as it is.** The fit reads the bare-earth heights inside each
-way's mapped width as they are; nothing is judged, filtered or left out.
+**The survey as it is, on the road's own side of a drop.** The fit reads the
+bare-earth heights inside each way's mapped width as they are, with one
+exception. A mapped width is a guess, so a road's edge can reach over a wall
+or a cliff beside it, and the ground past the drop would pull the whole road
+between the two levels. So the survey is read outwards from the centre line,
+and past a drop of 1 m or more within 1 m the last height before it is read
+instead (`own-side.mjs`). A drop met along the road is read as it is.
+`fit.json` lists each such road (`own_side`: the largest difference from the
+survey under its edge, where, and along how much of its edges).
 In a cell, the ground is read along each of its five travel lines between
 its two stations, no further apart than the survey's resolution `surveyM`
 and at least two to a line (one sees only the mean of a line's two ends,
@@ -1294,10 +1302,16 @@ D at each field vertex:
   and brush: up to 13 cm off the fit at way ends.) A corner within that
   reach of a stretch the fit lists unbuilt takes no extension: there the
   road keeps the survey and is brushed in from the fit on either side.
-- **Masks: the survey.** A vertex under a building, in the sea or outside
-  the place, or of a field cell that a building's outline or the place's
-  outline crosses, keeps the survey (D = 0): building bases stay where they
-  are, and the waterline stays at the water level. Walls are not masks
+- **Masks: the survey.** A vertex in the sea or outside the place, or of a
+  field cell that the shore or the place's outline crosses, keeps the survey
+  (D = 0): the waterline stays at the water level. So does a vertex under a
+  building, and in the cells its outline crosses, except within 2 m of a
+  road's anchor and up to 10 m along that building's walls from there: no bank
+  fits between a road and a wall that near. There the ground
+  is brushed like open ground, so it meets the wall at the brush's slope;
+  the building stands on it there, and what is left of the move is taken
+  inside the outline, out of sight. A roof on posts or a mass on a raised
+  base hides nothing: the ground under it is open ground. Walls are not masks
   (Walls). An anchor wins over a mask (a road through a footprint or along
   the water keeps its fit).
 - **The brush, everywhere else.** Each anchor's move is faded by smoothstep
@@ -1306,7 +1320,7 @@ D at each field vertex:
   masks are not free, so the brush goes round buildings, never through
   them). A vertex takes the largest raise or, where lowerings reach
   farther, the largest lowering, held within s times its distance to the
-  nearest mask and to half a step short of the ground the opposite sign
+  nearest mask (a building's inside holds nothing back) and to half a step short of the ground the opposite sign
   leads; one both reach alike (or both held to the same mask) is a raise
   (left neither, it stayed at 0 among moved neighbours: in a trial place
   122 triangles up to 1 in 0.6, 2026-11-13). Each of these changes by at most s per unit of step between
@@ -1335,7 +1349,7 @@ under `travel_grid`. Final measurements use the emitted mesh as usual.
 A missing anchor supplies no height to this correction.
 
 **No room for the slope.** Where an anchor is a grid neighbour of a mask
-(a road against a building or the water's edge), or a raise and a
+(a road against the water's edge), or a raise and a
 lowering meet within a cell, the whole difference is taken in that one
 0.5 m cell: a steep slope, built as ordinary ground triangles. The field is
 continuous everywhere, so the ground has no hole and no step; no vertical
@@ -1788,7 +1802,9 @@ build computes elsewhere. Eight kinds, for now:
 - `retaining_wall`: every mapped retaining wall, and every suspected one
   (Walls), one per wall, id `retaining_wall:<lowest way>`; size, the
   largest ground move within 15 m of it; `step_m` the survey's largest
-  step across it.
+  step across it; `missing_wall_m` the largest step across a way of it that
+  the build neither fitted as a wall nor replaced with a piece (a graded
+  build only: a fence the survey steps across, say).
 - `odd_water`: an inland water whose outline's ground varies too much to lie
   flat, and every stormwater basin (Inland water), id `odd_water:<way>`;
   size, the ground's range along its outline.
@@ -1824,7 +1840,10 @@ largest vertical step across one field cell in it).
 **What fails the build.** Until the place accepts it: every
 `road_moved_too_far` and `ground_moved_too_far`; a `tunnel_mouth`,
 `bridge_end`, `retaining_wall` or `road_under_structure` whose size is
-past `max_move_m`; a `sidewalk_in_hole` deeper than that; and any item with a `problem` (a covered stretch longer
+past `max_move_m`; a `sidewalk_in_hole` deeper than that; a `retaining_wall` whose `missing_wall_m` is
+`max_move_m` or more (a drop with nothing built to hold it; its accept
+states that step as `step_m`, and fails again when the step grows past it
+by more than 0.1 m); and any item with a `problem` (a covered stretch longer
 than 60 m, one with an end on no open ground, a way from a mouth with no
 open ground on it). An accept is `{"decision": "accept", "size_m": <the
 item's size>, "patches": [{"lon_lat": [lon, lat], "size_m": <the patch's>,

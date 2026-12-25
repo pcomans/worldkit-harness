@@ -213,7 +213,7 @@ test("build-slice.mjs end to end with a world tree: a piece, decisions in their 
   // moved into the east cell, a folder for a spot no longer found, the
   // piece's footprint moved off the mouth and over the cut north of the
   // street alone (its headwall's evidence gone), a second piece over the
-  // shed (which the field without the pieces masks: it touches nothing),
+  // shed, inside its walls (which the field without the pieces masks: it touches nothing),
   // the west cell's list (not built) edited.
   const tree = a.root;
   const cellDir = squareDir(tree, EAST_CELL);
@@ -226,7 +226,7 @@ test("build-slice.mjs end to end with a world tree: a piece, decisions in their 
     solids: [{ name: "headwall", colour: "#9a968c", prism: { ring: [[170, -78], [172, -78], [172, -70], [170, -70]], bottom: 20, top: 30 } }],
   }, PROJECTION)));
   mkdirSync(join(cellDir, "pieces", "shed"));
-  writeFileSync(join(cellDir, "pieces", "shed", "piece.json"), JSON.stringify(pieceToFile({ format: "world-harness/piece", version: 2, id: "shed", footprint: [[182.5, -54.5], [189.5, -54.5], [189.5, -47.5], [182.5, -47.5]], max_move_m: 0, replaces: ["w9"] }, PROJECTION)));
+  writeFileSync(join(cellDir, "pieces", "shed", "piece.json"), JSON.stringify(pieceToFile({ format: "world-harness/piece", version: 2, id: "shed", footprint: [[184, -53], [188, -53], [188, -49], [184, -49]], max_move_m: 0, replaces: ["w9"] }, PROJECTION)));
   writeFileSync(join(cellDir, "pieces", "shed", "evidence.json"), "[]");
   decide(tree, cellAt([215, 45]), "tunnel_mouth:w2:end", { decision: "piece", piece: "shed", max_move_m: 0 });
   const westList = join(squareDir(a.selection, WEST_CELL), "open.json");

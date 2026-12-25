@@ -1,8 +1,26 @@
+import { flightsKept } from "../lib/bank-walls.mjs";
 import { intersect } from "../lib/booleans.mjs";
 import { belowGround } from "../lib/classify.mjs";
 import { lineCrossings, pointInRing, ribbonParts } from "../lib/geometry.mjs";
 import { pieceMesh } from "../lib/pieces.mjs";
 import { round3 } from "../lib/util.mjs";
+
+// How far along the road from its door a ramp is measured, and the least of it.
+const RAMP_MAX_M = 60, RAMP_MIN_M = 8;
+const RAMP_DROP_M = 1.5;
+const RAMP_CLIMB_M = [6, 30]; // how far along the road it first stands RAMP_DROP_M over the door
+// The door faces the road's direction this far out: past the frame's own depth.
+const FACING_M = 2;
+
+// The point `s` metres along `line` from its first point.
+function pointAlong(line, s) {
+  for (let i = 1; i < line.length; i++) {
+    const [p, q] = [line[i - 1], line[i]], d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (s <= d && d > 0) return [p[0] + ((q[0] - p[0]) * s) / d, p[1] + ((q[1] - p[1]) * s) / d];
+    s -= d;
+  }
+  return line.at(-1);
+}
 
 // The graded service road already supplies the ramp and its collision.
 // Only close a terminal segment. Read the original line too, so clipping
@@ -26,13 +44,20 @@ export function planVehicleEntrances({ features, roads, buildings, openings, hei
     const { feature: f, width_m: width } = road;
     if (road.road_class !== "vehicle" || f.tags.highway !== "service" || f.passage || belowGround(f.tags) ||
         (f.tags.bridge && f.tags.bridge !== "no") || width < 3 || width > 9) continue;
-    for (const [a, b] of [[f.line[0], f.line[1]], [f.line.at(-1), f.line.at(-2)]]) {
+    for (const path of [f.line, f.line.toReversed()]) {
+      const a = path[0];
       const end = ends.get(String(a));
       if (!end || end.ways.length !== 1 || end.ways[0].source_key !== f.source_key) continue;
       const original = end.ways[0].line;
       if (![original[0], original.at(-1)].some(p => String(p) === String(a))) continue;
+      // A curve is drawn in short segments, so the ramp is measured along
+      // the road and not on its last segment.
+      const first = Math.hypot(path[1][0] - a[0], path[1][1] - a[1]);
+      const total = path.slice(1).reduce((sum, q, i) => sum + Math.hypot(q[0] - path[i][0], q[1] - path[i][1]), 0);
+      const reach = Math.min(total, RAMP_MAX_M);
+      if (total < RAMP_MIN_M || !inPlace(a)) continue;
+      const b = first >= FACING_M ? path[1] : pointAlong(path, FACING_M);
       const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
-      if (length < 8 || length > 60 || !inPlace(a) || !inPlace(b)) continue;
       const x = (b[0] - a[0]) / length, y = (b[1] - a[1]) / length;
       const point = (s, u) => [a[0] + s * x - u * y, a[1] + s * y + u * x];
       // A mapped building can nibble into a nominal road width. Fit
@@ -59,26 +84,46 @@ export function planVehicleEntrances({ features, roads, buildings, openings, hei
         if (!Number.isFinite(z)) throw Error(f.source_key + ": missing vehicle entrance elevation");
         return z;
       };
-      const drop = ground(b) - ground(a);
+      // The drop is to the highest ground along the road, inside the place.
+      const low = ground(a);
+      // How soon the road stands RAMP_DROP_M over the door tells a ramp from
+      // a cliff at the door and from a street that climbs on its own.
+      let drop = 0, climbed = null;
+      for (let k = 1; k <= Math.ceil(reach); k++) {
+        const s = Math.min(k, reach), p = pointAlong(path, s);
+        if (!inPlace(p)) break;
+        const rise = ground(p) - low;
+        drop = Math.max(drop, rise);
+        if (climbed == null && rise >= RAMP_DROP_M) climbed = s;
+      }
       // A basement tag is explicit evidence even where the raster
       // bridges the ramp. An unlevelled parking entrance may instead
       // lead to a surface lot, so require a descent in that case.
-      if (end.node.tags.level !== "-1" && (drop < 1.5 || drop / length > 0.25)) continue;
+      if (end.node.tags.level !== "-1" && (climbed == null || climbed < RAMP_CLIMB_M[0] || climbed > RAMP_CLIMB_M[1])) continue;
       const sill = footprint[0].map(ground);
       const samples = Math.ceil(width * 4);
       for (let i = 0; i <= samples; i++) sill.push(ground(point(0.5, lo + (hi - lo) * i / samples)));
       const bottom = Math.min(...sill) - 0.35, lintel = Math.max(...sill) + 2.65;
+      // A ramp dug below the street ends at a wall as high as the street
+      // behind it: the concrete over the door goes up to that ground, looked
+      // for half the road's width and 2 m past the door.
+      let header = lintel + 0.35;
+      for (let s = 0; s <= width / 2 + 2; s += 0.5) for (const u of [lo, (lo + hi) / 2, hi]) {
+        const p = point(-s, u), behind = inPlace(p) ? height(...p) : null;
+        if (Number.isFinite(behind)) header = Math.max(header, behind + 0.12);
+      }
       const report = {
         entrance: end.node.source_key, way: f.source_key, drop_m: round3(drop),
         invented: "closed roller door and concrete frame",
       };
-      const gate = { footprint, report, solids: garageDoor(at, half, bottom, lintel) };
+      const gate = { footprint, sides: [], report, solids: garageDoor(at, half, bottom, lintel, header) };
       gates.push(gate);
-      if (drop >= 1.5) sides.push({ gate, point, width, length, ground, road, a });
+      if (drop >= RAMP_DROP_M) sides.push({ gate, point, width, length, ground, road, a });
     }
   }
   // Plan all doors first so inferred walls always yield to them.
   const occupied = [...gates.map(g => g.footprint), ...openings.map(o => o.polygon)];
+  const flights = flightsKept(features);
   for (const candidate of sides) {
     const { gate, road } = candidate;
     const line = road.feature.line;
@@ -89,13 +134,14 @@ export function planVehicleEntrances({ features, roads, buildings, openings, hei
     if (bends.length) candidate.length -= candidate.width / 2;
     const blocked = footprint => {
       const hits = shape => shape.length && intersect([footprint], shape).length > 0;
-      return bends.some(hits) || roads.some(r => r !== road && r.parts.some(hits)) || buildings.some(b => hits(b.drawn)) ||
+      return bends.some(hits) || flights.some(hits) || roads.some(r => r !== road && r.parts.some(hits)) || buildings.some(b => hits(b.drawn)) ||
         occupied.some(p => hits([p]));
     };
     for (const sign of [-1, 1]) {
       const side = rampSide({ ...candidate, sign, inPlace, barriers, blocked });
       if (!side) continue;
       gate.solids.push(...side.solids);
+      gate.sides.push(side.footprint);
       (gate.report.retaining_walls ??= []).push(side.report);
       occupied.push(side.footprint);
     }
@@ -181,7 +227,7 @@ function rampSide({ point, sign, width, length, ground, inPlace, barriers, block
   };
 }
 
-function garageDoor(at, half, bottom, lintel) {
+function garageDoor(at, half, bottom, lintel, header) {
   const solids = [];
   function box(start, end, left, right, floor, top, colour) {
     const ring = [at(start, left), at(end, left), at(end, right), at(start, right)].map(([x, y]) => [x, -y]);
@@ -193,7 +239,7 @@ function garageDoor(at, half, bottom, lintel) {
     box(0.55, 0.58, -jamb, jamb, z, z + 0.035, "#303a42");
   for (const side of [-1, 1])
     box(0.2, 0.9, side < 0 ? -half : jamb, side < 0 ? -jamb : half, bottom, lintel, "#b3afa6");
-  box(0.2, 0.95, -half, half, lintel, lintel + 0.35, "#b3afa6");
+  box(0.2, 0.95, -half, half, lintel, header, "#b3afa6");
   box(0.9, 0.95, -half, half, lintel - 0.1, lintel, "#ff8000");
   return solids;
 }

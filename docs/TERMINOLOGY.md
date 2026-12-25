@@ -14,6 +14,8 @@ carry numbers, everything else is a word.
 - **Fidelity**: how detailed a building is, by name, never by number
   (docs/ROADMAP.md, The fidelity ladder):
   - **massing**: grey, from the map and lidar;
+  - **inferred**: a guessed front on a building nobody has looked at,
+    borrowed from a near one of its size (docs/LOOKS.md, Inferred looks);
   - **dressed**: roof shape and windows on every side by rule; reads right
     only from afar;
   - **decorated** (written `configured` in build reports) uses a catalogue

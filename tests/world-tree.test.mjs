@@ -230,7 +230,7 @@ test("a decision's own checks: its fields, an accept's size and patches, a piece
     "a decision without one": { reason: "rebuilt" },
     "decisions as a list": ["accept"],
     "a decision with an unknown field": { decision: "accept", by: "me" },
-    "an accepted size that is not a positive number": { decision: "accept", size_m: -1 },
+    "an accepted size below 0": { decision: "accept", size_m: -1 },
     "accepted patches that are not a list": { decision: "accept", size_m: 4, patches: { lon_lat: [-29.9, 40.1], size_m: 4 } },
     "an accepted patch without its point": { decision: "accept", size_m: 4, patches: [{ size_m: 4 }] },
     "an accepted patch with an unknown field": { decision: "accept", size_m: 4, patches: [{ ...patch, id: 1 }] },

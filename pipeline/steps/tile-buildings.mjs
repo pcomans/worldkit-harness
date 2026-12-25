@@ -10,9 +10,8 @@ import { unpaintedNearBoxes } from "./near-boxes.mjs";
 
 /** Prepare near and far building geometry and check its supports. */
 export function tileBuildings({
-  site: { surface },
   files: { fileBuildings },
-  shapes: { quarterRecords, raisedOf, bandsOf, lookBandsOf, worldAt },
+  shapes: { quarterRecords, raisedOf, bandsOf, lookBandsOf, worldAt, drawnGround },
   layers: { allBuildings },
 }) {
   // Every building's footprint by 50 m cells, so a far level's simplified
@@ -60,7 +59,7 @@ export function tileBuildings({
   // building file's wall along its side. One
   // resting on nothing fails the build, each said.
   const onNothing = boxesOnNothing([...quarterRecords.values()].flat().flatMap((record) => nearBoxes(record, LEVELS[0].vertical_tolerance_m).map((b) => ({ key: record.source_key, pier: record.pier, ...b }))),
-    { lowestGround: (footprint, { pier }) => pier && pierContact(footprint, pier) ? pier.top : groundProfile(footprint, surface).base_elevation_m, tolerance: LEVELS[0].vertical_tolerance_m,
+    { lowestGround: (footprint, { pier }) => pier && pierContact(footprint, pier) ? pier.top : groundProfile(footprint, drawnGround).base_elevation_m, tolerance: LEVELS[0].vertical_tolerance_m,
       solids: [...fileBuildings.values()].filter((f) => !f.look).map((f) => f.solids.near) })
     .map(({ pier, ...b }) => ({ ...b, text: `the building ${b.key}: a box drawn from ${round3(b.base_elevation_m)} to ${round3(b.base_elevation_m + b.height_m)} m at world ${worldAt(centroid(b.footprint)).join(", ")} rests on nothing (the lowest ground under it ${round3(b.ground_m)} m, no box's top at its base, no box wall to wall beside it over its height, no building file's wall along its side): it would float` }));
   console.log(`drawn building boxes resting on nothing at level 0 (rests-on.mjs; each fails the build): ${onNothing.length}`);

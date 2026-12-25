@@ -49,6 +49,7 @@ export function resolveBuildingFiles({
       let raw = null;
       let building = null;
       let look = null;
+      let answers = null; // the look's picks for its outline, which a building near it may borrow (inferred-look.mjs)
       let member = null;
       if (isMember) {
         // A member refused (unreadable, an unknown family or version, a
@@ -67,7 +68,9 @@ export function resolveBuildingFiles({
         // A look refused (unreadable, retired version, a placeholder model or
         // run record, an unknown pick) is listed with the rest, by its file.
         try {
-          look = readLook(readRecord(path), `${folder}/look.json`);
+          const written = readRecord(path);
+          look = readLook(written, `${folder}/look.json`);
+          answers = written.parts.find((p) => p.covers === "outline").answers;
         } catch (error) {
           failures.push(error instanceof SyntaxError ? `${folder}/look.json: not JSON: ${error.message}` : error.message);
           continue;
@@ -148,7 +151,7 @@ export function resolveBuildingFiles({
         failures.push(`${key} (${folder}): the building passage${openingsPlanned.get(key).length > 1 ? "s" : ""} ${[...new Set(openingsPlanned.get(key).map((p) => p.way))].join(", ")} ${openingsPlanned.get(key).length > 1 ? "are" : "is"} drawn through it, which ${what} cannot open (NOT YET BUILT): it would stand across the way`);
         continue;
       }
-      fileBuildings.set(key, { key, folder, raw, building, fit, members, middle, footprint: b.footprint, drawn: b.drawn, square: squareOfPoints(projection, b.feature.area.flatMap(poly=>poly[0])), ...(isLook ? { look, ring, stands_on: support.stands_on, tags: b.feature.tags } : {}), ...(isMember ? { member, ring, stands_on: support.stands_on, tags: b.feature.tags } : {}) });
+      fileBuildings.set(key, { key, folder, raw, building, fit, members, middle, footprint: b.footprint, drawn: b.drawn, square: squareOfPoints(projection, b.feature.area.flatMap(poly=>poly[0])), ...(isLook ? { look, answers, ring, stands_on: support.stands_on, tags: b.feature.tags } : {}), ...(isMember ? { member, ring, stands_on: support.stands_on, tags: b.feature.tags } : {}) });
     }
     if (failures.length) throw new Error(`the building files ${lookKeys.length || memberKeys.length ? `and ${[lookKeys.length ? "looks" : null, memberKeys.length ? "member files" : null].filter(Boolean).join(" and ")} (docs/BUILDINGS.md${lookKeys.length ? ", docs/LOOKS.md" : ""}${memberKeys.length ? ", docs/FAMILIES.md" : ""}) do not fit the map or are refused` : "(docs/BUILDINGS.md) do not fit the map"}; no building is drawn from its map box in their place:\n  ${failures.join("\n  ")}`);
   }

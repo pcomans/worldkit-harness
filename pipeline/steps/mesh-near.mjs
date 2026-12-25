@@ -7,7 +7,17 @@ import { farBarrier } from "../lib/far-levels.mjs";
 import { tileId, tilesUnder } from "../lib/quad-grid.mjs";
 import { LEVELS, levelTolerances, quarterBarriers } from "../lib/slice.mjs";
 import { compareSourceKeys, round3 } from "../lib/util.mjs";
+import { boxOf, boxesMeet, grow } from "../lib/way-geometry.mjs";
 import { compareIds } from "../lib/street-objects.mjs";
+
+/** The barriers of any tile (slice.mjs quarterBarriers), cut from those whose box meets it. */
+export function tileBarriers(barrierLines, lower) {
+  const boxed = barrierLines.map((barrier) => ({ barrier, box: boxOf(barrier.runs.flatMap((run) => run.line)) }));
+  return (mesh) => {
+    const tile = grow(mesh.bounds.map((v) => v / 1000), 0.001); // a cut rounds to the millimetre
+    return quarterBarriers(boxed.filter(({ box }) => boxesMeet(box, tile)).map(({ barrier }) => barrier), mesh, lower);
+  };
+}
 
 /** Mesh levels 0 to 2 on a shared partition. Retain the actual road triangles for the gate. */
 export async function meshNear({
@@ -29,6 +39,9 @@ export async function meshNear({
   // Levels 0, 1 and 2: one exact partition of the full cells' quarters, each
   // quarter at levels 0 and 1, each cell at level 2, on the same borders.
   const startQuarters = new Map(startCodes.map((code) => [code, []]));
+  // Barriers' feet are lowered by level 1's tolerance at every level, so a
+  // barrier's end on a tile's side has one height at any (slice.mjs).
+  const barriersOf = tileBarriers(barrierLines, LEVELS[1].vertical_tolerance_m);
   const tick = (label, k, n, seconds) => {
     meshSeconds.push(seconds);
     process.stdout.write(`\r${label} ${k + 1} / ${n}   `);
@@ -76,9 +89,7 @@ export async function meshNear({
       mesh.buildings = (quarterRecords.get(unit.name) ?? []).flatMap((record) => record.look
         ? paintBoxes(record, fileBuildings.get(record.source_key).passageBase ?? [])
         : nearBoxes(record, LEVELS[0].vertical_tolerance_m));
-      // Barriers' feet are lowered by level 1's tolerance at both levels, so a
-      // barrier's end on a tile's side has one height at either (slice.mjs).
-      mesh.barriers = quarterBarriers(barrierLines, mesh, LEVELS[1].vertical_tolerance_m);
+      mesh.barriers = barriersOf(mesh);
       // A building file's near form at T0 (docs/BUILDINGS.md), a hero's or a look's.
       mesh.pieces = [...seatCrossings(quarterPieces.get(unit.name) ?? [], mesh), ...(quarterFileSolids.get(unit.name) ?? []).map((f) => f.near), ...(quarterLookSolids.get(unit.name) ?? []).map((f) => f.near)];
       mesh.decks = quarterDecks.get(unit.name) ?? [];
@@ -105,13 +116,13 @@ export async function meshNear({
       const records = names.flatMap((name) => quarterRecords.get(name) ?? []);
       if (level === 1) {
         mesh.buildings = records.flatMap((record) => nearBoxes(record, LEVELS[1].vertical_tolerance_m));
-        mesh.barriers = quarterBarriers(barrierLines, mesh, LEVELS[1].vertical_tolerance_m);
+        mesh.barriers = barriersOf(mesh);
         // At T1 a hero's far form, the stand-in T2 to T4 draw (the cheap T1 form, docs/BUILDINGS.md); a look's building is its record's boxes.
         mesh.pieces = names.flatMap((name) => [...(quarterPieces.get(name) ?? []).filter(p => (p.through ?? 4) >= 1), ...(quarterFileSolids.get(name) ?? []).map((f) => f.far)]);
         mesh.objects = names.flatMap((name) => quarterObjects(name, mesh, 1));
       } else {
         mesh.buildings = shellsAt(records, L2);
-        mesh.barriers = quarterBarriers(barrierLines, mesh, LEVELS[1].vertical_tolerance_m).map((b) => farBarrier(b, L2)).filter(Boolean);
+        mesh.barriers = barriersOf(mesh).map((b) => farBarrier(b, L2)).filter(Boolean);
         mesh.pieces = [...names.flatMap((name) => quarterPieces.get(name) ?? []).filter(p => (p.through ?? 4) >= 2), ...farFileSolids(names.flatMap((name) => quarterFileSolids.get(name) ?? []), L2)];
         mesh.objects = []; // street objects: levels 0 and 1 only (docs/CHUNK_FORMAT.md, Street objects)
       }

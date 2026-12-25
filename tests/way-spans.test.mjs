@@ -275,7 +275,7 @@ test("the key of a road through a building passage holds the survey beside the p
   const fitted = (raised) => {
     const survey = surveyHeightOf({ vertexElevation: (i, j) => 10 + 0.02 * i + 0.01 * j + 0.05 * Math.sin(i / 3) + (raised?.[0] === i && raised[1] === j ? 0.3 : 0) }, G);
     const { nodes } = passageGround([{ key: "w1", line }], [[inside]], survey).ways.get("w1");
-    const ground = roadGround({ survey, profiles: new Map(), passages: new Map([["w1", passageGroundOf([nodes])]]), covered: new Map() });
+    const ground = roadGround({ survey, lines: new Map([["w1", line]]), profiles: new Map(), passages: new Map([["w1", passageGroundOf([nodes])]]), covered: new Map() });
     const [keys, results] = [[], []];
     fitWays([way], ground, settings, { groundOf: () => [null, [nodes]], reuse: (inputs, solve) => {
       const result = solve();

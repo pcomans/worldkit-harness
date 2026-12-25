@@ -1,4 +1,5 @@
-import { clipLine, lineCrossings } from "../lib/geometry.mjs";
+import { railSpots } from "./plan-rail-ramps.mjs";
+import { clipLine, lineCrossings, pointInMultiPolygon } from "../lib/geometry.mjs";
 import { round3 } from "../lib/util.mjs";
 import { MAX_MOVE_M } from "../lib/way-check.mjs";
 import { ATTACH_M, attributeMoves, project } from "../lib/ground-moves.mjs";
@@ -15,7 +16,7 @@ export function findIssues({
   world: { decksMeasured, pieces },
   layers: { all, surveyHeight, features, structures, replaced },
   terrain: { walls, nearSurface, graded },
-  plans: { nearGridM, groundHeight },
+  plans: { nearGridM, groundHeight, railRamps },
   walls: { omittedBarriers, coverage },
   decks: { drawnDecks },
 }) {
@@ -47,8 +48,8 @@ export function findIssues({
     return near.length ? `; likely cause: it runs under or beside ${near.join(", ")} (a structure), where the bare-earth survey is interpolated or carries the deck` : "";
   };
   const maxMove = graded?.moveLimit ?? place.grading?.max_move_m ?? MAX_MOVE_M;
-  const structureItems = structureSpots(features, structures, inPlace, graded?.covered, new Map(drawnDecks.map((plan) => [plan.key, plan.status])),
-    new Map(drawnDecks.flatMap((plan) => (plan.lists.joins ?? []).map((j) => [`${j.at[0]},${-j.at[1]}`, j.status]))));
+  const structureItems = [...structureSpots(features, structures, inPlace, graded?.covered, new Map(drawnDecks.map((plan) => [plan.key, plan.status])),
+    new Map(drawnDecks.flatMap((plan) => (plan.lists.joins ?? []).map((j) => [`${j.at[0]},${-j.at[1]}`, j.status])))), ...railSpots(railRamps, features, (p) => pieces.some(({ ground }) => pointInMultiPolygon(p, ground.footprint)))];
   // One item per wall (ways joined at their ends are one wall).
   const omittedKeys = new Set(omittedBarriers.map((span) => span.source_key));
   const wallItems = wallGroups(walls, wallLines).map(({ ways: keys, walls: parts }) => {
@@ -69,10 +70,20 @@ export function findIssues({
       : by.length === 0 ? `drawn as the map's thin ${cls} line on the ground`
       : whole ? `replaced by the piece ${by.join(", ")}`
         : `replaced by the piece ${by.join(", ")} in its footprint; outside it drawn as the map's thin ${cls} line on the ground`);
+    // The largest step across a way of it that nothing holds: no wall fitted
+    // to it stands (walls.json accounts for those that do; one outside the
+    // cells built has nothing in scope), nor is the step in a piece's
+    // footprint. Only a graded build fits walls.
+    const held = (x) => {
+      const row = coverage?.[x.source_key];
+      return (row && (row.in_scope_m === 0 || row.inPlace > 0 || row.roadContact.existing > 0)) || pointInMultiPolygon(x.at, replaced.barriers.get(x.source_key) ?? []);
+    };
+    const missing = !graded ? 0 : Math.max(0, ...parts.filter((x) => x.suspected && !held(x)).map((x) => x.step_m));
     return {
       id: `retaining_wall:${keys[0]}`, kind: "retaining_wall", at: w.at, line: wallLines.get(w.source_key), lines: keys.map((k) => wallLines.get(k)), ways: keys,
       did: `${drawn}${keys.length > 1 ? ` (${keys.length} ways joined end to end)` : ""}; the survey steps up to ${round3(w.step_m)} m across it${w.high_side ? ` (high on its ${w.high_side}${w.agrees_with_osm === false ? ", against OSM's convention for a retaining wall" : ""})` : ""} over ${round3(retaining)} m of its ${round3(length)} m: ${what}${fitted ? "" : ", left for an artist"}`,
       size_m: 0, size: "the largest ground move within its reach", step_m: round3(w.step_m), length_m: round3(length), retaining_m: round3(retaining),
+      ...(missing > 0 && { missing_wall_m: round3(missing) }),
     };
   });
   // A map object's own geometry as the snapshot has it: a way's line, or an

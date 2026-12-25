@@ -4,7 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { digest } from "../pipeline/lib/file-inventory.mjs";
 import { temporaryDir } from "./helpers.mjs";
-import { forPhones, hostedPlan, planWorld, rollback, upload, switchChannel, worldFolder } from "../tools/lib/world-host.mjs";
+import { forPhones, hostedPlan, patiently, planWorld, rollback, upload, switchChannel, worldFolder } from "../tools/lib/world-host.mjs";
 
 function memory() {
   const data = new Map(), writes = [];
@@ -192,4 +192,17 @@ test("a phone's picture is the same file without its largest level", () => {
   assert.ok(!small.includes("the largest"));
   const already = picture(512, ["middle", "tip"]);
   assert.equal(forPhones(already), already);
+});
+
+test("a store that asks for patience is asked again after the wait it names, and other faults stop at once", async () => {
+  class RateLimited extends Error { retryAfter = 60; }
+  const waits = [];
+  const wait = async (ms) => waits.push(ms);
+  let calls = 0;
+  assert.equal(await patiently(async () => { if (++calls < 3) throw new RateLimited(); return "found"; }, RateLimited, wait), "found");
+  assert.deepEqual(waits, [60000, 60000]);
+  await assert.rejects(patiently(async () => { throw new RateLimited(); }, RateLimited, wait), RateLimited);
+  assert.equal(waits.length, 12);
+  await assert.rejects(patiently(async () => { throw Error("gone"); }, RateLimited, wait), /gone/);
+  assert.equal(waits.length, 12);
 });

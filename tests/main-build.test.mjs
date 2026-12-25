@@ -10,11 +10,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { BUILD_ARGS, dataDigest, inputKey, keepNewest, lockedBuild, lookup, mainBuild, readStore, toolchainNow } from "../tools/main-build.mjs";
+import { BUILD_ARGS, HEAP, dataDigest, inputKey, keepNewest, lockedBuild, lookup, mainBuild, readStore, toolchainNow } from "../tools/main-build.mjs";
 import { pinOf } from "../tools/world-assets.mjs";
 import { ownEnv } from "./own-env.mjs";
 
@@ -518,7 +518,9 @@ test("a run that stopped leaves its checkpoints to the next run of the same inpu
 test("the real command: the joined build under the machine lock, its heap and flags", () => {
   const argv = lockedBuild("/src", "/p/place.json", "/o", "abcdef0123456789", 60);
   assert.deepEqual(argv.slice(1, 7), [join(ROOT, "tools/machine-lock.mjs"), "run", "--name=main-build-abcdef0123456789", "--budget-min=60", "--max-wait-min=300", "--max-load-wait-min=300"]);
-  assert.deepEqual(argv.slice(7), ["--", process.execPath, "--max-old-space-size=14336", "/src/pipeline/build-slice.mjs", "/p/place.json", "/o", ...BUILD_ARGS]);
+  assert.deepEqual(argv.slice(7), ["--", process.execPath, HEAP, "/src/pipeline/build-slice.mjs", "/p/place.json", "/o", ...BUILD_ARGS]);
+  const [, megabytes] = /^--max-old-space-size=(\d+)$/u.exec(HEAP);
+  assert.ok(megabytes * 2 ** 20 > totalmem() / 2 && megabytes * 2 ** 20 < totalmem());
   assert.deepEqual(BUILD_ARGS, ["--grade"]);
   assert.deepEqual(lockedBuild("/src", "/p/place.json", "/o", "abcdef0123456789", 60, [...BUILD_ARGS, "--start=MADEUP23+"]).slice(-2), ["--grade", "--start=MADEUP23+"]);
 });

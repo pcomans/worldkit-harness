@@ -240,7 +240,7 @@ function placing(surface, { joined, names, hostRuns }) {
 // ground under it (the survey's grid heights the mesher's triangles join,
 // each as its way reads it), and the fitted ground it is drawn on.
 function inputsOf(plan, r, grounds, elevation, groundOf, settings) {
-  const { ways, hostRuns, beside, names } = plan;
+  const { mapped, ways, hostRuns, beside, names } = plan;
   const { used, strips, drawing } = drawingOf(plan, r);
   const place = new Map(used.map((way, k) => [way, k]));
   const G = settings.surveyM;
@@ -255,9 +255,16 @@ function inputsOf(plan, r, grounds, elevation, groundOf, settings) {
     ...drawing,
     own: used.map((way) => groundOf(ways[way].source_key)),
     survey: [...nodes.values()].map(([way, x, y]) => elevation(x * G, y * G, ways[way].source_key) ?? null),
-    // A way with ground of its own over part of it (a passage) still reads
-    // between these nodes beside that part, so the survey at each counts too.
-    under: [...nodes.values()].map(([way, x, y]) => (groundOf(ways[way].source_key) == null ? null : elevation(x * G, y * G) ?? null)),
+    // A way can read another height than the survey's at a node (a passage, a
+    // drop beside the road), and between two nodes what it reads still turns
+    // on the survey itself, so that counts too.
+    // Which side of a drop is the road's turns on its nearest stretch, and in
+    // a hairpin that can be another limb of the same road.
+    limbs: used.map((way) => {
+      const { source_key, line, width_m } = ways[way], near = grow(boxAround(line), width_m);
+      return mapped.filter((m) => m.source_key === source_key).flatMap((m) => m.line.slice(1).map((b, k) => [m.line[k], b])).filter((segment) => boxesMeet(boxAround(segment), near));
+    }),
+    under: [...nodes.values()].map(([, x, y]) => elevation(x * G, y * G) ?? null),
     grounds: grounds.map(({ run, near }) => ({ name: names[run], host: hostRuns[r].has(run), joint: beside[r].has(run), hosts: grounds.filter((other) => hostRuns[run].has(other.run)).map((other) => names[other.run]), near })),
   };
 }

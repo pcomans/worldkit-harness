@@ -134,7 +134,7 @@ test("road types: per value its forms (ground, deck, tunnel, building passage), 
     way(10, { highway: "test_unknown_type" }), way(11, { highway: "test_unknown_type" }),
     way(12, { highway: "test_unknown_type" }, [[900, 0], [1000, 0]]), // outside the place
     way(13, { highway: "pedestrian", area: "yes" }), closed(14, { highway: "pedestrian", area: "yes" }), relation(15, { highway: "pedestrian" }),
-    relation(16, { highway: "pedestrian", tunnel: "yes" }), closed(17, { highway: "services" }), way(18, { highway: "rest_area" }),
+    relation(16, { highway: "pedestrian", tunnel: "yes" }), closed(17, { highway: "services" }), way(18, { highway: "rest_area" }), way(20, { highway: "steps" }), way(21, { highway: "steps", tunnel: "yes" }),
     { source_key: "n19", tags: { highway: "street_lamp" }, point: [0, 0], line: null, area: null },
   ];
   const counts = roadTypeCounts(features, (f) => (f.line ?? f.area[0][0])[0][0] < 500, (key) => (key === "w4" ? "bridge" : key === "w2" ? "tunnel" : undefined));
@@ -146,6 +146,7 @@ test("road types: per value its forms (ground, deck, tunnel, building passage), 
       pedestrian: { [AREA_NOT_DRAWN.unclosed]: 1, [AREA_NOT_DRAWN.tunnel]: 1 }, rest_area: { [AREA_NOT_DRAWN.unclosed]: 1 },
     },
     unclassified: { test_unknown_type: { ways: 2, keys: ["w10", "w11"] } },
+    steps: 2,
   });
   const failures = unclassifiedRoadFailures(counts);
   assert.deepEqual(failures, ["road type highway=test_unknown_type has no class (classify.mjs): 2 ways drawn as nothing (w10 w11)"]);
@@ -199,7 +200,7 @@ test("end to end: the busway drawn as a vehicle road and graded, no car start on
   // A width tag the parser cannot read: listed, and failing the build, named.
   assert.deepEqual(todo.road_types.width_not_read.map((m) => [m.key, m.not_read]), [["w88", ["width=wide"]]]);
   assert.ok(built.output.includes("  fails the build: road width tags not read (classify.mjs roadWidth): w88 (footway): width=wide not read: 2 m (the class's width (highway=footway); width=wide not read)"), built.output.slice(-3000));
-  assert.match(built.output, /road types in the place \(todo\.json road_types\): with a class busway 1, footway 1, residential 2, service 2 \(1 tunnel, 1 deck\); areas rest_area 1; drawn as nothing corridor 1 \([^)]*\), pedestrian 1 \(an area \(area=yes, or an area value\) on a way that does not close: no area to draw\); no class test_unknown_type 2\n/u);
+  assert.match(built.output, /road types in the place \(todo\.json road_types\): with a class busway 1, footway 1, residential 2, service 2 \(1 tunnel, 1 deck\); areas rest_area 1; drawn as nothing corridor 1 \([^)]*\), pedestrian 1 \(an area \(area=yes, or an area value\) on a way that does not close: no area to draw\); flights of steps 0 \(todo\.json stairs, stairs_left_out\); no class test_unknown_type 2\n/u);
   // The park on layer 1: drawn on the ground, listed with why.
   assert.deepEqual(todo.areas_above_ground.map((a) => [a.key, a.material, a.why]), [["w87", "area_park", "drawn on the ground; the map puts it above it (layer=1)"]]);
   assert.match(built.output, /areas drawn on the ground that the map puts above it \(todo\.json areas_above_ground; does not fail the build\): 1: w87 \(layer=1\)/u);

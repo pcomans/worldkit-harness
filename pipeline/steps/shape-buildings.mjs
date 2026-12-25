@@ -1,6 +1,6 @@
 import { pierUnder, deckSurface } from "../lib/pier-decks.mjs";
 import { ClipType, combine, intersect } from "../lib/booleans.mjs";
-import { boxOnSlope, groundProfile } from "../lib/buildings.mjs";
+import { boxOnSlope, finishedGround, groundProfile } from "../lib/buildings.mjs";
 import { raisedBase } from "../lib/building-rules.mjs";
 import { buildingsInParts, canopySlope, roofTagged } from "../lib/building-parts.mjs";
 import { fitCheck, openRing, readBuildingFile } from "../lib/building-file.mjs";
@@ -9,12 +9,13 @@ import { generateMember } from "../lib/member-file.mjs";
 import { checkBuildingClearance } from "../lib/building-clearance.mjs";
 import { buildingFileSolids } from "../lib/building-draw.mjs";
 import { buildingHeight, classify } from "../lib/classify.mjs";
-import { area, bounds, boundsOverlap } from "../lib/geometry.mjs";
+import { area, bounds, boundsOverlap, centroid } from "../lib/geometry.mjs";
 import { REFUSED_WHY, openingBoxes, openingCeilings } from "../lib/passages.mjs";
 import { mappedSupport } from "../lib/piers.mjs";
 import { LEVELS } from "../lib/slice.mjs";
 import { round3 } from "../lib/util.mjs";
-import { HEIGHT_SPOT } from "../lib/world-tree.mjs";
+import { HEIGHT_SPOT, squareOfPoints } from "../lib/world-tree.mjs";
+import { INFERRED_LOOK, inferredLook, mayHaveFront } from "../lib/inferred-look.mjs";
 import { chooseHeight, outlineDigest } from "../lib/roof-heights.mjs";
 import { MIN_EAVE_M, chooseLookRoof, chooseRoof, roofPlanes } from "../lib/roof-shapes.mjs";
 import { unpaintedNearBoxes } from "./near-boxes.mjs";
@@ -34,7 +35,7 @@ export function lookNeighbourhood(footprint) {
 
 /** Resolve the masses, openings, looks and roofs against the graded field. */
 export function shapeBuildings({
-  site: { place, projection, surface, mapFeatures, piers, clip, surfaceOf = () => surface },
+  site: { place, projection, surface, mapFeatures, piers, clip, surfaceOf: previewSurface },
   world: { tree, heights, roofShapes, roofChoices, pieces },
   layers: { all, passagePlan, partsNotDrawn, partShapes, allBuildings, passageLines, openingsPlanned },
   files: { fileBuildings },
@@ -65,32 +66,28 @@ export function shapeBuildings({
   const raisedOf = new Map();
   const [footOf, highOf, takenOf] = [new Map(), new Map(), new Map()]; // per building: its lowest and highest outline ground, its height as taken
   const baseEvidence = new Map();
-  // A building a piece keeps (`under`, docs/PIECES.md) stands on the piece's
-  // ground: the survey there is what the piece corrects.
+  // A building stands on the ground as drawn: a road beside it may have
+  // moved it, or a piece that keeps it (`under`, docs/PIECES.md).
   const onPiece = new Set(pieces.flatMap(({ piece }) => piece.under ?? []));
-  const pieceGround = {
-    evidence: "inferred: lowest ground along the outline, as a piece draws it",
-    profileAlong: (a, b) => {
-      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1])));
-      return Array.from({ length: n + 1 }, (_, i) => {
-        const [x, y] = [a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n];
-        return [x, groundHeight(x, y), -y];
-      });
-    },
-  };
+  const drawnGround = finishedGround(surface, groundHeight);
+  const surfaceOf = previewSurface ?? (() => drawnGround);
   const boxOf = new Map(allBuildings.map(({ feature, footprint }) => {
     const key = feature.source_key;
     const support = pierUnder(footprint, piers.decks);
-    const ground = support ? deckSurface(support) : onPiece.has(key) ? pieceGround : surfaceOf(key);
-    baseEvidence.set(key, support ? (support.floating ? "guess: " : "measured: ") + support.key + " " + support.evidence : ground.evidence ?? "measured: lowest survey ground along the outline");
+    const ground = support ? deckSurface(support) : surfaceOf(key);
     const profile = groundProfile(footprint, ground);
+    // A measured roof is trusted against the survey's ground, not the graded.
+    const surveyed = support || onPiece.has(key) || previewSurface ? profile.base_elevation_m : groundProfile(footprint, surface).base_elevation_m;
+    const moved = Math.abs(surveyed - profile.base_elevation_m) >= 0.001;
+    baseEvidence.set(key, support ? (support.floating ? "guess: " : "measured: ") + support.key + " " + support.evidence : onPiece.has(key) ? "inferred: lowest ground along the outline, as a piece draws it"
+      : moved ? "inferred: lowest ground along the outline, as graded beside it" : ground.evidence ?? "measured: lowest survey ground along the outline");
     footOf.set(key, profile.base_elevation_m);
     highOf.set(key, profile.max_elevation_m);
     const given = buildingHeight(feature.tags);
     const declaration = tree?.heightDeclarations[`${HEIGHT_SPOT}:${key}`];
     const choice = heights ? chooseHeight({
       defaultsOnly: place.survey_heights === "defaults_only",
-      key, given, m: heights.entries.get(key) ?? null, base: profile.base_elevation_m, digest: outlineDigest(footprint, projection), tags: feature.tags, flown: heights.survey.flown,
+      key, given, m: heights.entries.get(key) ?? null, base: surveyed, digest: outlineDigest(footprint, projection), tags: feature.tags, flown: heights.survey.flown,
       declared: declaration ?? null,
     }) : null;
     if (choice) heightChoices.set(key, choice);
@@ -120,6 +117,40 @@ export function shapeBuildings({
     if (!ev) throw new Error(`a height taken by "${by}", which the look's wiring does not mark (NOT YET BUILT)`);
     return lifted ? `${ev.replace(/^[a-z]+/u, "inferred")}, lifted by the build's never-buried net` : ev;
   };
+  // The inferred looks (docs/LOOKS.md, Inferred looks): a building with no
+  // file of its own, standing whole and closed on the ground or a pier, takes
+  // a guessed look here and is dressed below as any look is. One the
+  // generator refuses keeps its box, listed (todo.json inferred_looks).
+  const inferredRefused = [];
+  {
+    const sizeOf = (b) => ({ key: b.feature.source_key, at: centroid(b.footprint), height_m: boxOf.get(b.feature.source_key).height_m, area_m2: area(b.footprint) });
+    const byKey = new Map(allBuildings.map((b) => [b.feature.source_key, b]));
+    const dressed = [...fileBuildings.values()].filter((f) => f.look)
+      .map((f) => ({ ...sizeOf(byKey.get(f.key)), answers: f.answers, written: f.look.written, snapshot: f.look.key.snapshot }));
+    const hosts = new Set([...partsNotDrawn.values()].map((p) => p.host));
+    const supportOf = mappedSupport(mapFeatures);
+    for (const b of allBuildings) {
+      const { source_key: key, tags, area: mapped } = b.feature;
+      if (fileBuildings.has(key) || !mayHaveFront(tags) || raisedOf.has(key) || hosts.has(key) || openingsPlanned.has(key) || mapped.length !== 1 || b.drawn !== b.footprint) continue;
+      const size = sizeOf(b);
+      if (size.height_m < INFERRED_LOOK.min_height_m || size.area_m2 < INFERRED_LOOK.min_area_m2) continue;
+      const support = supportOf(b.footprint);
+      if (support.error) {
+        inferredRefused.push({ key, why: support.error });
+        continue;
+      }
+      const ring = openRing(mapped[0][0]);
+      const courtyards = mapped[0].slice(1).map(openRing);
+      try {
+        const { look, from } = inferredLook(size, { ring, courtyards, stands_on: support.stands_on }, dressed);
+        const fit = fitCheck({ key: look.key, fit: { ...look.fit, members: [] } }, { map_id: key, snapshot: "unknown", outline: ring, courtyards, members: [], stands_on: support.stands_on });
+        if (!fit.fits) throw new Error(fit.failures.join("; "));
+        fileBuildings.set(key, { key, folder: null, raw: null, building: null, fit, members: [], middle: size.at, footprint: b.footprint, drawn: b.drawn, square: squareOfPoints(projection, mapped[0][0]), look, inferred: { from }, ring, stands_on: support.stands_on, tags });
+      } catch (error) {
+        inferredRefused.push({ key, why: error.message });
+      }
+    }
+  }
   // The family heroes (docs/FAMILIES.md): each member's family run on its
   // box as the build measured it (the lowest outline ground, the height
   // taken, the never-buried net's lift), as a look's is, and its building
@@ -183,7 +214,8 @@ export function shapeBuildings({
     return combine(ClipType.Union, [], ribbonsOf.filter((r) => boundsOverlap(r.box, box)).flatMap((r) => r.plan));
   };
   const inParts = buildingsInParts({ decks: piers.decks, buildings: allBuildings.filter((b) => !fileBuildings.has(b.feature.source_key)), partsOf: partsNotDrawn, partShapes, boxOf, footOf, highOf, takenOf, raisedOf, surfaceOf, clip, ribbonsUnder,
-    drawnBy: new Map([...fileBuildings.values()].map((f) => [f.key, f.look ? `its look (${f.folder})` : f.member ? `its member file (${f.folder})` : `its building file (${f.folder})`])) });
+    outlines: allBuildings,
+    drawnBy: new Map([...fileBuildings.values()].map((f) => [f.key, f.inferred ? "its inferred look" : f.look ? `its look (${f.folder})` : f.member ? `its member file (${f.folder})` : `its building file (${f.folder})`])) });
   const bandsOf = inParts.bandsOf;
   const canopySupport = mappedSupport(mapFeatures);
   // Only a simple standalone open roof. A passage, roadway or pier below
@@ -332,6 +364,7 @@ export function shapeBuildings({
     };
     const streetLines = lookBuildings.length ? mapFeatures.filter((f) => f.line?.length >= 2 && (f.tags.highway === "pedestrian" || classify(f)?.road_class === "vehicle")
       && !(f.tags.bridge && f.tags.bridge !== "no") && !(f.tags.tunnel && f.tags.tunnel !== "no") && !(f.tags.layer != null && Number(f.tags.layer) !== 0)) : [];
+    const drawnBoxes = new Map(allBuildings.filter((x) => x.drawn?.length).map((x) => [x, bounds(x.drawn)]));
     for (const f of lookBuildings) {
       try {
         const b = byKey.get(f.key);
@@ -339,7 +372,7 @@ export function shapeBuildings({
         if (raisedOf.has(f.key)) throw new Error(`${f.key}: on a raised base (rule c): a look on a raised base is NOT YET BUILT`);
         const box = boxOf.get(f.key);
         const near = lookNeighbourhood(b.footprint);
-        const neighbours = allBuildings.filter((x) => x.feature.source_key !== f.key && x.drawn?.length && near(bounds(x.drawn))).flatMap((x) => {
+        const neighbours = [...drawnBoxes].filter(([x, box]) => x.feature.source_key !== f.key && near(box)).map(([x]) => x).flatMap((x) => {
           const nb = boxOf.get(x.feature.source_key);
           const top = drawnTopOf(x.feature.source_key);
           return x.drawn.map((polygon, k) => ({ id: x.drawn.length > 1 ? `${x.feature.source_key}#${k}` : x.feature.source_key, outline: openRing(polygon[0]), courtyards: polygon.slice(1).map(openRing), top_m: round3(top), ...(nb.raised ? { bottom_m: round3(nb.base_elevation_m) } : {}) }));
@@ -395,12 +428,18 @@ export function shapeBuildings({
         else if (gable || decision.not_sloped) listed.push({ what: "roof", reason: decision.text });
         // Keep the shell on its low datum. Only street openings use local grade.
         const groundAt = f.stands_on === "ground" && !box.raised && !f.passageBase
-          ? (east, north) => surface.elevationAt(east, north) - base.elevation_m : null;
+          ? (east, north) => groundHeight(east, north) - base.elevation_m : null;
         const prepared = prepareLook(f.look, massing, { gable, groundAt, mapMembers: f.members });
         const surfaces = farSurfaces(prepared.generated, lookBandsOf.get(f.key)?.bands ?? null);
         Object.assign(f, prepared, { surfaces, gable });
         lookListedOf.set(f.key, listed);
       } catch (error) {
+        if (f.inferred) {
+          fileBuildings.delete(f.key);
+          roofChoices.delete(f.key);
+          inferredRefused.push({ key: f.key, why: error.message });
+          continue;
+        }
         failures.push(`${error.message} (${f.folder}/look.json)`);
       }
     }
@@ -409,6 +448,6 @@ export function shapeBuildings({
 
   return {
     quarterRecords, heightChoices, raisedOf, boxOf, inParts, bandsOf, canopyOf, roofOf, worldAt, openingsOf,
-    pieceList, openedList, passageOf, lookListedOf, lookBandsOf,
+    pieceList, openedList, passageOf, lookListedOf, lookBandsOf, inferredRefused, drawnGround,
   };
 }

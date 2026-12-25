@@ -111,6 +111,25 @@ tiled, the survey wins. The report lists the unapplied material and colour
 and the flat surface uses `roof_default`. Horizontal ledges and flat
 facets of pitched roofs also use the flat-compatible finish.
 
+## Inferred looks
+
+A building the map has and nobody has looked at still gets a front, so no
+street is lined with blank boxes. `pipeline/lib/inferred-look.mjs` gives it
+the answers of a dressed building within 300 m whose height is within a
+factor of 1.5 and whose outline is within a factor of 4, one of the twelve
+nearest chosen by the building's map key. With none, it gets plain answers by
+its size: a hall, a house or block, or a tower. The donor's roof form and
+second part are not borrowed.
+
+The build draws it as any look. It is a guess, and listed as one:
+`todo.json` `inferred_looks` (`drawn`, with the donor in `from`; `refused`,
+with why) and `fidelity.inferred`. Nothing is written into the world tree, and
+a `look.json`, `building.json` or `member.json` for the building replaces it.
+
+Left as boxes: buildings under 3.5 m or 25 m², in parts, on a raised base,
+with a passage, clipped by another building, and structures without storeys
+(`building=roof`, `silo`, `greenhouse` and the like, or any `man_made`).
+
 ## The palette
 
 The shipped tables cover all 135 wall pairs (nine materials × fifteen

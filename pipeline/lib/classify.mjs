@@ -85,7 +85,7 @@ export const ROAD_TYPES_NOT_DRAWN = Object.freeze({
   escape: "an arrester bed for runaway trucks: loose gravel beside a road, not a road surface; its ground stays the survey's",
   raceway: "a racing course, from a kart track to a dirt circuit: no width or surface to default to; its ground stays the survey's",
   emergency_bay: "a bay to stop in beside a carriageway, mapped as a line along its edge: the carriageway is drawn; mapped as an area, the area rules draw it",
-  steps: "a flight of steps: the build draws no steps, on the ground, on a structure or in a tunnel; the ground under one stays the survey's (a flight still opens a barrier it crosses)",
+  steps: "a flight of steps: drawn as stairs where it lies in the open on the ground (stairs.mjs), as nothing on a structure, indoors or in a tunnel; the ground under one stays the survey's (a flight still opens a barrier it crosses)",
 });
 // Highway values that name an area, not a line (OSM wiki Key:highway:
 // documented for areas and nodes only): a closed way or multipolygon with
@@ -157,7 +157,7 @@ export function roadType(tags) {
  * { ways, keys } } (a line with a value no rule knows: failing the build) }.
  */
 export function roadTypeCounts(features, inPlace = () => true, structureOf = () => undefined) {
-  const out = { classified: {}, areas: {}, not_drawn: {}, unclassified: {} };
+  const out = { classified: {}, areas: {}, not_drawn: {}, unclassified: {}, steps: 0 };
   const add = (group, value, key, n = 1) => {
     out[group][value] ??= {};
     out[group][value][key] = (out[group][value][key] ?? 0) + n;
@@ -181,14 +181,15 @@ export function roadTypeCounts(features, inPlace = () => true, structureOf = () 
       const form = f.tags.tunnel === "building_passage" ? "building_passage" : belowGround(f.tags)?.tunnel ? "tunnel" : structure && structure !== "tunnel" ? "deck" : "ground";
       add("classified", value, "ways");
       add("classified", value, form);
-    } else if (type.status === "not_drawn") add("not_drawn", value, type.why);
+    } else if (value === "steps") out.steps += 1; // each built or left out with why: todo.json stairs, stairs_left_out
+    else if (type.status === "not_drawn") add("not_drawn", value, type.why);
     else {
       add("unclassified", value, "ways");
       out.unclassified[value].keys = [...(out.unclassified[value].keys ?? []), f.source_key];
     }
   }
   const sorted = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k]]));
-  return { classified: sorted(out.classified), areas: sorted(out.areas), not_drawn: sorted(out.not_drawn), unclassified: sorted(out.unclassified) };
+  return { classified: sorted(out.classified), areas: sorted(out.areas), not_drawn: sorted(out.not_drawn), unclassified: sorted(out.unclassified), steps: out.steps };
 }
 
 /** The build's failures for the road types it has no class for: one per value, its ways named (the first ten). */

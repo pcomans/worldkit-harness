@@ -133,7 +133,18 @@ export function groundCheck({ vertexLimit = VERTEX_LIMIT, edgeLimit = EDGE_LIMIT
     result({ listed = 20 } = {}) {
       // The outer boundary: an edge along a rectangle's side with no
       // rectangle on its other side.
-      const inside = ([x, y]) => rects.some(([x0, y0, x1, y1]) => x > x0 && x < x1 && y > y0 && y < y1);
+      // The rectangles by plan square, as wide as the widest of them.
+      const square = rects.reduce((w, [x0, y0, x1, y1]) => Math.max(w, x1 - x0, y1 - y0), 1);
+      const bySquare = new Map();
+      for (const rect of rects) {
+        for (let i = Math.floor(rect[0] / square); i <= Math.floor(rect[2] / square); i += 1) for (let j = Math.floor(rect[1] / square); j <= Math.floor(rect[3] / square); j += 1) {
+          const key = `${i},${j}`;
+          if (!bySquare.has(key)) bySquare.set(key, []);
+          bySquare.get(key).push(rect);
+        }
+      }
+      const squareAt = (x, y) => bySquare.get(`${Math.floor(x / square)},${Math.floor(y / square)}`) ?? [];
+      const inside = ([x, y]) => squareAt(x, y).some(([x0, y0, x1, y1]) => x > x0 && x < x1 && y > y0 && y < y1);
       const outer = (p, q) => {
         // A vertical edge (one plan point): on the outline when the point is.
         if (p[0] === q[0] && p[1] === q[1]) {
@@ -147,7 +158,13 @@ export function groundCheck({ vertexLimit = VERTEX_LIMIT, edgeLimit = EDGE_LIMIT
         // longer than one of them).
         const axis = p[1] === q[1] ? 0 : 1;
         const [lo, hi] = [Math.min(p[axis], q[axis]), Math.max(p[axis], q[axis])];
-        const cuts = [lo, ...new Set(rects.flatMap((r) => [r[axis], r[axis + 2]]).filter((v) => v > lo && v < hi))].sort((a, b) => a - b);
+        // Only a rectangle within half a millimetre of the edge can hold a point tried below.
+        const beside = [];
+        for (let i = Math.floor(lo / square); i <= Math.floor(hi / square); i += 1) for (const off of [-0.5, 0.5]) {
+          const [u, v] = [i * square, p[1 - axis] + off];
+          beside.push(...(axis === 0 ? squareAt(u, v) : squareAt(v, u)));
+        }
+        const cuts = [lo, ...new Set(beside.flatMap((r) => [r[axis], r[axis + 2]]).filter((v) => v > lo && v < hi))].sort((a, b) => a - b);
         cuts.push(hi);
         return cuts.slice(1).every((b, k) => {
           const m = axis === 0 ? [(cuts[k] + b) / 2, p[1]] : [p[0], (cuts[k] + b) / 2];

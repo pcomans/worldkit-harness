@@ -100,15 +100,19 @@ test("the field: the fit on the graded roads, the survey under the building, the
   assert.ok(Math.sign(field.moveAt(beside)) === Math.sign(field.moveAt(edge)) && Math.abs(field.moveAt(beside)) < Math.abs(field.moveAt(edge)) && Math.abs(field.moveAt(beside)) > 0.0005, `beside ${field.moveAt(beside)}`);
   // Beyond the most reach the field is the survey.
   for (const p of [[40, 90], [80, 100], [120, 40]]) assert.equal(fieldAt(p), survey(p), `${p}`);
-  // Under the building and on its outline: the survey (the field's cells
-  // its outline crosses are masked whole, so the outline is not tilted),
-  // where without it the brush moves the ground.
+  // Inside the cells the building's outline crosses: the survey, where
+  // without it the brush moves the ground. At its wall the ground is moved
+  // as if no building stood there.
   const under = [];
-  for (let x = 36; x <= 44; x += 0.5) for (let y = 62.5; y <= 65.5; y += 0.5) {
+  for (let x = 37; x <= 43; x += 0.5) for (let y = 63.5; y <= 64.5; y += 0.5) {
     assert.equal(field.moveAt([x, y]), 0, `${x}, ${y}`);
     if (Math.abs(open.moveAt([x, y])) > 0.01) under.push([x, y]);
   }
-  assert.ok(under.length > 50, `the brush reaches only ${under.length} points under the building without it: the test does not exercise it`);
+  assert.ok(under.length > 20, `the brush reaches only ${under.length} points under the building without it: the test does not exercise it`);
+  const wall = [];
+  for (let x = 37; x <= 43; x += 0.5) wall.push([field.moveAt([x, 65.5]), open.moveAt([x, 65.5])]);
+  assert.ok(wall.some(([, move]) => Math.abs(move) > 0.05), "the brush does not reach the wall: the test does not exercise it");
+  for (const [held, move] of wall) assert.ok(Math.abs(held - move) < 1e-6, `${held} at the wall, ${move} without the building`);
   // The vehicle road the fit does not grade keeps the survey; where it
   // meets w1, within w1's half width and a cell of w1's fitted ground, it
   // takes w1's nearest fitted height.
@@ -209,32 +213,53 @@ test("levels 1 and 2 hold the road to their own road tolerance, so it moves litt
   }
 });
 
-test("the field's brush is no steeper than 1 in 4 on any field triangle without a road's anchor, against a building too", () => {
-  let [worst, masked] = [[0], 0];
+test("the ground before a row of houses beside a road follows the road evenly, party walls and corners too", () => {
+  const drop = 1, z = 5 - drop, road = [[-60, 0], [60, 0]];
+  const mesh = { x: [-60, 60, 60, -60], y: [-3, -3, 3, 3], z: [z, z, z, z], triangles: [0, 1, 2, 0, 2, 3], triangleWay: ["w1", "w1"], travel: [] };
+  const flat = { ways: [{ source_key: "w1", width_m: 6 }], unbuilt: [], mesh: () => mesh, heightAt: () => z, surfaceAt: () => z };
+  const houses = [-2, -1, 0, 1].map((k) => canonicalMultiPolygon([[[[k * 6, 4], [k * 6 + 6, 4], [k * 6 + 6, 14], [k * 6, 14]]]], { round: true }));
+  const row = gradedField({ surface: { vertexElevation: () => 5 }, gridM: 1, fit: flat, lines: { w1: road }, roads: ribbonParts(road, 6, "w1").flat(), clip, buildings: houses });
+  const front = [];
+  for (let x = -12; x <= 12; x += 0.5) front.push(row.moveAt([x, 4]));
+  assert.ok(Math.max(...front) < -0.9 * drop && Math.max(...front) - Math.min(...front) < 0.02, `${front}`);
+});
+
+test("a building with room for a bank before it keeps the survey at its wall", () => {
+  // The same building 1.6 m farther from the road's edge: 3.5 m.
+  const back = canonicalMultiPolygon([[[[36, 60.9], [44, 60.9], [44, 63.9], [36, 63.9]]]], { round: true });
+  const held = gradedField({ surface: { vertexElevation: vertex }, gridM: 1, fit, lines: lineOf, roads: vehicleParts, clip, buildings: [back] });
+  const moved = [];
+  for (let x = 37; x <= 43; x += 0.5) {
+    assert.equal(held.moveAt([x, 64]), 0, `${x}`);
+    moved.push(Math.abs(open.moveAt([x, 64])));
+  }
+  assert.ok(Math.max(...moved) > 0.01, "the brush does not reach this wall: the test does not exercise it");
+});
+
+test("the field's brush is no steeper than 1 in 4 on any field triangle without a road's anchor, up to a building's wall too", () => {
+  let [worst, hidden] = [[0], 0];
   for (let i = Math.round(cell[0] / g); i < Math.round(cell[2] / g); i += 1) {
     for (let j = Math.round(cell[1] / g); j < Math.round(cell[3] / g); j += 1) {
       const K = (a, b) => field.kindAt([a * g, b * g]);
       const M = (a, b) => field.moveAt([a * g, b * g]);
       for (const [lower, tri] of [[true, [[i, j], [i + 1, j], [i + 1, j + 1]]], [false, [[i, j], [i + 1, j + 1], [i, j + 1]]]]) {
         const kinds = tri.map(([a, b]) => K(a, b));
-        // The brush alone, and against masks (a road's anchor in it: its own
-        // move, or no room beside a mask).
+        // The brush alone (a road's anchor in it: its own move, or no room
+        // beside a mask).
         if (!kinds.some((x) => x.includes("brush")) || kinds.includes("fit")) continue;
         const [a, b, c] = tri.map(([x, y]) => M(x, y));
         const slope = Math.hypot(...(lower ? [(b - a) / g, (c - b) / g] : [(b - c) / g, (c - a) / g]));
+        // What is left of the move, under the building: inside its outline.
+        if (kinds.includes("mask") && tri.every(([a, b]) => a * g >= 36 && a * g <= 44 && b * g >= 62.5 && b * g <= 65.5)) {
+          hidden = Math.max(hidden, slope);
+          continue;
+        }
         if (slope > worst[0]) worst = [slope, i * g, j * g, kinds.join()];
-        if (kinds.includes("mask") && slope > masked) masked = slope;
       }
     }
   }
   assert.ok(worst[0] > 0.05, `the brush is never steep here: ${worst}`);
-  // Beside the building the brush comes down to it at the
-  // cap: s per grid step (field.slope), so a triangle against a mask is at
-  // least that steep. (Until 2026-11-13 this read 0.2, met only by a
-  // triangle at 0.25 whose corner a raise and a lowering reached alike and
-  // left at 0, the fault the test below pins; the steepest such triangle
-  // as the brush is meant to be is 0.198.)
-  assert.ok(masked > field.slope, `the brush is never steep against a mask here: ${masked}`);
+  assert.ok(hidden > 0.25, `no step is hidden under the building here: ${hidden}`);
   assert.ok(worst[0] <= 0.25 + 1e-6, `${worst}`);
 });
 
@@ -882,19 +907,19 @@ test("stormwater basins are ground of their own class; ponds, lakes and reservoi
 // twice the pad past a road can hold the brush within its reach, where
 // another road keeps the field's box open that far. A road whose box ends
 // one pad short of a block's side, its fit over 4 m off a spike at its end,
-// a second road 60 m north running on east; a building 23 m past the first
+// a second road 60 m north running on east; the sea 23 m past the first
 // road's end, in the next block: within 21 m of it the brush is held to
 // 1 in 4·√2 of it (with a margin of one pad that block is not held, nor
-// the building, and the brush runs on unheld).
-test("the field's block margin holds a building that holds the brush, twice the pad past the road", () => {
+// the sea, and the brush runs on unheld).
+test("the field's block margin holds water that holds the brush, twice the pad past the road", () => {
   const spike = (i, j) => 9 * Math.exp(-((i - 74.5) ** 2 + j ** 2) / 8);
   const height = (i, j) => Math.round(spike(i, j) * 1000) / 1000;
   const line = [[0, 0], [77.5, 0]];
   const short = fitWays([{ source_key: "w1", line, width_m: 6, road_class: "residential" }], (x, y) => surveyAt(height, 1, [x * 1000, y * 1000]), settings);
   const box = canonicalMultiPolygon([[[[-60, -60], [260, -60], [260, 100], [-60, 100]]]], { round: true });
-  const shed = canonicalMultiPolygon([[[[103.5, -5], [107, -5], [107, 5], [103.5, 5]]]], { round: true });
+  const bay = canonicalMultiPolygon([[[[103.5, -5], [107, -5], [107, 5], [103.5, 5]]]], { round: true });
   const north = [[0, 60], [200, 60]];
-  const spiked = gradedField({ surface: { vertexElevation: height }, gridM: 1, fit: short, lines: { w1: line }, roads: [...ribbonParts(line, 6, "w1").flat(), ...ribbonParts(north, 6, "w2").flat()], clip: box, buildings: [shed] });
+  const spiked = gradedField({ surface: { vertexElevation: height }, gridM: 1, fit: short, lines: { w1: line }, roads: [...ribbonParts(line, 6, "w1").flat(), ...ribbonParts(north, 6, "w2").flat()], clip: box, sea: bay });
   const h = spiked.gridM;
   // The road's box ends at x = 80.5 (its round cap); a pad (22 m) past it is the last vertex before a block's side, x = 103.
   assert.equal((102.5 / h - Math.floor((-3 - 20 - 4 * h) / h)) % 64, 63);
@@ -904,9 +929,9 @@ test("the field's block margin holds a building that holds the brush, twice the 
   const slope = 0.25 / Math.SQRT2;
   for (const x of [83, 84, 85, 86]) {
     const move = Math.abs(spiked.moveAt([x, 0]));
-    assert.ok(move <= slope * (103.5 - x) + 1e-6, `at x = ${x} the brush moves ${move}, over ${slope * (103.5 - x)} (1 in 4·√2 of the building)`);
+    assert.ok(move <= slope * (103.5 - x) + 1e-6, `at x = ${x} the brush moves ${move}, over ${slope * (103.5 - x)} (1 in 4·√2 of the sea)`);
   }
-  // The building holds it there: unheld it would be larger.
+  // The sea holds it there: unheld it would be larger.
   assert.ok(Math.abs(spiked.moveAt([84, 0])) < end * 0.9, `${spiked.moveAt([84, 0])} against the end's ${end}`);
 });
 

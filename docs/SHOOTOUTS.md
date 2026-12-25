@@ -385,7 +385,7 @@ cargo run --release -- --world "$OUT" \
   --at <lat>,<lon>,<height>,<heading>,<pitch> --size 1280x800 --shot <file.png>
 ```
 
-`--at` places the camera itself; its height is metres above the WGS84 ellipsoid. The picture is taken once everything in view has loaded. A view that does not settle in 90 seconds is saved with an error in the log; do not judge that one. Keep the window uncovered, since a covered one is not drawn. The field of view is fixed at 70° vertical and the camera has no roll, so crop the photo to match, or choose another. Record the build and the whole command with each picture. The `camera` part of the [Debug menu](../player/README.md#debug) prints the view on screen as `--at` takes it.
+`--at` places the camera itself; its height is an elevation in the world's own heights (`y`: the terrain raster's vertical datum, [Units and coordinates](CHUNK_FORMAT.md#units-and-coordinates)). A GPS height above the WGS84 ellipsoid must be converted first: the two can differ by tens of metres. The picture is taken once everything in view has loaded. A view that does not settle in 90 seconds is saved with an error in the log; do not judge that one. Keep the window uncovered, since a covered one is not drawn. The field of view is fixed at 70° vertical and the camera has no roll, so crop the photo to match, or choose another. Record the build and the whole command with each picture. The `camera` part of the [Debug menu](../player/README.md#debug) prints the view on screen as `--at` takes it.
 
 **What a photo must carry for a good match.** A position or heading error moves things in the picture by roughly the focal length in pixels times the angle: at a 90° field of view across 1280 pixels the focal length is 640 px, so
 

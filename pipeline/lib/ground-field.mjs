@@ -30,10 +30,14 @@
 // travel line needs that same corner. Elsewhere on the unbuilt stretch
 // there the road keeps the survey and is brushed in from the fit either side.
 //
-// Masks: a vertex under a building (its footprint, or a cell its outline
-// crosses), in the sea or outside the place (or a cell its outline
-// crosses) keeps the survey (D = 0), unless it is an anchor (a road
-// through a footprint keeps its fit).
+// Masks: a vertex in the sea or outside the place (or a cell its outline
+// crosses) keeps the survey (D = 0), unless it is an anchor. So does one
+// under a building, inside the cells its outline crosses, and in those cells
+// too, except within NO_BANK_M of a road's anchor and SIDE_M along that
+// building's walls from there. There no bank fits, and
+// the brush runs on: the ground meets the wall at the brush's slope, the
+// building stands on it there (buildings.mjs finishedGround), and what is
+// left of the move is taken inside the outline, where nobody sees it.
 //
 // Walls (barrier=wall and retaining_wall) are not in the field: the brush
 // runs past them as over open ground (docs/GRADING.md, Walls). Round E
@@ -58,7 +62,7 @@
 // step between neighbours, so the brush is continuous and, along both grid
 // axes, no steeper than `slope`: no field triangle of it is steeper than
 // slope · √2 = max_slope. The exception is where there is no room: an
-// anchor beside a mask (a road against a building or the water),
+// anchor beside a mask (a road against the water),
 // or beside the brush of an opposite move within a cell: the whole
 // difference is taken in that one cell, a steep slope of ordinary ground
 // triangles. The field is continuous everywhere, so the ground has no hole
@@ -73,6 +77,14 @@ const ANCHOR = 1;
 const MASK = 2;
 // A vertex a hand-made piece owns (docs/PIECES.md).
 const PIECE = 3;
+// A vertex under a building, inside its outline's cells: the survey, and no
+// hold on the brush outside, since the building hides the step.
+const UNDER = 4;
+// A building this near a road's edge leaves no room for a bank between them.
+const NO_BANK_M = 2;
+// The walls of such a building let the ground go this far from there, or its
+// side walls would hold up the corners of its front.
+const SIDE_M = 10;
 // The side of the field's blocks, in vertices.
 const BLOCK = 64;
 // How far back into the fit its slope is read, to carry it past its side:
@@ -99,11 +111,12 @@ export const FIELD_DEFAULTS = Object.freeze({
  * water's outline or a survey vertex. A vertex takes the brush of anchors
  * within the most reach, held by masks and by the opposite brush as far off
  * (and a step), itself led by anchors and masks as far again; an anchor
- * reads the fit within a half width and a cell's diagonal of itself. */
+ * reads the fit within a half width and a cell's diagonal of itself, and a
+ * building's wall is let go by an anchor beside another part of it. */
 export function fieldReach(gridM, widest) {
   const { subdivision, most_reach_m: most } = FIELD_DEFAULTS;
   const g = gridM / subdivision;
-  return GRID_REACH + 2 * (most + g) + widest / 2 + g * Math.SQRT2 + CARRY_BASE_M + gridM;
+  return GRID_REACH + 2 * (most + g) + widest / 2 + g * Math.SQRT2 + CARRY_BASE_M + gridM + NO_BANK_M + SIDE_M;
 }
 
 const orient = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
@@ -430,9 +443,15 @@ function solveField(grid, { fit, lines, roads, clip, sea, buildings, water, piec
       }));
     }
 
-    // The masks: buildings, the sea, outside the place.
+    // Under the buildings; the cells an outline crosses are settled once the
+    // roads' anchors are known (below).
+    const outline = new Uint8Array(count);
+    const mapped = buildings.flat();
+    for (const polygon of mapped) fill(polygon, (i, j) => { if (inBox(i, j)) kind[at(i, j)] = UNDER; });
+    for (const polygon of mapped) edgesOf(polygon, (a, b) => cellsAlong(a, b, (i, j) => { if (inBox(i, j)) [outline[at(i, j)], kind[at(i, j)]] = [1, 0]; }));
+    // The masks: the sea, outside the place.
     for (let c = 0; c < count; c += 1) if (!inPlace[c]) kind[c] = MASK;
-    for (const polygon of [...buildings.flat(), ...sea]) {
+    for (const polygon of sea) {
       fill(polygon, mask);
       edgesOf(polygon, (a, b) => cellsAlong(a, b, mask));
     }
@@ -674,6 +693,28 @@ function solveField(grid, { fit, lines, roads, clip, sea, buildings, water, piec
         owner[c] = ownerOf(`piece:${piece.id}`);
       });
     });
+    // Where a road runs right beside a building the ground between them
+    // follows the road to the wall; elsewhere the outline keeps the survey,
+    // and the bank before it its shape.
+    const near = Math.floor(NO_BANK_M / g);
+    const byRoad = (c) => {
+      const [i, j] = ij(c);
+      for (let dj = -near; dj <= near; dj += 1) for (let di = -near; di <= near; di += 1) {
+        if (di * di + dj * dj <= near * near && inBox(i + di, j + dj) && kind[at(i + di, j + dj)] === ANCHOR) return true;
+      }
+      return false;
+    };
+    const open = new Uint8Array(count);
+    for (const polygon of mapped) {
+      const cells = new Set();
+      edgesOf(polygon, (a, b) => cellsAlong(a, b, (i, j) => { if (inBox(i, j)) cells.add(at(i, j)); }));
+      const fronts = [...cells].filter(byRoad).map(ij);
+      if (fronts.length) for (const c of cells) {
+        const [i, j] = ij(c);
+        if (fronts.some(([di, dj]) => Math.hypot(i - di, j - dj) * g <= SIDE_M)) open[c] = 1;
+      }
+    }
+    for (let c = 0; c < count; c += 1) if (outline[c] && kind[c] === 0 && !open[c]) kind[c] = MASK;
   }
 
   const steps = [[1, 0, g], [-1, 0, g], [0, 1, g], [0, -1, g], [1, 1, g * Math.SQRT2], [1, -1, g * Math.SQRT2], [-1, 1, g * Math.SQRT2], [-1, -1, g * Math.SQRT2]];
@@ -856,12 +897,12 @@ function fieldQueries(grid, state, surface, gridM, pieces) {
     const c = at(i, j);
     if (pieceOf[c] >= 0) return "piece";
     if (kind[c] === ANCHOR) return "fit";
-    if (kind[c] === MASK) return "mask";
+    if (kind[c] === MASK || kind[c] === UNDER) return "mask";
     if (D[c] !== 0) return inRoad[c] ? "road-brush" : "brush";
     return inRoad[c] ? "road-survey" : "survey";
   };
   for (let c = 0; c < count; c += 1) {
-    if (kind[c] === MASK) stats.masked += 1;
+    if (kind[c] === MASK || kind[c] === UNDER) stats.masked += 1;
     if (pieceOf[c] < 0) stats.largest_move_m = Math.max(stats.largest_move_m, Math.abs(D[c]));
   }
   // What moves a vertex: { key (the way or water whose anchor it is, or

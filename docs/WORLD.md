@@ -226,6 +226,10 @@ the place's land or be an accepted sea cell. The selection must include
 land for the car start. Without `--cells` the build includes all land
 cells and accepted sea cells.
 
+The player hides the end of the built world in pale haze, from about 220 m
+inside it (`player/src/haze.rs`). In a build of a few cells that covers most
+views, so compare how a place looks in builds that reach further round it.
+
 [The selector](../pipeline/steps/read-site.mjs) intersects the set of
 built IDs with the land cells of the selection. Only those IDs receive
 new lists. The [start road](../pipeline/steps/write-world-tree.mjs) must

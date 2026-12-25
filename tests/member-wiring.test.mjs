@@ -71,7 +71,7 @@ test("end to end: a member drawn from its family as a family hero, near and far,
   assert.deepEqual(todo.fidelity.configured, []);
   assert.deepEqual(todo.fidelity.family_hero, ["w300"]);
   assert.deepEqual(todo.fidelity.unique_hero, ["w200"]);
-  assert.deepEqual(todo.fidelity.counts, { configured: 0, family_hero: 1, unique_hero: 1, massing: 6 });
+  assert.deepEqual(todo.fidelity.counts, { configured: 0, family_hero: 1, unique_hero: 1, inferred: 2, massing: 4 });
   const entry = todo.building_files.find((f) => f.key === "w300");
   assert.ok(entry, JSON.stringify(todo.building_files.map((f) => f.key)));
   assert.deepEqual(entry.family, { name: "housing", version: 2 });

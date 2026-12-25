@@ -64,11 +64,12 @@ test("end to end: looks dressed with the build's own shapes, drawn as building f
     assert.equal(built.code, 0, `${name}: ${built.output.slice(-4000)}`);
   }
   const todo = readJson(join(outs.a, "todo.json"));
-  // Fidelity: massing, configured, family hero, unique hero (the glossary's words); w210 the one building drawn as massing.
+  // Fidelity: massing, inferred, configured, family hero, unique hero (the glossary's words); w210, a shed, the one building drawn as massing.
+  assert.deepEqual(todo.inferred_looks, { drawn: [], refused: [] });
   assert.deepEqual(todo.fidelity.configured, ["w300", "w310", "w320", "w330", "w370", "w380"]);
   assert.deepEqual(todo.fidelity.family_hero, []);
   assert.deepEqual(todo.fidelity.unique_hero, ["w200"]);
-  assert.deepEqual(todo.fidelity.counts, { configured: 6, family_hero: 0, unique_hero: 1, massing: 1 });
+  assert.deepEqual(todo.fidelity.counts, { inferred: 0, configured: 6, family_hero: 0, unique_hero: 1, massing: 1 });
   const looks = new Map(todo.looks.map((l) => [l.key, l]));
   for (const key of ["w300", "w310", "w320", "w330", "w370", "w380"]) {
     const l = looks.get(key);
@@ -163,7 +164,11 @@ test("end to end: looks dressed with the build's own shapes, drawn as building f
   // Without looks: an empty looks list and the fidelity record all the same (always written: a field that appears only sometimes reads as "not measured").
   const plainTodo = readJson(join(outs.plain, "todo.json"));
   assert.deepEqual(plainTodo.looks, []);
-  assert.deepEqual([plainTodo.fidelity.configured, plainTodo.fidelity.unique_hero, plainTodo.fidelity.counts], [[], ["w200"], { configured: 0, family_hero: 0, unique_hero: 1, massing: 7 }]);
+  assert.deepEqual([plainTodo.fidelity.configured, plainTodo.fidelity.unique_hero, plainTodo.fidelity.counts], [[], ["w200"], { inferred: 3, configured: 0, family_hero: 0, unique_hero: 1, massing: 4 }]);
+  // Nobody to borrow from: plain fronts, the buildings in parts (w310, w320, w370) and the shed left as boxes.
+  assert.deepEqual(plainTodo.inferred_looks.drawn.map((l) => [l.key, l.from]), ["w300", "w330", "w380"].map((key) => [key, null]));
+  for (const l of plainTodo.inferred_looks.drawn) assert.ok(l.triangles > 100, `${l.key}: ${l.triangles} triangles`);
+  assert.deepEqual(plainTodo.inferred_looks.refused, []);
 });
 
 test("a refused look stops the build, listing every refusal: a version-1 look, a placeholder model, a part for a member the build does not host there", { timeout: 600_000 }, async () => {

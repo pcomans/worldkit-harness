@@ -1,3 +1,4 @@
+import { openBeneath } from "../lib/building-parts.mjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { farLevelSettings, levelSea } from "../lib/far-levels.mjs";
@@ -9,6 +10,7 @@ import { fitWays } from "../lib/way-fit.mjs";
 import { TriangleStore } from "../lib/triangle-store.mjs";
 import { DRIVABLE, MAX_MOVE_M, movesOverLimit } from "../lib/way-check.mjs";
 import { coveredProblem, coveredReads, coveredStretches } from "../lib/covered.mjs";
+import { ownSideDifference, ownSideElevation } from "../lib/own-side.mjs";
 import { stageCache } from "../lib/solve-cache.mjs";
 import { gradedField } from "../lib/ground-field.mjs";
 import { suspectedWalls } from "../lib/wall-steps.mjs";
@@ -90,7 +92,7 @@ export function groundInputs({
   // A drawn passage's ground inside its building (rule d): its portals'
   // survey, interpolated along the passages; elsewhere as before.
   const profileGround = new Map(profiledRuns.map((r) => [r.way.source_key, r.ground]));
-  const ground = roadGround({ survey: surveyHeight, profiles: profileGround, passages: passageGround.groundOf, covered: new Map([...covered].map(([key, stretches]) => [key, { line: ways.find((w) => w.source_key === key).line, stretches }])) });
+  const ground = roadGround({ survey: surveyHeight, lines: new Map(ways.map((way) => [way.source_key, way.line])), profiles: profileGround, passages: passageGround.groundOf, covered });
   const readsOf = (key) => {
     const { line, width_m } = ways.find((w) => w.source_key === key);
     return coveredReads(line, covered.get(key), width_m, G, (x, y) => survey([x, y]));
@@ -106,13 +108,16 @@ export function groundInputs({
   return { ways, skipped, settings, drivable, moveLimit, survey, ground, groundOf: (key) => own.get(key) ?? null, covered, profiledRuns, profiledKeys, fieldArgs };
 }
 
+// The footprints that hide the ground under them.
+const hiding = (buildings) => buildings.filter(({ feature }) => !openBeneath(feature.tags)).map(({ footprint }) => footprint);
+
 /** groundInputs of a place read from its files, with the pieces' ground,
  * the mapped buildings and the survey, for lib/ground-scope.mjs. */
 export function scopeInputs({ site, world, layers }) {
   return {
     ...groundInputs({ site, layers }, seaOf(site, world.whole, layers.all.areas).sea),
     origin: site.place.origin, surface: site.surface, terrainHashes: site.terrainHashes, lattice: site.lattice,
-    buildings: layers.allBuildings.map(({ footprint }) => footprint), pieces: world.pieces.map(({ ground, piece }) => ({ footprint: ground.footprint, piece })),
+    buildings: hiding(layers.allBuildings), pieces: world.pieces.map(({ ground, piece }) => ({ footprint: ground.footprint, piece })),
   };
 }
 
@@ -171,7 +176,7 @@ export function gradeGround({
     const fitSeconds = round3((performance.now() - fitStarted) / 1000);
     const fieldStarted = performance.now();
     const solveField = (name, buildings, authored) => {
-      const args = { ...fieldArgs, buildings: buildings.map(b => b.footprint) };
+      const args = { ...fieldArgs, buildings: hiding(buildings) };
       // Piece solids include functions. Bind their original inputs and
       // always repeat the join and solid checks against the live piece.
       const cached = stageCache(place, name, { fit: roads.key, ...args, pieces: authored.map(p => p.piece) });
@@ -215,6 +220,9 @@ export function gradeGround({
       const total = line.slice(1).reduce((sum, p, k) => sum + Math.hypot(p[0] - line[k][0], p[1] - line[k][1]), 0);
       return { source_key: key, ...r, length_m: r.to_m - r.from_m, problem: coveredProblem(r, total), largest_move_off_survey_m: largest, at };
     }));
+    // Where a road does not read the survey under its edge, past a drop (own-side.mjs).
+    report.own_side = ways.map((way) => ({ source_key: way.source_key, ...ownSideDifference(way, survey, ownSideElevation(way.line, surveyHeight)) })).filter((r) => r.largest_m > 0);
+    console.log(`roads reading only their own side of a drop within their width (fit.json own_side): ${report.own_side.length}`);
     for (const r of report.profiled) console.log(`graded at its profile: ${r.source_key} ${r.from_m}–${r.to_m} m (a ground road with a hand profile, on the ground from its ${r.from_m === 0 ? "start" : "end"}: the fit reads the profile there as its ground; its deck drawn on it, no ribbon: docs/DECKS.md, A ground road under a deck)`);
     for (const r of report.covered) console.log(`covered: ${r.source_key} ${r.kind} ${r.by.join(",")} ${round3(r.from_m)}–${round3(r.to_m)} m (${round3(r.length_m)} m; the structure's own ${round3(r.footprint[0])}–${round3(r.footprint[1])} m; ends ${r.ends.map((e) => e.end).join(", ")}): the fit reads its own grade; its centre line lies ${round3(r.largest_move_off_survey_m)} m off the survey${r.at ? ` at world ${round3(r.at[0])}, ${round3(-r.at[1])}` : ""}${r.problem ? `; ${r.problem}` : ""}`);
     // The inland waters (docs/GRADING.md, Inland water): flattened, or named.

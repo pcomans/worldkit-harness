@@ -5,6 +5,7 @@
 // covered.mjs.
 
 import { coveredElevation } from "./covered.mjs";
+import { ownSideElevation } from "./own-side.mjs";
 
 /** The survey's ground at a plan point (the mesher's triangles), null off it. */
 export function surveyHeightOf(surface, G) {
@@ -87,9 +88,14 @@ export function profileGroundOf(line, stations) {
  * The ground the fit reads: (x, y, source key) → metres, or null off the
  * survey. Per way at most one ground of its own, by its key: `profiles`
  * (profileGroundOf), `passages` (passageGroundOf; null outside the
- * building), `covered` ({ line, stretches }, coveredElevation); else survey.
+ * building), `covered` (its stretches, coveredElevation); else the survey on
+ * its own side of a drop (ownSideElevation). lines: every way's, by its key.
+ * Without a key: the survey itself.
  */
-export function roadGround({ survey, profiles, passages, covered }) {
-  const under = new Map([...covered].map(([key, { line, stretches }]) => [key, coveredElevation(line, stretches, survey)]));
+export function roadGround({ survey, lines, profiles, passages, covered }) {
+  const under = new Map([...lines].map(([key, line]) => {
+    const ownSide = ownSideElevation(line, survey);
+    return [key, covered.has(key) ? coveredElevation(line, covered.get(key), ownSide) : ownSide];
+  }));
   return (x, y, key) => profiles.get(key)?.(x, y) ?? passages.get(key)?.(x, y) ?? (under.get(key) ?? survey)(x, y);
 }

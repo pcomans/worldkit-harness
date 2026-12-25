@@ -14,7 +14,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
 
-import { ROAD_TYPES_NOT_DRAWN, buildingHeight } from "../pipeline/lib/classify.mjs";
+import { buildingHeight } from "../pipeline/lib/classify.mjs";
 import { readOsmFeatures } from "../pipeline/lib/osm.mjs";
 import { round3 } from "../pipeline/lib/util.mjs";
 import { loadPlace } from "../pipeline/lib/place.mjs";
@@ -350,12 +350,14 @@ test("a way whose nodes all coincide is drawn as nothing, and said by name", () 
   assert.doesNotMatch(built.plain.output, /their line one point long/u);
 });
 
-test("steps are drawn as nothing, and the build's report says so, with why", () => {
+test("steps are no road, and the build's report says how they are drawn", () => {
   const { road_types: types } = JSON.parse(readFileSync(join(built.plain.out, "todo.json"), "utf8"));
   // The four flights w501 to w504, all in the place.
-  assert.deepEqual(types.not_drawn.steps, { [ROAD_TYPES_NOT_DRAWN.steps]: 4 });
-  assert.equal(types.classified.steps, undefined);
-  assert.match(built.plain.output, /drawn as nothing [^\n]*steps 4 \(a flight of steps: the build draws no steps/u);
+  assert.equal(types.not_drawn.steps, undefined);
+  assert.equal(types.steps, 4);
+  const { stairs = [], stairs_left_out: left = [] } = JSON.parse(readFileSync(join(built.plain.out, "todo.json"), "utf8"));
+  assert.equal(stairs.length + left.length, 4);
+  assert.match(built.plain.output, /flights of steps 4 \(todo\.json stairs, stairs_left_out\)/u);
 });
 
 test("the sea is water at the water level at every level, its palette keys sea, material water", () => {

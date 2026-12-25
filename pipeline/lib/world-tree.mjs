@@ -59,7 +59,7 @@ export const KEEP_MAP_HEIGHT = "keep_map_height";
 // its spot folder's id (deck:<its map key>), and its one decision.
 export const DECK_SPOT = "deck";
 export const LANDMARK = "landmark";
-const DECISION_FIELDS = ["decision", "reason", "date", "size_m", "patches", "piece", "max_move_m"];
+const DECISION_FIELDS = ["decision", "reason", "date", "size_m", "step_m", "patches", "piece", "max_move_m"];
 const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/u;
 const STATUS_ORDER = ["failing", "open", "piece", "accepted", "decided"];
 // A building's folder is its building's map key (docs/BUILDINGS.md,
@@ -174,7 +174,9 @@ export function validateDecision(entry, label, pieceIds = new Set()) {
     invariant(entry.size_m === undefined && entry.patches === undefined, `${label}: a piece decision has no size_m or patches (the piece owns its footprint's ground)`);
     invariant(Number.isFinite(entry.max_move_m) && entry.max_move_m >= 0, `${label}: a piece decision states its piece's max_move_m (the largest move off the survey it makes, in metres)`);
   } else invariant(entry.piece === undefined && entry.max_move_m === undefined, `${label}: "piece" and "max_move_m" belong to a piece decision only`);
-  invariant(entry.size_m === undefined || (Number.isFinite(entry.size_m) && entry.size_m > 0), `${label}: size_m must be a positive number`);
+  invariant(entry.size_m === undefined || (Number.isFinite(entry.size_m) && entry.size_m >= 0), `${label}: size_m must be a number, 0 or more`);
+  // step_m: the survey's step across a wall the build did not put there.
+  invariant(entry.step_m === undefined || (entry.decision === "accept" && Number.isFinite(entry.step_m) && entry.step_m > 0), `${label}: step_m must be a positive number, in an accept only`);
   // patches: the accepted patches of ground past the move limit, each
   // { lon_lat: [lon, lat] (its peak), size_m, lon_lat_box: [west, south,
   // east, north] (its extent, degrees), excess_m3, by: [way or water key] }

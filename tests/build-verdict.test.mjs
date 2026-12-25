@@ -57,3 +57,28 @@ test("the build's other checks fail it: the ground check, the gate's faults or u
 test("a skirt too deep is gone (skirts hang at each level's own depth, PHP-218): deepSkirts is refused by name", () => {
   assert.throws(() => verdict({ items: [], deepSkirts: [] }), /deepSkirts/);
 });
+
+test("a suspected wall with nothing built fails past the limit until an accept names its step", () => {
+  const missing = { id: "retaining_wall:w9", kind: "retaining_wall", at: [0, 9], size_m: 0, missing_wall_m: 4.1 };
+  const judged = (decision, item = missing) => verdict({ items: [item], ...(decision && { decisions: { "retaining_wall:w9": decision } }) });
+  const open = judged();
+  assert.match(open.failures.join(), /the survey steps 4\.1 m .* nothing is built/u);
+  assert.deepEqual(open.todo.failing[0].to_accept, { decision: "accept", step_m: 4.1, patches: [] });
+  assert.deepEqual(judged(open.todo.failing[0].to_accept).failures, []);
+  assert.match(judged({ decision: "accept", size_m: 9 }).failures.join(), /states no step_m/u);
+  assert.match(judged({ decision: "accept", step_m: 3 }).failures.join(), /past the accepted 3 m/u);
+  assert.deepEqual(judged(null, { ...missing, missing_wall_m: 1.9 }).failures, []);
+});
+
+test("an accept of moved ground does not cover a missing wall at the same spot", () => {
+  const both = { ...wall(10), missing_wall_m: 5 };
+  assert.match(verdict({ items: [both], decisions: { "retaining_wall:w8": accept } }).failures.join(), /states no step_m/u);
+  assert.deepEqual(verdict({ items: [both], decisions: { "retaining_wall:w8": { ...accept, step_m: 5 } } }).failures, []);
+});
+
+test("an accepted step left over once the wall stands fails: it would cover a wall that goes missing later", () => {
+  const standing = { id: "retaining_wall:w9", kind: "retaining_wall", at: [0, 9], size_m: 0 };
+  const args = { items: [standing], decisions: { "retaining_wall:w9": { decision: "accept", step_m: 9, patches: [] } } };
+  assert.match(verdict(args).failures.join(), /no wall is missing here now/u);
+  assert.deepEqual(verdict({ ...args, graded: false }).failures, []);
+});

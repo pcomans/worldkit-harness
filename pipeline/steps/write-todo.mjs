@@ -14,10 +14,10 @@ export function writeTodo({
   world: { tree, heights, roofShapes, decksMeasured, decksSurveyDiffers, pieces, surveyGapsFound, noDataOutside },
   layers: { all, belowGround, roadTypes, buildingsOverWater, allBuildings, piersListed },
   files: { fileBuildings },
-  plans: { deckPlan, structuresPlanned, entrances, vehicleEntrances },
+  plans: { deckPlan, structuresPlanned, entrances, vehicleEntrances, railRamps, bankWalls, stairs, stairsLeft },
   walls: { omittedBarriers, flaggedBarriers },
   decks: { carriedListing, inventoryListed, betweenListed, deckSquare, roadEdges },
-  buildings: { piecesNotShipped, fileEntries, lookEntries, buildingsLifted },
+  buildings: { piecesNotShipped, fileEntries, lookEntries, inferredEntries, inferredRefused, buildingsLifted },
   buildingLists: { heightEntries, roofEntries, measuredElsewhere, buildingsLowBase, buildingRules, passagesListed },
   objects: { judged, treeList },
   nearTiles: { objectsDrawn, objectsListed, objectsTagsNotRead },
@@ -44,11 +44,11 @@ export function writeTodo({
   // place with no look too (a field that appears only sometimes reads as
   // "not measured").
   const fidelity = (() => {
-    const keysOf = (kind) => [...fileBuildings.values()].filter((f) => (f.look ? "configured" : f.member ? "family_hero" : "unique_hero") === kind).map((f) => f.key).sort(compareSourceKeys);
-    const [configured, family_hero, unique_hero] = ["configured", "family_hero", "unique_hero"].map(keysOf);
-    return { configured, family_hero, unique_hero, counts: { massing: allBuildings.length - configured.length - family_hero.length - unique_hero.length, configured: configured.length, family_hero: family_hero.length, unique_hero: unique_hero.length }, massing_is: "every other building the build draws from the map (its box, or its bands in parts)" };
+    const keysOf = (kind) => [...fileBuildings.values()].filter((f) => (f.inferred ? "inferred" : f.look ? "configured" : f.member ? "family_hero" : "unique_hero") === kind).map((f) => f.key).sort(compareSourceKeys);
+    const [inferred, configured, family_hero, unique_hero] = ["inferred", "configured", "family_hero", "unique_hero"].map(keysOf);
+    return { inferred, configured, family_hero, unique_hero, counts: { massing: allBuildings.length - inferred.length - configured.length - family_hero.length - unique_hero.length, inferred: inferred.length, configured: configured.length, family_hero: family_hero.length, unique_hero: unique_hero.length }, massing_is: "every other building the build draws from the map (its box, or its bands in parts)" };
   })();
-  writeFileSync(join(out, "todo.json"), stableJson({ format: "world-harness/todo", version: 2, ...listed, ...(pieces.length ? { pieceFailing } : {}), pieces: pieceReports, ...(fileEntries.length ? { building_files: fileEntries } : {}), looks: lookEntries, fidelity, ...(tree ? { photos_needed: photosNeeded } : {}),
+  writeFileSync(join(out, "todo.json"), stableJson({ format: "world-harness/todo", version: 2, ...listed, ...(pieces.length ? { pieceFailing } : {}), pieces: pieceReports, ...(fileEntries.length ? { building_files: fileEntries } : {}), looks: lookEntries, inferred_looks: { drawn: inferredEntries, refused: inferredRefused }, fidelity, ...(tree ? { photos_needed: photosNeeded } : {}),
     omitted_barriers: omittedBarriers, flagged_barriers: flaggedBarriers,
     // The buildings' rules (building-rules.mjs): parts not drawn, overlaps
     // clipped, raised bases.
@@ -101,6 +101,10 @@ export function writeTodo({
       smears: deckSmears.map((m) => ({ way: m.key, under: m.by, from_m: m.from_m, to_m: m.to_m, at: [round3(m.worst.at[0]), round3(-m.worst.at[1])], survey_m: m.worst.survey_m, line_m: m.worst.line_m, excess_m: m.worst.excess_m, deck_m: m.worst.deck_m, drawn_m: m.drawn_m ?? null })),
     } } : {}),
     ...(vehicleEntrances.length ? { vehicle_entrances: vehicleEntrances.map(gate => gate.report) } : {}),
+    ...(stairs.length ? { stairs: stairs.map((stair) => stair.report) } : {}),
+    ...(stairsLeft.length ? { stairs_left_out: stairsLeft } : {}),
+    ...(railRamps.mouths.length || railRamps.refused.length ? { rail_ramps: { mouths: railRamps.mouths.map((mouth) => mouth.report), refused: railRamps.refused } } : {}),
+    ...(bankWalls.length ? { bank_walls: bankWalls.map((wall) => wall.report) } : {}),
     ...(entrances.length ? { subway_entrances: entrances.map(well => well.report) } : {}),
     // The structure files (structuresListing, above).
     ...(structuresListing ? { structures: structuresListing } : {}),

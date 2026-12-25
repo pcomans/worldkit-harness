@@ -163,10 +163,11 @@ A person's decision on one of the build's unsolved spots (docs/GRADING.md,
 Unsolved spots) is one file, `decision.json`, in the spot's folder in the
 world tree (docs/WORLD.md; the folder named by the spot's id in `todo.json`,
 its colons as dots): `{ "spot": "<its id>", "decision": "...", "reason":
-"...", "date": "...", "size_m": ..., "patches": [...] }`, `spot` the
+"...", "date": "...", "size_m": ..., "step_m": ..., "patches": [...] }`, `spot` the
 folder's own spot (so a decision copied into another spot's folder is
 caught), `decision` required, no other field,
-`size_m` a positive number when given, `patches` a list of `{ "lon_lat":
+`size_m` a positive number when given, `step_m` one too (in an accept of a
+missing wall: the survey's step across it, in metres), `patches` a list of `{ "lon_lat":
 [lon, lat], "size_m": ..., "lon_lat_box": [west, south, east, north],
 "excess_m3": ..., "by": [...] }` (degrees, 9 decimals), every field
 required; the build reads each patch into the place's world x, z, and a
@@ -178,7 +179,8 @@ finds (`stale`) fails the build, which names its folder and says to remove
 it. `"decision": "accept"` (exactly, in lower case) lets the build pass on
 an item that fails it (a `road_moved_too_far`, a `ground_moved_too_far`, a
 `tunnel_mouth`, `bridge_end`, `retaining_wall` or `road_under_structure`
-whose ground moves past `max_move_m`, a `sidewalk_in_hole` deeper than it,
+whose ground moves past `max_move_m`, a `retaining_wall` the build did not
+put there across a step of at least that, a `sidewalk_in_hole` deeper than it,
 or a covered stretch with a problem),
 with the item's size as `size_m` (the largest move of the ground there, in
 metres) and every patch of ground past the limit it covers as `patches`; a
@@ -203,7 +205,10 @@ its `size_m` by more than 0.1 m; when a way or water not in its `by` makes
 it (a new road beside it, or another road in its place); when an accepted
 patch lies on no patch the build finds (the problem there is gone: remove
 the entry, which would otherwise cover a new patch at that spot later), even
-where the item no longer fails; when the accept states no `size_m`; or when
+where the item no longer fails; when the ground moved too far and the accept
+states no `size_m`; when a wall is missing and it states no `step_m`, or the
+step is more than 0.1 m past it; when it states a `step_m` and no wall is
+missing; or when
 the decision is anything but `"accept"`. `"decision": "piece"` with
 `"piece": "<id>"` (one of the pieces in the tree) and `"max_move_m"` (the
 piece file's own, repeated; no `size_m` or `patches`) says that piece

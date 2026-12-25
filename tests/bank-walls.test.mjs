@@ -1,0 +1,258 @@
+// Concrete walls where a road's bank is steeper than earth (bank-walls.mjs).
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { inTheWay, planBankWalls } from "../pipeline/lib/bank-walls.mjs";
+import { intersect } from "../pipeline/lib/booleans.mjs";
+import { area, ribbonParts } from "../pipeline/lib/geometry.mjs";
+import { planVehicleEntrances } from "../pipeline/steps/plan-vehicle-entrances.mjs";
+import { closedSolidFaults } from "../pipeline/lib/solid-checks.mjs";
+
+const roadOf = (line, width = 6, key = "w1") => ({ feature: { source_key: key, line, tags: { highway: "residential" } }, road_class: "vehicle", width_m: width, parts: ribbonParts(line, width, key) });
+const straight = roadOf([[0, 0], [40, 0]]);
+// Ground at `low` on the road, rising to `high` over `run` metres from its north edge.
+const bank = (high, run) => (x, y) => Math.max(0, Math.min(1, (y - 3) / run)) * high;
+const plan = (height, { roads = [straight], ...rest } = {}) => planBankWalls({ roads, height, survey: height, inPlace: () => true, obstacles: [], barriers: [], rails: [], ...rest });
+const xs = (wall) => { const x = wall.footprint[0].map((p) => p[0]); return [Math.min(...x), Math.max(...x)]; };
+const topAt = (wall) => Math.max(...wall.solid.positions.map((p) => p[1]));
+
+test("a steep bank gets one closed wall as high as the bank, on its side only", () => {
+  const walls = plan(bank(4, 1.5));
+  assert.equal(walls.length, 1);
+  assert.equal(walls[0].report.side, "left");
+  assert.ok(walls[0].report.length_m > 38 && Math.abs(topAt(walls[0]) - 4) < 0.2, JSON.stringify(walls[0].report));
+  assert.deepEqual(closedSolidFaults({ positions: walls[0].solid.positions, triangles: walls[0].solid.groups.flatMap((g) => g.triangles) }), []);
+  // It hides the whole slope: no ground inside its footprint stands above it.
+  assert.ok(walls[0].report.depth_m >= 1.5);
+});
+
+test("ground that earth can hold, or a low bank, gets none", () => {
+  assert.deepEqual(plan(bank(4, 8)), []);
+  assert.deepEqual(plan(bank(0.8, 0.5)), []);
+  assert.deepEqual(plan(() => 7), []);
+});
+
+test("a bank the survey shows as a slope gets no wall, however steep, and a step gets one", () => {
+  // 50 degrees for five metres: a planted bank. The same height in one metre: a wall.
+  const slope = bank(6, 5), step = bank(6, 1);
+  assert.deepEqual(plan(slope), []);
+  assert.equal(plan(step).length, 1);
+  // The survey decides, not the ground as the road's grading left it.
+  assert.deepEqual(plan(step, { survey: slope }), []);
+  assert.equal(plan(slope, { survey: step }).length, 1);
+  // Most of the wall's length decides: a rough patch does not, either way.
+  const mixed = (from) => (x, y) => (x < from ? step : slope)(x, y);
+  assert.equal(plan(step, { survey: mixed(30) }).length, 1);
+  assert.deepEqual(plan(step, { survey: mixed(10) }), []);
+  assert.deepEqual(plan(step, { survey: () => null }), []);
+  // A road 30 m wide: its wall stands past where a narrow road's would be looked for.
+  const far = (x, y) => step(x, y - 12);
+  assert.equal(plan(far, { roads: [roadOf([[0, 0], [40, 0]], 30)] }).length, 1);
+});
+
+test("the bank beside an underground garage's door is walled though the survey blurs it into a slope", () => {
+  const slope = bank(6, 5), door = { way: "w1", at: [2, 0] };
+  const [wall, ...more] = plan(slope, { doors: [door] });
+  assert.deepEqual([wall?.report.side, more.length], ["left", 0]);
+  // Along the ramp, not the whole street behind it.
+  const [ramp] = plan(slope, { doors: [door], roads: [roadOf([[0, 0], [200, 0]])] });
+  assert.ok(ramp.report.length_m > 20 && ramp.report.length_m <= 32, `${ramp.report.length_m}`);
+  assert.deepEqual(plan(slope, { doors: [{ ...door, way: "w2" }] }), []); // another road's door
+  assert.deepEqual(plan(slope, { doors: [{ ...door, at: [-20, 0] }] }), []); // too far from it
+  assert.deepEqual(plan(bank(4, 8), { doors: [door] }), []); // earth can hold it
+  assert.deepEqual(plan((x, y) => -slope(x, y), { doors: [door] }), []); // the ground falls away
+});
+
+test("a wall ends where its bank eases to a slope earth can stand at", () => {
+  // Two steep metres, then 1 in 1.5 to the end of the reach and beyond.
+  const eased = (x, y) => { const d = Math.max(0, y - 3); return d < 1 ? 2 * d : 2 + (d - 1) / 1.5; };
+  const [wall, ...more] = plan(eased);
+  assert.equal(more.length, 0);
+  assert.ok(wall.report.depth_m < 2.1, JSON.stringify(wall.report));
+  // Its top meets the slope behind it, so nothing is left standing over the ground.
+  assert.ok(Math.abs(topAt(wall) - eased(0, 3 + wall.report.depth_m)) < 0.1);
+});
+
+test("a wall shows a narrow coping on its open side, and ground behind it", () => {
+  for (const [height, open] of [[bank(4, 2), 3.05], [(x, y) => -bank(4, 2)(x, y), 5]]) {
+    const [{ report, solid }] = plan(height);
+    const [, coping, fill] = solid.groups;
+    const across = ({ triangles }) => { const y = triangles.flat().map((k) => -solid.positions[k][2]); return [Math.min(...y), Math.max(...y)]; };
+    assert.ok(report.depth_m > 1.5);
+    assert.ok(across(coping)[1] - across(coping)[0] < 0.45);
+    assert.ok(across(coping).some((y) => Math.abs(y - open) < 0.1), `${across(coping)}`);
+    assert.ok(across(fill)[1] - across(fill)[0] > 1);
+    assert.notDeepEqual(fill.colour, coping.colour);
+    assert.deepEqual(closedSolidFaults({ positions: solid.positions, triangles: solid.groups.flatMap((g) => g.triangles) }), []);
+  }
+});
+
+test("no ground stands through a wall's top, and its crest stays near the ground, where the bank's slope changes", () => {
+  // Past the first metre the bank runs from just over 45° to just under it.
+  const height = (x, y) => { const d = Math.max(0, y - 3); return d < 1 ? 1.3 * d : 1.3 + (d - 1) * (1.1 - (0.2 * x) / 60); };
+  const walls = plan(height, { roads: [roadOf([[0, 0], [60, 0]])] });
+  assert.equal(walls.length, 1);
+  const { positions } = walls[0].solid;
+  for (let k = 0; k < positions.length; k += 5) {
+    const [x, y, z] = positions[k + 3], ground = height(x, -z);
+    assert.ok(y - ground > 0 && y - ground < 0.4, `${x}: ${y - ground}`);
+  }
+});
+
+test("a wall stands at the foot of its bank, not at the road's edge, and as far out as its road is told to look", () => {
+  // Level ground for 2 m, then 5 m up in 2 m; and the same bank 5 m out.
+  const [near] = plan((x, y) => Math.max(0, Math.min(5, 2.5 * (y - 5))));
+  const inner = Math.min(...near.solid.positions.map((p) => -p[2]));
+  assert.ok(inner > 4.5 && inner <= 5.01, `${inner}`);
+  const out = (x, y) => Math.max(0, Math.min(5, 2.5 * (y - 8)));
+  assert.deepEqual(plan(out), []);
+  const [wall] = plan(out, { roads: [{ ...straight, reach_m: 8 }] });
+  assert.ok(Math.abs(topAt(wall) - 5) < 0.2);
+});
+
+test("a wall leaves a platform in front of its bank alone, and does not jump where a slope passes 45°", () => {
+  // A 1.1 m platform 4 m wide, then the 5 m bank.
+  const platform = (x, y) => { const d = y - 3; return d < 0.5 ? 0 : d < 4.5 ? 1.1 : Math.min(5, 1.1 + 2 * (d - 4.5)); };
+  const [wall] = plan(platform, { roads: [{ ...straight, reach_m: 8 }] });
+  assert.ok(Math.min(...wall.solid.positions.map((p) => -p[2])) > 6.5);
+  // The bank's lower part turns from just under to just over 45° along the road.
+  const turning = (x, y) => { const d = Math.max(0, y - 3), a = 0.8 + (0.4 * x) / 40; return Math.min(4.5, d < 2 ? a * d : 2 * a + 1.6 * (d - 2)); };
+  const [bend] = plan(turning, { survey: bank(4.5, 1) });
+  const inner = []; for (let k = 0; k < bend.solid.positions.length; k += 5) inner.push(-bend.solid.positions[k][2]);
+  for (let k = 1; k < inner.length; k += 1) assert.ok(Math.abs(inner[k] - inner[k - 1]) < 0.6, `${inner}`);
+});
+
+test("a wall at the brink of a falling shoulder ends level with the shoulder there", () => {
+  const shoulder = (x, y) => { const d = Math.max(0, y - 3); return d < 2 ? -0.25 * d : -0.5 - Math.min(4, 3 * (d - 2)); };
+  const [wall] = plan(shoulder);
+  assert.ok(topAt(wall) < -0.2 && topAt(wall) > -0.6, `${topAt(wall)}`);
+});
+
+test("a ditch beside the road does not break a wall", () => {
+  const steep = (d) => Math.min(3, 2 * d);
+  const ditch = (d) => (d < 0.75 ? -0.8 * d : d < 1.75 ? -0.6 + 0.95 * (d - 0.75) : 0.35 + 0.85 * (d - 1.75));
+  const walls = plan((x, y) => (x > 20 && x < 40 ? ditch : steep)(Math.max(0, y - 3)), { roads: [roadOf([[0, 0], [60, 0]])] });
+  assert.equal(walls.length, 1, JSON.stringify(walls.map((w) => w.report)));
+});
+
+test("a wall follows a bend and never crosses its own road", () => {
+  const line = Array.from({ length: 19 }, (_, k) => [20 * Math.sin((k * Math.PI) / 36), 20 - 20 * Math.cos((k * Math.PI) / 36)]);
+  const bent = roadOf(line);
+  // High ground inside the curve, whose centre is (0, 20), and outside it.
+  for (const height of [(x, y) => (Math.hypot(x, y - 20) < 16 ? 3 : 0), (x, y) => (Math.hypot(x, y - 20) > 24 ? 3 : 0)]) {
+    const [wall, ...more] = plan(height, { roads: [bent] });
+    assert.equal(more.length, 0);
+    assert.ok(wall.report.length_m > 20);
+    for (const [x, , z] of wall.solid.positions) assert.ok(Math.abs(Math.hypot(x, -z - 20) - 20) > 2.9);
+    assert.deepEqual(closedSolidFaults({ positions: wall.solid.positions, triangles: wall.solid.groups.flatMap((g) => g.triangles) }), []);
+  }
+});
+
+test("a wall stops at a side road, a building or a mapped wall, and goes on after it", () => {
+  const side = roadOf([[20, 3], [20, 30]], 4, "w2");
+  const house = [[[[18, 3], [22, 3], [22, 9], [18, 9]]]];
+  for (const rest of [{ roads: [straight, side] }, { obstacles: [house] }, { barriers: [[[20, 0], [20, 12]]] }, { rails: [[[20, 0], [20, 12]]] }]) {
+    const walls = plan(bank(4, 1.5), rest).filter((w) => w.report.way === "w1");
+    assert.equal(walls.length, 2, JSON.stringify(walls.map((w) => w.report)));
+  }
+});
+
+test("missing ground beside the road ends the wall", () => {
+  const walls = plan((x, y) => (x > 25 && y > 3 ? null : bank(4, 1.5)(x, y)));
+  assert.equal(walls.length, 1);
+  assert.ok(xs(walls[0])[1] <= 25);
+});
+
+test("ground that drops steeply away from the road is held by a wall level with the road", () => {
+  const walls = plan((x, y) => 0.1 * x - bank(4, 1.5)(x, y));
+  assert.equal(walls.length, 1);
+  const [{ report, solid }] = walls;
+  assert.deepEqual([report.side, report.bank], ["left", "falls"]);
+  assert.ok(Math.abs(report.height_m - 4) < 0.01);
+  assert.deepEqual(closedSolidFaults({ positions: solid.positions, triangles: solid.groups.flatMap((g) => g.triangles) }), []);
+  // Its top follows the road's own slope, no lip over it and no gap under it.
+  for (const [x, y] of solid.positions) if (y > 0.1 * x - 2) assert.ok(Math.abs(y - 0.1 * x) < 0.1, `${x} ${y}`);
+  assert.deepEqual(plan((x, y) => -bank(4, 8)(x, y)), []);
+});
+
+const none = { features: [], buildings: [], water: [], pieces: [], openings: [] };
+const closed = (wall) => assert.deepEqual(closedSolidFaults({ positions: wall.solid.positions, triangles: wall.solid.groups.flatMap((g) => g.triangles) }), []);
+
+test("a wall leaves an entrance open, as its planner returns it, and the foot of a flight of steps", () => {
+  const entrance = [[[15, 3], [25, 3], [25, 9], [15, 9]]]; // one polygon
+  const steps = { source_key: "w3", tags: { highway: "steps" }, line: [[20, 1], [20, 12]] };
+  for (const [blocked, gap] of [[{ openings: [entrance] }, 10], [{ features: [steps] }, 3], [{ features: [{ ...steps, tags: { ...steps.tags, width: "8" } }] }, 8]]) {
+    const walls = plan(bank(4, 1.5), inTheWay({ ...none, ...blocked }));
+    assert.equal(walls.length, 2, JSON.stringify(walls.map((w) => w.report)));
+    assert.ok(xs(walls[1])[0] - xs(walls[0])[1] >= gap);
+  }
+});
+
+test("a mapped wall just inside the road's guessed width takes the wall's place; tram rails in the road do not", () => {
+  assert.deepEqual(plan(bank(4, 1.5), { barriers: [[[-5, 2.8], [45, 2.8]]] }), []);
+  assert.equal(plan(bank(4, 1.5), { rails: [[[-5, 1], [45, 1]]] }).length, 1);
+});
+
+test("between the legs of a sharp turn no wall stands on the road", () => {
+  const turn = roadOf([[0, 0], [60, 0], [0, 15]]);
+  const climb = (x, y) => (y < 7.5 * (x / 60) ? 0.12 * x : 7.2 + 0.12 * (60 - x));
+  const walls = plan(climb, { roads: [turn] });
+  assert.ok(walls.length > 0);
+  for (const wall of walls) assert.ok(area(intersect([wall.footprint], turn.parts.flat())) < 1, JSON.stringify(wall.report));
+});
+
+test("a long wall down a slope keeps to its bank, and does not reach down to the lowest point of the road", () => {
+  const road = roadOf([[0, 0], [300, 0]]);
+  const [wall] = plan((x, y) => -0.1 * x + bank(2, 1)(x, y), { roads: [road] });
+  closed(wall);
+  for (const [x, y] of wall.solid.positions) assert.ok(y > -0.1 * x - 1.5, `${x} ${y}`);
+});
+
+test("a wall goes on where the map splits its road, in a curve, against the line's direction and over short ways", () => {
+  const R = 30, on = (deg) => [R * Math.sin((deg * Math.PI) / 180), -R * Math.cos((deg * Math.PI) / 180)];
+  const arc = (from, to) => Array.from({ length: 10 }, (_, k) => on(from + ((to - from) * k) / 9));
+  // The bank rises toward the curve's centre.
+  const inside = (x, y) => Math.max(0, Math.min(1, R - 3 - Math.hypot(x, y))) * 3;
+  const whole = plan(inside, { roads: [roadOf([...arc(0, 45), ...arc(45, 90).slice(1)])] });
+  const split = [arc(0, 45), arc(45, 90)];
+  for (const lines of [split, [split[0], split[1].toReversed()], split.toReversed()]) {
+    const walls = plan(inside, { roads: lines.map((line, k) => roadOf(line, 6, `w${k}`)) });
+    assert.equal(walls.length, 1);
+    assert.ok(Math.abs(walls[0].report.length_m - whole[0].report.length_m) < 0.1);
+    assert.equal(walls[0].footprint[0].length, whole[0].footprint[0].length);
+  }
+  const short = [0, 3.5, 7, 10.5].map((x, k) => roadOf([[x, 0], [x + 3.5, 0]], 6, `w${k}`));
+  assert.equal(plan(bank(4, 1.5), { roads: short }).length, 1);
+  // Reported by the way at its middle, on that way's own side.
+  const back = plan(bank(4, 1.5), { roads: [roadOf([[40, 0], [10, 0]], 6, "w8"), roadOf([[0, 0], [10, 0]], 6, "w9")] });
+  assert.deepEqual(back.map(({ report }) => [report.way, report.side]), [["w8", "right"]]);
+});
+
+test("what crosses on a bridge or below the ground does not cut a wall; what crosses on the ground does", () => {
+  const over = (tags) => plan(bank(4, 1.5), inTheWay({ features: [{ line: [[20, -10], [20, 10]], tags }], buildings: [], water: [], pieces: [], openings: [] })).length;
+  for (const tags of [{ railway: "rail" }, { barrier: "retaining_wall" }, { highway: "steps" }]) {
+    assert.equal(over(tags), 2, JSON.stringify(tags));
+    assert.equal(over({ ...tags, bridge: "yes" }), 1);
+    assert.equal(over({ ...tags, tunnel: "yes", layer: "-1" }), 1);
+  }
+});
+
+test("no wall stands in another road's wall", () => {
+  // Two roads 7 m apart, the ground between them 4 m higher.
+  const ridge = (x, y) => Math.max(0, Math.min(1, Math.min(y - 3, 8 - y) / 1.2)) * 4;
+  const walls = plan(ridge, { roads: [straight, roadOf([[0, 11], [40, 11]], 6, "w2")] });
+  assert.ok(walls.length >= 1);
+  for (const [k, a] of walls.entries()) for (const b of walls.slice(k + 1)) assert.equal(area(intersect([a.footprint], [b.footprint])), 0);
+});
+
+test("a garage ramp's own side walls are not doubled", () => {
+  // A ramp 4 m deep at its door, the street level round it.
+  const height = (x, y) => (x < 0 ? 4 : Math.min(4, x * 0.2) + (4 - Math.min(4, x * 0.2)) * Math.max(0, Math.min(1, (Math.abs(y) - 2.5) / 1.5)));
+  const ramp = { ...roadOf([[20, 0], [0, 0]], 5), };
+  ramp.feature.tags = { highway: "service" };
+  const door = { source_key: "n1", point: [0, 0], tags: { amenity: "parking_entrance" } };
+  const [gate] = planVehicleEntrances({ features: [door, ramp.feature], roads: [ramp], buildings: [], openings: [], height, inPlace: () => true });
+  assert.equal(gate.sides.length, 2);
+  const walls = plan(height, { roads: [ramp], ...inTheWay({ ...none, openings: [gate.footprint, ...gate.sides] }) });
+  for (const wall of walls) for (const side of gate.sides) assert.equal(area(intersect([wall.footprint], [side])), 0);
+});

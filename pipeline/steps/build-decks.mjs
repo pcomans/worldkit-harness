@@ -10,6 +10,7 @@ import { squareOfPoints } from "../lib/world-tree.mjs";
 import { listInventory } from "../lib/deck-inventory.mjs";
 import { colourOf, drawnBy, slabPieces } from "../lib/structure-file.mjs";
 import { tubeSolids } from "../lib/tube.mjs";
+import { BoxIndex, grow } from "../lib/way-geometry.mjs";
 import { closedSolidFaults } from "../lib/solid-checks.mjs";
 import { clearanceOf, clipSolidToRect, decksAcrossWays, deckMesh, deckText, joinText, JOIN_STATUSES, roadPieces } from "../lib/decks.mjs";
 
@@ -21,7 +22,7 @@ export function buildDecks({
     all, passagePlan, features, structureFiles, carried, decksOverPassages, stretches, betweenDecks, structures, deckPlanned,
     aboveGroundAt, clipBox, roads, allBuildings,
   },
-  plans: { groundHeight, deckLandmarks, deckPlan, structuresPlanned, structuresOutside, entrances, vehicleEntrances, tubeOpenings, tubesPlanned },
+  plans: { groundHeight, deckLandmarks, deckPlan, structuresPlanned, structuresOutside, entrances, vehicleEntrances, railRamps, bankWalls, stairs, tubeOpenings, tubesPlanned },
 }) {
   // A borne way's listing: its status and structure as any deck's; the
   // file bearing it (the ids where several do), and who draws which stations.
@@ -93,6 +94,9 @@ export function buildDecks({
   for (const t of tubesPlanned.tubes) addShell(`tube:${t.file.id}:${t.part.id}`, tubeSolids(t));
   for (const well of entrances) addShell(`subway:${well.report.way}`, well.solids);
   for (const gate of vehicleEntrances) addShell(`garage:${gate.report.way}`, gate.solids);
+  for (const stair of stairs) addShell(`stairs:${stair.report.way}`, [{ ...stair.solid, support: true, through: 2 }]);
+  for (const mouth of railRamps.mouths) addShell(`rail:${mouth.report.ways[0]}`, mouth.solids);
+  for (const wall of bankWalls) addShell(`bank:${wall.report.way}`, [{ ...wall.solid, support: true, through: 2 }]);
   // Where a deck is carried on along its road (docs/DECKS.md, Where a deck
   // meets its road), that stretch of the road is drawn as deck, never as
   // ribbon too: the road drawn in its other pieces, each its own entry
@@ -136,7 +140,7 @@ export function buildDecks({
   // Keep later sidewalk and corner extensions out of that space too.
   const edgeObstacles = [
     ...fixed,
-    ...[...entrances, ...vehicleEntrances].map(e => ({ shape: [e.footprint] })),
+    ...[...entrances, ...vehicleEntrances, ...railRamps.mouths].map(e => ({ shape: [e.footprint] })),
     ...tubeOpenings.map(o => ({ shape: [o.polygon] })),
   ];
   const { solids: borders, reports: roadEdges, cornerParts } = groundEdges({ roads: drawnRoads, ground, obstacles: edgeObstacles, decks: deckSurfaces });
@@ -166,12 +170,17 @@ export function buildDecks({
   {
     const pieces = [...quarterDecks.values(), supportSolids, piers.decks.flatMap(pierSolids)].flat();
     quarterDecks.clear();
-    const rectOfQuarter = new Map(quarters.map((q) => [q.name, q.rect]));
+    // The index's cells are 8 units: a unit of 16 m makes them about a tile
+    // wide. In metres a city's tiles would fill more cells than a Map holds.
+    const units = (box) => box.map((mm) => mm / 16000);
+    const near = new BoxIndex();
+    quarters.forEach(({ rect }, k) => near.add(units(rect), k));
     for (const piece of pieces) {
       const xs = piece.positions.map((p) => p[0] * 1000);
       const ns = piece.positions.map((p) => -p[2] * 1000);
       const box = [Math.min(...xs), Math.min(...ns), Math.max(...xs), Math.max(...ns)];
-      for (const [name, rect] of rectOfQuarter) {
+      for (const k of near.near(grow(units(box), 0.001))) {
+        const { name, rect } = quarters[k];
         if (rect[0] > box[2] || rect[2] < box[0] || rect[1] > box[3] || rect[3] < box[1]) continue;
         const cut = clipSolidToRect(piece, rect);
         if (!cut) continue;

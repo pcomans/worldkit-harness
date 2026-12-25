@@ -83,7 +83,7 @@ import { createHash } from "node:crypto";
 import { cacheRoot, ensureDownloads, snapshotData } from "../pipeline/lib/shared-cache.mjs";
 import { fileDigest as fileHash } from "../pipeline/lib/file-inventory.mjs";
 import { inventory } from "../pipeline/lib/file-inventory.mjs";
-import { tmpdir } from "node:os";
+import { tmpdir, totalmem } from "node:os";
 import { mkdtempDisposableSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -103,8 +103,10 @@ export function buildFlags({ block, start }) {
   return [...BUILD_ARGS, ...(block ? [`--block=${block}`] : []), ...(start ? [`--start=${start}`] : [])];
 }
 
-/** Node's heap for the joined build (the recipe): not in the key, it changes no output. */
-const HEAP = "--max-old-space-size=14336";
+/** Node's heap for the joined build: not in the key, it changes no output.
+ * Node stops at about 4 GB unless told otherwise. The rest of the machine's
+ * memory is for the tile workers and the system. */
+export const HEAP = `--max-old-space-size=${Math.floor(0.7 * totalmem() / 2 ** 20)}`;
 
 /** How many complete builds the store keeps: main now and the two before
  * it, for a branch whose base is not the newest main (--for). */

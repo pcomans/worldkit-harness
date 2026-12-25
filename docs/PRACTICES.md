@@ -11,6 +11,11 @@ for you is in [AGENTS.md](../AGENTS.md); the rest is your judgement.
 - Clone `worldkit-assets`, set `WK_ASSETS` to it and run
   `node tools/world-assets.mjs install`: the tree models and textures,
   which Git ignores here ([Assets](WORLD_STORAGE.md#assets)).
+- For the whole test suite also install `rclone` and ImageMagick 7 (`magick`),
+  and run `npm ci --ignore-scripts && npm rebuild sharp` in `tools/validate/`.
+  Without them 44 tests fail, most without naming what is missing.
+- A place with a survey point cloud fits its walls in Python and C++:
+  [MAPPED_WALLS.md](MAPPED_WALLS.md) lists what that needs.
 - `npx skills install` restores the third-party skills in
   `skills-lock.json`. Once they are in the main checkout,
   `node tools/lib/worktree-skills.mjs` installs this clone's optional

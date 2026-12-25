@@ -263,6 +263,8 @@ export function bandBoxes(bands, foot_m, tolerance) {
   return out;
 }
 
+/** Open beneath: a roof on posts, or a mass on a raised base. Its ground stays in sight. */
+export const openBeneath = (tags) => roofTagged(tags) || raisedBase(tags, { height_m: 0, height_rule: "osm_height" }) != null;
 export const roofTagged = (tags) => tags.building === "roof" || tags["building:part"] === "roof";
 const worldAt = (p) => [round3(p[0]), round3(-p[1])];
 // A point inside a multipolygon (its centroid, where that lies inside),
@@ -296,11 +298,12 @@ const postsText = (posts) => `on ${posts.posts.length} post${posts.posts.length 
  * key -> what draws it instead, as its building file) names what draws a
  * building left out of `buildings` in its parts' entries; ribbonsUnder (a
  * plan -> the drawn ribbons of the ways on the ground there, a
- * multipolygon) where no roof's post stands. Returns {
+ * multipolygon) where no roof's post stands; outlines: every building drawn,
+ * by its parts or otherwise. Returns {
  * bandsOf (Map key → { foot_m, bands }), listed ({ parts, roofs,
  * lone_parts, refused, counts }), lines (for the console) }.
  */
-export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, boxOf, footOf, highOf, takenOf, raisedOf, surfaceOf, clip, drawnBy = new Map(), ribbonsUnder = () => [] }) {
+export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, boxOf, footOf, highOf, takenOf, raisedOf, surfaceOf, clip, drawnBy = new Map(), ribbonsUnder = () => [], outlines = buildings }) {
   const hostParts = new Map();
   for (const [key, p] of partsOf) {
     if (!hostParts.has(p.host)) hostParts.set(p.host, []);
@@ -409,7 +412,7 @@ export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, b
     if (partsOf.has(key) || (feature.tags.building != null && feature.tags.building !== "no") || !buildingOnLand(footprint, clip)) continue;
     const box = bounds(footprint);
     let best = null;
-    for (const o of buildings) {
+    for (const o of outlines) {
       if (!boundsOverlap(bounds(o.footprint), box)) continue;
       const share = area(intersect(footprint, o.footprint)) / area(footprint);
       if (share > 0 && (!best || share > best.share)) best = { key: o.feature.source_key, share };

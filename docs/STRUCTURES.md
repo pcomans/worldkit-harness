@@ -334,9 +334,12 @@ During building, after road grading, the structure step looks for an
 OSM `amenity=parking_entrance` or a basement `entrance=service` at the
 exact end of a single `highway=service` road. The road can be mapped in
 either direction. A `level=-1` endpoint supplies direct evidence. For
-parking without that level, require at least 1.5 m of descent along
-the last segment and a mean slope at most 25%. The first version covers
-straight terminal segments 8–60 m long on roads 3–9 m wide.
+parking without that level, the road must first stand 1.5 m above the door
+between 6 m and 30 m along it (a mean slope of 25% down to 5%): sooner is a
+cliff, later a street that climbs on its own. The road must be at least 8 m long and 3–9 m
+wide. It may curve: the map draws a curve in short segments, so the last
+segment says nothing about the ramp. The door faces the road's direction
+2 m out. Side walls still cover only a straight last segment.
 
 The road already supplies the ramp, grade and collision. Nothing cuts,
 lowers or repaves it. If the survey misses a mapped basement descent,
@@ -346,6 +349,10 @@ frame are closed solids with world collision at T0–T2, clipped like a
 portal. The orange strip marks the invented geometry. The build lists
 the endpoint, way, sampled drop and invented parts in `todo.json` under
 `vehicle_entrances`. There is no underground interior.
+
+A ramp dug below the street ends at a wall as high as the street behind
+it: the concrete over the door reaches the highest ground known up to half
+the road's width and 2 m behind the door.
 
 The frame occupies the last metre of the road. A building at the edge
 can trim a jamb if at least 1.5 m remains on each side of the centre.
@@ -528,3 +535,73 @@ and far forms, members' owners and reach, clearance envelopes, budgets);
 borne ground roads and tunnel ways; forks and branches inside a borne
 road; a stretch running against its way's direction; the drive check
 reading a structure's clearance (`clearance_m` is read and listed only).
+
+## Stairs
+
+Each open flight the map draws on the ground (`highway=steps`) is built as
+one closed solid (`pipeline/lib/stairs.mjs`). The map gives its line, its
+width where tagged and its surface; the ground at its ends and along it gives
+the heights. The risers are even, about 0.18 m, and each tread starts where
+the ground reaches the one below, so level ground along a flight becomes a
+landing. The ground is not changed: the flight covers it. Which way is up is
+the ground's, not the map's `incline`. A flight mapped on to a road's centre
+line or a building's door ends at the edge.
+
+`todo.json` lists every flight built (`stairs`) and every one left out, with
+why (`stairs_left_out`): indoors, in a tunnel, on a bridge or another layer,
+an escalator, ground climbing under 0.3 m, too steep for stairs or falling
+more than 1 m again (a flight over a crest), bends too close together for
+its width, or a building, road, water,
+piece or opening in its way, by name. The treads are inferred:
+`step_count` is not read, and handrails and side walls are not drawn.
+
+## A rail ramp
+
+Where the map shows a railway in a cutting (`cutting`) joined to one in a
+tunnel (`tunnel`), the survey holds the ramp down to the tunnel but nothing
+closes its low end. The build puts a tunnel mouth there
+(`pipeline/steps/plan-rail-ramps.mjs`): a concrete frame from side to side of
+the trench, a dark closed face, and a cover at the street's level over the
+ground behind it. It stands where the ramp's floor gets too steep for a track,
+within 45 m of the mapped joint, and only where the ramp is at least 2.5 m deep.
+Tracks that share a trench share its mouth, unless their halves of it close at
+different places. A mouth that would stand in a building, on a
+road or in another opening is not built. `todo.json` `rail_ramps` lists both
+the mouths and the joints without one, with why. Each joint without one is
+also a `tunnel_mouth` spot that fails the build until it is decided. The cutting's sides get the
+walls of the next section. Tracks are not drawn, and there is no tunnel inside.
+
+## A wall beside a road
+
+A graded road joins the survey in one sheet of ground, so a drop that a real
+wall holds, but the map does not show, comes out as a bank of earth steeper
+than earth can stand. A graded build puts a plain concrete wall there
+(`pipeline/lib/bank-walls.mjs`), beside vehicle roads on the ground and railways in a cutting.
+
+It starts where the ground within 4 m of the road's edge (8 m of a railway's) rises or falls at least 1 m,
+with some metre of it at 45° or steeper, and goes on while the bank keeps
+half of both. Runs under 4 m are left alone.
+Steep is not enough: planted soil and rock stand steeper than 45° too. A wall
+is a step, so at least 0.38 of the survey's drop must lie in its steepest metre
+(the drop from 2 m before that metre to 2 m past it, the middle value along the run). It is read from the survey at its own
+resolution: a 1 m grid smears a wall into a slope. The limit was set on 24
+places with dated street photos and then tried on 24 others, labelled before
+their numbers were read. A third of each could not be judged. Of the rest it
+kept 7 of 8 walls and refused 5 of 8 others in the first set, and 8 of 8 and 6 of 8
+in the second. What it still walls wrongly: overgrown banks, and steps that
+are something else (a pier's edge, a plaza).
+Ways of one width that meet end to end, with no other road there, are walled as one road. The wall follows the road's
+edge round bends, stands at the foot of the bank and covers the slope as far as it is steeper than 45°, with
+its top at the bank's crest, or level with the road where the ground falls
+away. The top is a narrow coping on the open side, with ground behind it. It stops at
+another ground road, the other leg of a sharp turn, a building, water, a
+piece, a tunnel opening, a subway or garage entrance, a flight of steps or a
+railway on the ground. A mapped wall takes its place, also just inside the road's edge,
+since a mapped width is a guess. A fence is not in its way.
+A bank that rises within 8 m of an underground garage's door, beside the
+door's own road, needs no such step, up to 30 m along the ramp: a ramp is cut between walls, and a
+survey blurs a cut that narrow into a slope.
+
+The wall is inferred: the survey shows the drop, not what holds it. Each is
+listed in `todo.json` (`bank_walls`: the way at its middle, the side of it, where, its
+length, height and depth). Neither the road nor the ground is changed.

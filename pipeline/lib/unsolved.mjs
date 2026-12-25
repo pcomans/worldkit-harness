@@ -44,8 +44,11 @@
 // the move limit (a covered stretch's own road cut or filled past it, an
 // 8 m crest cut under a deck among them, fails like any other move: the
 // accept records that someone looked); it is a sidewalk_in_hole deeper than
-// the move limit; or the build found a problem with
-// it (`problem`: a covered stretch longer than COVER_LIMIT_M, or one with
+// the move limit; it is a retaining_wall the survey
+// steps across by the move limit or more where the build put no wall
+// (`missing_wall_m`; its accept states that step as `step_m`); or the build found a problem with
+// it (`problem`: a rail ramp left without its tunnel mouth
+// (plan-rail-ramps.mjs), a covered stretch longer than COVER_LIMIT_M, or one with
 // an end on no open ground).
 //
 // An item's patches (`patches`: each patch of the ground past the move
@@ -340,9 +343,12 @@ export function failReason(item, maxMove) {
   if (FAILING.includes(item.kind) && !(item.kind === "ground_moved_too_far" && !(item.size_m > maxMove))) return `${item.kind.replaceAll("_", " ")}: ${item.size_m} m past the move limit of ${maxMove} m${causeOf(item)}`;
   if (item.problem) return item.problem;
   if (item.kind === "sidewalk_in_hole" && item.size_m > maxMove) return `the sidewalk runs through a hole ${item.size_m} m deep, past the limit of ${maxMove} m: a street's sidewalk is rarely so far below its street, so look at a photo newer than the survey`;
-  if (FAILING_BY_MOVE.includes(item.kind) && item.size_m > maxMove) return `the ground within its reach lies ${item.size_m} m off the survey, past the move limit of ${maxMove} m${causeOf(item)}`;
-  return null;
+  return [
+    FAILING_BY_MOVE.includes(item.kind) && item.size_m > maxMove && `the ground within its reach lies ${item.size_m} m off the survey, past the move limit of ${maxMove} m${causeOf(item)}`,
+    missingWall(item, maxMove) && `the survey steps ${item.missing_wall_m} m across a line where nothing is built to hold the ground, at or past the limit of ${maxMove} m`,
+  ].filter(Boolean).join("; and ") || null;
 }
+const missingWall = (item, maxMove) => item.missing_wall_m >= maxMove;
 
 // What moves an item's patches: the roads or waters whose surface or blend
 // makes them, and the largest step across one field cell in them.
@@ -435,6 +441,11 @@ export function unsolvedSpots(items, decisions = {}, maxMove = 2, { graded = tru
       else if (reason) item.failing = `${reason}; its piece "${decision.piece}" owns only the ground inside its footprint, and this lies outside it (if the piece does not resolve it, list it in its touches and decide it on its own)`;
       return reason != null;
     }
+    // An accepted step left over would cover a wall that goes missing later.
+    if (graded && decision?.step_m != null && !missingWall(item, maxMove)) {
+      item.failing = `no wall is missing here now, but its accept states step_m ${decision.step_m}: remove it`;
+      return true;
+    }
     if (!reason) {
       // Nothing to accept: an accepted patch left over still fails.
       const left = graded ? acceptGaps(item, entries).filter((gap) => gap.entry) : [];
@@ -449,11 +460,18 @@ export function unsolvedSpots(items, decisions = {}, maxMove = 2, { graded = tru
       item.failing = `${reason}; its decision is "${decision.decision}", and only "accept" (in lower case) lets the build pass`;
       return true;
     }
-    if (!(Number.isFinite(decision.size_m) && decision.size_m > 0)) {
+    if (missingWall(item, maxMove)) {
+      if (!Number.isFinite(decision.step_m)) item.failing = `${reason}; the accept states no step_m`;
+      else if (item.missing_wall_m > decision.step_m + ACCEPT_MARGIN_M) item.failing = `${reason}; its step of ${item.missing_wall_m} m is past the accepted ${decision.step_m} m`;
+      if (item.failing) return true;
+    }
+    // A missing wall over ground that did not move has no size to accept.
+    const sized = !missingWall(item, maxMove) || item.size_m > maxMove;
+    if (sized && !(Number.isFinite(decision.size_m) && decision.size_m >= 0)) {
       item.failing = `${reason}; the accept states no size_m`;
       return true;
     }
-    if (item.size_m > decision.size_m + ACCEPT_MARGIN_M) {
+    if (sized && item.size_m > decision.size_m + ACCEPT_MARGIN_M) {
       item.failing = `${reason}; ${item.size_m} m is past the accepted ${decision.size_m} m`;
       return true;
     }
@@ -473,7 +491,7 @@ export function unsolvedSpots(items, decisions = {}, maxMove = 2, { graded = tru
     item.failing += `; without the piece${touching.length > 1 ? "s" : ""} ${touching.map((p) => `"${p}"`).join(", ")} it passes (size ${item.size_before_piece_m} m), with ${touching.length > 1 ? "them" : "it"} ${item.size_m} m: the piece makes it fail`;
   }
   // The accept a failing item needs, to read and copy into the place.
-  for (const item of failing) if (failReason(item, maxMove)) item.to_accept = { decision: "accept", size_m: item.size_m, patches: (item.patches ?? []).map(acceptedPatch) };
+  for (const item of failing) if (failReason(item, maxMove)) item.to_accept = { decision: "accept", ...((item.size_m > 0 || !missingWall(item, maxMove)) && { size_m: item.size_m }), ...(missingWall(item, maxMove) && { step_m: item.missing_wall_m }), patches: (item.patches ?? []).map(acceptedPatch) };
   const counts = Object.fromEntries(KINDS.map((kind) => [kind, { open: listed.filter((i) => i.kind === kind && i.status === "open").length, decided: listed.filter((i) => i.kind === kind && i.status === "decided").length }]));
   return { items: listed, stale, failing, counts, pieceFailing };
 }

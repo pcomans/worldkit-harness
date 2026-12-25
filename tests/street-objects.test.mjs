@@ -243,3 +243,11 @@ test("a piece with solids draws what stands on it; one of ground alone leaves th
   assert.deepEqual(on(1).listed.map((o) => o.reason), ["in_piece"]);
   assert.deepEqual([on(0).listed, on(0).drawn.map((o) => o.id)], [[], ["n900"]]);
 });
+
+test("a shape whose box the disc is clear of is not read edge by edge", () => {
+  const scene = SCENE();
+  const read = () => assert.fail("the far building was read");
+  scene.buildings.unshift({ key: "far", box: { min_x: 5000, min_y: 5000, max_x: 5010, max_y: 5010 }, shape: { some: read, flatMap: read } });
+  const { drawn, listed } = judge([point("n1", [50, 50], { highway: "street_lamp" })], scene);
+  assert.equal(drawn.length + listed.length, 1);
+});

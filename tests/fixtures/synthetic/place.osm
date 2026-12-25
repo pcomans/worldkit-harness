@@ -139,7 +139,7 @@
     <nd ref="1"/>
     <tag k="addr:housenumber" v="12"/>
     <tag k="addr:street" v="Synthetic Street"/>
-    <tag k="building" v="house"/>
+    <tag k="building" v="shed"/>
     <tag k="height" v="9"/>
   </way>
   <way id="102">
@@ -148,7 +148,7 @@
     <nd ref="6"/>
     <nd ref="3"/>
     <nd ref="2"/>
-    <tag k="building" v="house"/>
+    <tag k="building" v="shed"/>
     <tag k="building:levels" v="3"/>
   </way>
   <way id="103">
@@ -159,7 +159,7 @@
     <nd ref="11"/>
     <nd ref="12"/>
     <nd ref="7"/>
-    <tag k="building" v="yes"/>
+    <tag k="building" v="shed"/>
     <tag k="name" v="Corner Hall"/>
   </way>
   <way id="104">
@@ -182,7 +182,7 @@
     <nd ref="23"/>
     <nd ref="24"/>
     <nd ref="21"/>
-    <tag k="building" v="yes"/>
+    <tag k="building" v="shed"/>
     <tag k="height" v="7.5"/>
   </way>
   <way id="107">
@@ -191,7 +191,7 @@
     <nd ref="27"/>
     <nd ref="28"/>
     <nd ref="25"/>
-    <tag k="building" v="yes"/>
+    <tag k="building" v="shed"/>
   </way>
   <way id="108">
     <nd ref="29"/>
@@ -199,7 +199,7 @@
     <nd ref="31"/>
     <nd ref="32"/>
     <nd ref="29"/>
-    <tag k="building" v="yes"/>
+    <tag k="building" v="shed"/>
     <tag k="building:levels" v="2"/>
   </way>
   <!-- 30 m long and 3 m tall across the slope: the ground rises past its roof. -->
@@ -209,7 +209,7 @@
     <nd ref="57"/>
     <nd ref="58"/>
     <nd ref="55"/>
-    <tag k="building" v="garage"/>
+    <tag k="building" v="shed"/>
     <tag k="height" v="3"/>
   </way>
   <!-- Centroid inside the clip polygon, east end past the terrain raster: listed in skipped. -->
@@ -219,7 +219,7 @@
     <nd ref="61"/>
     <nd ref="62"/>
     <nd ref="59"/>
-    <tag k="building" v="yes"/>
+    <tag k="building" v="shed"/>
   </way>
   <way id="111">
     <nd ref="9011"/>
@@ -376,7 +376,7 @@
   <relation id="301">
     <member type="way" ref="104" role="outer"/>
     <member type="way" ref="105" role="inner"/>
-    <tag k="building" v="apartments"/>
+    <tag k="building" v="shed"/>
     <tag k="height" v="12"/>
     <tag k="type" v="multipolygon"/>
   </relation>

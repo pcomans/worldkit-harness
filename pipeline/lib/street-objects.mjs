@@ -108,7 +108,7 @@ const rings = (shape) => shape.flatMap((polygon) => polygon.map((ring) => [...ri
 // Whether a disc (centre p, radius r) meets a multipolygon: p inside it, or
 // one of its rings nearer than r.
 function discMeets(p, r, shape, box = bounds(shape)) {
-  if (p[0] + r < box[0] || p[0] - r > box[2] || p[1] + r < box[1] || p[1] - r > box[3]) return false;
+  if (p[0] + r < box.min_x || p[0] - r > box.max_x || p[1] + r < box.min_y || p[1] - r > box.max_y) return false;
   return pointInMultiPolygon(p, shape) || rings(shape).some((ring) => distanceToLine(p, ring) < r);
 }
 const metres = (d) => `${round3(Math.round(d * 10) / 10)} m`;

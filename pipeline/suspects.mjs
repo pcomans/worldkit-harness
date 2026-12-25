@@ -209,6 +209,7 @@ if (todo.building_heights) console.log(`the build measured ${heightEntries.lengt
     : "this build's todo.json lists no lifted buildings (buildings_lifted): it is from before the never-buried net; every building's box is read as drawn");
 }
 console.log(`map: ${features.length} objects, ${placed.length} in the place; ${drawnRoads.length} vehicle roads drawn; ${drawnBuildings.filter((b) => b.key).length} of ${drawnBuildings.length} drawn buildings named (${seconds()} s)`);
+if (todo.inferred_looks?.drawn.length) console.log(`buildings with a guessed front (todo.json inferred_looks): ${todo.inferred_looks.drawn.length}, no boxes at level 0: NOT compared with their ground or heights`);
 
 // The tree: its pieces and accepts (what explains a move off the survey),
 // its stage.

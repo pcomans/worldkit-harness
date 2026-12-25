@@ -186,7 +186,8 @@ world-tree square holding the outline.
 
 | Result | Input | What controls the geometry | Count in `todo.json` → `fidelity.counts` |
 |---|---|---|---|
-| Massing | No building folder | Mapped box or height bands | `massing` |
+| Inferred | No building folder | A guessed look ([Inferred looks](LOOKS.md#inferred-looks)) | `inferred` |
+| Massing | No building folder, and no front can be guessed | Mapped box or height bands | `massing` |
 | Decorated | [`look.json`](LOOKS.md) | The general renderer using catalogue choices | `configured` |
 | Family hero | [`member.json`](FAMILIES.md) | A registered family with this member's fit and configuration | `family_hero` |
 | Unique hero | [`building.json`](BUILDINGS.md) | Volumes and solids authored for this building | `unique_hero` |
