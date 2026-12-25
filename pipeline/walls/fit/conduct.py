@@ -8,7 +8,7 @@ from grade_graph import folderresult, loadgraph
 from reach import loadmore
 from scipy.sparse import csr_matrix
 from smooth import ease
-from terrace import read_full, write_full
+from full_graph import read_full, write_full
 from treatment import recipe
 
 

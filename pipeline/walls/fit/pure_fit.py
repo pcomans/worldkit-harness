@@ -72,64 +72,11 @@ def height_policies():
     }
 
 
-def grade_settings(fine_trend):
-    """Record both terrain fits and the costs used to select whole patches."""
-    smooth = {
-        "short": 4.0,
-        "long": 14.0,
-        "prior": 0.90,
-        "unknown": 0.55,
-        "far": 0.0,
-        "confidence": 0.6,
-        "steps": 190,
-        "step": 1.6,
-    }
-    if fine_trend:
-        smooth["adjacent"] = 0.50
-    coarse = dict(
-        smooth,
-        steps=600,
-        step=2.6,
-        threshold=0.012,
-        prior=1.0,
-        long=4.5,
-        short=1.0,
-        far=0.475,
-        confidence=0.55,
-        unknown=0.26,
-    )
-    accept = {
-        "short": 1.5,
-        "long": 2.0,
-        "gross": 0.10,
-        "unknown": 0.27,
-        "outside": 0.25,
-        "exit": 0.35,
-        "far": 4.0,
-    }
-    return {
-        "initial": {
-            "short": 2.0,
-            "long": 3.5,
-            "gross": 0.32,
-            "far": 2.0,
-            "unknown": 0.6,
-            "exit": 0.5,
-            "outside": 0.35,
-        },
-        "smooth": smooth,
-        "coarse": coarse,
-        "accept": accept,
-        "join": dict(accept, short=3.5, long=4.5, gross=0.4, unknown=0.65),
-    }
-
-
-def program(height_policy=None, *, fine_trend=False):
+def program(height_policy=None):
     if height_policy is None:
         from field import policy
 
         height_policy = policy["height_policy"]
-        fine_trend = policy.get("fine_trend", False)
     policies = height_policies()
     if height_policy not in policies:
         raise ValueError(f"Unknown wall height policy {height_policy!r}")
@@ -273,7 +220,6 @@ def program(height_policy=None, *, fine_trend=False):
             },
             "mask": {"limit": 3.8, "feather": 1.5, "separation": 1.35},
         },
-        "grade": grade_settings(fine_trend),
     }
 
 
@@ -335,11 +281,8 @@ def prepare(key, config):
 
 def ground(key, config):
     import grade_graph
-    import joincost
     import reach
     import seam
-    import terrace
-    import trend
     from field import fitting_tiles
 
     label = key + "base"
@@ -351,39 +294,13 @@ def ground(key, config):
     if not (grade_graph.foldergraph / wide / "meta.json").exists():
         reach.extend(wide, gn)
     prefix = "patch" + key
-    grade = config["grade"]
-    local = prefix + "Local"
-    broad = prefix + "Broad"
-    safe = prefix + "Safe"
-    smooth = prefix + "Smooth"
-    coarse = prefix + "Coarse"
+    baseline = prefix + "Local"
 
     def done(tag):
         return (grade_graph.folderresult / tag / "meta.json").is_file()
 
-    if not done(local):
-        grade_graph.propose_graph(grade_graph.loadgraph(gn), local, config["local"])
-    if not done(broad):
-        terrace.propose(wide, broad)
-    if not done(safe):
-        joincost.run(wide, local, broad, {safe: grade["initial"]})
-    steps = {smooth: grade["smooth"], coarse: grade["coarse"]}
-    if not all(done(k) for k in steps):
-        trend.create(wide, safe, broad, steps)
-
-    # Keep field names stable for comparison with archived predictions.
-    accepted = prefix + "O1Field"
-    alternative = prefix + "P4Field"
-    baseline = prefix + "Q2Field"
-    for proposal, field in ((smooth, accepted), (coarse, alternative)):
-        if not done(field):
-            joincost.run(
-                wide, safe, proposal, {field: grade["accept"]}, threshold=0.018
-            )
     if not done(baseline):
-        joincost.run(
-            wide, accepted, alternative, {baseline: grade["join"]}, threshold=0.015
-        )
+        grade_graph.propose_graph(grade_graph.loadgraph(gn), baseline, config["local"])
     if config.get("relief"):
         import relief
 

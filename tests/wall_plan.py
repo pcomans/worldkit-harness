@@ -29,14 +29,12 @@ class WallPlan(unittest.TestCase):
             self.assertNotEqual(key(heights='{"w1": 2}'), first)
             self.assertNotEqual(key(heights="{}", more="[]"), first)
 
-    def test_a_block_fits_the_walls_that_reach_it_and_all_that_shape_their_ground(self):
+    def test_a_block_fits_the_surveyed_walls_near_the_cells_it_holds(self):
         lines = {
             "inside": [[10, 10], [40, 10]],
             "across": [[90, 50], [130, 50]],
-            "joined": [[130, 50], [300, 50]],
-            "square": [[350, 190], [390, 190]],  # in the square of the far half of "joined"
-            "next": [[380, 410], [390, 410]],  # shapes the square north of it, as "square" does
-            "beyond": [[350, 630], [390, 630]],  # 30 m past the last square "next" shapes
+            "joined": [[130, 50], [300, 50]],  # 30 m past the cells
+            "past": [[300, 50], [500, 50]],  # joined to "joined"
             "unsurveyed": [[10, 60], [10, 1200]],
         }
         source = {k: (np.array(line, float), {"barrier": "wall"}, [f"{p}" for p in line]) for k, line in lines.items()}
@@ -45,11 +43,19 @@ class WallPlan(unittest.TestCase):
         def walls(cells):
             return set(census(source, zones, {"buildings": []}, cells))
 
-        reached = {"inside", "across", "joined", "square", "next"}
-        self.assertEqual(walls([[0, 0, 60, 100], [60, 0, 100, 100]]), reached)
-        self.assertEqual(walls([[300, 620, 400, 700]]), {"beyond"})
+        near = {"inside", "across", "joined"}
+        self.assertEqual(walls([[0, 0, 60, 100], [60, 0, 100, 100]]), near)
         self.assertEqual(walls([[600, 0, 700, 100]]), set())
-        self.assertEqual(walls(None), reached | {"beyond"})
+        self.assertEqual(walls(None), near | {"past"})
+
+    def test_a_wall_is_joined_only_to_walls_that_are_fitted(self):
+        zones = {"place": sh.box(0, 0, 100, 100)}
+        lines = [[10, 10], [100, 10]], [[100, 10], [110, 10]]  # the second lies outside
+        for names in (("a", "b"), ("b", "a")):
+            source = {k: (np.array(line, float), {"barrier": "wall"}, [f"{p}" for p in line]) for k, line in zip(names, lines)}
+            for cells in (None, [[0, 0, 100, 100]]):
+                rows = census(source, zones, {"buildings": []}, cells)
+                self.assertEqual({k: (r["network"], r["members"]) for k, r in rows.items()}, {names[0]: (names[0], [names[0]])})
 
     def test_a_wall_reads_every_survey_cell_its_ground_reaches(self):
         # Cells of 1,200 m. The ground between two is blended 15 m past their side.

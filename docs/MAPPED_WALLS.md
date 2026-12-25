@@ -85,7 +85,7 @@ out of the regular player.
 ## Reusing a wall solution
 
 The [build cache](REFINING.md#repeating-a-graded-build) stores verified
-survey data and predictions for the complete connected fit. A build
+survey data and predictions for the complete fit. A build
 checks the place, source records, extract, terrain rasters, point cloud
 metadata, solver sources and tool versions. It rereads the bytes of
 every point cloud node used by the fit. A missing node or a mismatch

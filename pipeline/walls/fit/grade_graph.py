@@ -133,6 +133,9 @@ def make(name, label, regions):
         ids = use[k : k + 1600000]
         blocked[ids] = segment_cross(key, pair[ids], wall)
     pair = pair[~blocked]
+    # Sums over a point's links must not depend on the order they were found in.
+    pair = np.sort(pair, 1)
+    pair = pair[np.lexsort((pair[:, 1], pair[:, 0]))]
     print(
         "nodes",
         len(i),

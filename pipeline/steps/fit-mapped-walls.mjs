@@ -45,7 +45,7 @@ export function wallSurvey({ placePath, mapFeatures }, graded) {
 function runFit(place, work, site) {
   const script = resolve(import.meta.dirname, "../walls/regular.py");
   const code = solverVersion("walls");
-  // A block fits the walls that reach the cells it holds, no others.
+  // A block fits the walls near the cells it holds, no others.
   const cells = site.option("block") == null ? [] : [site.gridCells.map((cell) => cell.id).join(",")];
   const expected = execFileSync("python3", ["-IB", script, "--plan", place, work, code, ...cells], {encoding:"utf8", stdio: ["ignore", "pipe", "inherit"]}).trim().split("\n").at(-1);
   const address = digest(JSON.stringify([expected,site.downloadId]));

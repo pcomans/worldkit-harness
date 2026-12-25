@@ -70,6 +70,67 @@ def height(p):
     )
 
 
+def settle(tri, key, fixed=None):
+    """Decide every tie of a Delaunay mesh by position alone.
+
+    Where four neighbouring points lie on one circle, as on any grid, both
+    diagonals are equally good, and which one the triangulator takes hangs on
+    points far away. Take the one from the westernmost point, the southernmost
+    of those, and start each triangle at such a point. `key`: whole-number
+    coordinates; `fixed`: edges that must stay."""
+    tri = np.array(tri, dtype="i8")
+    key = np.asarray(key).astype("i8")
+    n = len(key)
+    rank = np.empty(n, "i8")
+    rank[np.lexsort((key[:, 1], key[:, 0]))] = np.arange(n)
+    held = np.empty(0, "i8")
+    if fixed is not None and len(fixed):
+        e = np.sort(np.asarray(fixed).astype("i8"), 1)
+        held = e[:, 0] * n + e[:, 1]
+
+    def off_circle(a, b, c, d, kind):
+        q = key[[a, b, c]].astype(kind) - key[d].astype(kind)
+        x, y = q[..., 0], q[..., 1]
+        z = x * x + y * y
+        p = (
+            x[0] * (y[1] * z[2] - y[2] * z[1]),
+            -y[0] * (x[1] * z[2] - x[2] * z[1]),
+            z[0] * (x[1] * y[2] - x[2] * y[1]),
+        )
+        return p[0] + p[1] + p[2], abs(p[0]) + abs(p[1]) + abs(p[2])
+
+    while True:
+        u, v = tri.ravel(), np.roll(tri, -1, 1).ravel()
+        code = np.minimum(u, v) * n + np.maximum(u, v)
+        order = np.argsort(code, kind="stable")
+        twin = np.flatnonzero(code[order][1:] == code[order][:-1])
+        i, j = order[twin], order[twin + 1]
+        a, b = u[i], v[i]
+        c, d = (np.roll(tri, -2, 1).ravel()[k] for k in (i, j))
+        wrong = np.minimum(rank[a], rank[b]) > np.minimum(rank[c], rank[d])
+        if len(held):
+            wrong &= ~np.isin(code[i], held)
+        w = np.flatnonzero(wrong)
+        off, size = off_circle(a[w], b[w], c[w], d[w], float)
+        w = w[abs(off) <= 1.0e-12 * size]
+        # Whole numbers of any size: a near miss is not a tie.
+        off, _ = off_circle(a[w], b[w], c[w], d[w], object)
+        w = w[np.asarray(off == 0, bool)]
+        if not len(w):
+            break
+        # A triangle takes part in one change at a time.
+        f, g = i[w] // 3, j[w] // 3
+        first = np.full(len(tri), len(w))
+        np.minimum.at(first, f, np.arange(len(w)))
+        np.minimum.at(first, g, np.arange(len(w)))
+        go = (first[f] == np.arange(len(w))) & (first[g] == np.arange(len(w)))
+        w, f, g = w[go], f[go], g[go]
+        tri[f] = np.c_[c[w], a[w], d[w]]
+        tri[g] = np.c_[c[w], d[w], b[w]]
+    start = rank[tri].argmin(1)[:, None]
+    return np.take_along_axis(tri, (start + np.arange(3)) % 3, 1)
+
+
 def topology(lo, width, lines):
     n = int(width * 4) + 1
     lines = lines.reshape(-1, 5)
@@ -86,7 +147,7 @@ def topology(lo, width, lines):
         p = np.c_[x, y] * 0.25 + lo
         mesh = triangle.triangulate({"vertices": p}, "Q")
         assert np.array_equal(mesh["vertices"], p)
-        triangles = mesh["triangles"].astype("i")
+        triangles = settle(mesh["triangles"], np.c_[x, y]).astype("i")
         mask = np.flatnonzero(a >= 0)
         return {
             "xy": p,

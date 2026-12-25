@@ -11,12 +11,32 @@ import shapely as sh
 from seating import join_bases, sections, unmounted
 
 
-def ownership(inventory, roads, outlines):
-    """Require sustained alignment and a bridge edge or divider relationship.
+# How far along a wall the evidence for a spot lies. A block holds a ring of
+# cells round its own (reach.mjs) and fits a wall past that ring, so two blocks
+# weigh the same evidence wherever both draw the wall.
+SPAN_M = 20
+MATCH_M = 75
+MICRO = 1_000_000
 
-    A point crossing and a bridge polygon alone cannot tell a street wall
-    from a parapet. Test the whole source way before clipping and gates.
+
+def chainage(lengths):
+    """Where pieces laid end to end begin and end, and twice their middles, in
+    whole micrometres: a sum of fractions would depend on where it starts."""
+    end = np.r_[0, np.cumsum(np.rint(lengths * MICRO).astype(np.int64))]
+    return end, end[1:] + end[:-1]
+
+
+def ownership(plan, inventory, roads, outlines):
+    """Which stations stand on a bridge, and the bridge outlines by wall.
+
+    A wall stands on a bridge where it runs beside and along a raised road
+    inside the bridge's outline for a stretch of SPAN_M, or all of a shorter
+    wall. One that only crosses is a street wall. The whole wall is never asked:
+    it can leave the bridge and go on.
     """
+    way = plan["way"]
+    on = np.zeros(len(way), bool)
+    names = {}
     areas = []
     for row in outlines:
         for poly in row["area"]:
@@ -26,28 +46,18 @@ def ownership(inventory, roads, outlines):
             areas.append((row["key"], shape))
     segments = []
     widths = []
-    owners = []
-    for road, line, _, width, raised, below, _ in roads:
+    for _, line, _, width, raised, below, _ in roads:
         if raised and not below:
             for a, b in itertools.pairwise(line):
                 if not np.array_equal(a, b):
                     segments.append([a, b])
                     widths.append(width)
-                    owners.append(road)
     if not areas or not segments:
-        return {}
-    outlines = sh.STRtree([shape for _, shape in areas])
-    segments = np.asarray(segments, float)
-    owners = np.asarray(owners)
-    paths = sh.STRtree(sh.linestrings(segments))
-    width = np.array(widths)
-    tangent = np.diff(segments, axis=1)[:, 0]
-    length = np.linalg.norm(tangent, axis=1)
-    tangent /= length[:, None]
-    found = {}
-    for key, row in inventory.items():
+        return on, names
+
+    def eligible(row):
         tags = row.get("roles", {})
-        if (
+        return not (
             row["kind"] != "wall"
             or tags.get("area") == "yes"
             or tags.get("amenity") == "bench"
@@ -56,50 +66,68 @@ def ownership(inventory, roads, outlines):
             or any(
                 str(tags.get(k, "")).startswith(("0", "-")) for k in ("level", "layer")
             )
-        ):
-            continue
-        line = sh.LineString(row["line"])
-        near = outlines.query(line, predicate="dwithin", distance=1.0)
-        if not len(near):
-            continue
-        # A metre of plan tolerance at the edge allows for independent tracing.
-        shapes = outlines.geometries[near]
-        hits = sh.length(sh.intersection(sh.buffer(shapes, 1.0), line)) > 0
-        shapes = shapes[hits]
-        cover = sh.intersection(sh.buffer(sh.union_all(shapes), 1.0), line)
-        if cover.length < 0.75 * line.length:
-            continue
-        # Equal arc-length samples keep long straight sections as influential
-        # as tightly traced curves. A divider has raised ways on both sides.
-        n = max(2, int(np.ceil(line.length)))
-        points = sh.get_coordinates(
-            sh.line_interpolate_point(line, np.linspace(0, line.length, n + 1))
         )
-        axis = np.diff(points, axis=0)
-        axis /= np.maximum(np.linalg.norm(axis, axis=1)[:, None], 1.0e-8)
-        mid = (points[1:] + points[:-1]) / 2
-        samples = sh.points(mid)
-        i, j = paths.query(samples, predicate="dwithin", distance=0.5 * width.max() + 9)
-        near_path = sh.distance(samples[i], paths.geometries[j]) <= width[j] * 0.5 + 9
-        same = near_path & (abs((axis[i] * tangent[j]).sum(1)) > 0.91)
-        i, j = i[same], j[same]
-        if len(np.unique(i)) < 0.75 * n:
-            continue
-        # A route may bend or cross the extension of the wall well away
-        # from here. Give it one side per station, at its nearest point.
-        delta = segments[j, 0] - mid[i]
-        along = np.clip(-(delta * tangent[j]).sum(1), 0, length[j])
-        delta += tangent[j] * along[:, None]
-        order = np.lexsort((j, np.linalg.norm(delta, axis=1), owners[j], i))
-        same_way = owners[j[order[1:]]] == owners[j[order[:-1]]]
-        first = order[np.r_[True, (np.diff(i[order]) != 0) | ~same_way]]
-        left = (axis[i, 0] * delta[:, 1] - axis[i, 1] * delta[:, 0])[first]
-        both = np.intersect1d(i[first[left > 0]], i[first[left < 0]])
-        edge = sh.union_all(sh.boundary(shapes))
-        follows = sh.dwithin(samples, edge, 2.5).mean()
-        if follows >= 0.5 or len(both) >= n / 3:
-            found[key] = sorted({areas[k][0] for k in near[hits]})
-    return found
+
+    allowed = np.array([eligible(inventory[k]) for k in plan["members"]])
+    rows = np.flatnonzero(allowed[way])
+    if not len(rows):
+        return on, names
+    raw = plan["raw"].reshape(-1, 2, 2)[rows]
+    mid = raw.mean(1)
+    axis = raw[:, 1] - raw[:, 0]
+    axis /= np.maximum(np.linalg.norm(axis, axis=1)[:, None], 1.0e-8)
+    samples = sh.points(mid)
+    n = len(rows)
+
+    # A metre of plan tolerance at the edge allows for independent tracing.
+    shapes = [shape for _, shape in areas]
+    held, area = sh.STRtree(shapes).query(samples, predicate="dwithin", distance=1.0)
+    covered = np.zeros(n, bool)
+    covered[held] = True
+
+    segments = np.asarray(segments, float)
+    paths = sh.STRtree(sh.linestrings(segments))
+    width = np.array(widths)
+    tangent = np.diff(segments, axis=1)[:, 0]
+    length = np.linalg.norm(tangent, axis=1)
+    tangent /= length[:, None]
+    i, j = paths.query(samples, predicate="dwithin", distance=0.5 * width.max() + 9)
+    near_path = sh.distance(samples[i], paths.geometries[j]) <= width[j] * 0.5 + 9
+    same = near_path & (abs((axis[i] * tangent[j]).sum(1)) > 0.91)
+    i, j = i[same], j[same]
+    aligned = np.zeros(n, bool)
+    aligned[i] = True
+    # A road that ends short of a wall still points along it.
+    at = ((mid[i] - segments[j, 0]) * tangent[j]).sum(1)
+    beside = np.zeros(n, bool)
+    beside[i[(at >= 0) & (at <= length[j])]] = True
+
+    sound = covered & aligned
+    for k in np.unique(way[rows]):
+        # The stations of a wall are numbered along it.
+        sel = np.flatnonzero(way[rows] == k)
+        end, middle = chainage(plan["length"][rows[sel]])
+        # Every stretch of SPAN_M, or the whole of a shorter wall.
+        span = 2 * SPAN_M * MICRO
+        lo = np.arange(np.searchsorted(middle, middle[-1] - span) + 1)
+        hi = np.searchsorted(middle, middle[lo] + span, side="right")
+        along = np.r_[0, np.cumsum(sound[sel] * np.diff(end))]
+        passed = np.r_[0, np.cumsum(sound[sel] & beside[sel])]
+        stands = (4 * (along[hi] - along[lo]) >= 3 * (end[hi] - end[lo])) & (passed[hi] > passed[lo])
+        # A stretch ends with the bridge, but may miss it by a little between.
+        at = np.flatnonzero(sound[sel])
+        change = np.zeros(len(sel) + 1, int)
+        for a, b in zip(lo[stands], hi[stands]):
+            inside = at[np.searchsorted(at, a) : np.searchsorted(at, b)]
+            change[inside[0]] += 1
+            change[inside[-1] + 1] -= 1
+        found = np.cumsum(change[:-1]) > 0
+        if found.any():
+            on[rows[sel[found]]] = True
+            names[plan["members"][k]] = sorted(
+                {areas[a][0] for a in area[np.isin(held, sel[found])]}
+            )
+    return on, names
 
 
 def continuous(plan, station, triangle, offset, base):
@@ -220,7 +248,7 @@ def existing(f, faces):
         & (top <= 2.75)
         & ((abs(side) <= 1.0) | between)
     )
-    # Require close agreement somewhere on the run. A neighbouring
+    # Require close agreement within MATCH_M along the run. A neighbouring
     # bike path may have its own parallel parapet within one metre.
     result[stations[i[covered]]] = True
     strong = np.zeros_like(result)
@@ -229,8 +257,10 @@ def existing(f, faces):
     if len(hit):
         split = (np.diff(hit) != 1) | (np.diff(f["deckOwner"][hit]) != 0)
         for run in np.split(hit, np.flatnonzero(split) + 1):
-            if not strong[run].any():
-                result[run] = False
+            _, middle = chainage(np.linalg.norm(xy[:, 1] - xy[:, 0], axis=1)[np.isin(stations, run)])
+            sure = np.r_[-np.inf, middle[strong[run]], np.inf]
+            k = np.searchsorted(sure, middle)
+            result[run] = np.minimum(middle - sure[k - 1], sure[k] - middle) <= 2 * MATCH_M * MICRO
     return result
 
 
@@ -287,12 +317,11 @@ def abutments(plan, model, footprint, inventory, roads, caps):
     return top, drop
 
 
-def seat(plan, model, caps, hosts, roofs):
+def seat(plan, model, caps, raised, roofs):
     """Use a continuous band of graded road. Withhold unsupported pieces."""
     if model["seatedDeck"].any() or model["deckOffset"].any():
         raise ValueError("Unexpected prior deck placement in map arm")
     f = unmounted(model)
-    raised = np.isin(plan["members"], list(hosts))[plan["way"]]
     f.update(
         elevated=model["elevated"] | raised,
         withheld=raised.copy(),

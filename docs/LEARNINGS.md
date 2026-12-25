@@ -351,6 +351,21 @@ triangles was a simplification, not part of the fix. When a tolerance
 absorbs a disagreement between two representations of one thing, look for
 a way to make them one representation.
 
+### A tie nobody decides is decided by something far away
+
+Shortening one wall moved the ground beside it 127 m from the cut. Nothing
+real reached that far: the survey values going in were the same. The ground
+beside walls is a grid, a grid's squares can be split along either diagonal,
+and the triangulator took one or the other depending on every point of the
+200 m square. Of 11,680 links that differed, 11,678 were such diagonals.
+Deciding every tie by position alone (`settle`, surface.py) stopped it at
+10 m. When something changes far from an edit, compare the inputs first, then
+look for equal choices.
+
+The second cause was one yes or no for a whole connected patch: a wall's end
+could turn it 115 m away, by 41 cm. Without those votes the ground agreed
+with the survey as well as with them.
+
 ### Profile before tuning, and make repeated work see only its part
 
 At a 4 m grid the benchmark took 66 s, 46 of them uniting every road

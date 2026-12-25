@@ -1,4 +1,4 @@
-"""Prepare the connected-wall observations from an existing, surveyed WorldKit place.
+"""Prepare the wall observations from an existing, surveyed WorldKit place.
 
 Use only the map, raster, EPT first returns and ground classifications.
 No repair list, inferred flag, emitted mesh or reference is a survey input.
@@ -122,10 +122,11 @@ def source_info(action, path):
     )
 
 
-# The fit meshes the ground in squares of this side (fit/blocks.py). A wall
-# shapes the ground this far from it (fit/reach.py), and where two survey cells
-# meet that ground is blended this far past their side (fit/surface.py).
-SQUARE_M, REACH_M, BLEND_M = 200, 22, 15
+# A wall shapes the ground this far from it (fit/reach.py), and where two survey
+# cells meet that ground is blended this far past their side (fit/surface.py).
+REACH_M, BLEND_M = 22, 15
+# A block fits walls this far past the cells it holds (near_walls).
+NEAR_M = 50
 
 
 def centers(lines):
@@ -143,11 +144,11 @@ def centers(lines):
 
 def automatic_groups(inventory):
     """Every structure reads the same fixed cells, so one group holds them all."""
-    return {"c": sorted({r["owner"] for r in inventory.values() if r["owner"] != "adjacent"})}
+    return {"c": sorted({r["owner"] for r in inventory.values()})}
 
 
 def plan_grid(inventory, groups, *, building=False):
-    """Give each connected structure one group of observation cells."""
+    """Give the walls of each group their observation cells."""
     tiles = {}
     used = set()
     allocated = set()
@@ -163,7 +164,7 @@ def plan_grid(inventory, groups, *, building=False):
         used.update(areas)
         names = {r["network"] for r in inventory.values() if r["owner"] in areas}
         if not names or allocated.intersection(names):
-            raise ValueError(f"Missing or divided connected structure in {group}")
+            raise ValueError(f"Missing or divided walls in {group}")
         allocated.update(names)
         a = sh.union_all(
             [
@@ -296,39 +297,22 @@ def raw(file, origin, scale, surface_ways):
     return ways
 
 
-def squares(line):
-    """The squares whose ground a wall shapes."""
-    low = np.floor((np.array(line.bounds[:2]) - REACH_M) / SQUARE_M).astype(int)
-    high = np.floor((np.array(line.bounds[2:]) + REACH_M) / SQUARE_M).astype(int)
-    for x in range(low[0], high[0] + 1):
-        for y in range(low[1], high[1] + 1):
-            square = sh.box(x * SQUARE_M, y * SQUARE_M, (x + 1) * SQUARE_M, (y + 1) * SQUARE_M)
-            if sh.dwithin(line, square, REACH_M):
-                yield x, y
-
-
-def held_walls(lines, groups, selected, cells):
-    """Of the walls a place fits, those a block does: each that reaches the
-    cells the block holds, with all it is joined to, all that shape a square of
-    ground it does, and theirs. A square's points are meshed at once, and heights
-    are carried through ground that meets, so with fewer a wall's ground would
-    come out differently from the whole place's."""
+def near_walls(source, cells):
+    """The walls a block fits: of each, the segments within NEAR_M of the cells
+    the block holds and what lies between them, cut at the map's own points. A
+    cut end can change the wall 20 m from it (parapets.py) and the ground
+    REACH_M + BLEND_M beyond, so past the edge of the ring the block holds and
+    never on its own land. A wall mapped as an area is one body (footprint.py),
+    so it is never cut."""
     held = sh.union_all([sh.box(*cell) for cell in cells])
-    shaped = {k: list(squares(lines[k])) for k in selected}
-    sharing = {}
-    for k, own in shaped.items():
-        for square in own:
-            sharing.setdefault(square, []).append(k)
-    todo = [k for k in selected if lines[k].intersects(held)]
-    found = set()
-    while todo:
-        k = todo.pop()
-        if k not in found:
-            found.add(k)
-            todo += groups[k]
-            for square in shaped[k]:
-                todo += sharing[square]
-    return found
+    sh.prepare(held)
+    near = {}
+    for k, (p, tags, refs) in source.items():
+        close = np.flatnonzero(sh.dwithin(sh.linestrings(np.stack((p[:-1], p[1:]), 1)), held, NEAR_M))
+        if len(close):
+            part = slice(None) if tags.get("area") == "yes" else slice(close[0], close[-1] + 2)
+            near[k] = (p[part], tags, refs[part])
+    return near
 
 
 def relate(items, polys):
@@ -354,24 +338,22 @@ def relate(items, polys):
 
 
 def census(source, zones, data, cells=None):
+    if cells is not None:
+        source = near_walls(source, cells)
     lines = {k: sh.LineString(r[0]) for k, r in source.items()}
-    groups = components(source, 0.25)
     inside = {
         k: z
         for k, l in lines.items()
         for z, g in zones.items()
         if l.intersection(g).length > 1.0e-4
     }
-    selected = {k for key in inside for k in groups[key]}
-    if cells is not None:
-        selected = held_walls(lines, groups, selected, cells)
+    source = {k: r for k, r in source.items() if k in inside}
+    groups = components(source, 0.25)
     print(
         "raw wall ways",
         len(lines),
         "positive-length intersections",
         len(inside),
-        "including connected",
-        len(selected),
         "buildings",
         len(data["buildings"]),
     )
@@ -384,13 +366,12 @@ def census(source, zones, data, cells=None):
             "line": r[0].tolist(),
             "length": lines[k].length,
             "network": groups[k][0],
-            "owner": inside.get(k, "adjacent"),
+            "owner": inside[k],
             "members": groups[k],
             "closed": lines[k].is_closed,
             "simple": lines[k].is_simple,
         }
         for k, r in source.items()
-        if k in selected
     }
     relate(rows, data["buildings"])
     return rows
@@ -968,7 +949,7 @@ def cloud(here, folder, sources, scale, origin):
 
 def plan(place, here, *cells):
     """Write what the fit takes from the map: of the whole place, or of the
-    walls that reach the cells a block holds. Return the digest of each file."""
+    walls near the cells a block holds. Return the digest of each file."""
     field = here / "field"
     field.mkdir(parents=True)
     sp.run(

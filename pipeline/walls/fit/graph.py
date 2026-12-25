@@ -62,10 +62,11 @@ def network(rows, step=0.65, tol=0.25):
                     gap = ls[j].distance(xy)
                     if gap > tol + 0.000003:
                         continue
-                    d = ls[j].project(xy)
-                    lens = np.linalg.norm(np.diff(b, axis=0), axis=1)
-                    segment = min(np.searchsorted(lens.cumsum(), d), len(b) - 2)
-                    h = (b[segment + 1] - b[segment]) / lens[segment]
+                    v = np.diff(b, axis=0)
+                    lens = np.linalg.norm(v, axis=1)
+                    share = np.clip(((p - b[:-1]) * v).sum(1) / lens**2, 0.0, 1.0)
+                    segment = np.linalg.norm(b[:-1] + share[:, None] * v - p, axis=1).argmin()
+                    h = v[segment] / lens[segment]
                     if gap > 3.0e-6 and abs(along @ h) > 0.94:
                         e = min([0, -1], key=lambda z: np.linalg.norm(b[z] - p))
                         diff = b[e] - p
@@ -79,7 +80,7 @@ def network(rows, step=0.65, tol=0.25):
                             continue
                         at = ids[j][e]
                     else:
-                        t = np.clip((d - sum(lens[:segment])) / lens[segment], 0.0, 1.0)
+                        t = share[segment]
                         values = knots[j, segment]
                         q, at = min(values, key=lambda z: abs(z[0] - t))
                         if abs(t - q) * lens[segment] > min(0.40, 0.45 * lens[segment]):
@@ -142,34 +143,34 @@ def network(rows, step=0.65, tol=0.25):
     keys = []
     raw = []
     flags = []
+    segments = []
     for k, j, a, b in basis:
+        # The samples of a map segment stand where they would without joints.
+        # A joint adds its own and takes the place of one nearer than a third
+        # of a step, so it moves nothing farther along.
         chain = sorted(knots[k, j])
+        fractions = np.array([t for t, _ in chain])
+        parts = math.ceil(np.linalg.norm(b - a) / step)
+        even = np.arange(1, parts) / parts
+        free = (abs(even[:, None] - fractions) > 1 / (3 * parts)).all(1)
+        even = even[free]
         for (l, ii), (r, jj) in itertools.pairwise(chain):
             x, y = labels[ii], labels[jj]
-            base = a + (b - a) * l
-            stop = a + (b - a) * r
-            P = anchors[x]
-            Q = anchors[y]
-            if x == y or np.linalg.norm(P - Q) < 1.0e-4:
+            if x == y or np.linalg.norm(anchors[x] - anchors[y]) < 1.0e-4:
                 # Reject any joint that would erase the physical edge.
                 raise ValueError(("collapse", k, j, l, r, x, y))
-            n = math.ceil(
-                max(np.linalg.norm(P - Q), np.linalg.norm(stop - base)) / step
-            )
+            between = even[(even > l) & (even < r)]
+            stops = [a + (b - a) * t for t in (l, *between, r)]
             index = x
-            for a0 in range(n):
-                at = y if a0 == n - 1 else len(anchors)
+            for start, stop in itertools.pairwise(stops):
+                at = y if stop is stops[-1] else len(anchors)
                 if at != y:
-                    anchors.append(P + (Q - P) * ((a0 + 1) / n))
+                    anchors.append(stop)
                 edges.append([index, at])
                 keys.append(k)
-                raw.append(
-                    [
-                        *(base + (stop - base) * (a0 / n)),
-                        *(base + (stop - base) * ((a0 + 1) / n)),
-                    ]
-                )
+                raw.append([*start, *stop])
                 flags.append([int(index < A), int(at < A)])
+                segments.append(j)
                 index = at
     return (
         np.array(anchors),
@@ -177,7 +178,28 @@ def network(rows, step=0.65, tol=0.25):
         np.array(keys),
         np.array(raw),
         np.array(flags, bool),
+        np.array(segments),
     )
+
+
+def tops(line, runs, raw, segment):
+    """The top at both ends of each station, and the top and foot at its middle,
+    from a wall's runs. A place is its map segment and the share of it, in whole
+    2**-32ths: exact, so the same wherever the line begins."""
+    line = np.asarray(line)
+
+    def along(points, segment):
+        a = line[segment]
+        v = line[segment + 1] - a
+        return segment + np.rint(((points - a) * v).sum(1) / (v * v).sum(1) * 2.0**32) / 2.0**32
+
+    s = np.r_[along(runs[:, :2], runs[:, 7].astype("i")), len(line) - 1.0]
+    height = np.r_[runs[:, 2], runs[-1, 5]]
+    ends = np.c_[along(raw[:, :2], segment), along(raw[:, 2:], segment)]
+    middle = along(raw[:, :2] * 0.5 + raw[:, 2:] * 0.5, segment)
+    drop = runs[np.searchsorted(s[1:], middle), 6]
+    top = np.interp(middle, s, height)
+    return np.interp(ends, s, height), top - drop, top, drop
 
 
 def assemble():
@@ -193,12 +215,13 @@ def assemble():
     tags = []
     nets = []
     flags = []
+    segments = []
     length = 0
     failed = []
     for gi, (group, r) in enumerate(nw.items()):
         ks = r["keys"]
         try:
-            v, e, k, b, flag = network([w[key] for key in ks])
+            v, e, k, b, flag, segment = network([w[key] for key in ks])
             assert len(np.unique(k)) == len(ks)
             assert (
                 connected_components(
@@ -217,14 +240,15 @@ def assemble():
         nets.append(np.full(len(e), gi))
         raw.append(b)
         flags.append(flag)
+        segments.append(segment)
         seen += ks
     print("percent grouped", len(seen), len(w), "failures", len(failed), failed[:10])
     if failed:
         save(home / "graphs/errors.json", failed)
         raise ValueError("connectivity")
     assert sorted(seen) == sorted(w)
-    v, e, raw, tags, nets, flags = map(
-        np.concatenate, [nodes, edges, raw, tags, nets, flags]
+    v, e, raw, tags, nets, flags, segments = map(
+        np.concatenate, [nodes, edges, raw, tags, nets, flags, segments]
     )
     pairs, angle, degree = sectors(v, e)
     lx = np.linalg.norm(raw[:, 2:] - raw[:, :2], axis=1)
@@ -261,6 +285,7 @@ def assemble():
         edge=e.astype("i"),
         raw=raw,
         way=tags.astype("i"),
+        segment=segments.astype("i"),
         network=nets.astype("i"),
         mapnode=flags,
         pairs=pairs,

@@ -11,7 +11,7 @@ import triangle
 from blocks import blocks
 from field import fitting_tiles, home
 from solids import miter
-from surface import readz, unpack_mesh, worldmesh, writez
+from surface import readz, settle, unpack_mesh, worldmesh, writez
 
 
 def guides(f, r=0.82):
@@ -158,7 +158,7 @@ def arrange(a, f, rule):
     zz = np.concatenate((gp, z[inner]))
     result = triangle.triangulate({"vertices": pp, "segments": seg}, "pQc")
     v = result["vertices"]
-    new = result["triangles"]
+    new = settle(result["triangles"], np.rint((pp - lo) * 1.0e5), seg)
     if len(v) != len(pp) or not np.array_equal(pp, v):
         raise ValueError(("unexpected additional vertices", len(pp), len(v)))
     center = v[new].mean(1)

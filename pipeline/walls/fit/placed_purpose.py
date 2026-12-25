@@ -33,7 +33,7 @@ def installed(indices, sections, model, placed):
             or model["deckUnknown"][station].any()
         ):
             raise ValueError("Invalid map bridge ownership")
-        direct = np.isin(station, road.get("bridgeStations", station))
+        direct = np.isin(station, road["bridgeStations"])
     seen = set()
     state = np.full(len(station), "none", dtype="U12")
     state[model["deckUnknown"][station]] = "unverified"

@@ -258,7 +258,7 @@ def cap_check(caps):
     return check
 
 
-def reconcile(plan, model, geom, supports, records, map_hosts=None):
+def reconcile(plan, model, geom, supports, records, raised):
     """Recompute only the short bearing plates at direct wall/road contacts."""
     from bridge_support import building_index, edges
 
@@ -287,7 +287,7 @@ def reconcile(plan, model, geom, supports, records, map_hosts=None):
     if "mapRise" in model:
         from parapets import existing, seat
 
-        if map_hosts is None or any(
+        if any(
             "roofs" not in row or "upright" not in row for row in records
         ):
             raise ValueError(
@@ -296,7 +296,7 @@ def reconcile(plan, model, geom, supports, records, map_hosts=None):
         roofs = np.asarray([t for row in records for t in row["roofs"]], float).reshape(
             -1, 3, 3
         )
-        f = seat(plan, model, triangles, map_hosts, roofs)
+        f = seat(plan, model, triangles, raised, roofs)
         faces = np.asarray(
             [t for row in records for t in row["upright"]], float
         ).reshape(-1, 3, 3)

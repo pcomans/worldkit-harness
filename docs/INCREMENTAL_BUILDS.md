@@ -249,12 +249,21 @@ few files ([survey-plan.mjs](../pipeline/walls/transfer/survey-plan.mjs)), made
 in seconds before every fit. Its key holds them, the survey's identity and the
 fitter's own code. The code that makes them can change, and a saved fit stays
 good while they come out the same. A block's key also holds its cells: only the
-walls that reach them are fitted, with all that are joined to them or shape
-ground in the same 200 m square (`held_walls`,
-[observe.py](../pipeline/walls/transfer/observe.py)). With those they come out
-as in a fit of the whole place. One thing still depends on the walls elsewhere:
-a deck is measured from the nearest survey cell the fit has, so a long bridge
-by a wall can be read from another cell in another block. The join refuses that.
+walls within 50 m of them are fitted, each from the first such stretch to the
+last, and one mapped as an area whole (`near_walls`,
+[observe.py](../pipeline/walls/transfer/observe.py)). What the fit decides about
+a spot it reads from the wall near it, not from the whole of it: where its
+samples stand from the map segment they are on (`network`,
+[graph.py](../pipeline/walls/fit/graph.py)), and whether it stands on a bridge from
+20 m of it (`ownership`, [parapets.py](../pipeline/walls/transfer/parapets.py)),
+and whether the bridge's own railing is that wall from 75 m (`existing`, there).
+[wall_reach.py](../tests/wall_reach.py) asks all three. The use a wall is given in `walls.json` (retaining, seat, guard) is
+judged over the stretch a block has, and can differ between two blocks: it is a
+label, and changes nothing drawn. Two things can still read farther. A deck is
+measured from the nearest survey cell the fit has, so a long bridge by a wall can
+be read from another cell in another block. And where a wall runs between decks at
+two heights, which one it stands on is chosen along all of its stretch on the
+bridge (`continuous`, parapets.py). The join refuses blocks that differ by it.
 
 The place's roads and the field get heights through functions of the
 steps that call them. Their keys do not hold those heights, so they stay

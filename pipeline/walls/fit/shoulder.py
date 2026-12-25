@@ -11,7 +11,7 @@ from reach import loadmore
 from smooth import ease
 from surface import unpack_mesh
 from swaths import basis
-from terrace import read_full, write_full
+from full_graph import read_full, write_full
 from treatment import recipe
 
 

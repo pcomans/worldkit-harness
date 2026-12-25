@@ -181,7 +181,7 @@ class Surface:
     grade = None
     blend = 2.0
 
-    def __init__(self, run, label, rule, bodies, track, scope, raised=(), caps=None):
+    def __init__(self, run, label, rule, bodies, track, scope, raised, caps):
         from blocks import blocks
         from field import tiles
         from treatment import recipe
@@ -189,13 +189,10 @@ class Surface:
         self.model = recipe(label)
         if caps is not None and len(caps):
             self.clearance = DeckClearance(caps)
-        # Use the same ground exclusion as a mapped opening for the
-        # entire bridge wall. Keep the sealed terrain model intact. Its
+        # Use the same ground exclusion as a mapped opening where a wall
+        # stands on a bridge. Keep the sealed terrain model intact. Its
         # triangulation and shoulder guides were computed together.
-        if raised:
-            with np.load(run / "graphs/plan.npz") as p:
-                mask = np.isin(p["members"], list(raised))[p["way"]]
-            track = track[~mask[track[:, 0].astype(int)]]
+        track = track[~raised[track[:, 0].astype(int)]]
         if bodies:
             with np.load(run / "graphs/plan.npz") as p:
                 area = np.isin(p["members"], list(bodies))[p["way"]]

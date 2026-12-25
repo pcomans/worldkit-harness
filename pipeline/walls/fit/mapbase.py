@@ -5,6 +5,7 @@ import subprocess
 import numpy as np
 import shapely as sh
 from field import footprints, home, ledger, order, origin, read, sample, save
+from graph import tops
 from ownership import covering_cells
 from swaths import basis
 
@@ -122,24 +123,16 @@ def profiles(plan):
     top = np.zeros((len(plan["raw"]), 2))
     bottom = top.copy()
     middle = top.copy()
-    raw = plan["raw"].reshape(-1, 2, 2)
     starts = np.r_[0, np.cumsum(np.bincount(plan["way"]))]
     # Station ids are grouped by network, so gather by stable sort.
     ids = np.argsort(plan["way"], kind="stable")
     for i, (key, r) in enumerate(w.items()):
         sel = ids[starts[i] : starts[i + 1]]
         assert (plan["way"][sel] == i).all()
-        d = np.r_[0, np.cumsum(plan["length"][sel])]
-        runs = np.array(data[key])
-        lens = np.linalg.norm(runs[:, 3:5] - runs[:, :2], axis=1)
-        s = np.r_[0, np.cumsum(lens)]
-        assert abs(s[-1] - d[-1]) < 0.001
-        top[sel] = np.interp(np.c_[d[:-1], d[1:]], s, np.r_[runs[:, 2], runs[-1, 5]])
-        mid = (d[:-1] + d[1:]) * 0.5
-        middle[sel, 0] = np.interp(mid, s, np.r_[runs[:, 2], runs[-1, 5]])
-        byrun = np.searchsorted(s[1:], mid)
-        bottom[sel] = top[sel] - runs[byrun, 6, None]
-        middle[sel, 1] = middle[sel, 0] - runs[byrun, 6]
+        top[sel], middle[sel, 1], middle[sel, 0], drop = tops(
+            r["line"], np.array(data[key]), plan["raw"][sel], plan["segment"][sel]
+        )
+        bottom[sel] = top[sel] - drop[:, None]
     survey = np.load(home / "graphs/survey.npz")
     foot = survey["foot"]
     width = np.where(survey["retaining"], 0.4, 0.3)
@@ -150,7 +143,7 @@ def profiles(plan):
         topmid=middle[:, 0],
         base=middle[:, 1],
         foot=foot,
-        xy=raw,
+        xy=plan["raw"].reshape(-1, 2, 2),
         width=width,
     )
     print(len(w), "mapped class controls", sum(map(len, data.values())), "top runs")

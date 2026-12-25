@@ -5,11 +5,10 @@ import time
 import numpy as np
 import relief
 from grade_graph import folderresult, loadgraph
-from patchgrow import raw_input
-from reach import loadmore
+from reach import loadmore, raw_input
 from scipy.spatial import cKDTree
 from smooth import ease
-from terrace import read_full, write_full
+from full_graph import read_full, write_full
 from treatment import recipe
 
 
@@ -63,7 +62,7 @@ def create(name, source, variants):
     z = read_full(g, more, source)
     guide = np.load(folderresult / source / "guide.npy")
     packet = areas(g, f)
-    a = raw_input(g, full=17.0, outer=19.0)
+    a = raw_input(g)
     for tag, opt in variants.items():
         out = folderresult / tag
         if (out / "meta.json").exists():

@@ -8,7 +8,7 @@ from blocks import P
 from field import I, home
 from grade_graph import folderresult
 from surface import unpack_mesh
-from terrace import graph24, read_full, write_full
+from full_graph import graph24, read_full, write_full
 
 librelief = ct.CDLL(str(home / "reliefgrade.so"))
 librelief.adjust_v2.argtypes = [P, I, P, I, P, P, P, P, P, P]
@@ -113,7 +113,7 @@ def original_heights(g, more):
 
 
 def create(name, source, variants):
-    g, more, a, e, d, _w = graph24(name)
+    g, more, a, e, d = graph24(name)
     x = read_full(g, more, source)
     initial = (
         original_heights(g, more)

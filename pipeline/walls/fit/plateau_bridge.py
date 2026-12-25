@@ -8,7 +8,7 @@ from field import home
 from grade_graph import folderresult, loadgraph
 from reach import loadmore
 from smooth import ease
-from terrace import read_full, write_full
+from full_graph import read_full, write_full
 from treatment import recipe
 
 

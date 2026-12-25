@@ -9,13 +9,34 @@ import shapely as sh
 from blocks import blocks
 from field import fitting_tiles, home, nearest, origin, read, save
 from grade_detail import gridkey
-from grade_graph import foldergraph, loadgraph
-from patchgrow import raw_input
+from grade_graph import foldergraph, loadgraph, values
 from skin import blockers as obstacles
 from skin import sample_surface
 from smooth import ease
 from surface import unpack_mesh, writez
 from treatment import recipe
+
+
+def raw_input(graph):
+    inner, full, outer = 0.08, 17.0, 19.0
+    a = values(
+        graph,
+        limit=8.5,
+        negative=0.4,
+        full=full,
+        inner=inner,
+        outer=outer,
+        seed=0.19,
+        trust=0.5,
+        erosion=0.84,
+    )
+    # Participation varies with the observed support. A plane that continues beyond the final blend still matters for linkage.
+    a[:, 8] = (
+        graph["free"]
+        * ease((graph["distance"] - inner) / 0.28)
+        * ease((outer - graph["distance"]) / (outer - full))
+    )
+    return a
 
 
 def surrounds(point, lo, upper, lower):
@@ -110,7 +131,7 @@ def exterior(tile, pts, d, z, usable):
             "xy": pts[use],
             "planes": data,
         }
-        out[use] = raw_input(temp, full=17.0, outer=19.0)
+        out[use] = raw_input(temp)
     if (~use).any():
         a = surrounds(pts[~use], xy - 750, top * 0.01 + 30.0, low * 0.01 + 30.0)
         dz = a[:, 0] - z[~use]
@@ -221,7 +242,8 @@ def extend(name, src):
     if np.max(abs(pts[i[inv], 2] - pts[:, 2])) > 1e-5:
         raise ValueError("elevation mismatch along square boundary")
     ids0 = np.r_[np.arange(n0, dtype="i"), inv + n0]
-    links = ids0[np.concatenate(links)]
+    links = np.sort(ids0[np.concatenate(links)], 1)
+    links = links[np.lexsort((links[:, 1], links[:, 0]))]
     if np.max(links) >= len(i) + n0:
         raise RuntimeError("index bounds")
     np.save(out / "points.npy", pts[i])

@@ -10,7 +10,7 @@ from grade_graph import folderresult, loadgraph
 from reach import loadmore
 from shoulder import prepare_ownership
 from smooth import ease
-from terrace import read_full, write_full
+from full_graph import read_full, write_full
 from treatment import recipe
 
 

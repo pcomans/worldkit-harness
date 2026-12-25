@@ -2,6 +2,9 @@
 // No truth, terrain identity flags or target-specific coordinates.
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <queue>
+#include <utility>
 #include <vector>
 using namespace std;
 struct Vertex {
@@ -53,20 +56,26 @@ extern "C" int relax(const Vertex* p, int n, const int* pair, int m,
     }
     coherence[i] = good / max(.5f, den);
   }
-  vector<int> wave;
-  wave.reserve(n);
+  // Trust reaches at most 16 m along the ground from the point that earned it.
+  const float far = 16.f;
+  vector<float> gone(n, far + 1.f);
+  priority_queue<std::pair<float, int>, vector<std::pair<float, int>>, greater<>> wave;
   for (int i = 0; i < n; i++)
     if (p[i].anchor > .5f && p[i].quality > .35f && p[i].active > .1f) {
-      seeded[i] = 1;
-      wave.push_back(i);
+      gone[i] = 0;
+      wave.push({0.f, i});
     }
-  for (size_t r = 0; r < wave.size(); r++) {
-    int i = wave[r];
+  while (!wave.empty()) {
+    auto [at, i] = wave.top();
+    wave.pop();
+    if (at > gone[i]) continue;
+    seeded[i] = 1;
     for (int k = offsets[i]; k < offsets[i + 1]; k++) {
       auto& a = arcs[k];
-      if (a.affinity && !seeded[a.id]) {
-        seeded[a.id] = 1;
-        wave.push_back(a.id);
+      float x = p[a.id].x - p[i].x, y = p[a.id].y - p[i].y, to = at + sqrt(x * x + y * y);
+      if (a.affinity && to <= far && to < gone[a.id]) {
+        gone[a.id] = to;
+        wave.push({to, a.id});
       }
     }
   }

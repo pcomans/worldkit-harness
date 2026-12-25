@@ -1,14 +1,26 @@
-"""Allow a proposed survey surface to end on evidence well outside the search seed."""
+"""Heights over the fitted ground and the wider ground round it, read and written as one."""
 
 import time
 
 import numpy as np
 from blocks import compress, unpack
-from candidates import read_grade
 from field import read, save
 from grade_graph import folderresult, loadgraph
-from patchgrow import fit, grow, raw_input
-from reach import loadmore
+from reach import loadmore, raw_input
+
+
+def read_grade(graph, grade):
+    m = graph["meta"]
+    path = folderresult / grade
+    info = read(path / "meta.json")
+    if m["hash"] != info["hash"] or m["regions"] != info["regions"]:
+        raise ValueError(("undeclared compatibility", grade))
+    v = np.concatenate([unpack(path / (key + ".zst"), "f") for key, l in m["cells"]])
+    k = graph["inverse"]
+    z = np.full(len(graph["xy"]), np.nan, "f")
+    z[k] = v
+    assert np.array_equal(z[k], v) and np.isfinite(z).all()
+    return z
 
 
 def graph24(name):
@@ -16,13 +28,12 @@ def graph24(name):
     meta = more["meta"]
     src = meta["core"]
     g = loadgraph(src)
-    old = raw_input(g, full=17.0, outer=19.0)
+    old = raw_input(g)
     assert len(old) == meta["coreCount"] and meta["hash"] == g["meta"]["hash"]
     a = np.concatenate([old, more["points"]])
     pair = np.concatenate([g["pair"], more["pair"]])
     d = np.concatenate([g["distance"], more["distance"]])
-    w = np.select([d <= 1.5, d <= 6.0], [0.0625, 0.25], 1.0).astype("f")
-    return g, more, a, pair, d, w
+    return g, more, a, pair, d
 
 
 def write_full(g, more, name, tag, config, z, start):
@@ -84,12 +95,3 @@ def read_full(g, more, tag):
     if not np.array_equal(z2[inv], vals):
         raise ValueError("different values along boundary")
     return np.r_[z1, z2]
-
-
-def propose(name, tag):
-    """Fit the broad proposal. The next join scores it against the local grade."""
-    start = time.time()
-    g, more, points, edges, _distance, weights = graph24(name)
-    stats = grow(points, edges, weights)
-    heights = fit(points, stats, edges)[:, 0]
-    write_full(g, more, name, tag, {"method": "wide", "mode": "broad"}, heights, start)

@@ -1,4 +1,4 @@
-"""Build, run and verify the shared connected-wall fitter on a map and survey."""
+"""Build, run and verify the shared wall fitter on a map and survey."""
 
 import hashlib
 import json
@@ -19,15 +19,11 @@ from fit.pure_fit import height_policies
 KERNELS = {
     "contacts": "contacts_core",
     "distance": "distance",
-    "joincost": "outercost2",
-    "patchgrow": "growcore",
     "propagate": "graphfit",
     "relief": "reliefgrade",
     "ridge": "crestfit",
     "skin": "localfit",
     "swaths": "cross_sections",
-    "trend": "l1grade",
-    "groupscore": "groupscore",
 }
 OPENMP = {"propagate", "ridge", "skin"}
 
@@ -211,7 +207,7 @@ def install(folder):
 
 
 def stage(
-    source, dest, train_count, scale=None, height_policy="support", *, fine_trend=False
+    source, dest, train_count, scale=None, height_policy="support"
 ):
     if height_policy not in height_policies():
         raise ValueError(f"Unknown wall height policy {height_policy!r}")
@@ -259,8 +255,6 @@ def stage(
     run = {"development": dev, "reserved": reserved, "height_policy": height_policy}
     if building:
         run["build"] = True
-    if fine_trend:
-        run["fine_trend"] = True
     identity = conversion(source, dest, train_count, files)
     if building and not identity:
         raise ValueError("Missing survey binding for a regular build")

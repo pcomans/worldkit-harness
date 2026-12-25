@@ -1,4 +1,4 @@
-"""Place an entire connected fit in the captured survey world, without editing GLBs."""
+"""Place an entire fit in the captured survey world, without editing GLBs."""
 
 import argparse
 import hashlib
@@ -282,6 +282,7 @@ def assemble(run, context, records, label, outlines=None):
     keys = list(inventory)
     if keys != list(p["members"]):
         raise ValueError("Plan order differs from inventory")
+    raised = np.zeros(len(p["way"]), bool)
     hosts = {}
     caps = None
     if "mapRise" in model:
@@ -292,8 +293,8 @@ def assemble(run, context, records, label, outlines=None):
                 "Map arm requires --osm with the capture's original extract"
             )
         roads = read(run / "graphs/context.json")["ways"]
-        hosts = ownership(inventory, roads, outlines)
-    geom, supports, mounted = reconcile(p, model, geom, supports, records, hosts)
+        raised, hosts = ownership(p, inventory, roads, outlines)
+    geom, supports, mounted = reconcile(p, model, geom, supports, records, raised)
     clear = np.zeros(len(p["way"]), bool)
     cut = clear.copy()
     if "mapRise" in model:
@@ -414,13 +415,11 @@ def assemble(run, context, records, label, outlines=None):
         }
         if bridges:
             summary[key]["roadContact"].update(
-                bridgeOutlines=bridges, withheld=missing, existing=provided
+                bridgeOutlines=bridges,
+                bridgeStations=np.unique(i[raised[i]]).tolist(),
+                withheld=missing,
+                existing=provided,
             )
-            if len(names) > 1:
-                # Only some runs of a split way may be deck mounted.
-                summary[key]["roadContact"]["bridgeStations"] = np.unique(
-                    i[np.isin(p["members"][p["way"][i]], list(hosts))]
-                ).tolist()
         if omitted or cut[i].any():
             summary[key]["roadContact"].update(
                 abutments=[
@@ -483,8 +482,7 @@ def assemble(run, context, records, label, outlines=None):
                 )
                 groups[(key, material, False, True)].append((centers[station], mesh))
     packed, sections = pack(records, groups, track)
-    # The terrain patch uses solver IDs. A bridge may carry just one run.
-    return packed, summary, sections, scope, caps, set(hosts)
+    return packed, summary, sections, scope, caps, raised
 
 
 def pack(records, groups, track):
