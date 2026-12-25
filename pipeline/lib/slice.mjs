@@ -9,7 +9,8 @@ import { keepOffMm } from "./tiles3d-write.mjs";
 import { ClipType, combine, intersect } from "./booleans.mjs";
 import { bounds, boundsOverlap, rectangle } from "./geometry.mjs";
 import { CUT, OUTSIDE, borderEdges, createSurvey, meshTile } from "./far-mesh.mjs";
-import { GroundCellFailure, cutTriangles, partitionBand } from "./ground-partition.mjs";
+import { at, cutBand } from "./cut-band.mjs";
+import { cutTriangles } from "./ground-partition.mjs";
 import { invariant, round3 } from "./util.mjs";
 import { topAt } from "./barrier-tops.mjs";
 import { HEIGHT_UNITS } from "./slice-stats.mjs";
@@ -37,15 +38,6 @@ export const LEVEL0 = LEVELS[0];
 // { vertical_tolerance_m }. Returns the level's { [key]: m }.
 export function levelTolerances(tolerances, level) {
   return Object.fromEntries(Object.entries(tolerances).map(([key, m]) => [key, round3((m * level.vertical_tolerance_m) / LEVEL0.vertical_tolerance_m)]));
-}
-
-// Runs `mesh`, an error in it said with where.
-function at(where, mesh) {
-  try {
-    return mesh();
-  } catch (error) {
-    throw new Error(`${where}: ${error.message}`, { cause: error });
-  }
 }
 
 /**
@@ -242,35 +234,6 @@ function boxIndex(boxes) {
     over(box, (at) => buckets.get(at)?.forEach((k) => found.add(k)));
     return [...found].filter((k) => boundsOverlap(box, boxes[k]));
   };
-}
-
-/** One band of the partition from its job (planPartition): { words,
- * cutCells }, its cells written to the job's; or { failed: { cell, error } },
- * the cell of the partition's grid it stops at. */
-export function cutBand({ rows, columns, gridM, clip, shift: [sx, sy], quarters, owned, terrain, owners, layers, cells }) {
-  const shift = (polygons) => polygons.map((polygon) => polygon.map((ring) => ring.map(([x, y]) => [x - sx, y - sy])));
-  const quarterAt = new Map(quarters.map((quarter) => [quarter.k, quarter]));
-  const boxesOf = new Map([...layers].map(([index, { polygons }]) => [index, polygons.map((polygon) => bounds([polygon]))]));
-  const cut = [];
-  for (const o of owners) {
-    const { name, rect, box } = quarterAt.get(owned.quarter[o]);
-    const layer = layers.get(owned.layer[o]);
-    if (!layer) {
-      cut.push({ id: `${name}|terrain`, owner: o, parts: [rect] });
-      continue;
-    }
-    const near = layer.polygons.filter((_, i) => boundsOverlap(boxesOf.get(owned.layer[o])[i], box));
-    if (near.length === 0) continue;
-    const parts = at(`tile ${name}, cutting ${layer.id} to it`, () => intersect(shift(near), rect));
-    if (parts.length > 0) cut.push({ id: `${name}|${layer.id}`, owner: o, parts: [parts] });
-  }
-  for (const { owner } of cut) owned.present[owner] = 1;
-  try {
-    return partitionBand({ clip, layers: cut, terrain, gridM, columns, rows, owner: cells });
-  } catch (error) {
-    if (!(error instanceof GroundCellFailure)) throw error;
-    return { failed: { cell: error.cell, error } };
-  }
 }
 
 // A window's cells as a partition chunk of its own (rows north to south).

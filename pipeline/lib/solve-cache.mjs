@@ -38,7 +38,7 @@ export function fingerprint(inputs) {
   return code.digest("hex");
 }
 
-const GROUPS = { roads: "grading", run: "grading", field: "grading", automatic: "grading", walls: "walls", window: "window" };
+const GROUPS = { roads: "grading", run: "grading", field: "grading", automatic: "grading", walls: "walls", window: "window", partition: "partition" };
 
 /** What a saved result of `stage` is bound to: the code that makes it. */
 export function solverVersion(stage) {
@@ -104,8 +104,8 @@ export function stageCache(place, stage, inputs) {
     const temp = join(transaction.path, stage);
     const local = load(file);
     // Remote synchronization is for regional solves. Avoid a remote
-    // listing and upload per road section or terrain window.
-    const localOnly = stage === "window" || stage === "run";
+    // listing and upload per road section, terrain window or partition band.
+    const localOnly = ["window", "run", "partition"].includes(stage);
     const restored = !local && !localOnly && restoreSolution(stage, key, temp);
     const data = restored ? temp : local;
     let result = data ? decode(data) : solve();

@@ -58,7 +58,6 @@ export function surveyGaps({ surface, gridM, cells, clip, water, projection, out
   const contains = multiPolygonContains(clip);
   const rings = clip.flat().map(ring => [...ring, ring[0]]);
   const box = water != null && rings.length ? bounds(clip) : null;
-  const isLand = p => water == null || contains(p) || rings.some(ring => distanceToLine(p, ring) <= marginM);
   // The bounding box only accelerates distant cells. Keep a metre of
   // slack so rounding at the margin always reaches the exact distance test.
   const offshoreM = marginM + 1;
@@ -90,6 +89,16 @@ export function surveyGaps({ surface, gridM, cells, clip, water, projection, out
     if (offshore) skip.push(...sea);
     skip.sort((a,b) => a[0] - b[0]);
     const nearby = cells.filter((_, n) => overlaps(scans[n]));
+    // Only the outline's edges by this cell can lie within the margin of a
+    // point in it. Found at the cell's first point without data: few have one.
+    let edges;
+    const isLand = p => {
+      if (water == null || contains(p)) return true;
+      const [x0, y0, x1, y1] = [left * gridM - offshoreM, bottom * gridM - offshoreM, right * gridM + offshoreM, top * gridM + offshoreM];
+      edges ??= rings.flatMap(ring => ring.slice(1).map((b, n) => [ring[n], b])).filter(([a, b]) =>
+        Math.max(a[0], b[0]) >= x0 && Math.min(a[0], b[0]) <= x1 && Math.max(a[1], b[1]) >= y0 && Math.min(a[1], b[1]) <= y1);
+      return edges.some(edge => distanceToLine(p, edge) <= marginM);
+    };
     function visit(i, j) {
       if (surface.vertexElevation(i, j) != null) return;
       const p = [i * gridM, j * gridM];

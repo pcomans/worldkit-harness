@@ -102,7 +102,7 @@ export function verifyColdWindows(log, keys) {
 export function buildDiagnostics(dir) {
   return readFileSync(dir+"/build.log","utf8")
     .replaceAll(dir,"<scratch>")
-    .replace(/(?:Saved|Reused) (?:roads|field|automatic|window|terrain|stage|glb) solution [a-f0-9]{12}\n/g,"")
+    .replace(/(?:Saved|Reused) (?:roads|field|automatic|window|partition|terrain|stage|glb) solution [a-f0-9]{12}\n/g,"")
     .replace(/\b\d+(?:\.\d+)? s\b/g,"<time>")
     .replace(/resident \d+ → \d+ MB/g,"<memory>")
     .replace(/peak so far \d+ MB/g,"<peak>")

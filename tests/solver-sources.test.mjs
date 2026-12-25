@@ -83,7 +83,7 @@ function loadedFor(root, entries) {
 }
 
 const steps = (...names) => names.map((name) => `pipeline/steps/${name}.mjs`);
-for (const [group, entries, least] of [["window", ["pipeline/lib/mesh-inputs.mjs"], 8], ["grading", steps("read-site", "read-world", "map-layers", "grade-ground"), 60]]) {
+for (const [group, entries, least] of [["window", ["pipeline/lib/mesh-inputs.mjs"], 8], ["partition", ["pipeline/lib/cut-band.mjs"], 6], ["grading", steps("read-site", "read-world", "map-layers", "grade-ground"), 60]]) {
   test(`every file Node loads for the ${group} solver is bound by its key`, () => {
     const loaded = loadedFor(repository, entries).filter((name) => !name.endsWith(".json"));
     assert.ok(loaded.length >= least && loaded.some((name) => name.startsWith("node_modules/")), `${loaded.length} files`);

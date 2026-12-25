@@ -1,6 +1,7 @@
 // Both near and far partitions use this boundary. The partition, shared
 // sides, assembly, wall placement and checks still run on every build.
 import { planPartition, planTiles } from "./slice.mjs";
+import { bandInputs } from "./cut-band.mjs";
 import { meshInputs } from "./mesh-inputs.mjs";
 import { lstatSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,7 +18,7 @@ const BORDER_BATCH = 16;
  */
 export async function buildTerrain(place, { windows, workers, onQuarter, onGroup, ...options }) {
   const ground = planPartition(options);
-  await workers.inOrder(ground.bands, (b) => ({ name: `the ground partition, band ${b + 1} of ${ground.bands}`, task: "cutBand", data: ground.job(b) }), ground.take);
+  await workers.inOrder(ground.bands, (b) => ({ name: `the ground partition, band ${b + 1} of ${ground.bands}`, task: "cutBand", data: { job: ground.job(b), place: { id: place.id, origin: place.origin } } }), ground.take);
   const { quarters } = options;
   using tiling = workers.share("partition", ground.tiling);
   using surface = workers.share("surface", options.surface.shared);
@@ -74,4 +75,20 @@ export function cachedMesher(place, windows) {
     windows?.observe?.({name,key,source,bytes:0});
     return input.restore(result);
   };
+}
+
+/** cutBand through the machine's cache: an interrupted build's bands are not cut again. */
+export function savedBand(place, job) {
+  const band = bandInputs(job);
+  let failure = null;
+  try {
+    return band.restore(stageCache(place, "partition", band.key).read(() => {
+      const solved = band.solve();
+      if (solved.failed) throw failure = solved.failed;
+      return solved;
+    }));
+  } catch (error) {
+    if (failure) return { failed: failure }; // not saved; said with its tiles by planPartition's take
+    throw error;
+  }
 }

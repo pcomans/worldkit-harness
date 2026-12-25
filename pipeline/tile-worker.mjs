@@ -5,8 +5,8 @@
 import { format } from "node:util";
 import { parentPort, receiveMessageOnPort } from "node:worker_threads";
 import { brotliCompressSync } from "node:zlib";
-import { cutBand, meshPlanned, traceBorders } from "./lib/slice.mjs";
-import { cachedMesher } from "./lib/mesh-window.mjs";
+import { meshPlanned, traceBorders } from "./lib/slice.mjs";
+import { cachedMesher, savedBand } from "./lib/mesh-window.mjs";
 import { openSurface } from "./lib/shared-surface.mjs";
 import { round3 } from "./lib/util.mjs";
 
@@ -32,7 +32,7 @@ function ask(question) {
 
 const tasks = {
   // A band of the ground partition's rows.
-  cutBand,
+  cutBand: ({ job, place }) => savedBand(place, job),
   // The borders of some quarters.
   traceBorders: ({ jobs, tiling }) => jobs.map((job) => traceBorders(job, sharedValue(tiling))),
   // One tile's ground: { built (slice.mjs meshPlanned), seconds, events

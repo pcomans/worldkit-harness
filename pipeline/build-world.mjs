@@ -32,41 +32,65 @@ import { writeTodo } from "./steps/write-todo.mjs";
 import { writeStats } from "./steps/write-stats.mjs";
 import { buildResult } from "./steps/build-result.mjs";
 
+// Says how long the steps since the last call took: where a build's time goes, and how far a stopped one got.
+function stepClock() {
+  let from = performance.now();
+  return (steps) => {
+    const now = performance.now();
+    console.log(`step: ${steps} in ${((now - from) / 1000).toFixed(1)} s`);
+    from = now;
+  };
+}
+
 // One complete build. Steps exchange named products. Only the CLI owns the
 // exit status. An optional synchronous observer can record authoring data
 // before encoding and read the exact bytes sent to the world tree.
 export async function buildWorld(args, observer, command) {
+  const took = stepClock();
   using inputs = buildInputs();
   const site = readSite({ args, observer, command, inputs });
   site.assets = prepareAssets(site.out);
   const world = readWorld({ site });
+  took("the place and its world read");
   const layers = mapLayers({ site, world });
   const files = resolveBuildingFiles({ site, world, layers });
   // The wall survey reads the original map and raster. Fail on invalid
   // observations before the whole-place road solve. Seating still runs last.
   using fit = fitMappedWalls({ site });
+  took("the map laid out and mapped walls fitted");
   const terrain = gradeGround({ site, world, layers });
+  took("the ground graded");
   const plans = planStructures({ site, world, layers, terrain });
   const walls = planBarriers({ site, layers, plans });
   const decks = buildDecks({ site, world, layers, plans });
+  took("structures, barriers and decks built");
   const writer = createTileWriter({ site, plans, fit, observer });
   const shapes = shapeBuildings({ site, world, layers, files, terrain, plans });
   const buildings = buildBuildings({ site, world, layers, files, plans, decks, shapes });
   const buildingLists = listBuildings({ site, world, layers, decks, shapes, buildings });
   const boxes = tileBuildings({ site, files, shapes });
+  took("buildings shaped");
   const objects = placeObjects({ site, world, layers, decks });
+  took("street objects placed");
   // The tiles are meshed on every core (worker-pool.mjs).
   await using workers = workerPool({ answer: ({ name, key }) => writer.windows.lookup(name, key) });
   const nearTiles = await meshNear({ workers, site, world, layers, files, terrain, plans, walls, decks, writer, shapes, buildings, boxes, objects });
+  took("the near tiles made");
   await meshFar({ workers, site, world, layers, terrain, decks, writer, shapes, buildings, boxes, nearTiles });
+  took("the far tiles made");
   const placement = placeMappedWalls({ fit, site, layers, plans, walls, writer });
   const placedWalls = meshWallTerrain({ fit, placement, walls, site, world, terrain, writer, nearTiles, observer });
   await measureTiles({ workers, writer });
+  took("walls placed and tiles measured");
   const roadChecks = checkRoads({ site, world, terrain, plans, decks, writer });
+  took("the shipped roads checked");
   const treeOutput = writeWorldTree({ site, world, layers, decks, writer, nearTiles, objects });
+  took("the world tree written");
   const issues = findIssues({ site, world, layers, terrain, plans, walls: placedWalls, decks });
+  took("unsolved spots found");
   const review = reviewIssues({ site, world, layers, terrain, plans, decks, buildings, buildingLists, objects, issues });
   const drive = checkDrive({ site, layers, plans, decks });
+  took("issues reviewed and the drive checked");
   writeTodo({ site, world, layers, files, plans, walls: placedWalls, decks, buildings, buildingLists, objects, nearTiles, issues, review, drive });
   const stats = writeStats({ site, world, terrain, writer, treeOutput });
   const verdict = buildResult({ site, world, layers, terrain, decks, buildings, boxes, writer, roadChecks, issues, review, drive, stats });

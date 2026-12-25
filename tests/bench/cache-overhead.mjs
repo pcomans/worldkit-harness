@@ -21,14 +21,14 @@ export function bufferedHash() {
 }
 
 export function profileCache(source) {
-  if (digest(source)!=="6e4f964d2a9c65355294489eec79dd21c6721aed7126a3d385e04bf53fdeb0d9")
+  if (digest(source)!=="cc046299008307479ef43c9ec4962625cbea1f2c02f3a37a1d02f4091974ccd3")
     throw Error("Review solve-cache.mjs before profiling its checks");
   // The original control and candidate receive identical timer boundaries.
   const imports = 'import {bufferedHash} from '+JSON.stringify(import.meta.url)
     +'; import {measure,fastCache} from '+JSON.stringify(new URL("./incremental-profile.mjs",import.meta.url).href)+';\n';
   // The rehearsal's own stages, bound like the steps they save.
   return imports+source
-    .replace('window: "window" };','window: "window", terrain: "grading", stage: "grading", glb: "grading" };')
+    .replace('partition: "partition" };','partition: "partition", terrain: "grading", stage: "grading", glb: "grading" };')
     .replace('function fingerprint(inputs) {\n  const code = createHash("sha256");',
       'function fingerprint(inputs,fast=false) {\n  const code = fast ? bufferedHash() : createHash("sha256");')
     .replace("() => fingerprint([version, place.id, place.origin.lon, place.origin.lat, inputs])",

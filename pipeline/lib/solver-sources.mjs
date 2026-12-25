@@ -50,6 +50,7 @@ function dependencies(name, bytes, sha) {
  * SHA-256]] }. */
 export function solverSources(root, group) {
   const files = new Map();
+  const local = group === "window" || group === "partition"; // read their key alone
   function add(name) {
     const bytes = readFileSync(member(root, name));
     files.set(name, digest(bytes));
@@ -105,7 +106,7 @@ export function solverSources(root, group) {
       if (ref.checkout) { trace(ref.checkout); continue; }
       if (isBuiltin(ref)) {
         // What a window's key does not hold, its mesher may not reach.
-        if (group === "window") throw Error(`${name}: the terrain mesher must not import ${ref}: a saved window is bound to its key and its code alone`);
+        if (local) throw Error(`${name}: the terrain ${group === "window" ? "mesher" : "partition"} must not import ${ref}: a saved ${group} is bound to its key and its code alone`);
         continue;
       }
       if (ref.startsWith("./") || ref.startsWith("../")) {
@@ -119,6 +120,8 @@ export function solverSources(root, group) {
   if (group === "window") {
     // A window's key holds every value its mesher reads (mesh-inputs.mjs).
     trace("pipeline/lib/mesh-inputs.mjs");
+  } else if (group === "partition") {
+    trace("pipeline/lib/cut-band.mjs");
   } else if (group === "walls") {
     for (const path of globSync(["pipeline/walls/*.py", "pipeline/walls/requirements.txt",
       "pipeline/walls/fit/*.{py,mjs}", "pipeline/walls/kernels/*.cpp",
@@ -134,7 +137,7 @@ export function solverSources(root, group) {
   } else throw Error("Unknown producer group " + group);
   // How a saved result is written and read back.
   add("pipeline/lib/solution-archive.mjs");
-  if (group !== "window") {
+  if (!local) {
     // Their steps read files and are handed values no key holds: the build
     // that calls them is bound too, and the table tile-meshes.mjs reads.
     add("pipeline/build-world.mjs");
