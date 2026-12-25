@@ -297,8 +297,8 @@ is worked out again. `--base` makes the drive the blocks' drives are copied
 from, once per project. Drives cost money until someone deletes them.
 
 A block's build also holds the cells round it. Of the rest of the place it
-solves only the roads that run into those cells, each whole, so a block costs
-about the same in a town or on a continent. The ring is there so that the
+solves only the roads and walls that run into those cells, each whole, so a
+block costs about the same in a town or on a continent. The ring is there so that the
 block's edge is drawn as its neighbour draws it. It is left out of the joined
 world: each cell comes from its own block's build. Nothing is moved to make
 blocks fit. What a block draws may depend on what lies past its ring only

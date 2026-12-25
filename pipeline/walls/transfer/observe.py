@@ -122,13 +122,22 @@ def source_info(action, path):
     )
 
 
+# The fit meshes the ground in squares of this side (fit/blocks.py). A wall
+# shapes the ground this far from it (fit/reach.py), and where two survey cells
+# meet that ground is blended this far past their side (fit/surface.py).
+SQUARE_M, REACH_M, BLEND_M = 200, 22, 15
+
+
 def centers(lines):
-    """The fixed cells of the plan the traces pass through, 1,200 m a side."""
-    west, south, east, north = np.floor(np.array(lines.bounds) / 1200).astype(int)
+    """The fixed cells of the plan, 1,200 m a side, that the ground the traces
+    shape reads: which they are does not depend on what walls are elsewhere."""
+    west, south, east, north = np.floor(
+        (np.array(lines.bounds) + np.array([-1, -1, 1, 1]) * (REACH_M + BLEND_M)) / 1200
+    ).astype(int)
     for i in range(west, east + 1):
         for j in range(south, north + 1):
             c = np.array([i, j]) * 1200 + 600
-            if lines.intersects(sh.box(*(c - 600), *(c + 600))):
+            if sh.dwithin(lines, sh.box(*(c - 600), *(c + 600)), REACH_M + BLEND_M):
                 yield f"{i}_{j}", c
 
 
@@ -287,6 +296,41 @@ def raw(file, origin, scale, surface_ways):
     return ways
 
 
+def squares(line):
+    """The squares whose ground a wall shapes."""
+    low = np.floor((np.array(line.bounds[:2]) - REACH_M) / SQUARE_M).astype(int)
+    high = np.floor((np.array(line.bounds[2:]) + REACH_M) / SQUARE_M).astype(int)
+    for x in range(low[0], high[0] + 1):
+        for y in range(low[1], high[1] + 1):
+            square = sh.box(x * SQUARE_M, y * SQUARE_M, (x + 1) * SQUARE_M, (y + 1) * SQUARE_M)
+            if sh.dwithin(line, square, REACH_M):
+                yield x, y
+
+
+def held_walls(lines, groups, selected, cells):
+    """Of the walls a place fits, those a block does: each that reaches the
+    cells the block holds, with all it is joined to, all that shape a square of
+    ground it does, and theirs. A square's points are meshed at once, and heights
+    are carried through ground that meets, so with fewer a wall's ground would
+    come out differently from the whole place's."""
+    held = sh.union_all([sh.box(*cell) for cell in cells])
+    shaped = {k: list(squares(lines[k])) for k in selected}
+    sharing = {}
+    for k, own in shaped.items():
+        for square in own:
+            sharing.setdefault(square, []).append(k)
+    todo = [k for k in selected if lines[k].intersects(held)]
+    found = set()
+    while todo:
+        k = todo.pop()
+        if k not in found:
+            found.add(k)
+            todo += groups[k]
+            for square in shaped[k]:
+                todo += sharing[square]
+    return found
+
+
 def relate(items, polys):
     gg = [sh.Polygon(g[0], g[1:]) for k, parts in polys for g in parts]
     kk = [k for k, parts in polys for g in parts]
@@ -309,7 +353,7 @@ def relate(items, polys):
         )
 
 
-def census(source, zones, data):
+def census(source, zones, data, cells=None):
     lines = {k: sh.LineString(r[0]) for k, r in source.items()}
     groups = components(source, 0.25)
     inside = {
@@ -319,6 +363,8 @@ def census(source, zones, data):
         if l.intersection(g).length > 1.0e-4
     }
     selected = {k for key in inside for k in groups[key]}
+    if cells is not None:
+        selected = held_walls(lines, groups, selected, cells)
     print(
         "raw wall ways",
         len(lines),
@@ -920,12 +966,13 @@ def cloud(here, folder, sources, scale, origin):
     )
 
 
-def plan(place, here):
-    """Write what the fit takes from the map. Return the digest of each file."""
+def plan(place, here, *cells):
+    """Write what the fit takes from the map: of the whole place, or of the
+    walls that reach the cells a block holds. Return the digest of each file."""
     field = here / "field"
     field.mkdir(parents=True)
     sp.run(
-        ["node", Path(__file__).with_name("survey-plan.mjs"), place, field],
+        ["node", Path(__file__).with_name("survey-plan.mjs"), place, field, *cells],
         check=True,
     )
     return planned(here)
@@ -962,7 +1009,7 @@ def prepare(base, here, groups, development):
         raise ValueError("Every map area must belong to one survey group")
     ctx = read(field / "context.json")
     source = raw(osm, origin, scale, set(ctx.pop("wallKeys")))
-    inventory = census(source, zones, ctx)
+    inventory = census(source, zones, ctx, read(field / "cells.json"))
     write(field / "inventory.json", inventory)
     if not inventory and development is None:
         return False

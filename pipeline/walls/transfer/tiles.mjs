@@ -237,6 +237,19 @@ function readPlan(input, sourceHash) {
   return { plan, planHash: digest(bytes) };
 }
 
+/** The plan where no wall is fitted: every tile of the scene stays as it is. */
+export function planNoWalls(scene, dir) {
+  const { sourceHash } = openScene(scene);
+  fs.mkdirSync(dir);
+  const save = (name, text) => {
+    fs.writeFileSync(join(dir, name), text);
+    return digest(Buffer.from(text));
+  };
+  const plan = { sourceHash, ways: [], tiles: {}, sections: save("sections.npy", ""), coverage: save("coverage.json", "{}"), surface: save("surface.json", '{"changed":0}') };
+  save("purposes.json", "{}");
+  save("plan.json", JSON.stringify(plan));
+}
+
 export function planTile(input, plan, id) {
   return JSON.parse(checkedFile(input, id + ".json", plan.tiles[id]));
 }
@@ -438,7 +451,7 @@ export async function fitTiles(dir, input, { workers, stock, ask, inspect }) {
     throw Error("Unplaced tiles");
   if (!pieces) {
     const coverage = Object.values(read(join(input, "coverage.json")));
-    if (!coverage.length || coverage.some(row => row.sections !== 0))
+    if (coverage.length !== plan.ways.length || coverage.some(row => row.sections !== 0))
       throw Error("Empty plan for a nonempty placement");
   }
   return { tiles, pieces };

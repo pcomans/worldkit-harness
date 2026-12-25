@@ -196,7 +196,7 @@ test("wall fitting reuses an untouched tile but never an edited one", async () =
   const { createProjection } = await import("../pipeline/lib/projection.mjs");
   const { tileGlb, tileLinesMm } = await import("../pipeline/lib/tiles3d-write.mjs");
   const { workerPool } = await import("../pipeline/lib/worker-pool.mjs");
-  const { fitTiles } = await import("../pipeline/walls/transfer/tiles.mjs");
+  const { fitTiles, planNoWalls } = await import("../pipeline/walls/transfer/tiles.mjs");
   const { flatTile } = await import("./cesium/make-worlds.mjs");
   const dir = temporaryDir(), input = temporaryDir();
   function save(root, name, value) {
@@ -217,7 +217,7 @@ test("wall fitting reuses an untouched tile but never an edited one", async () =
     node: process.version, origin, identity: { origin }, index: [{ ...opts, id, stageSha256, sha256 }],
     mapHash: save(dir, "map.json", { origin }), materialsHash: save(dir, "materials.zst", zstdCompressSync(serialize(materials))),
   });
-  const plan = { sourceHash, ways: [], tiles: {}, coverage: save(input, "coverage.json", { w1: { sections: 0 } }),
+  const plan = { sourceHash, ways: ["w1"], tiles: {}, coverage: save(input, "coverage.json", { w1: { sections: 0 } }),
     sections: save(input, "sections.npy", []), surface: save(input, "surface.json", {}) };
   save(input, "plan.json", plan);
   await using workers = workerPool({ size: 1 });
@@ -226,4 +226,12 @@ test("wall fitting reuses an untouched tile but never an edited one", async () =
   plan.tiles[id] = save(input, id + ".json", { ground: [], pieces: [] });
   save(input, "plan.json", plan);
   assert.ok(await placed() !== glb);
+
+  // A place or block with no wall to fit keeps every tile; a wall gone missing still stops it.
+  const none = join(temporaryDir(), "placement");
+  planNoWalls(dir, none);
+  const kept = await fitTiles(dir, none, { workers, stock });
+  assert.ok(kept.tiles[0].glb === glb && kept.pieces === 0);
+  save(none, "plan.json", { ...JSON.parse(readFileSync(join(none, "plan.json"))), ways: ["w1"] });
+  await assert.rejects(fitTiles(dir, none, { workers, stock }), /Empty plan for a nonempty placement/);
 });

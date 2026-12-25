@@ -45,7 +45,9 @@ export function wallSurvey({ placePath, mapFeatures }, graded) {
 function runFit(place, work, site) {
   const script = resolve(import.meta.dirname, "../walls/regular.py");
   const code = solverVersion("walls");
-  const expected = execFileSync("python3", ["-IB", script, "--plan", place, work, code], {encoding:"utf8", stdio: ["ignore", "pipe", "inherit"]}).trim().split("\n").at(-1);
+  // A block fits the walls that reach the cells it holds, no others.
+  const cells = site.option("block") == null ? [] : [site.gridCells.map((cell) => cell.id).join(",")];
+  const expected = execFileSync("python3", ["-IB", script, "--plan", place, work, code, ...cells], {encoding:"utf8", stdio: ["ignore", "pipe", "inherit"]}).trim().split("\n").at(-1);
   const address = digest(JSON.stringify([expected,site.downloadId]));
   const file = solveFile(site.place, "walls", address);
   using transaction = mkdtempDisposableSync(join(dirname(file), ".walls-"));
@@ -91,12 +93,9 @@ export function fitMappedWalls({ site }) {
     const recorder = capture(scene);
     recorder.begin(place);
     const survey = runFit(place, root, site);
-    if (!survey.ways) {
-      console.log("Wall fit found no mapped walls inside the place.");
-      workspace.remove();
-      return null;
-    }
-    console.log(`Wall fit from map and survey: ${survey.ways} ways in ${survey.structures} connected structures`);
+    console.log(survey.ways
+      ? `Wall fit from map and survey: ${survey.ways} ways in ${survey.structures} connected structures`
+      : "Wall fit found no mapped walls here.");
     return {
       root, scene, recorder, survey, partition: new Map(), ids: new WeakMap(),
       [Symbol.dispose]() { workspace.remove(); },

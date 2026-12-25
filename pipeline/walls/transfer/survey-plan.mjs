@@ -8,6 +8,7 @@ import {
   createProjection,
   metresPerDegree,
 } from "../../lib/projection.mjs";
+import { parseTileId, tileBounds } from "../../lib/quad-grid.mjs";
 import {
   readEpt,
   planTransform,
@@ -37,7 +38,8 @@ export function isSurfaceWall({ source_key, tags }) {
 export function isDeck(kind) {
   return kind === "bridge" || kind === "deck" || kind === "approach";
 }
-function convert(placePath, dest) {
+/** cells: the grid cells a block holds, by comma; left out, the whole place. */
+function convert(placePath, dest, cells) {
   const base = dirname(placePath);
   const read = (p) => JSON.parse(fs.readFileSync(join(base, p)));
   const save = (p, d) =>
@@ -111,6 +113,12 @@ function convert(placePath, dest) {
     "open-line piers retained in the production base only.",
   );
   save("scale.json", metresPerDegree(place.origin.lat));
+  // In plan: [west, south, east, north] of each cell whose walls are fitted, or null: every wall.
+  save("cells.json", cells?.split(",").map((id) => {
+    const { L, x, y } = parseTileId(id);
+    const { west, south, east, north } = tileBounds(L, x, y);
+    return [...proj.toPlan([west, south]), ...proj.toPlan([east, north])];
+  }) ?? null);
   save("heights.json", { height, min_height });
   save("terrains.json", terrainInputs(place, source).map((row) => {
     // The same geographic frame, raster tie point and no-data interpretation as the place.

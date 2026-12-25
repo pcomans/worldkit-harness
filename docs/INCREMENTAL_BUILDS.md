@@ -248,7 +248,13 @@ The wall fit takes what it needs from the map and the place's settings from a
 few files ([survey-plan.mjs](../pipeline/walls/transfer/survey-plan.mjs)), made
 in seconds before every fit. Its key holds them, the survey's identity and the
 fitter's own code. The code that makes them can change, and a saved fit stays
-good while they come out the same.
+good while they come out the same. A block's key also holds its cells: only the
+walls that reach them are fitted, with all that are joined to them or shape
+ground in the same 200 m square (`held_walls`,
+[observe.py](../pipeline/walls/transfer/observe.py)). With those they come out
+as in a fit of the whole place. One thing still depends on the walls elsewhere:
+a deck is measured from the nearest survey cell the fit has, so a long bridge
+by a wall can be read from another cell in another block. The join refuses that.
 
 The place's roads and the field get heights through functions of the
 steps that call them. Their keys do not hold those heights, so they stay
