@@ -159,7 +159,7 @@ export const TF2 = ({ lower = TF2_PROFILE_Z } = {}) => ({
 // 2.9 degrees off the tube's axis:
 // the room's line turns there, its face no longer square across it.
 const TF3_LOWER_ROAD = [[-30, -100], [-30, -1]];
-const TF3_EXIT = [[-12, -1], [-26, -20]];
+export const TF3_EXIT = [[-12, -1], [-26, -20]];
 export function tf3Ground({ exit = false, shoulder = false } = {}) {
   return (x, y) => {
     if (x >= 2 && x <= 98) return 22;

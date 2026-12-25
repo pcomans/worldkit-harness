@@ -605,20 +605,32 @@ function portalRoom({ id, end, x, depth, levels, frame, hi, wall, plans, owners,
     for (const strip of [...plan.parts.map((part) => slabRows(plan, part)), ...borne(plan.key)]) {
       for (let i = 1; i < strip.length; i++) {
         const a = strip[i - 1], b = strip[i];
-        crossings.push([a.l, a.r, b.r, b.l]);
+        crossings.push({ ring: [a.l, a.r, b.r, b.l], top: Math.min(a.zTop, b.zTop) });
       }
     }
   }
   const touches = (wall, slab) => pointInRing(wall[0], slab) || pointInRing(slab[0], wall)
     || wall.some((p, i) => slab.some((q, j) => segmentsIntersect(p, wall[(i + 1) % 4], q, slab[(j + 1) % 4])));
+  // The slabs crossing side's wall between row k and the next.
+  const crossing = (side, k) => {
+    const edge = (r) => [pointAt(r, r.walls[side].a), pointAt(r, r.walls[side].b)];
+    const panel = [...edge(kept[k]), ...edge(kept[k + 1]).reverse()];
+    return crossings.filter((slab) => touches(panel, slab.ring));
+  };
   const wall_edits = [0, 1].flatMap((side) => bridgeDips(kept, side, 2 * hi, (i, j) => {
-    for (let k = i; k < j; k++) {
-      const edge = (r) => [pointAt(r, r.walls[side].a), pointAt(r, r.walls[side].b)];
-      const panel = [...edge(kept[k]), ...edge(kept[k + 1]).reverse()];
-      if (crossings.some((slab) => touches(panel, slab))) return true;
-    }
+    for (let k = i; k < j; k++) if (crossing(side, k).length) return true;
     return false;
   }));
+  // Where a deck crosses a side wall (a way forking off through it), the wall stops just under its slab's top, never
+  // across its road: no lower, as the panel runs on beside the slab, where it holds the ground's edge.
+  for (const side of [0, 1]) {
+    const under = kept.slice(1).map((_, k) => crossing(side, k));
+    for (const [k, slabs] of under.entries()) {
+      for (const w of [kept[k].walls[side], kept[k + 1].walls[side]]) {
+        for (const slab of slabs) if (slab.top - ROOM_SHOULDER_M > w.bottom + MM) w.top = Math.min(w.top, slab.top - ROOM_SHOULDER_M);
+      }
+    }
+  }
   const room = {
     id: `opening:${id}:room`, end, levels: inRoom.map((r) => r.l.key), line: lead.l.key, length_m: round3(endRow.t - kept[0].t),
     ends: stop ? "wall" : "open", why: stop,

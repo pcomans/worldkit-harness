@@ -220,7 +220,10 @@ bearing one way, stacked bottom to top:
   (the ground's cut edge stands under a wall's top, never on the floor's
   or a slab's edge), drawn with: a **wall** on
   each side, `wall_m` thick outside the room, from 0.5 m under the ground
-  at it (and 1.5 m under the floor) to at least 0.1 m over it; a **floor**, 1.5 m
+  at it (and 1.5 m under the floor) to at least 0.1 m over it, but
+  0.05 m under the top of a deck that crosses it (an exit forking off: no
+  wall stands across its road; `wall_edits` lists the wall's heights before
+  this); a **floor**, 1.5 m
   deep, its top 0.05 m under the floor's level (a shoulder beside the
   slab); and an **end wall** across the last row, 0.1 m over the ground
   there, under every level's slab. Each solid is checked closed with

@@ -11,11 +11,12 @@ import test from "node:test";
 import { ROOM_MIN_OVER_M, inShellPlan, roomSolids } from "../pipeline/lib/tube.mjs";
 import { closedSolidFaults } from "../pipeline/lib/solid-checks.mjs";
 import { THROUGH_GROUND_M } from "../pipeline/lib/road-limits.mjs";
-import { TF2_PROFILE_Z, TF3 } from "./fixtures/structures/tunnel-fixtures.mjs";
+import { TF2_PROFILE_Z, TF3, TF3_EXIT } from "./fixtures/structures/tunnel-fixtures.mjs";
 import { builds, groundAt, once, refused, sample } from "./fixtures/structures/tube-readers.mjs";
 
 // Share the stacked approach with a low shoulder beyond the hill.
 const tf3 = once(() => builds(TF3({ shoulder: true }), { lattice: "D" }));
+const tf3Fork = once(() => builds(TF3({ lowerFork: true }), { lattice: "D" }));
 const LOWER_TOP = TF2_PROFILE_Z;
 
 test("TF3-01: the room clears the whole opening and the low shoulder, preserving the flanks", { timeout: 900_000 }, async () => {
@@ -57,7 +58,7 @@ test("TF3-04: in the shell in plan only square across the frame between its ends
 });
 
 test("TF3-05: a level's deck forking inside the room: the room follows the way straight on, both levels in every row, no wall across the lower road", { timeout: 900_000 }, async () => {
-  const b = await builds(TF3({ lowerFork: true }), { lattice: "D" });
+  const b = await tf3Fork();
   const rooms = b.todo.structures[0].parts[0].rooms;
   assert.deepEqual(rooms.map((r) => [r.levels, r.ends]), [[["w940012", "w940002"], "open"]], JSON.stringify(rooms));
   assert.ok(rooms[0].out_m[1] >= 24 && rooms[0].out_m[1] <= 24 + 3, JSON.stringify(rooms[0]));
@@ -69,6 +70,28 @@ test("TF3-05: a level's deck forking inside the room: the room follows the way s
       assert.deepEqual(over, [], `${x}, ${y}: something drawn over the lower road: ${JSON.stringify(over)}`);
       assert.deepEqual(groundAt(b, [x, y]).filter((g) => g.z > LOWER_TOP + ROOM_MIN_OVER_M), [], `${x}, ${y}: ground over the lower road`);
     }
+  }
+});
+
+test("TF3-06: the way forking off crosses the room's side wall: no wall stands on its road", { timeout: 900_000 }, async () => {
+  const b = await tf3Fork();
+  let crossed = 0;
+  for (let k = 1; k < TF3_EXIT.length; k += 1) {
+    const [a, c] = [TF3_EXIT[k - 1], TF3_EXIT[k]];
+    const l = Math.hypot(c[0] - a[0], c[1] - a[1]);
+    for (let s = 0.25; s < l; s += 0.25) for (const u of [-2.5, 0, 2.5]) {
+      const p = [a[0] + (s * (c[0] - a[0]) - u * (c[1] - a[1])) / l, a[1] + (s * (c[1] - a[1]) + u * (c[0] - a[0])) / l];
+      if (p[1] > -6 || p[1] < -7) continue; // the side wall's strip
+      crossed += 1;
+      const over = sample(b, p).filter((x) => x.facing === "up" && x.z > LOWER_TOP + THROUGH_GROUND_M && x.z < 10 - 0.01);
+      assert.deepEqual(over, [], `${p}: something drawn over the road forking off: ${JSON.stringify(over)}`);
+    }
+  }
+  assert.ok(crossed > 0, "the road crosses the wall");
+  // Beside the road the wall still holds the ground's edge (at 3): no slit under it.
+  for (let x = -8.25; x >= -23.5; x -= 0.25) for (const y of [-6.25, -6.5, -6.75]) {
+    const top = sample(b, [x, y]).filter((s) => s.facing === "up" && s.z < 10 - 0.01)[0];
+    assert.ok(top.z >= LOWER_TOP - 0.1, `a slit beside the road at ${x}, ${y}: ${JSON.stringify(top)}`);
   }
 });
 
