@@ -159,6 +159,35 @@ test("a boundary of any kind, a region's label, an address and an upper-case FIX
   assert.deepEqual([found.sea, found.standing, found.refused, found.undecided], [[CELLS.E], [], [], []]);
 });
 
+// What a boundary says of itself (an import's mark, who may enter, who owns
+// it) is the boundary's, not the ground's; a nature reserve is a boundary too,
+// with boundary=protected_area or alone. What is mapped with it is not.
+test("a boundary or a nature reserve leaves a water cell sea whatever it says of itself, never what else it is", () => {
+  const limit = { boundary: "administrative", "import:reviewed": "no", border_type: "city", website: "https://example.invalid/" };
+  const reserve = { leisure: "nature_reserve", access: "yes", opening_hours: "24/7", protect_class: "4", ownership: "public" };
+  const run = (tags) => classify(temporaryDir(), { layout: "beside", ways: [{ id: 53, points: square(300, 100, 60), tags }] }, [CELLS.E]);
+  for (const tags of [limit, reserve, { ...reserve, boundary: "protected_area" }]) assert.deepEqual([run(tags).sea, run(tags).undecided], [[CELLS.E], []]);
+  for (const more of [{ natural: "wetland" }, { landuse: "grass" }, { embankment: "yes" }, { leisure: "park" }, { landcover: "trees" }, { surface: "sand" }]) assert.equal(run({ ...reserve, boundary: "protected_area", ...more }).undecided.length, 1, JSON.stringify(more));
+  assert.equal(run({ boundary: "marker", marker: "stone" }).undecided.length, 1);
+});
+
+test("a river's, a tidal channel's, a fairway's or a flow line in a water cell is water; a stream or a dam is not", () => {
+  const run = (waterway) => classify(temporaryDir(), { layout: "beside", ways: [{ id: 54, points: [[300, 0], [300, 270]], tags: { waterway, tidal: "yes", canoe: "discouraged", intermittent: "no" } }] }, [CELLS.E]);
+  for (const kind of ["river", "tidal_channel", "fairway", "flowline"]) assert.deepEqual([run(kind).sea, run(kind).refused, run(kind).undecided], [[CELLS.E], [], []], kind);
+  for (const kind of ["stream", "dam"]) assert.equal(run(kind).undecided.length, 1, kind);
+});
+
+test("a fairway with its seamark and a river in a culvert stand in the sea; a reserve's hole says nothing of the ground", () => {
+  const run = (map) => classify(temporaryDir(), { layout: "beside", ...map }, [CELLS.E]);
+  for (const tags of [{ waterway: "fairway", "seamark:type": "fairway" }, { waterway: "river", tunnel: "culvert" }]) {
+    const found = run({ ways: [{ id: 55, points: [[300, 0], [300, 270]], tags }] });
+    assert.deepEqual([found.sea, found.standing.length, found.refused], [[CELLS.E], 1, []], JSON.stringify(tags));
+  }
+  const holed = run({ ways: [{ id: 56, points: square(300, 100, 80), tags: {} }, { id: 57, points: square(320, 120, 20), tags: {} }],
+    relations: [{ id: 381, members: [["way", 56, "outer"], ["way", 57, "inner"]], tags: { type: "multipolygon", leisure: "nature_reserve", access: "yes" } }] });
+  assert.deepEqual([holed.sea, holed.refused, holed.undecided], [[CELLS.E], [], []]);
+});
+
 // Known not to be land in a water cell, every key of each: water (a water
 // area, a basin), a ferry route, an administrative boundary, a power cable,
 // each with its usual keys, and a label. And what only comes near: a road

@@ -67,8 +67,8 @@ import { BoxIndex } from "./way-geometry.mjs";
 
 // Keys known in a water cell, with the values allowed (true: any value; an
 // array: those values; a function: those it accepts), besides the
-// non-physical ones (nonPhysicalKey) and a ferry route's or a water body's
-// own (notSeaTags).
+// non-physical ones (nonPhysicalKey) and a ferry route's, a water's or a
+// boundary's own (notSeaTags).
 export const SEA_KEYS = {
   // Water.
   natural: ["water", "bay", "strait"], water: true, landuse: ["basin", "reservoir"],
@@ -76,8 +76,10 @@ export const SEA_KEYS = {
   place: (v) => !["island", "islet"].includes(v),
   // A ferry's route over the water.
   route: ["ferry"],
+  // The line water flows or ships go along. A stream or a ditch runs on land.
+  waterway: ["river", "tidal_channel", "fairway", "flowline"],
   // A boundary, a line or an area drawn on the map, nothing built.
-  boundary: true, admin_level: true, border_type: true, area: ["yes"],
+  boundary: true, leisure: ["nature_reserve"], admin_level: true, border_type: true, area: ["yes"],
   // A power line over or a cable under the water, and their usual keys.
   power: ["line", "minor_line", "cable"], voltage: true, cables: true, wires: true, circuits: true, frequency: true, location: true, layer: true,
 };
@@ -85,6 +87,10 @@ const knownValue = (allowed, v) => allowed === true || (typeof allowed === "func
 
 // A water body: a feature with one of the water tags.
 const WATER_TAGS = { natural: ["water", "bay", "strait"], water: true, landuse: ["basin", "reservoir"], place: ["sea", "ocean"] };
+// A boundary: a nature reserve is one, whatever else it is called.
+// A marker is a stone or a post, not the line.
+const isBoundary = (tags) => (tags.boundary != null && tags.boundary !== "marker") || tags.leisure === "nature_reserve";
+const isWaterLine = (tags) => SEA_KEYS.waterway.includes(tags.waterway);
 const isWater = (tags) => Object.entries(WATER_TAGS).some(([k, allowed]) => tags[k] != null && knownValue(allowed, tags[k]));
 
 // Two lines meet: a segment of one crosses or touches a segment of the other.
@@ -132,18 +138,22 @@ export const nonPhysicalKey = (key) => {
   return NON_PHYSICAL_PART.test(parts[0]) || NON_PHYSICAL_PART.test(parts.at(-1));
 };
 
+// Keys that say what the ground is, besides the main ones.
+const GROUND_KEYS = ["embankment", "cutting", "landcover", "surface", "wetland", "golf"];
+
 // A feature's tags that are neither known in a water cell nor
 // non-physical, as "key=value", sorted. `type` is known on a relation only
 // (a multipolygon's or a route's). A ferry route (route=ferry) is a service
 // over the water, nothing built: every key it carries is known (its fare,
 // its timetable, who may board) but one of OpenStreetMap's main feature
 // keys or of their families (MAIN_KEYS, `building:part`: a ferry mapped on
-// a road is still a road) and the ground's own (`embankment`, `cutting`).
-// A water body's tags are read the same way: how salt or deep it is and a map
-// import's own numbers say nothing against it being water.
+// a road is still a road) and the ground's own (GROUND_KEYS).
+// A water body's tags and a boundary's are read the same way: how salt or deep
+// the water is, who may enter a reserve and a map import's own marks say
+// nothing of the ground.
 export const notSeaTags = ({ source_key: key, tags }) => Object.entries(tags).filter(([k, v]) => {
   if (nonPhysicalKey(k) || (k === "type" && key.startsWith("r"))) return false;
-  if ((isWater(tags) || (tags.route === "ferry" && k !== "route")) && !k.split(":").some((part) => MAIN_KEYS.includes(part)) && !["embankment", "cutting"].includes(k)) return false;
+  if ((isWater(tags) || isWaterLine(tags) || isBoundary(tags) || (tags.route === "ferry" && k !== "route")) && !k.split(":").some((part) => MAIN_KEYS.includes(part)) && !GROUND_KEYS.includes(k)) return false;
   return !knownValue(SEA_KEYS[k], v);
 }).map(([k, v]) => `${k}=${v}`).sort();
 
@@ -362,7 +372,7 @@ export function seaAreaCells({ cells, features, reach, within }) {
         // lying wholly outside are not in the map.
         return [{ key: feature.source_key, keys, kind: kindOf(feature.tags, keys), role, ...(role === "stands" && vertices.some(outside) ? { leaves_extract: true } : {}) }];
       }
-      const hole = shape?.some(([, ...holes]) => holes.some((ring) => area(intersect([[ring]], rect)) > 0));
+      const hole = isWater(feature.tags) && shape?.some(([, ...holes]) => holes.some((ring) => area(intersect([[ring]], rect)) > 0));
       return hole ? [{ key: feature.source_key, why: "a hole in it inside the cell", kind: "a hole in a water area", role: "refuses" }] : [];
     });
     if (mapped.some((f) => f.role === "refuses")) result.set(code, { what: "refused", features: mapped, side: "water" });
