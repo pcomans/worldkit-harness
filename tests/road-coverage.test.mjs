@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { roadCoverage } from "../pipeline/steps/check-roads.mjs";
+import { roadCoverage } from "../pipeline/lib/gate-ground.mjs";
 
 // Independent reference: scan all closed T0 rectangles in plan metres.
 function compare(rectangles, points) {

@@ -242,7 +242,9 @@ the loading steps reads the place's roads again but solves few of them.
 
 The place's roads, the field and the walls get heights through functions of the
 steps that call them. Their keys do not hold those heights, so they stay
-bound to the whole of those steps.
+bound to the whole of those steps, and to [solve-place.mjs](../pipeline/solve-place.mjs),
+which runs them. The rest of the build ([build-world.mjs](../pipeline/build-world.mjs))
+comes after and binds nothing.
 
 A change to a footprint can invalidate terrain even when the code is identical.
 

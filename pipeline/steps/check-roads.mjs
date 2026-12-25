@@ -1,44 +1,16 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { multiPolygonContains } from "../lib/geometry.mjs";
 import { round3, stableJson } from "../lib/util.mjs";
 import { gradeGateByArea } from "../lib/grade-gate-areas.mjs";
 
-// The road check includes both sides of every T0 rectangle. A lattice
-// lookup alone would lose the east and north edges of a sparse selection.
-// Bucket the same metre values we compare, including each upper bucket.
-export function roadCoverage(quarters) {
-  const rows = new Map();
-  const bucket = metres => Math.floor(metres / 128);
-  for (const { rect } of quarters) {
-    const box = rect.map(v => v / 1000);
-    const [left, bottom, right, top] = box.map(bucket);
-    for (let j = bottom; j <= top; j++) {
-      if (!rows.has(j)) rows.set(j, new Map());
-      const row = rows.get(j);
-      for (let i = left; i <= right; i++) {
-        if (!row.has(i)) row.set(i, []);
-        row.get(i).push(box);
-      }
-    }
-  }
-  return ([x, y]) => {
-    const candidates = rows.get(bucket(y))?.get(bucket(x));
-    if (!candidates) return false;
-    for (const box of candidates) {
-      if (x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3]) return true;
-    }
-    return false;
-  };
-}
-
 /** Compare the shipped road mesh with the fitted field before releasing it. */
-export function checkRoads({
+export async function checkRoads({
+  workers,
   site: { out, clip },
   world: { quarters },
   terrain: { sea, graded },
   plans: { viewOf },
-  decks: { carriedZones, underCarried },
+  decks: { carriedZones },
   writer: { levelSeconds },
   done,
 }) {
@@ -47,40 +19,22 @@ export function checkRoads({
   let gate = null;
   if (graded) {
     const gateStarted = performance.now();
-    const inSelection = roadCoverage(quarters);
-    // (Under a deck carried on along its road the road is not shipped: not
-    // read there, the readings left out counted.)
-    let notShipped = 0;
-    // (Nor the lines and sections of a ground road with a hand profile where
-    // it is graded, by its key: its deck is drawn there, no ribbon
-    // (profiledRuns); every other road there is read.)
-    let notShippedProfiled = 0;
-    // The clip and the sea as tests with each polygon's box worked out once
-    // (geometry.mjs multiPolygonContains, pointInMultiPolygon's answers).
-    const [inClip, inSea] = [multiPolygonContains(clip), multiPolygonContains(sea)];
-    const ground = (p, way) => {
-      if (!(inSelection(p) && inClip(p) && !inSea(p))) return false;
-      if (underCarried(p)) {
-        notShipped += 1;
-        return false;
-      }
-      if (graded.profiledKeys.has(way)) {
-        notShippedProfiled += 1;
-        return false;
-      }
-      return true;
-    };
     const { fit, field, settings, tolerance, report, drivable, lines } = graded;
-    const read = done.value("road-gate", () => ({ gate: gradeGateByArea({ fitMesh: fit.mesh(), shipped: { triangles: graded.shipped }, fieldAt: field.vertexElevation, g: field.gridM, limits: settings.limits, noiseM: settings.noiseM, ground, toleranceM: tolerance, drivable, ribbons: { lines, widths: Object.fromEntries(fit.ways.map((w) => [w.source_key, w.width_m])), unbuilt: fit.unbuilt } }), notShipped, notShippedProfiled }));
-    ({ gate, notShipped, notShippedProfiled } = read);
+    const { left, ...found } = await done.value("road-gate", () => gradeGateByArea({
+      workers, fitMesh: fit.mesh(), shipped: { triangles: graded.shipped }, field: field.shared, g: field.gridM,
+      limits: settings.limits, noiseM: settings.noiseM, toleranceM: tolerance, drivable,
+      ground: { quarters, clip, sea, carried: carriedZones, profiled: graded.profiledKeys },
+      ribbons: { lines, widths: Object.fromEntries(fit.ways.map((w) => [w.source_key, w.width_m])), unbuilt: fit.unbuilt },
+    }));
+    gate = found;
     graded.shipped = null;
     if (carriedZones.length) {
-      gate.under_carried_decks = { stretches: carriedZones.length, points_not_read: notShipped };
-      console.log(`gate on the shipped roads: not read under ${carriedZones.length} stretch${carriedZones.length === 1 ? "" : "es"} of road a deck is carried on along (${notShipped} points; the road is not shipped there, the deck is)`);
+      gate.under_carried_decks = { stretches: carriedZones.length, points_not_read: left.carried };
+      console.log(`gate on the shipped roads: not read under ${carriedZones.length} stretch${carriedZones.length === 1 ? "" : "es"} of road a deck is carried on along (${left.carried} points; the road is not shipped there, the deck is)`);
     }
     if (graded.profiledKeys.size) {
-      gate.under_profiled_decks = { ways: [...graded.profiledKeys].sort(), points_not_read: notShippedProfiled };
-      console.log(`gate on the shipped roads: the lines and sections of ${[...graded.profiledKeys].sort().join(" ")} not read where graded at its hand profile (${notShippedProfiled} points; the road is not shipped there, its deck is; every other road there is read)`);
+      gate.under_profiled_decks = { ways: [...graded.profiledKeys].sort(), points_not_read: left.profiled };
+      console.log(`gate on the shipped roads: the lines and sections of ${[...graded.profiledKeys].sort().join(" ")} not read where graded at its hand profile (${left.profiled} points; the road is not shipped there, its deck is; every other road there is read)`);
     }
     // A pinned view of each worst way's worst reading, and of each way over
     // the move limit where its centre line moves most (viewOf).

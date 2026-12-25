@@ -1427,8 +1427,9 @@ not read and are listed in `off_ground`, as is a cross-section with an
 end off it. A line on the ground with nothing drawn under it is still
 unread, and a step in the road still fails (tests/ground-field.test.mjs).
 
-The [road check](../pipeline/steps/check-roads.mjs) indexes the selected
-T0 rectangles once per build. Each 128 m bucket lists every rectangle
+The [road check](../pipeline/steps/check-roads.mjs) reads a stretch of
+roads at a time on the build's workers. [Where it reads](../pipeline/lib/gate-ground.mjs)
+indexes the selected T0 rectangles once in each. Each 128 m bucket lists every rectangle
 that touches it. For each sample the check compares the point with the
 exact rectangle bounds in plan metres. All four edges count, including
 an east or north edge whose neighbor is absent. The clip, water, carried

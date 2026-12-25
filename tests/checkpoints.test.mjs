@@ -11,17 +11,17 @@ import { restoreTiles, saveTiles } from "../pipeline/steps/tile-checkpoint.mjs";
 import { capture } from "../pipeline/walls/transfer/scene.mjs";
 import { temporaryDir } from "./helpers.mjs";
 
-test("a finished step is read back, an unfinished one is made again, and a build with no folder saves nothing", () => {
+test("a finished step is read back, an unfinished one is made again, and a build with no folder saves nothing", async () => {
   const dir = join(temporaryDir(), "key");
   let made = 0;
-  const make = () => ({ at: [1, NaN, -0], n: new Map([["a", ++made]]) });
-  const first = checkpoints(dir).value("gate", make);
-  assert.deepEqual(checkpoints(dir).value("gate", make), first);
+  const make = async () => ({ at: [1, NaN, -0], n: new Map([["a", ++made]]) });
+  const first = await checkpoints(dir).value("gate", make);
+  assert.deepEqual(await checkpoints(dir).value("gate", make), first);
   assert.equal(made, 1);
   assert.throws(() => checkpoints(dir).save("tiles", () => { throw Error("stopped"); }), /stopped/);
   assert.equal(checkpoints(dir).saved("tiles"), null);
-  checkpoints("").value("gate", make);
-  checkpoints(undefined).value("gate", make);
+  await checkpoints("").value("gate", make);
+  await checkpoints(undefined).value("gate", make);
   assert.equal(made, 3);
 });
 

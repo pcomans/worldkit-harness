@@ -26,13 +26,13 @@ export function checkpoints(dir) {
   return {
     saved, save,
     /** make()'s result, plain data: read back where this build has it. */
-    value(name, make) {
+    async value(name, make) {
       const from = saved(name);
       if (from) {
         console.log(`checkpoint: ${name} read back, not worked out again`);
         return deserialize(readFileSync(join(from, "value")));
       }
-      const value = make();
+      const value = await make();
       save(name, (folder) => writeFileSync(join(folder, "value"), serialize(value)));
       return value;
     },

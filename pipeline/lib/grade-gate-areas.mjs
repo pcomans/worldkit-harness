@@ -3,10 +3,13 @@
 // road, twice over: more than the build's heap in a place of 1,600 road
 // sections. A reading takes in only what lies beside its line, so each
 // stretch is given the triangles round it, in the order the whole lists have
-// them, and reads what the whole gate reads.
+// them, and reads what the whole gate reads. The stretches are read on the
+// build's workers (tile-worker.mjs readRoads) and put together in order.
 //
 // This is a module of its own because the road and ground solves are bound
 // to way-check.mjs: a change there solves every road again.
+import { gateGround } from "./gate-ground.mjs";
+import { openSurface } from "./shared-surface.mjs";
 import { gradeGate } from "./way-check.mjs";
 
 const TILE_M = 32;
@@ -65,11 +68,37 @@ function* stretches(items, boxesOf, most) {
   if (list.length) yield { list, tiles };
 }
 
-/** gradeGate's report for the same input (shipped.triangles may be a
+const inShared = (list) => {
+  const held = new Float64Array(new SharedArrayBuffer(8 * list.length));
+  held.set(list);
+  return held;
+};
+
+/** What every stretch reads (gradeGateByArea shares it), opened in a worker. */
+export function openGate({ field, ground, ...input }) {
+  return { input: { ...input, fieldAt: openSurface(field).vertexElevation }, ...gateGround(ground) };
+}
+
+/** One stretch read: gradeGate's report, and the points left out (gateGround). */
+export function readStretch({ input, ground, left }, { mesh, key, corners }) {
+  left.carried = left.profiled = 0;
+  const triangles = Array.from({ length: corners.length / 9 }, (_, t) => ({
+    key,
+    corners: [0, 3, 6].map((c) => [corners[9 * t + c], corners[9 * t + c + 1], corners[9 * t + c + 2]]),
+  }));
+  const report = gradeGate({ ...input, ground, worst: Infinity, fitMesh: { ...input.points, ...mesh }, shipped: { triangles } });
+  return { report, left: { ...left } };
+}
+
+/**
+ * gradeGate's report for the same input (shipped.triangles may be a
  * TriangleStore, triangle-store.mjs), but for field_triangles (what was
- * held at once, no finding). `tiles`: how far one stretch may reach. */
-export function gradeGateByArea({ worst = 20, tiles: most = STRETCH_TILES, ...input }) {
-  const { fitMesh: mesh, shipped, g, ribbons = null } = input;
+ * held at once, no finding), and `left`, gateGround's points not read.
+ * field: the graded field's `shared` (ground-field.mjs). ground: gateGround's
+ * input. `tiles`: how far one stretch may reach.
+ */
+export async function gradeGateByArea({ workers, fitMesh: mesh, shipped, field, ground, worst = 20, tiles: most = STRETCH_TILES, ...input }) {
+  const { g, ribbons = null } = input;
   const T = mesh.triangles;
   const point = (id) => [mesh.x[id], mesh.y[id]];
   // A reading looks in the 2 m squares its box touches, and the field's
@@ -78,7 +107,6 @@ export function gradeGateByArea({ worst = 20, tiles: most = STRETCH_TILES, ...in
   const fitNear = nearTiles(T.length / 3, (t) => [point(T[3 * t]), point(T[3 * t + 1]), point(T[3 * t + 2])]);
   const shippedNear = nearTiles(shipped.triangles.length, (t) => shipped.triangles.at(t).corners);
   const part = (near, travel, sections) => ({
-    ...mesh,
     triangles: Uint32Array.from({ length: 3 * near.length }, (_, k) => T[3 * near[Math.floor(k / 3)] + (k % 3)]),
     triangleRun: Array.from(near, (t) => mesh.triangleRun[t]),
     trianglePart: Array.from(near, (t) => mesh.trianglePart[t]),
@@ -86,24 +114,28 @@ export function gradeGateByArea({ worst = 20, tiles: most = STRETCH_TILES, ...in
     travel,
     sections,
   });
-  const gate = (travel, sections, tiles) => gradeGate({
-    ...input,
-    worst: Infinity,
-    fitMesh: part(fitNear(tiles), travel, sections),
-    // (No key: the road against the field is read once, below.)
-    shipped: { triangles: Array.from(shippedNear(tiles), (t) => ({ corners: shipped.triangles.at(t).corners })) },
+  const cornersOf = (list) => {
+    const corners = new Float64Array(9 * list.length);
+    list.forEach((t, k) => shipped.triangles.at(t).corners.forEach((p, c) => corners.set(p, 9 * k + 3 * c)));
+    return corners;
+  };
+  using gate = workers.share("road gate", { ...input, field, ground, points: { x: inShared(mesh.x), y: inShared(mesh.y), z: inShared(mesh.z) } });
+  const left = { carried: 0, profiled: 0 };
+  const read = (name, parts, take) => workers.inOrder(parts.length, (k) => ({ name: `the road check, ${name} ${k + 1} of ${parts.length}`, task: "readRoads", data: { gate, stretch: parts[k]() } }), (_, one) => {
+    for (const why of Object.keys(left)) left[why] += one.left[why];
+    take(one.report);
   });
 
   // The road against the field, with no line to read.
-  const bare = (triangles) => gradeGate({ ...input, worst: Infinity, fitMesh: part([], [], []), shipped: { triangles } });
-  const { field_triangles: _, ...report } = bare([]);
+  const { field_triangles: _, ...report } = gradeGate({ ...input, worst: Infinity, fitMesh: { ...mesh, ...part([], [], []) }, shipped: { triangles: [] } });
   const road = [];
   for (let t = 0; t < shipped.triangles.length; t += 1) if (shipped.triangles.at(t).key === "road:vehicle") road.push(t);
-  for (let from = 0; from < road.length; from += most * ROAD_PER_TILE) {
-    const { faults, road_off_field_m: off } = bare(road.slice(from, from + most * ROAD_PER_TILE).map((t) => shipped.triangles.at(t)));
+  const patches = [];
+  for (let from = 0; from < road.length; from += most * ROAD_PER_TILE) patches.push(() => ({ mesh: part([], [], []), key: "road:vehicle", corners: cornersOf(road.slice(from, from + most * ROAD_PER_TILE)) }));
+  await read("road surface", patches, ({ faults, road_off_field_m: off }) => {
     for (const fault of faults) report.faults.push(fault);
     report.road_off_field_m = Math.max(report.road_off_field_m, off);
-  }
+  });
   const meshFaults = [];
   const worstOf = new Map();
   const add = (one) => {
@@ -124,11 +156,13 @@ export function gradeGateByArea({ worst = 20, tiles: most = STRETCH_TILES, ...in
     report.outer_sections += one.outer_sections;
   };
   const lineBoxes = ({ points, cyclic }) => points.flatMap((p, k) => (k + 1 < points.length || cyclic ? [boxOf([p, points[(k + 1) % points.length]], margin)] : []));
-  for (const { list, tiles } of stretches(mesh.travel, lineBoxes, most)) add(gate(list, [], tiles));
+  // (No key: the road against the field is read once, above.)
+  const stretch = (tiles, travel, sections) => () => ({ mesh: part(fitNear(tiles), travel, sections), corners: cornersOf(shippedNear(tiles)) });
+  await read("lines", Array.from(stretches(mesh.travel, lineBoxes, most), ({ list, tiles }) => stretch(tiles, list, [])), add);
   // (A section is also read out to its way's outline, outerSections.)
   const sectionBoxes = ({ ids, way }) => [boxOf(ids.map(point), margin + (ribbons?.widths[way] ?? 0) / 2)];
-  for (const { list, tiles } of stretches(mesh.sections, sectionBoxes, most)) add(gate([], list, tiles));
+  await read("cross-sections", Array.from(stretches(mesh.sections, sectionBoxes, most), ({ list, tiles }) => stretch(tiles, [], list)), add);
   report.faults.push(...meshFaults);
   report.worst_ways = [...worstOf.values()].sort((a, b) => b.value / b.bound - a.value / a.bound || (a.source_key < b.source_key ? -1 : 1)).slice(0, worst);
-  return report;
+  return { ...report, left };
 }

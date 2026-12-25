@@ -229,7 +229,7 @@ if (import.meta.main) registerHooks({
     const result = next(specifier, context);
     if (!context.parentURL?.startsWith(pipeline)) return result;
     const url = result.url;
-    if (context.parentURL === pipeline + "build-world.mjs" && url.startsWith(pipeline + "steps/")) {
+    if (["build-world.mjs", "solve-place.mjs"].some((name) => context.parentURL === pipeline + name) && url.startsWith(pipeline + "steps/")) {
       const step = url.split("/").at(-1).slice(0, -4).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
       targets.set(url, [step]);
     }

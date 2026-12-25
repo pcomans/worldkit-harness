@@ -3,14 +3,7 @@
 import { buildInputs } from "./lib/shared-cache.mjs";
 import { checkpoints } from "./lib/checkpoints.mjs";
 import { workerPool } from "./lib/worker-pool.mjs";
-import { prepareAssets } from "../tools/world-assets.mjs";
-import { refuseRoadless } from "./lib/start-stretch.mjs";
-import { readSite } from "./steps/read-site.mjs";
-import { readWorld } from "./steps/read-world.mjs";
-import { mapLayers } from "./steps/map-layers.mjs";
-import { resolveBuildingFiles } from "./steps/resolve-building-files.mjs";
-import { gradeGround } from "./steps/grade-ground.mjs";
-import { fitMappedWalls } from "./steps/fit-mapped-walls.mjs";
+import { solvePlace } from "./solve-place.mjs";
 import { planStructures } from "./steps/plan-structures.mjs";
 import { buildDecks } from "./steps/build-decks.mjs";
 import { planBarriers } from "./steps/plan-barriers.mjs";
@@ -52,19 +45,8 @@ export async function buildWorld(args, observer, command) {
   const took = stepClock();
   const done = checkpoints(process.env.WK_CHECKPOINTS);
   using inputs = buildInputs();
-  const site = readSite({ args, observer, command, inputs });
-  site.assets = prepareAssets(site.out);
-  const world = readWorld({ site });
-  took("the place and its world read");
-  const layers = mapLayers({ site, world });
-  refuseRoadless(site, layers.roads, world.startCodes);
-  const files = resolveBuildingFiles({ site, world, layers });
-  // The wall survey reads the original map and raster. Fail on invalid
-  // observations before the whole-place road solve. Seating still runs last.
-  using fit = fitMappedWalls({ site });
-  took("the map laid out and mapped walls fitted");
-  const terrain = gradeGround({ site, world, layers });
-  took("the ground graded");
+  const { site, world, layers, files, terrain, ...solved } = solvePlace({ args, observer, command, inputs, took });
+  using fit = solved.fit;
   const plans = planStructures({ site, world, layers, terrain });
   const walls = planBarriers({ site, layers, plans });
   const decks = buildDecks({ site, world, layers, plans });
@@ -94,7 +76,7 @@ export async function buildWorld(args, observer, command) {
   const placedWalls = meshWallTerrain({ fit, placement, walls, site, world, terrain, writer, nearTiles, observer });
   await measureTiles({ workers, writer });
   took("walls placed and tiles measured");
-  const roadChecks = checkRoads({ site, world, terrain, plans, decks, writer, done });
+  const roadChecks = await checkRoads({ workers, site, world, terrain, plans, decks, writer, done });
   took("the shipped roads checked");
   const treeOutput = writeWorldTree({ site, world, layers, decks, writer, nearTiles, objects });
   took("the world tree written");

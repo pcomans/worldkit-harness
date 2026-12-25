@@ -12,7 +12,7 @@ const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 function sources() {
   const base = new URL("../../", import.meta.url);
-  const names = ["build-world.mjs"];
+  const names = ["build-world.mjs", "solve-place.mjs"];
   for (const sub of ["steps", "lib", "walls/transfer"]) {
     for (const file of readdirSync(new URL(sub, base)).sort()) {
       if (file.endsWith(".mjs")) names.push(sub + "/" + file);

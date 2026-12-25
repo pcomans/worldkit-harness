@@ -188,13 +188,6 @@ export function buildDecks({
     const half = all.roads.find((r) => r.feature.source_key === c.key).width_m / 2 + 1;
     return line && { line, half, box: [Math.min(...line.map((q) => q[0])) - half, Math.min(...line.map((q) => q[1])) - half, Math.max(...line.map((q) => q[0])) + half, Math.max(...line.map((q) => q[1])) + half] };
   }).filter(Boolean);
-  const underCarried = (p) => carriedZones.some(({ line, half, box }) => p[0] >= box[0] && p[0] <= box[2] && p[1] >= box[1] && p[1] <= box[3] && line.slice(1).some((b, k) => {
-    const a = line[k];
-    const d = [b[0] - a[0], b[1] - a[1]];
-    const l2 = d[0] ** 2 + d[1] ** 2;
-    const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2)) : 0;
-    return Math.hypot(a[0] + t * d[0] - p[0], a[1] + t * d[1] - p[1]) <= half;
-  }));
   // The stretches of ground road between two decks (decks.mjs decksBetween): drawn as decks, or not and why.
   const betweenListed = betweenDecks.listed;
   if (stretches.length) {
@@ -231,6 +224,6 @@ export function buildDecks({
 
   return {
     ownerAt, carriedListing, deckConflicts, drawnDecks, inventoryListed, quarterDecks, drawnRoads, cornerParts, quarterSupports, memberReports, roadEdges,
-    carriedZones, underCarried, betweenListed, deckSquare, deckFailures,
+    carriedZones, betweenListed, deckSquare, deckFailures,
   };
 }

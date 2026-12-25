@@ -8,6 +8,7 @@
 // (docs/GRADING.md, Walls): gradedField takes none.
 
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import test from "node:test";
 
 import { classify } from "../pipeline/lib/classify.mjs";
@@ -19,8 +20,15 @@ import { LEVELS, QUARTERS, buildCell, buildQuarters as buildQuartersOf, levelTol
 import { keepOffMm } from "../pipeline/lib/tiles3d-write.mjs";
 import { MAX_MOVE_M, gradeGate, measureRibbon, measureShipped, movesOverLimit, outerSections } from "../pipeline/lib/way-check.mjs";
 import { TriangleStore } from "../pipeline/lib/triangle-store.mjs";
+import { gateGround } from "../pipeline/lib/gate-ground.mjs";
 import { gradeGateByArea } from "../pipeline/lib/grade-gate-areas.mjs";
+import { createProjection } from "../pipeline/lib/projection.mjs";
+import { loadTerrainRaster } from "../pipeline/lib/terrain-raster.mjs";
+import { createTerrainSurface } from "../pipeline/lib/terrain-surface.mjs";
+import { workerPool } from "../pipeline/lib/worker-pool.mjs";
 import { fitWays } from "../pipeline/lib/way-fit.mjs";
+import { writeTerrain } from "./fixtures/synthetic/terrain.mjs";
+import { temporaryDir } from "./helpers.mjs";
 import { coverageProblems, planOfQuarter, sharedBorderMismatches, surveyAt, verticalError } from "./slice-checks.mjs";
 
 // Made-up rectangles with no tile address: each quarter's and group's
@@ -631,35 +639,44 @@ test("the drivability bound fails the shipped road over it whatever the cause, a
   assert.ok(step.undrivable.some((f) => f.source_key === "w1" && f.measure === "grade_change_along" && Math.abs(f.at[0] - 120) < 3), JSON.stringify(step.undrivable.slice(0, 3)));
 });
 
-// The build reads the gate a stretch of roads at a time (grade-gate-areas.mjs):
-// the same report, however small the stretches, on a road that passes and on
-// ones with a step, a hole and a tilt, inside a cell and with an outline.
-test("the gate read a stretch at a time finds what the whole gate finds", () => {
+// The build reads the gate a stretch of roads at a time on its workers
+// (grade-gate-areas.mjs): the same report, however small the stretches and
+// however many the workers, on a road that passes and on ones with a step, a
+// hole and a tilt, inside a cell and with an outline. The workers open the
+// ground and the check's own ground from what they are sent, so the survey
+// here is a raster of the same heights, with a way at a hand profile and a
+// stretch under a deck left out.
+test("the gate read a stretch at a time on workers finds what the whole gate finds", async () => {
+  const origin = { lon: 10, lat: 20 };
+  const file = join(temporaryDir(), "survey.tif");
+  // Pixel centres on the field's 1 m grid.
+  writeTerrain(file, (x, y) => vertex(Math.round(x), Math.round(y)), { origin, extent: { halfEastM: 250.5, halfNorthM: 250.5, pixelM: 1 } });
+  const surface = createTerrainSurface({ raster: loadTerrainRaster(file), projection: createProjection(origin), gridM: 1 });
+  const field = gradedField({ surface, gridM: 1, fit, lines: lineOf, roads: vehicleParts, clip, buildings: [building] });
   const triangles = shipped.flatMap((q) => q.triangles).map((t) => ({ key: t.key, corners: t.mm.map(([X, Y], k) => [X / 1000, Y / 1000, t.h[k]]) }));
   const holed = triangles.filter(({ corners }) => !corners.every(([x, y]) => Math.hypot(x - 110, y - 71.4) < 2));
   const lift = (x, y) => (x > 124 ? 1 : 0) + (Math.hypot(x - 64, y - 35) < 6 && x > 64 ? 1.6 : 0) + (x > 80 && x < 90 && y > 67 && y < 67.95 ? 0.4 : 0);
   const faulty = holed.map(({ key, corners }) => ({ key, corners: corners.map(([x, y, z]) => [x, y, z + lift(x, y)]) }));
   const ribbons = { lines: lineOf, widths: { w1: 6, w2: 4 }, unbuilt: [{ source_key: "w1", from_m: 20, to_m: 30, reason: "made up" }] };
-  const read = (gate, list, more) => {
-    let asked = 0;
-    const ground = ([x, y]) => {
-      asked += 1;
-      return x >= cell[0] && y >= cell[1] && x <= cell[2] && y <= cell[3];
-    };
-    const { field_triangles: _, ...report } = gate({ fitMesh: fit.mesh(), shipped: { triangles: list }, fieldAt: field.vertexElevation, g, limits: DEFAULT_LIMITS, noiseM: settings.noiseM, ground, toleranceM: ROAD_M, drivable: { grade_change: DEFAULT_LIMITS.grade_change, crossfall: 0.1 }, ribbons, ...more });
-    // (The sections' and the outline's readings come stretch by stretch.)
-    report.undrivable = report.undrivable.map((u) => JSON.stringify(u)).sort();
-    return { report, asked };
-  };
-  for (const list of [triangles, faulty]) {
-    const whole = read(gradeGate, list);
-    assert.ok(whole.report.undrivable.length > 0 && whole.report.outer_sections > 0);
-    if (list === faulty) assert.deepEqual([...new Set(whole.report.faults.map((f) => f.measure))].sort(), ["crossfall", "grade_change_along", "off_field", "unread"]);
-    for (const tiles of [1, 4]) assert.deepEqual(read(gradeGateByArea, list, { tiles }), whole, `${tiles} tiles`);
+  const input = { fitMesh: fit.mesh(), g, limits: DEFAULT_LIMITS, noiseM: settings.noiseM, toleranceM: ROAD_M, drivable: { grade_change: 0.1, crossfall: 0.3 }, ribbons };
+  const everywhere = { quarters: [{ rect: cell.map((v) => v * 1000) }], clip, sea: [], carried: [], profiled: new Set() };
+  const partly = { ...everywhere, carried: [{ line: [[60, 70.6], [75, 70.8]], half: 4, box: [56, 66, 79, 75] }], profiled: new Set(["w2"]) };
+  // (The sections' and the outline's readings come stretch by stretch.)
+  const inOrder = ({ field_triangles: _, ...report }) => ({ ...report, undrivable: report.undrivable.map((u) => JSON.stringify(u)).sort() });
+  for (const [list, where] of [[triangles, everywhere], [faulty, everywhere], [faulty, partly]]) {
+    const { ground, left } = gateGround(where);
+    const report = gradeGate({ ...input, shipped: { triangles: list }, fieldAt: field.vertexElevation, ground });
+    const whole = inOrder({ ...report, left });
+    assert.ok(whole.undrivable.length > 0 && whole.outer_sections > 0);
+    if (where === partly) assert.ok(left.carried > 0 && left.profiled > 0, JSON.stringify(left));
+    else if (list === faulty) assert.deepEqual([...new Set(whole.faults.map((f) => f.measure))].sort(), ["crossfall", "grade_change_along", "off_field", "unread"]);
     // The build hands its triangles over packed.
     const packed = new TriangleStore();
     for (const triangle of list) packed.push(triangle);
-    assert.deepEqual(read(gradeGateByArea, packed, { tiles: 4 }), whole, "packed");
+    for (const [size, tiles] of [[1, 4], [3, 1]]) {
+      await using workers = workerPool({ size });
+      assert.deepEqual(inOrder(await gradeGateByArea({ ...input, workers, shipped: { triangles: packed }, field: field.shared, ground: where, tiles })), whole, `${size} workers, ${tiles} tiles`);
+    }
   }
 });
 

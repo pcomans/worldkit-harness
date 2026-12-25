@@ -15,7 +15,7 @@ test("solver dependencies follow imports, reexports, cycles and the wall subproc
     writeFileSync(join(root, name), text);
   }
   for (const name of ["assets/materials.json","package-lock.json","node_modules/pkg/index.js",
-    "pipeline/build-world.mjs","tools/lib/point-cloud-fetch.mjs",
+    "pipeline/solve-place.mjs","tools/lib/point-cloud-fetch.mjs",
     "pipeline/walls/transfer/source.mjs","pipeline/walls/transfer/survey-plan.mjs",
     "pipeline/steps/read-site.mjs","pipeline/steps/read-world.mjs","pipeline/steps/map-layers.mjs",
     "pipeline/steps/fit-mapped-walls.mjs","pipeline/lib/classify.mjs","pipeline/lib/solution-archive.mjs"]) put(name);
@@ -91,6 +91,20 @@ for (const [group, entries, least] of [["window", ["pipeline/lib/mesh-inputs.mjs
     assert.deepEqual(loaded.filter((name) => !bound.has(name)), []);
   });
 }
+
+test("saved roads, ground and walls outlive edits to the build after them, and none to the steps before", () => {
+  const { edit, version } = editable();
+  const before = ["grading", "walls"].map(version);
+  const changed = (name) => {
+    const restore = edit(name);
+    const now = ["grading", "walls"].map(version);
+    restore();
+    return now.map((v, k) => v !== before[k]);
+  };
+  for (const name of ["pipeline/build-world.mjs", "pipeline/tile-worker.mjs", "pipeline/lib/checkpoints.mjs", "pipeline/lib/grade-gate-areas.mjs", "pipeline/steps/check-roads.mjs", "pipeline/steps/build-decks.mjs"])
+    assert.deepEqual(changed(name), [false, false], name);
+  assert.deepEqual(changed("pipeline/solve-place.mjs"), [true, true]);
+});
 
 test("a saved window outlives edits to the build round it, and none to how it is meshed or stored", () => {
   const { edit, version } = editable();

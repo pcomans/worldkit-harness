@@ -5,6 +5,7 @@
 import { format } from "node:util";
 import { parentPort, receiveMessageOnPort } from "node:worker_threads";
 import { brotliCompressSync } from "node:zlib";
+import { openGate, readStretch } from "./lib/grade-gate-areas.mjs";
 import { meshPlanned, traceBorders } from "./lib/slice.mjs";
 import { cachedMesher, savedBand } from "./lib/mesh-window.mjs";
 import { openSurface } from "./lib/shared-surface.mjs";
@@ -44,6 +45,8 @@ const tasks = {
     const built = meshPlanned(job, sharedValue(tiling), sharedValue(surface, openSurface), mesher);
     return { built, events, seconds: round3((performance.now() - started) / 1000) };
   },
+  // A stretch of the shipped roads (grade-gate-areas.mjs).
+  readRoads: ({ gate, stretch }) => readStretch(sharedValue(gate, openGate), stretch),
   compressedSize: ({ glb }) => brotliCompressSync(glb).length,
 };
 

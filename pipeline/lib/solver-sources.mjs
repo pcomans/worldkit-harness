@@ -143,9 +143,9 @@ export function solverSources(root, group) {
   // How a saved result is written and read back.
   add("pipeline/lib/solution-archive.mjs");
   if (!local) {
-    // Their steps read files and are handed values no key holds: the build
-    // that calls them is bound too, and the table tile-meshes.mjs reads.
-    add("pipeline/build-world.mjs");
+    // Their steps read files and are handed values no key holds: what calls
+    // them is bound too, and the table tile-meshes.mjs reads.
+    add("pipeline/solve-place.mjs");
     add("assets/materials.json");
   }
   const entries = [...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
