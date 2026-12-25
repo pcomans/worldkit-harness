@@ -86,6 +86,9 @@ Run the tests with `cargo test`. [`mac-app.sh`](mac-app.sh) builds a Mac app
 for this computer only, and [`web/build.sh`](web/build.sh) the browser
 version.
 
+Two of Bevy's crates come from our own fork. [BEVY.md](../docs/BEVY.md) says why, how to change them, and
+what an upgrade of Bevy touches.
+
 On a phone or tablet the browser version is played by touch: a stick at the lower left, a drag anywhere
 else to look around, and buttons for the jetpack, the car and the menu. An iPhone ends a page that uses
 more than 2 GB, graphics included, so memory matters there more than speed.

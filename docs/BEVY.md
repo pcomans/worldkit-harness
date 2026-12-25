@@ -1,0 +1,107 @@
+# Bevy: what we build on, and our fork
+
+The [player](../player/README.md) is built on a Bevy release, with two of its
+crates taken from our fork. This page says how that fits together, what has
+to stay true, and what we have already found out. Checked on 2026-12-25 with
+Bevy 0.20.1.
+
+## How it fits together
+
+[`player/Cargo.toml`](../player/Cargo.toml) takes Bevy from crates.io. Its
+`[patch.crates-io]` section replaces `bevy_pbr` and `bevy_render` with those
+of [pcomans/bevy](https://github.com/pcomans/bevy), at one exact commit. The
+comment above each patch says what it is for.
+
+| Crate | Fix | Whose | Until |
+|---|---|---|---|
+| `bevy_pbr` | The buffers of the lights are reused, not made anew for every frame | Bevy's, [bevyengine/bevy#25869](https://github.com/bevyengine/bevy/pull/25869), merged after 0.20 was split off | a release has it |
+| `bevy_render` | No 4 MB of books for every block of meshes | ours; Bevy's `main` does not have it | Bevy changes that code itself |
+
+`wesl`, which Bevy uses to put shaders together, is patched there too,
+straight from its own repository.
+
+The fork has:
+
+- **`main`**: Bevy's `main`, exactly. Nothing of ours is on it, so it can
+  always be fast-forwarded.
+- **A branch for each Bevy release we use**, starting at the release's tag,
+  with our commits on top. For 0.20.1 it is `render-lean-books`. GitHub shows
+  it hundreds of commits behind `main`. That is normal: Bevy releases from a
+  side branch while `main` moves on. Our whole difference is what it has
+  [on top of the tag](https://github.com/bevyengine/bevy/compare/v0.20.1...pcomans:render-lean-books).
+  (`0.20.1-reuse-cluster-buffers` is an earlier pin, contained in it.)
+
+We follow releases, not Bevy's `main`: `bevy_rapier3d` is made for a
+release, and our shaders import from inside `bevy_pbr`.
+
+## What gets built
+
+Every build reads the same `Cargo.toml` and `Cargo.lock`, so each has the
+same Bevy and the same fixes. Nobody has to check out the fork to build.
+
+| Build | Made by | Profile |
+|---|---|---|
+| Native, for play, shots and films | `cargo run --release` in `player/` | `release` |
+| Browser | [`web/build.sh`](../player/web/build.sh) | `web`: small rather than fast, because an iPhone counts the program's size several times over ([SAFARI.md](SAFARI.md)) |
+| Mac app | [`mac-app.sh`](../player/mac-app.sh), here and in the release workflow | `release` |
+
+A change to `Cargo.toml` or `Cargo.lock` goes into the Mac app. Once main is
+mirrored to the public repository, a new app is released and people have to
+download it ([PUBLISHING.md](PUBLISHING.md#launch-and-distribute-the-player)).
+The browser version changes only when someone
+[deploys it](../.claude/skills/player-release/SKILL.md).
+
+## What has to stay true
+
+- **A commit that a player pins stays on a branch of the fork.** Builds
+  fetch it from there, those of older checkouts too. Add commits and move the
+  pin; do not rewrite or delete the branch.
+- **A crate we replace takes the other Bevy crates from crates.io**, not by
+  `path` as Bevy's repository does. With paths, the player gets a second
+  `bevy_ecs`, whose types do not match the first. This is what the changes to
+  the two `Cargo.toml` files in the fork are for.
+- **The fork's version is the one Bevy asks for.** Otherwise Cargo uses the
+  crate from crates.io and only warns: `patch … was not used in the crate
+  graph`. The player still builds, without our fixes. In `player/`,
+  `cargo tree -i bevy_render --depth 1` shows where the crate comes from. The
+  same goes for `wesl`.
+- **Nothing goes from us to Bevy**, neither pull requests nor comments (the
+  owner, 2026-12-24). Bevy's [AI policy](https://bevy.org/learn/contribute/policies/ai/)
+  accepts no commits or prose written by AI. Taking Bevy's own fixes from its
+  `main` before they are released is fine, and better than writing our own.
+
+## Good to know
+
+- **Trying a change to the engine** needs no push. From `player/`, with a
+  checkout of the fork:
+
+  ```sh
+  cargo run --release --config "patch.crates-io.bevy_render.path='/full/path/to/bevy/crates/bevy_render'" -- --world "$OUT"
+  ```
+
+  This rewrites `Cargo.lock`, which should not be committed that way.
+- **Test in the player, not in the fork.** There, `bevy_pbr` is built with the
+  `bevy_render` from crates.io, so it does not see our changes to it.
+- **`gh repo sync --force` did not reset the fork's `main`** when it had a
+  commit of ours, although its help promises that. It made a merge (seen
+  2026-12-25). Setting the branch to Bevy's commit through the GitHub API
+  worked.
+
+## When Bevy releases
+
+The new release gets its own branch in the fork, with only the fixes it still
+lacks. These are tied to the version of Bevy:
+
+- `bevy` itself, named twice in `player/Cargo.toml`, `bevy_rapier3d` with
+  `rapier3d`, and `wgpu-types`;
+- the `wesl` patch: it can go once Bevy asks for a `wesl` release that has the
+  fix;
+- our shaders, `player/src/*.wesl`;
+- the workaround for Safari in
+  [`player/web/index.html`](../player/web/index.html), until
+  [bevyengine/bevy#26780](https://github.com/bevyengine/bevy/pull/26780) is in
+  the release.
+
+Both fixes in the fork are about memory in the browser, and no test here
+notices when one is missing. [SAFARI.md](SAFARI.md) has the figures to
+compare with and how they were measured.
