@@ -168,7 +168,7 @@ export function readSite({ args, observer, command, inputs }) {
   const keepOffOf = (L, x, y) => keepOffMm(lattice.rect(L, x, y), tileLinesMm(L, x, y, projection));
   const rectM = (rectMm) => rectangle(...rectMm.map((v) => v / 1000));
   const gridCells = [];
-  if (given("block") != null) cellsNamed = blockCells(given("block"), new Set([...landGridCells.map((cell) => cell.id), ...seaCodes])).join(",");
+  if (given("block") != null) cellsNamed = blockCells(given("block"), new Set([...landGridCells.map((cell) => cell.id), ...seaCodes]), lattice).join(",");
   if (option("cells") != null) {
     const refuse = (why) => {
       throw new Error(`--cells=${option("cells")}: ${why}`);

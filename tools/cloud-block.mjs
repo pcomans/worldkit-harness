@@ -187,12 +187,16 @@ export async function buildBlock(box, o, every = 20) {
       if (key) {
         // The assets are the pinned store's, the same for every block: not sent.
         const tar = `/tmp/${key}.tar.gz`;
-        box.run(machine, "packing the build", `tar -czf ${tar} --exclude=${key}/out/assets -C ${DRIVE}/store ${key}/complete.json ${key}/out`);
+        box.run(machine, "packing the build", `tar -czf ${tar} --exclude=${key}/out/assets -C ${DRIVE}/store ${key}/complete.json ${key}/build.out.log ${key}/out`);
         mkdirSync(o.to, { recursive: true });
         using work = mkdtempDisposableSync(join(o.to, ".fetch-"));
         box.copy(`${machine}:${tar}`, join(work.path, "build.tar.gz"));
         execFileSync("tar", ["-xf", join(work.path, "build.tar.gz"), "-C", work.path]);
         if (!existsSync(join(o.to, key))) renameSync(join(work.path, key), join(o.to, key));
+        // Why it fails its own checks: the build's last lines (pipeline/steps/build-result.mjs).
+        const log = readFileSync(join(o.to, key, "build.out.log"), "utf8");
+        const reasons = /^in the cells built: [1-9][^]*?(?=^elsewhere in the place)/m.exec(log);
+        if (reasons) say(reasons[0].trimEnd());
       }
       box.stop(machine);
       if (!key) throw new Error(`block ${o.block} was not built (its logs are on drive ${drive}, in /store):\n${text.slice(text.search(/^saved \d+$/m)).trim()}`);

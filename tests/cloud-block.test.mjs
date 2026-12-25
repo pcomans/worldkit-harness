@@ -42,6 +42,7 @@ function made(lives, asked = ARGS) {
       const dir = temporaryDir();
       mkdirSync(join(dir, KEY, "out"), { recursive: true });
       writeFileSync(join(dir, KEY, "complete.json"), "{}");
+      writeFileSync(join(dir, KEY, "build.out.log"), "step: made up\nin the cells built: 1 failure:\n  a made-up reason\nelsewhere in the place (not built here; a full build fails on these): 1 failure:\n  another\n");
       execFileSync("tar", ["-cf", to, "-C", dir, KEY]);
     },
   };
@@ -88,4 +89,15 @@ test("a machine that builds the block another way is neither followed nor stoppe
   drives.set(DRIVE, { currentSandboxName: "m0" });
   await assert.rejects(buildBlock(box, order(), 0), /m0 is building this block with .*--start=16\/24\/8, not /);
   assert.deepEqual(did, []);
+});
+
+test("the reasons a block fails its own checks are said, and its log comes back with it", async (t) => {
+  const said = t.mock.method(console, "log", () => {});
+  const { box } = made([[`saved 1\n${DONE}`]]);
+  const o = order();
+  await buildBlock(box, o, 0);
+  const text = said.mock.calls.map((c) => c.arguments[0]).join("\n");
+  assert.match(text, /in the cells built: 1 failure:\n  a made-up reason/);
+  assert.doesNotMatch(text, /another/);
+  assert.ok(existsSync(join(o.to, KEY, "build.out.log")));
 });

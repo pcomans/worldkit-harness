@@ -115,7 +115,7 @@ facets of pitched roofs also use the flat-compatible finish.
 
 A building the map has and nobody has looked at still gets a front, so no
 street is lined with blank boxes. `pipeline/lib/inferred-look.mjs` gives it
-the answers of a dressed building within 300 m whose height is within a
+the answers of a dressed building within 150 m (its middle, from every corner of the building) whose height is within a
 factor of 1.5 and whose outline is within a factor of 4, one of the twelve
 nearest chosen by the building's map key. With none, it gets plain answers by
 its size: a hall, a house or block, or a tower. The donor's roof form and

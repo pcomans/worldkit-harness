@@ -583,14 +583,15 @@ with some metre of it at 45° or steeper, and goes on while the bank keeps
 half of both. Runs under 4 m are left alone.
 Steep is not enough: planted soil and rock stand steeper than 45° too. A wall
 is a step, so at least 0.38 of the survey's drop must lie in its steepest metre
-(the drop from 2 m before that metre to 2 m past it, the middle value along the run). It is read from the survey at its own
+(the drop from 2 m before that metre to 2 m past it, the middle value over the run within 100 m each way). It is read from the survey at its own
 resolution: a 1 m grid smears a wall into a slope. The limit was set on 24
 places with dated street photos and then tried on 24 others, labelled before
 their numbers were read. A third of each could not be judged. Of the rest it
 kept 7 of 8 walls and refused 5 of 8 others in the first set, and 8 of 8 and 6 of 8
 in the second. What it still walls wrongly: overgrown banks, and steps that
 are something else (a pier's edge, a plaza).
-Ways of one width that meet end to end, with no other road there, are walled as one road. The wall follows the road's
+Ways of one width that meet end to end, with no other road there, are walled as one road, each with its own
+length of the wall. Where two walls want the same place, the one of the way with the lower number has it. The wall follows the road's
 edge round bends, stands at the foot of the bank and covers the slope as far as it is steeper than 45°, with
 its top at the bank's crest, or level with the road where the ground falls
 away. The top is a narrow coping on the open side, with ground behind it. It stops at
@@ -603,5 +604,5 @@ door's own road, needs no such step, up to 30 m along the ramp: a ramp is cut be
 survey blurs a cut that narrow into a slope.
 
 The wall is inferred: the survey shows the drop, not what holds it. Each is
-listed in `todo.json` (`bank_walls`: the way at its middle, the side of it, where, its
+listed in `todo.json` (`bank_walls`: its way, the side of it, where, its
 length, height and depth). Neither the road nor the ground is changed.

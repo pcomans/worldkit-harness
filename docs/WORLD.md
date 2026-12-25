@@ -300,7 +300,8 @@ The drive also makes the next build of the block short, as only what changed
 is worked out again. `--base` makes the drive the blocks' drives are copied
 from, once per project. Drives cost money until someone deletes them.
 
-A block's build also holds the cells round it. Of the rest of the place it
+A block's build also holds the cells round it: one each way, and more where
+cells are narrow, far north and south (`ringCells`). Of the rest of the place it
 solves only the roads and walls that run into those cells, each whole, so a
 block costs about the same in a town or on a continent. The ring is there so that the
 block's edge is drawn as its neighbour draws it. It is left out of the joined
@@ -309,13 +310,32 @@ blocks fit. What a block draws may depend on what lies past its ring only
 through the map and the survey, never through a road solved there: a long
 bridge follows its roads for a short way from each end (`FADE_M`,
 [decks.mjs](../pipeline/lib/decks.mjs)). Water the map does not hold, joined
-to the sea only past the ring, is drawn as dry ground. [The
+to the sea only past the ring, is drawn as dry ground.
+
+**What a rule may look at.** Two blocks each decide about what stands on
+their border, so whatever decides must lie where both see it: within 150 m
+(`REACH_M`, [reach.mjs](../pipeline/lib/reach.mjs)) of the thing, with all
+the rules that build on one another counted together. Both must see it alike,
+so it is read from the map, the survey or what is drawn near the thing, not
+from which roads or walls were made first or how a road goes on. A rule that looks round
+a thing asks `within` or `reach`, which refuse more. Something long, like a
+wall, is decided spot by spot from what is near each spot, never from the
+whole of it, and which of two things gives way is read off those two alone.
+[block-locality.test.mjs](../tests/block-locality.test.mjs) asks rules from
+both sides of a border, on places made at random, in seconds: add yours there.
+
+[The
 join](../pipeline/lib/join-blocks.mjs) refuses builds of different code,
 places, data or tools, by the record each build keeps (`complete.json`), a
 block built without a neighbouring cell the world has, any two tiles whose
 shared side differs, open water included, and any tile at a block's side that
-the two blocks' builds draw differently. It names neighbouring blocks that
+the two blocks' builds draw more than 3 cm apart, as near as a T0 tile keeps
+to its surface: two builds add up the same numbers in another order. It names neighbouring blocks that
 were not given: the world ends there.
+
+Only blocks with land are built. The join makes the rest of the place's sea
+itself, from the list of sea cells in each build's `todo.json`
+([sea-tiles.mjs](../pipeline/lib/sea-tiles.mjs)).
 
 The blocks need one origin, and a car start in at least one block's own
 cells. The joined world holds `tiles/` and `world.json`. The lists each

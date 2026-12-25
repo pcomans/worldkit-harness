@@ -208,6 +208,9 @@ test("a long wall down a slope keeps to its bank, and does not reach down to the
   for (const [x, y] of wall.solid.positions) assert.ok(y > -0.1 * x - 1.5, `${x} ${y}`);
 });
 
+// The corners two walls have in common: all five of a wall's section where they meet.
+const sharedEnds = ([a, b]) => a.solid.positions.filter((p) => b.solid.positions.some((q) => String(p) === String(q)));
+
 test("a wall goes on where the map splits its road, in a curve, against the line's direction and over short ways", () => {
   const R = 30, on = (deg) => [R * Math.sin((deg * Math.PI) / 180), -R * Math.cos((deg * Math.PI) / 180)];
   const arc = (from, to) => Array.from({ length: 10 }, (_, k) => on(from + ((to - from) * k) / 9));
@@ -217,15 +220,17 @@ test("a wall goes on where the map splits its road, in a curve, against the line
   const split = [arc(0, 45), arc(45, 90)];
   for (const lines of [split, [split[0], split[1].toReversed()], split.toReversed()]) {
     const walls = plan(inside, { roads: lines.map((line, k) => roadOf(line, 6, `w${k}`)) });
-    assert.equal(walls.length, 1);
-    assert.ok(Math.abs(walls[0].report.length_m - whole[0].report.length_m) < 0.1);
-    assert.equal(walls[0].footprint[0].length, whole[0].footprint[0].length);
+    // One closed wall for each way, meeting end to end in the same shape.
+    assert.deepEqual(walls.map((w) => w.report.way).sort(), ["w0", "w1"]);
+    for (const wall of walls) closed(wall);
+    assert.ok(Math.abs(walls[0].report.length_m + walls[1].report.length_m - whole[0].report.length_m) < 0.1);
+    assert.equal(sharedEnds(walls).length, 5);
   }
   const short = [0, 3.5, 7, 10.5].map((x, k) => roadOf([[x, 0], [x + 3.5, 0]], 6, `w${k}`));
-  assert.equal(plan(bank(4, 1.5), { roads: short }).length, 1);
-  // Reported by the way at its middle, on that way's own side.
+  assert.ok(Math.abs(plan(bank(4, 1.5), { roads: short }).reduce((sum, w) => sum + w.report.length_m, 0) - 14) < 1e-6);
+  // Reported by its way, on that way's own side.
   const back = plan(bank(4, 1.5), { roads: [roadOf([[40, 0], [10, 0]], 6, "w8"), roadOf([[0, 0], [10, 0]], 6, "w9")] });
-  assert.deepEqual(back.map(({ report }) => [report.way, report.side]), [["w8", "right"]]);
+  assert.deepEqual(back.map(({ report }) => [report.way, report.side]), [["w8", "right"], ["w9", "left"]]);
 });
 
 test("what crosses on a bridge or below the ground does not cut a wall; what crosses on the ground does", () => {

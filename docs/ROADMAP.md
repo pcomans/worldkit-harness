@@ -28,6 +28,10 @@ In order, each reached by making the harness better (AGENTS.md, The goal):
     beyond (AGENTS.md, The goal).
   - **Grow the built area** along the waterfront and toward the bridge to
     the island.
+  - **Build and update the world a part at a time.** Rebuild only the blocks
+    a change reaches and keep the others as they are. Then make hero
+    buildings and decorations apart from the ground, roads and ordinary
+    buildings, so that adding or changing one rebuilds no block.
 - **Unknown ground where the map has no area**: most of every city block,
   pier decks, about half of one island place (`scale-plan/issues/seen.tsv`).
 - **Bridges and interchanges as a player expects them.** The kinds of

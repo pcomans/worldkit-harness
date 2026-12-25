@@ -7,10 +7,11 @@ import { createHash } from "node:crypto";
 
 import { readLook, CATALOGUE, LOOK_FORMAT, LOOK_VERSION } from "./look-file.mjs";
 import { fitRecord } from "./look-facade.mjs";
+import { within as inReach } from "./reach.mjs";
 import { stableJson } from "./util.mjs";
 
 export const INFERRED_LOOK = Object.freeze({
-  near_m: 300, // a donor's middle at most this far
+  near_m: 150, // a donor's middle at most this far from every corner of the building
   height_ratio: 1.5, // its height within this factor
   area_ratio: 4, // its outline's area within this factor
   donors: 12, // one of this many nearest, by the building's key, so neighbours differ
@@ -66,12 +67,11 @@ export function plainAnswers({ key, height_m, area_m2 }) {
   };
 }
 
-/** The dressed building `building` borrows from, or null. Both: { key, at: [x, y], height_m, area_m2 }. */
-export function donorOf(building, dressed, rule = INFERRED_LOOK) {
-  const near = dressed
+/** The dressed building `building` ({ key, at: [x, y], height_m, area_m2 }), whose outline is `ring`, borrows from, or null. dressed: such buildings. */
+export function donorOf(building, ring, dressed, rule = INFERRED_LOOK) {
+  const near = inReach(rule.near_m, ring, dressed, "a guessed front")
     .filter((d) => within(d.height_m, building.height_m, rule.height_ratio) && within(d.area_m2, building.area_m2, rule.area_ratio))
     .map((d) => ({ d, m: Math.hypot(d.at[0] - building.at[0], d.at[1] - building.at[1]) }))
-    .filter(({ m }) => m <= rule.near_m)
     .sort((a, b) => a.m - b.m || (a.d.key < b.d.key ? -1 : 1))
     .slice(0, rule.donors);
   return near.length ? near[keyNumber(building.key) % near.length].d : null;
@@ -79,7 +79,7 @@ export function donorOf(building, dressed, rule = INFERRED_LOOK) {
 
 /** The look of one building: { look, from }; `from` is the donor's key, or null for plain answers. */
 export function inferredLook(building, { ring, courtyards = [], stands_on }, dressed) {
-  const donor = donorOf(building, dressed);
+  const donor = donorOf(building, ring, dressed);
   // What belongs to the donor's own shape stays with it: its second part and its roof's form.
   const answers = donor
     ? { ...donor.answers, roof_shape: pick("cannot_tell"), ridge_axis: pick("cannot_tell"), second_part: pick("none") }

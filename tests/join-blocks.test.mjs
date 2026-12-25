@@ -13,7 +13,8 @@ import { readSubtree, readTile } from "../pipeline/lib/glb-read.mjs";
 import { builtBlocks, joinBlocks } from "../pipeline/lib/join-blocks.mjs";
 import { blockCells } from "../pipeline/lib/place-cells.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
-import { contentUri, subtreeUri, tileBounds, tileId } from "../pipeline/lib/quad-grid.mjs";
+import { contentUri, createPlanLattice, subtreeUri, tileBounds, tileId } from "../pipeline/lib/quad-grid.mjs";
+import { tileApart } from "../pipeline/lib/tile-apart.mjs";
 import { tileGlb, writeWorld } from "../pipeline/lib/tiles3d-write.mjs";
 import { temporaryDir } from "./helpers.mjs";
 
@@ -22,15 +23,16 @@ const [X, Y, WATER] = [2 ** 14 + 6_250, 2 ** 13 + 1_875, 2];
 const [WEST, EAST] = [tileId(14, X, Y), tileId(14, X + 1, Y)];
 const ORIGIN = tileBounds(14, X, Y);
 const projection = createProjection({ lon: ORIGIN.east, lat: ORIGIN.south });
+const lattice = createPlanLattice(projection);
 
-/** A tile that is one flat sheet of ground; with a deck, a second sheet 5 m over it. */
-function flat(L, x, y, height, deck = false) {
+/** A tile that is one flat sheet of ground; with a deck, a second sheet that far over it. */
+function flat(L, x, y, height, deck = 0, more = {}) {
   const b = tileBounds(L, x, y);
   const mm = (lon, lat) => projection.toPlan([lon, lat]).map((v) => Math.round(v * 1000));
   const [[w, s], [e, n]] = [mm(b.west, b.south), mm(b.east, b.north)];
   const positions = [[w, s], [e, s], [e, n], [w, n]].flatMap(([east, north]) => [east / 1000, height, -north / 1000]);
   const part = { node: "ground", feature: 0, group: -1, positions, normals: [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], indices: [0, 2, 1, 0, 3, 2] };
-  return tileGlb({ level: 18 - L, palette: [["area:grass", "area_grass"]], parts: [part, ...(deck ? [{ ...part, node: "decks", positions: positions.map((v, k) => (k % 3 === 1 ? v + 5 : v)) }] : [])] }, { L, x, y, rectMm: [w, s, e, n], projection, materials: MATERIALS });
+  return tileGlb({ ...more, level: 18 - L, palette: [["area:grass", "area_grass"]], parts: [part, ...(deck ? [{ ...part, node: "decks", positions: positions.map((v, k) => (k % 3 === 1 ? v + deck : v)) }] : [])] }, { L, x, y, rectMm: [w, s, e, n], projection, materials: MATERIALS });
 }
 
 const under = (L, x, y) => Array.from({ length: 4 ** (L - 14) }, (_, i) => [L, x * 2 ** (L - 14) + (i % 2 ** (L - 14)), y * 2 ** (L - 14) + Math.floor(i / 2 ** (L - 14))]);
@@ -39,22 +41,23 @@ const EAST_START = tileId(16, 4 * X + 4, 4 * Y);
 const WEST_START = tileId(16, 4 * X + 3, 4 * Y);
 
 /** Writes the build of one block: open water, but for a tile of ground either side of where the blocks meet, and one farther in. */
-function build(dir, block, { deck = false, height = WATER, row = 8, ring = true, starts = [EAST_START, WEST_START], lon = projection.origin.lon } = {}) {
+function build(dir, block, { deck = 0, besideDeck = 0, height = WATER, row = 8, ring = true, starts = [EAST_START, WEST_START], lon = projection.origin.lon, sea } = {}) {
   const x = Number(block.split("/")[1]);
   const other = x === X ? X + 1 : X;
   const column = x === X ? 4 * X + 4 : 4 * X + 3;
   const inRing = ([L, i]) => ring && (L < 16 ? i === column >> (16 - L) : i >> (L - 16) === column);
   const addresses = [14, 15, 16, 17, 18].flatMap((L) => [...under(L, x, Y), ...under(L, other, Y).filter(inRing)]);
   const [mine, theirs, inner] = (x === X ? [15, 16, 14] : [16, 15, 17]).map((i) => 16 * X + i);
-  const ground = new Map([[tileId(18, theirs, 16 * Y + 8), [WATER]], [tileId(18, inner, 16 * Y + 8), [WATER]], [tileId(18, mine, 16 * Y + row), [height, deck]]]);
+  const ground = new Map([[tileId(18, theirs, 16 * Y + 8), [WATER, besideDeck]], [tileId(18, inner, 16 * Y + 8), [WATER]], [tileId(18, mine, 16 * Y + row), [height, deck]]]);
   const tiles = addresses.map(([L, i, j]) => (L < 16 || ground.has(tileId(L, i, j)) ? { L, x: i, y: j, glb: flat(L, i, j, ...(L < 16 ? [WATER] : ground.get(tileId(L, i, j)))) } : { L, x: i, y: j, openWater: true }));
-  const metadata = { water_level_m: WATER, level_vertical_tolerance_m: [1, 1, 1, 1, 1], level_skirt_m: [1, 1, 1, 1, 1], draw_hysteresis_m: 1, starts: starts.map(start) };
+  const metadata = { water_level_m: WATER, level_vertical_tolerance_m: [0.03, 1, 1, 1, 1], level_skirt_m: [1, 1, 1, 1, 1], draw_hysteresis_m: 1, starts: starts.map(start) };
   mkdirSync(dir, { recursive: true });
   writeWorld({ out: join(dir, "tiles"), tiles, metadata });
   writeFileSync(join(dir, "tiles", "library.json"), "{}\n");
   const grid_cells = addresses.filter(([L]) => L === 16).map((t) => tileId(...t));
   const car_starts = starts.map((cell) => ({ cell }));
-  writeFileSync(join(dir, "world.json"), JSON.stringify({ format: "made-up", version: 1, coordinate_system: { origin_lon: lon }, water_level_m: WATER, levels: [], cells: grid_cells, grid_cells, car_start: car_starts[0], car_starts }));
+  writeFileSync(join(dir, "todo.json"), JSON.stringify(sea ? { sea_area: { sea, shore_built: [] } } : {}));
+  writeFileSync(join(dir, "world.json"), JSON.stringify({ format: "made-up", version: 1, coordinate_system: { origin_lon: lon, origin_lat: projection.origin.lat }, water_level_m: WATER, levels: [], cells: grid_cells, grid_cells, car_start: car_starts[0], car_starts }));
   return dir;
 }
 
@@ -93,6 +96,20 @@ test("two blocks become one world: each cell from its own block's build, once", 
   assert.equal(readTile(readFileSync(join(out, "tiles", contentUri(...ground))), { L, x, y }).meshes()[0].kind, "ground");
 });
 
+test("the place's sea where no block is given is made by the join, up to the blocks' own sides", () => {
+  // The column of cells east of the blocks, the row north of the west one, and a cell far off.
+  const sea = [...[0, 1, 2, 3].flatMap((k) => [tileId(16, 4 * X + 8, 4 * Y + k), tileId(16, 4 * X + k, 4 * Y + 4)]), tileId(16, 4 * X + 40, 4 * Y + 40)];
+  const builds = new Map([[WEST, build(join(root, "west-sea"), WEST, { sea })], [EAST, build(join(root, "east-sea"), EAST, { sea })]]);
+  const { tiles, world, beyond } = joinBlocks(builds);
+  assert.equal(world.grid_cells.length, 32 + 9);
+  assert.deepEqual([...world.sea_cells].sort(), [...sea].sort());
+  assert.deepEqual(beyond, []);
+  const made = (id) => tiles.filter((t) => tileId(t.L, t.x, t.y) === id);
+  for (const cell of sea) assert.deepEqual(made(cell).map((t) => t.openWater), [true]);
+  // Partly sea: a sheet over its cells alone.
+  assert.ok(made(tileId(14, X + 2, Y))[0].glb);
+});
+
 test("a join refuses builds of other code or data, a build of no block, and a block given twice", () => {
   const first = stored("first", WEST, west);
   assert.throws(() => builtBlocks([first, stored("other-code", EAST, east, { harness: "d" })]), new RegExp(`blocks ${WEST} and ${EAST} were built with a different harness: "a" and "d"`));
@@ -104,11 +121,11 @@ test("a join refuses builds of other code or data, a build of no block, and a bl
 test("a block's build holds its own cells and the place's cells round it", () => {
   const cells = (x0, y0, wide, high) => Array.from({ length: wide * high }, (_, i) => tileId(16, x0 + (i % wide), y0 + Math.floor(i / wide)));
   const everywhere = new Set(cells(4 * X - 4, 4 * Y - 4, 16, 12));
-  assert.deepEqual(blockCells(WEST, everywhere), cells(4 * X - 1, 4 * Y - 1, 6, 6));
+  assert.deepEqual(blockCells(WEST, everywhere, lattice), cells(4 * X - 1, 4 * Y - 1, 6, 6));
   // The place ends at the block's west side.
-  assert.deepEqual(blockCells(WEST, new Set(cells(4 * X, 4 * Y - 4, 12, 12))), cells(4 * X, 4 * Y - 1, 5, 6));
-  assert.throws(() => blockCells(tileId(14, X + 9, Y), everywhere), /none of its cells is one of the place's/);
-  assert.throws(() => blockCells(WEST_START, everywhere), /a block is a grid tile of level 14/);
+  assert.deepEqual(blockCells(WEST, new Set(cells(4 * X, 4 * Y - 4, 12, 12)), lattice), cells(4 * X, 4 * Y - 1, 5, 6));
+  assert.throws(() => blockCells(tileId(14, X + 9, Y), everywhere, lattice), /none of its cells is one of the place's/);
+  assert.throws(() => blockCells(WEST_START, everywhere, lattice), /a block is a grid tile of level 14/);
 });
 
 test("a join refuses a step between two blocks, from ground to ground and from ground to open water", () => {
@@ -117,7 +134,23 @@ test("a join refuses a step between two blocks, from ground to ground and from g
 });
 
 test("a join refuses what is drawn over the ground on one side only: a deck that ends where the blocks meet", () => {
-  assert.throws(() => joinBlocks(eastAs({ deck: true })), new RegExp(`blocks ${WEST} and ${EAST} draw ${tileId(18, 16 * X + 16, 16 * Y + 8)} differently`));
+  assert.throws(() => joinBlocks(eastAs({ deck: 5 })), new RegExp(`blocks ${WEST} and ${EAST} draw ${tileId(18, 16 * X + 16, 16 * Y + 8)} differently`));
+});
+
+test("two drawings of a tile that differ in their water are not near each other", () => {
+  const tile = { L: 18, x: 16 * X, y: 16 * Y };
+  const drawn = (more) => flat(tile.L, tile.x, tile.y, WATER, 0, more);
+  const water = (n) => ({ water_mask: new Uint8Array(256 ** 2).fill(255, 0, n) });
+  assert.equal(tileApart(tile, drawn(water(9)), drawn(water(9))), 0);
+  assert.equal(tileApart(tile, drawn(water(9)), drawn(water(99))), Infinity);
+  assert.equal(tileApart(tile, drawn(water(9)), drawn({})), Infinity);
+});
+
+test("a join takes a neighbour's tile drawn as near as a T0 tile keeps to its surface, and refuses one farther off", () => {
+  const withDeck = build(join(root, "west-deck"), WEST, { besideDeck: 5 });
+  const joined = (deck) => joinBlocks(new Map([[WEST, withDeck], ...[...eastAs({ deck })].slice(1)]));
+  joined(5.02);
+  assert.throws(() => joined(5.05), /differently, where they meet/);
 });
 
 test("a join refuses builds of two origins", () => {

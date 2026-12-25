@@ -6,7 +6,8 @@
 import { intersect } from "./booleans.mjs";
 import { STEPS_WIDTH_M, belowGround, classify } from "./classify.mjs";
 import { lineCrossings, ribbonParts } from "./geometry.mjs";
-import { round3 } from "./util.mjs";
+import { reach } from "./reach.mjs";
+import { compareSourceKeys, round3 } from "./util.mjs";
 import { BoxIndex } from "./way-geometry.mjs";
 
 export const BANK_WALLS = Object.freeze({
@@ -23,8 +24,11 @@ export const BANK_WALLS = Object.freeze({
   length_m: 4,
   // A wall is a step in the survey, a bank of soil or rock a slope: at least
   // this share of the drop lies in its steepest metre, at the middle of the
-  // run's stations. Set against dated street photos (docs/STRUCTURES.md).
+  // stations judged together. Set against dated street photos (docs/STRUCTURES.md).
   step_share: 0.38,
+  // A spot is judged on its run this far each way along the road, no farther:
+  // how a wall goes on out of a block's sight may not decide what stands in it.
+  evidence_m: 100,
 });
 // Clear of the road's surface, over the bank's crest, and below its foot.
 const CLEAR_M = 0.05, CREST_M = 0.05, FOOT_M = 0.5;
@@ -37,9 +41,12 @@ const LIP_M = 0.3;
 const OWN_ROAD_M = 0.3;
 // The width of the concrete seen from above; behind it lies ground.
 const COPING_M = 0.4;
+// Lengths along a road are summed from where its line starts, so they may differ in their last digits.
+const SUM_M = 1e-6;
 const [CONCRETE, CAP, GROUND] = [[175, 169, 158], [214, 209, 198], [102, 99, 93]];
 
-// Points every station along a line, each with its unit normal to the left.
+// Points every station along a line, each with its unit normal to the left:
+// the same points, to the last digit, from either end.
 function stationsOf(line, step) {
   const points = line.filter((p, k) => k === 0 || Math.hypot(p[0] - line[k - 1][0], p[1] - line[k - 1][1]) > 1e-6);
   const out = [];
@@ -49,7 +56,12 @@ function stationsOf(line, step) {
     const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const n = [-(b[1] - a[1]) / length, (b[0] - a[0]) / length];
     const count = Math.max(1, Math.ceil(length / step));
-    for (let m = k === 1 ? 0 : 1; m <= count; m += 1) out.push({ s: along + (m / count) * length, p: [a[0] + ((b[0] - a[0]) * m) / count, a[1] + ((b[1] - a[1]) * m) / count], n });
+    const [low, high] = a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]) ? [a, b] : [b, a];
+    for (let m = k === 1 ? 0 : 1; m <= count; m += 1) {
+      const part = low === a ? m : count - m;
+      const p = part === 0 ? low : part === count ? high : [0, 1].map((c) => low[c] + ((high[c] - low[c]) * part) / count);
+      out.push({ s: along + (m / count) * length, p, n });
+    }
     // At a corner both sides' normals count, so the wall turns with the road.
     if (k + 1 < points.length) {
       const c = points[k + 1], next = Math.hypot(c[0] - b[0], c[1] - b[1]);
@@ -63,7 +75,7 @@ function stationsOf(line, step) {
 
 // The map splits a road wherever a tag changes. Roads of one width that meet
 // end to end, with no third vehicle road there, are walled as one: { line,
-// width_m, reach_m, parts, ways: [{ key, from_m, reversed }] }, along the
+// width_m, reach_m, ways: [{ key, from_m, to_m, reversed, parts }] }, along the
 // first of them.
 function joinedRoads(roads) {
   const at = new Map();
@@ -91,11 +103,11 @@ function joinedRoads(roads) {
     }
     let along = 0;
     const ways = chain.map(({ road, line }) => {
-      const way = { key: road.feature.source_key, from_m: along, reversed: line !== road.feature.line };
+      const from_m = along;
       along += line.slice(1).reduce((sum, p, k) => sum + Math.hypot(p[0] - line[k][0], p[1] - line[k][1]), 0);
-      return way;
+      return { key: road.feature.source_key, from_m, to_m: along, reversed: line !== road.feature.line, parts: road.parts };
     });
-    return [{ line: chain.flatMap(({ line }, k) => (k ? line.slice(1) : line)), width_m: first.width_m, reach_m: first.reach_m, parts: chain.flatMap(({ road }) => road.parts), ways }];
+    return [{ line: chain.flatMap(({ line }, k) => (k ? line.slice(1) : line)), width_m: first.width_m, reach_m: first.reach_m, ways }];
   });
 }
 
@@ -183,19 +195,20 @@ export function inTheWay({ features, buildings, water, pieces, openings }) {
  * the place of one here also where they stand inside the road's guessed
  * width; rails: lines it does not cross; doors: the garage doors below the
  * ground ({ way, at }), whose ramps are cut between walls, so there a bank
- * needs no step in the survey. Returns [{ report, footprint,
- * solid (a closed mesh, world axes) }].
+ * needs no step in the survey. Where two walls want one place, the one of the
+ * way with the lower number has it. Returns [{ report, footprint, solid (a
+ * closed mesh, world axes) }], a wall for each way it runs along, end to end.
  */
 export function planBankWalls({ roads, height, survey, inPlace, obstacles, barriers, rails, doors = [], settings = BANK_WALLS }) {
-  const boxOf = (points) => points.reduce(([a, b, c, d], [x, y]) => [Math.min(a, x), Math.min(b, y), Math.max(c, x), Math.max(d, y)], [Infinity, Infinity, -Infinity, -Infinity]);
   const [shapes, walled, railed] = [new BoxIndex(), new BoxIndex(), new BoxIndex()];
   const addShape = (shape, own = null) => shapes.add(boxOf(shape.flat(2)), { shape, own });
   for (const shape of obstacles) addShape(shape);
   const joined = joinedRoads(roads.filter((road) => road.road_class === "vehicle"));
-  for (const road of [...roads.filter((r) => r.road_class !== "vehicle"), ...joined]) for (const part of road.parts) if (part.length) addShape(part, road);
+  for (const way of [...roads.filter((r) => r.road_class !== "vehicle"), ...joined.flatMap((road) => road.ways)]) for (const part of way.parts) if (part.length) addShape(part, way);
   for (const [index, lines] of [[walled, barriers], [railed, rails]]) for (const line of lines) if (line.length > 1) index.add(boxOf(line), line);
   const crosses = (index, ring) => index.near(boxOf(ring)).some((line) => lineCrossings(line, [...ring, ring[0]]).length > 0);
-  const walls = [];
+  const evidence_m = reach(settings.evidence_m, "a wall beside a road") + SUM_M;
+  const found = [];
   for (const road of joined) {
     const stations = stationsOf(road.line, settings.station_m);
     const reach_m = road.reach_m ?? settings.reach_m;
@@ -203,24 +216,26 @@ export function planBankWalls({ roads, height, survey, inPlace, obstacles, barri
       const at = ({ p, n }, d) => [p[0] + sign * n[0] * (road.width_m / 2 + d), p[1] + sign * n[1] * (road.width_m / 2 + d)];
       const banks = stations.map((st) => inPlace(at(st, 0)) && inPlace(at(st, reach_m)) ? bankAt((d) => at(st, d), height, { ...settings, reach_m }) : null);
       const holds = (b, part) => b != null && b.rise >= settings.height_m * part && b.steep >= settings.rise_per_m * part;
+      // A wall's own road is what of it lies near: where the road goes on to may be out of a block's sight.
+      const own = (way, k) => way.from_m <= stations[k].s + evidence_m && way.to_m >= stations[k].s - evidence_m;
+      const apart = (j, k) => Math.abs(stations[j].s - stations[k].s);
       let run = [];
       const close = () => {
-        let found = run;
+        const all = run;
         run = [];
-        if (found.length < 2 || !found.some((k) => holds(banks[k], 1)) || stations[found.at(-1)].s - stations[found[0]].s < settings.length_m) return;
-        const shares = found.map((k) => stepShare((d) => at(stations[k], d - road.width_m / 2), road.width_m / 2, survey, banks[k].up)).filter((v) => v != null).sort((a, b) => a - b);
-        if (!(shares[Math.floor(shares.length / 2)] >= settings.step_share)) {
-          if (banks[found[0]].up < 0) return;
-          const by = found.filter((k) => doors.some(({ way, at: [x, y] }) => road.ways.some(({ key }) => key === way) && Math.hypot(stations[k].p[0] - x, stations[k].p[1] - y) < DOOR_M));
-          found = found.filter((k) => by.some((d) => Math.abs(stations[k].s - stations[d].s) <= RAMP_M - DOOR_M));
-          if (found.length < 2 || !found.some((k) => holds(banks[k], 1)) || stations[found.at(-1)].s - stations[found[0]].s < settings.length_m) return;
-        }
-        walls.push(wallOf({ road, sign, at, stations, banks, run: found }));
-        addShape([walls.at(-1).footprint]);
+        const shares = new Map(all.map((k) => [k, stepShare((d) => at(stations[k], d - road.width_m / 2), road.width_m / 2, survey, banks[k].up)]));
+        const byDoor = all.filter((k) => banks[k].up > 0 && doors.some(({ way, at: [x, y] }) => road.ways.some((w) => w.key === way && own(w, k)) && Math.hypot(stations[k].p[0] - x, stations[k].p[1] - y) < DOOR_M));
+        const kept = all.filter((k) => {
+          const near = all.filter((j) => apart(j, k) <= evidence_m);
+          if (!near.some((j) => holds(banks[j], 1))) return false;
+          const known = near.map((j) => shares.get(j)).filter((v) => v != null).sort((a, b) => a - b);
+          return known[known.length >> 1] >= settings.step_share || byDoor.some((d) => apart(d, k) <= RAMP_M - DOOR_M);
+        });
+        for (const stretch of unbroken(kept, (j, k) => k === j + 1)) found.push({ road, sign, falls: banks[stretch[0]].up < 0, rows: rowsOf({ sign, at, stations, banks, run: stretch }) });
       };
       // One bay of wall, from station a to b, or null where something stands in it.
       const clear = (a, b) => {
-        // As deep as wallOf may make it, evened over the banks nearby.
+        // As deep as rowsOf may make it, evened over the banks nearby.
         const depth = Math.max(0.3, ...banks.slice(Math.max(0, a - 3), b + 4).map((bank) => bank?.depth ?? 0));
         const start = Math.max(CLEAR_M, Math.min(...banks.slice(Math.max(0, a - 3), b + 4).map((bank) => bank?.start ?? Infinity)));
         const ring = [at(stations[a], start), at(stations[b], start), at(stations[b], depth), at(stations[a], depth)];
@@ -229,7 +244,7 @@ export function planBankWalls({ roads, height, survey, inPlace, obstacles, barri
         if (u[0] * v[0] + u[1] * v[1] <= 0) return false;
         // Between the legs of a sharp turn it would stand on the other leg.
         for (let d = start; d < depth + 0.5; d += 0.5) if ([a, b].some((k) => distanceTo(road.line, at(stations[k], Math.min(d, depth))) < road.width_m / 2 - OWN_ROAD_M)) return false;
-        if (shapes.near(boxOf(ring)).some((o) => o.own !== road && intersect([[ring]], o.shape).length > 0)) return false;
+        if (shapes.near(boxOf(ring)).some((o) => !(road.ways.includes(o.own) && own(o.own, a)) && intersect([[ring]], o.shape).length > 0)) return false;
         const inner = -road.width_m / 4;
         return !crosses(railed, ring) && !crosses(walled, [at(stations[a], inner), at(stations[b], inner), ring[2], ring[3]]);
       };
@@ -243,10 +258,43 @@ export function planBankWalls({ roads, height, survey, inPlace, obstacles, barri
       close();
     }
   }
-  return walls;
+  return standing(found, settings);
 }
 
-function wallOf({ road, sign, at, stations, banks, run }) {
+// A list in stretches, each as long as goesOn(one, the next).
+function unbroken(list, goesOn) {
+  const out = [];
+  list.forEach((item, k) => (k && goesOn(list[k - 1], item) ? out.at(-1).push(item) : out.push([item])));
+  return out;
+}
+
+// The walls that stand, of those found: no bay of one in a bay of another.
+// Which gives way is read off the two bays alone, not off what else was built
+// before them: a wall far away would then move one here. They come
+// in the order of their ways, and along each.
+function standing(found, { length_m }) {
+  const index = new BoxIndex();
+  const bays = found.map((wall) => wall.rows.slice(1).map((b, m) => {
+    const a = wall.rows[m], way = wall.road.ways.findLast((w) => w.from_m <= (a.s + b.s) / 2);
+    const ring = [a.inner, b.inner, b.outer, a.outer];
+    const bay = { wall, way, m, ring, side: (wall.sign > 0) !== way.reversed ? "left" : "right", box: boxOf(ring) };
+    index.add(bay.box, bay);
+    return bay;
+  }));
+  const inOrder = (a, b) => compareSourceKeys(a.way.key, b.way.key) || (a.side < b.side ? -1 : a.side > b.side ? 1 : 0);
+  const along = ({ wall: { rows }, way, m }) => (way.reversed ? way.to_m - rows[m].s : rows[m].s - way.from_m);
+  const before = (a, b) => (inOrder(a, b) || a.box[0] - b.box[0] || a.box[1] - b.box[1]) < 0;
+  const stands = (bay) => !index.near(bay.box).some((other) => other.wall !== bay.wall && before(other, bay) && intersect([[bay.ring]], [[other.ring]]).length > 0);
+  return bays.flatMap((own) => unbroken(own.filter(stands), (a, b) => b.m === a.m + 1)
+    .filter((stretch) => stretch.at(-1).wall.rows[stretch.at(-1).m + 1].s - stretch[0].wall.rows[stretch[0].m].s >= length_m - SUM_M)
+    .flatMap((stretch) => unbroken(stretch, (a, b) => a.way === b.way)))
+    .sort(([a], [b]) => inOrder(a, b) || along(a) - along(b)).map(wallOf);
+}
+
+const boxOf = (points) => points.reduce(([a, b, c, d], [x, y]) => [Math.min(a, x), Math.min(b, y), Math.max(c, x), Math.max(d, y)], [Infinity, Infinity, -Infinity, -Infinity]);
+
+// A wall's shape at each station of its run.
+function rowsOf({ sign, at, stations, banks, run }) {
   // The depth covers every bank near it, and the crest the ground over that
   // depth, evened out a little, so a rough survey does not make a rough wall.
   const nearby = (list, k, fn) => fn(list.slice(Math.max(0, k - 3), k + 4));
@@ -261,17 +309,24 @@ function wallOf({ road, sign, at, stations, banks, run }) {
   const falls = banks[run[0]].up < 0;
   const crest = tops.map((top, k) => (falls ? top : Math.max(top, Math.min(top + LIP_M, nearby(tops, k, (l) => l.reduce((a, b) => a + b, 0) / l.length)))) + CREST_M);
   const foot = lows.map((_, k) => nearby(lows, k, (list) => Math.min(...list)) - FOOT_M);
-  const positions = [], inner = [], outer = [];
-  run.forEach((k, m) => {
-    inner.push(at(stations[k], from[m]));
-    outer.push(at(stations[k], deep[m]));
+  return run.map((k, m) => {
     const coping = Math.min(COPING_M, (deep[m] - from[m]) / 2);
-    const seam = at(stations[k], falls ? deep[m] - coping : from[m] + coping);
-    for (const [[x, y], h] of [[inner[m], foot[m]], [inner[m], crest[m]], [seam, crest[m]], [outer[m], crest[m]], [outer[m], foot[m]]]) positions.push([x, h, -y].map((v) => Math.round(v * 10000) / 10000));
+    return { s: stations[k].s, inner: at(stations[k], from[m]), seam: at(stations[k], falls ? deep[m] - coping : from[m] + coping), outer: at(stations[k], deep[m]), foot: foot[m], crest: crest[m],
+      height: falls ? banks[k].levels[0] - lows[m] : tops[m] - banks[k].levels[0], depth: deep[m] };
   });
+}
+
+// The wall along one way, drawn in that way's own direction, wherever its road was joined from.
+function wallOf(bays) {
+  const [{ wall: { rows: all, falls }, way, side }] = bays, most = (list) => Math.max(...list);
+  const rows = all.slice(bays[0].m, bays.at(-1).m + 2);
+  if (way.reversed) rows.reverse();
+  const sign = side === "left" ? 1 : -1, inner = rows.map((row) => row.inner), outer = rows.map((row) => row.outer);
+  const positions = rows.flatMap((row) => [[row.inner, row.foot], [row.inner, row.crest], [row.seam, row.crest], [row.outer, row.crest], [row.outer, row.foot]]
+    .map(([[x, y], h]) => [x, h, -y].map((v) => Math.round(v * 10000) / 10000)));
   const face = [], near = [], far = [];
   const quad = (list, a, b, c, d) => (sign > 0 ? list.push([a, b, c], [a, c, d]) : list.push([a, c, b], [a, d, c]));
-  for (let m = 0; m + 1 < run.length; m += 1) {
+  for (let m = 0; m + 1 < rows.length; m += 1) {
     const [a, b] = [5 * m, 5 * m + 5];
     quad(face, a, b, b + 1, a + 1);
     quad(near, a + 1, b + 1, b + 2, a + 2);
@@ -279,15 +334,13 @@ function wallOf({ road, sign, at, stations, banks, run }) {
     quad(face, a + 3, b + 3, b + 4, a + 4);
     quad(face, a + 4, b + 4, b, a);
   }
-  const end = 5 * (run.length - 1);
+  const end = 5 * (rows.length - 1);
   for (const [list, k] of [[[0, 1, 2], 0], [[0, 2, 3], 0], [[0, 3, 4], 0], [[2, 1, 0], end], [[3, 2, 0], end], [[4, 3, 0], end]]) face.push((sign > 0 ? list : list.toReversed()).map((v) => k + v));
   // The coping is on the side that is open to the air.
   const [coping, ground] = falls ? [far, near] : [near, far];
-  const [begin, finish] = [stations[run[0]].s, stations[run.at(-1)].s];
-  const way = road.ways.findLast((w) => w.from_m <= (begin + finish) / 2);
   return {
     footprint: [[...inner, ...outer.toReversed()]],
-    report: { way: way.key, side: (sign > 0) !== way.reversed ? "left" : "right", bank: falls ? "falls" : "rises", length_m: round3(finish - begin), height_m: round3(most(run.map((k, m) => (falls ? banks[k].levels[0] - lows[m] : tops[m] - banks[k].levels[0])))), depth_m: round3(most(deep)), at: [round3(inner[inner.length >> 1][0]), round3(-inner[inner.length >> 1][1])], invented: "concrete wall over a bank steeper than earth stands" },
+    report: { way: way.key, side, bank: falls ? "falls" : "rises", length_m: round3(Math.abs(rows.at(-1).s - rows[0].s)), height_m: round3(most(rows.map((row) => row.height))), depth_m: round3(most(rows.map((row) => row.depth))), at: [round3(inner[inner.length >> 1][0]), round3(-inner[inner.length >> 1][1])], invented: "concrete wall over a bank steeper than earth stands" },
     solid: { positions, groups: [{ colour: CONCRETE, triangles: face }, { colour: CAP, triangles: coping }, { colour: GROUND, triangles: ground }] },
   };
 }

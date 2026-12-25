@@ -16,16 +16,16 @@ const draw = (look, height_m) => prepareLook(look, { map_id: look.key.map_id, sn
 
 test("it borrows from a near building of its height and size, never a tower's, a hall's or a far one's", () => {
   const set = [dressed("w1", 20, 60, 240, "navy"), dressed("w2", 30, 10, 5000, "black"), dressed("w3", 400, 10, 240, "green"), dressed("w4", 90, 12, 300, "red_brick")];
-  assert.equal(donorOf(house, set).key, "w4");
+  assert.equal(donorOf(house, ring, set).key, "w4");
   assert.equal(inferredLook(house, shape, set).from, "w4");
-  assert.equal(donorOf(house, set.slice(0, 3)), null);
+  assert.equal(donorOf(house, ring, set.slice(0, 3)), null);
 });
 
 test("buildings side by side do not all take the one nearest look, and the same building always takes the same", () => {
   const set = ["w1", "w2", "w3"].map((k, i) => dressed(k, 20 + i, 10, 240, "white"));
-  const taken = Array.from({ length: 30 }, (_, i) => donorOf({ ...house, key: `w9${i}` }, set).key);
+  const taken = Array.from({ length: 30 }, (_, i) => donorOf({ ...house, key: `w9${i}` }, ring, set).key);
   assert.equal(new Set(taken).size, 3);
-  assert.deepEqual(taken, Array.from({ length: 30 }, (_, i) => donorOf({ ...house, key: `w9${i}` }, [...set].reverse()).key));
+  assert.deepEqual(taken, Array.from({ length: 30 }, (_, i) => donorOf({ ...house, key: `w9${i}` }, ring, [...set].reverse()).key));
 });
 
 test("with nobody to borrow from, a house, a hall and a tower are each drawn with windows, as a guess", () => {
@@ -52,7 +52,7 @@ test("a chimney, a tank or a garage gets no windows; a house does", () => {
 
 test("few neighbours in a row borrow from one building where many are dressed", () => {
   const dressed = Array.from({ length: 20 }, (_, k) => ({ key: `w${900 + k}`, at: [10 * k, 30], height_m: 10, area_m2: 150 }));
-  const row = Array.from({ length: 200 }, (_, k) => donorOf({ key: `w${1000 + k}`, at: [100, 0], height_m: 10, area_m2: 150 }, dressed).key);
+  const row = Array.from({ length: 200 }, (_, k) => donorOf({ key: `w${1000 + k}`, at: [100, 0], height_m: 10, area_m2: 150 }, ring.map(([x, y]) => [100 + x, y]), dressed).key);
   const same = row.slice(1).filter((key, k) => key === row[k]).length;
   assert.ok(same < 30, `${same} of 199 neighbours share a donor`);
 });

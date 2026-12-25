@@ -10,7 +10,10 @@ import { join } from "node:path";
 
 import { readSubtree } from "./glb-read.mjs";
 import { OBJECT_LIBRARY_FILE } from "./object-models.mjs";
+import { createProjection } from "./projection.mjs";
 import { contentUri, subtreeUri, tileId } from "./quad-grid.mjs";
+import { seaTiles } from "./sea-tiles.mjs";
+import { tileApart } from "./tile-apart.mjs";
 import { refuseDifferingSides } from "./tile-sides.mjs";
 import { FORMAT_VERSION } from "./tiles3d-write.mjs";
 
@@ -33,20 +36,23 @@ function tilesOf(dir, block) {
 }
 
 /** Each block's build also draws its neighbour's tiles, from the same map and
- * survey. Those that touch the block must be the neighbour's own, byte for
- * byte: what differs there (a bridge's height, a building one side does not
- * have) is seen where the blocks meet. Farther out the build knows too little. */
-function refuseDifferingCopies(blocks) {
-  const own = new Map(blocks.flatMap((b) => b.tiles.filter((t) => t.L === 18).map((t) => [tileId(t.L, t.x, t.y), t])));
-  const drawn = (t) => (t ? t.glb ?? "open water" : "nothing");
-  for (const b of blocks) for (const other of blocks) {
-    if (other === b || !b.world.grid_cells.some((cell) => blockOf(...parse(cell)) === other.block)) continue;
+ * survey. Those that touch the block must show what the neighbour's own do,
+ * as near as a T0 tile keeps to its surface (near_m): what differs there (a
+ * bridge's height, a building one side does not have) is seen where the
+ * blocks meet. Farther out the build knows too little.
+ * The sea made here is held to it as a block is. */
+function refuseDifferingCopies(blocks, sea, built, near_m) {
+  const own = new Map([...blocks, { tiles: sea }].flatMap((b) => b.tiles.filter((t) => t.L === 18).map((t) => [tileId(t.L, t.x, t.y), t])));
+  const alike = (a, b) => (a?.glb && b?.glb ? Buffer.compare(a.glb, b.glb) === 0 || tileApart(a, a.glb, b.glb) <= near_m : a?.openWater === true && b?.openWater === true);
+  const others = [...blocks.map((b) => b.block), ...new Set(sea.filter((t) => t.L === 14).map((t) => tileId(t.L, t.x, t.y)))];
+  for (const b of blocks) for (const other of others) {
+    if (other === b.block || !b.world.grid_cells.some((cell) => blockOf(...parse(cell)) === other)) continue;
     const [, x0, y0] = parse(b.block).map((v) => v * 16);
     const wide = 2 ** 19;
     const touches = ({ L, x, y }) => L === 18 && (x - x0 + 1 + wide) % wide <= 17 && y >= y0 - 1 && y <= y0 + 16;
-    const copies = tilesOf(b.dir, other.block).filter(touches);
-    const differing = copies.map((t) => [tileId(t.L, t.x, t.y), t]).filter(([id, t]) => Buffer.compare(Buffer.from(drawn(t)), Buffer.from(drawn(own.get(id)))) !== 0).map(([id]) => id);
-    if (differing.length) throw new Error(`blocks ${b.block} and ${other.block} draw ${differing.join(", ")} differently, where they meet`);
+    const copies = tilesOf(b.dir, other).filter((t) => touches(t) && built.has(tileId(16, t.x >> 2, t.y >> 2)));
+    const differing = copies.map((t) => [tileId(t.L, t.x, t.y), t]).filter(([id, t]) => !alike(t, own.get(id))).map(([id]) => id);
+    if (differing.length) throw new Error(`blocks ${b.block} and ${other} draw ${differing.join(", ")} differently, where they meet`);
   }
 }
 
@@ -76,7 +82,7 @@ export function builtBlocks(dirs) {
  * builds: Map block ("14/<x>/<y>") -> the folder build-slice.mjs wrote.
  * Returns { tiles, metadata, world, library, beyond }: writeWorld's tiles and
  * metadata, world.json, the object library's text, and the blocks the builds
- * hold cells of that are not given. Refused, by name: tiles of another
+ * hold cells of that are not given and not sea. Refused, by name: tiles of another
  * format; builds that differ in what holds for the whole world (its origin, water
  * level, tile levels, object library); a cell its own block's build leaves
  * out and another's holds; a block built without a cell beside it that the
@@ -115,17 +121,24 @@ export function joinBlocks(builds) {
   const order = (a, b) => { const [, ax, ay] = parse(a); const [, bx, by] = parse(b); return ay - by || ax - bx; };
   const starts = blocks.flatMap((b) => b.starts.filter(({ name }) => b.mine(name))).sort((a, b) => order(a.name, b.name));
   if (!starts.length) throw new Error("no block has a start in its own cells: build one with --start=<one of its cells>");
-  const tiles = blocks.flatMap((b) => b.tiles);
+  // The place's sea, as every block's build lists it, where no block is given.
+  const { sea_area } = JSON.parse(readFileSync(join(first.dir, "todo.json"), "utf8"));
+  const sea = sea_area ? [...sea_area.sea, ...sea_area.shore_built].filter((cell) => !builds.has(blockOf(...parse(cell)))) : [];
+  for (const cell of sea) built.add(cell);
+  const { origin_lon: lon, origin_lat: lat } = first.world.coordinate_system;
+  const drawn = blocks.flatMap((b) => b.tiles);
+  const water = seaTiles({ sea, built, blocks: drawn, projection: createProjection({ lon, lat }), water: first.world.water_level_m, skirts: first.metadata.level_skirt_m });
+  const tiles = [...drawn, ...water];
   refuseDifferingSides(tiles, first.world.water_level_m);
-  refuseDifferingCopies(blocks);
+  refuseDifferingCopies(blocks, water, built, first.metadata.level_vertical_tolerance_m[0]);
 
   const own = (key) => blocks.flatMap((b) => (b.world[key] ?? []).filter(b.mine));
   const carStarts = blocks.flatMap((b) => b.world.car_starts.filter(({ cell }) => b.mine(cell))).sort((a, b) => order(a.cell, b.cell));
-  const seaCells = own("sea_cells").sort(order);
+  const seaCells = [...own("sea_cells"), ...sea].sort(order);
   const { format, version, coordinate_system, water_level_m, levels } = first.world;
-  const beyond = [...new Set(blocks.flatMap((b) => b.world.grid_cells.map((cell) => blockOf(...parse(cell)))))].filter((block) => !builds.has(block)).sort(order);
+  const beyond = [...new Set(blocks.flatMap((b) => b.world.grid_cells.filter((cell) => !built.has(cell)).map((cell) => blockOf(...parse(cell)))))].sort(order);
   return {
     tiles, beyond, library: first.library, metadata: { ...first.metadata, starts },
-    world: { format, version, coordinate_system, water_level_m, levels, cells: own("cells").sort(), grid_cells: cells.sort(order), ...(seaCells.length ? { sea_cells: seaCells } : {}), car_start: carStarts[0], car_starts: carStarts },
+    world: { format, version, coordinate_system, water_level_m, levels, cells: own("cells").sort(), grid_cells: [...built].sort(order), ...(seaCells.length ? { sea_cells: seaCells } : {}), car_start: carStarts[0], car_starts: carStarts },
   };
 }

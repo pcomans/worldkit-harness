@@ -10,6 +10,7 @@ import { difference, intersect } from "./booleans.mjs";
 import { readExtractRecord } from "./extract-record.mjs";
 import { area, bounds, boundsOverlap, pointInMultiPolygon, rectangle } from "./geometry.mjs";
 import { createPlanLattice, tileAt, tileBounds, tileId } from "./quad-grid.mjs";
+import { ringCells } from "./reach.mjs";
 import { seaAreaCells } from "./sea-area.mjs";
 import { round3 } from "./util.mjs";
 
@@ -35,14 +36,16 @@ export function readSeaRecord(place, placePath, projection) {
 }
 
 /** The cells a build of block `id` (14/<x>/<y>, a T4 tile) holds: its own and
- * those round it, of `held`, the place's (16/<x>/<y>). */
-export function blockCells(id, held) {
+ * those round it (reach.mjs ringCells), of `held`, the place's
+ * (16/<x>/<y>); lattice: the place's plan lattice. */
+export function blockCells(id, held, lattice) {
   const [, x, y] = /^14\/(\d+)\/(\d+)$/u.exec(id) ?? [];
   if (id !== `14/${Number(x)}/${Number(y)}`) throw new Error(`--block=${id}: a block is a grid tile of level 14, 14/<x>/<y>`);
   const row = (from, count) => Array.from({ length: count }, (_, k) => from + k);
   const cells = (from, count) => row(4 * y + from, count).flatMap((j) => row(4 * x + from, count).map((i) => `16/${(i + 2 ** 17) % 2 ** 17}/${j}`)).filter((cell) => held.has(cell));
   if (!cells(0, 4).length) throw new Error(`--block=${id}: none of its cells is one of the place's`);
-  return cells(-1, 6);
+  const ring = ringCells(lattice.rect(16, 4 * x, 4 * y));
+  return cells(-ring, 4 + 2 * ring);
 }
 
 /**
