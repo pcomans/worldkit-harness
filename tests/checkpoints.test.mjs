@@ -25,7 +25,7 @@ test("a finished step is read back, an unfinished one is made again, and a build
   assert.equal(made, 3);
 });
 
-// A build's writer, wall fit and objects as the steps before the tiles leave them.
+// A build's writer and wall fit as the steps before the tiles leave them.
 function parts() {
   const scene = join(temporaryDir(), "scene");
   mkdirSync(scene);
@@ -35,13 +35,12 @@ function parts() {
     scene,
     writer: { worldTiles: [], statsRows: [], waterCandidates: new Set(), beyondBound: [], meshSeconds: [], farGround, worst: [0, 0, 0, 0, 0], keptOffSides: [0, 0, 0, 0, 0], levelSeconds: {}, checks },
     fit: { recorder: capture(scene), partition: new Map(), ids: new WeakMap() },
-    objects: { judged: { counts: { bench: { drawn: 2, listed: {} } } } },
   };
 }
 
 test("restored tiles leave the build as making them did", () => {
   const made = parts();
-  const { writer, fit, objects } = made;
+  const { writer, fit } = made;
   const square = { vertices: [[0, 0], [8, 0], [8, 8], [0, 8]].map((point) => ({ point, height: 1.5 })), triangles: [{ key: "grass", corners: [0, 1, 2] }, { key: "grass", corners: [0, 2, 3] }] };
   const start = { name: "18/1/2", bounds: [0, 0, 8, 8], ...square, pieces: [{ heightAt: () => 0 }] };
   for (const [k, id] of [[0, [18, 1, 2]], [1, [18, 1, 3]], [2, [15, 0, 0]]]) {
@@ -57,18 +56,15 @@ test("restored tiles leave the build as making them did", () => {
   writer.farGround.push({ level: 3, ground: { name: "15/0/0 l3", bounds: [[0, 0, 8, 8]], ...square } });
   fit.partition.set("18-1-2", { name: "18/1/2", bounds: [0, 0, 8, 8], openings: undefined });
   fit.ids.set(start, "18-1-2");
-  objects.judged.counts = { bench: { drawn: 1, listed: { on_water: 1 } } };
-  const nearTiles = { startQuarters: new Map([["A", [start]], ["B", [start]]]), objectsDrawn: [{ id: "n1" }], objectsListed: [{ id: "n2" }], objectsTagsNotRead: [] };
+  const nearTiles = { startQuarters: new Map([["A", [start]], ["B", [start]]]) };
 
   const dir = join(temporaryDir(), "key");
-  checkpoints(dir).save("tiles", (folder) => saveTiles(folder, { writer, fit, nearTiles, objects }));
+  checkpoints(dir).save("tiles", (folder) => saveTiles(folder, { writer, fit, nearTiles }));
   const again = parts();
   const back = restoreTiles(checkpoints(dir).saved("tiles"), again);
 
   for (const name of ["worldTiles", "statsRows", "waterCandidates", "beyondBound", "farGround", "worst", "keptOffSides", "levelSeconds"]) assert.deepEqual(again.writer[name], writer[name], name);
   assert.deepEqual(again.fit.partition, fit.partition);
-  assert.deepEqual(again.objects, objects);
-  assert.deepEqual([back.objectsDrawn, back.objectsListed, back.objectsTagsNotRead], [nearTiles.objectsDrawn, nearTiles.objectsListed, []]);
   // One tile in two start cells is one ground, which the wall fit then replaces in both.
   const [a] = back.startQuarters.get("A");
   assert.equal(back.startQuarters.get("B")[0], a);

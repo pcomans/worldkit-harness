@@ -21,8 +21,7 @@ export function writeTodo({
   pieces: { piecesNotShipped },
   buildings: { fileEntries, lookEntries, inferredEntries, inferredRefused, buildingsLifted },
   buildingLists: { heightEntries, roofEntries, measuredElsewhere, buildingsLowBase, buildingRules, passagesListed },
-  objects: { judged, treeList },
-  nearTiles: { objectsDrawn, objectsListed, objectsTagsNotRead },
+  objects,
   issues: { deckSmears },
   review: { pieceReports, elsewhere, todo, worldNotChecked, photosNeeded },
   drive: { structuresListing, driveChecked, groundInRoom },
@@ -128,9 +127,9 @@ export function writeTodo({
     ...(roadEdges.length ? { inferred_road_edges: roadEdges } : {}),
     areas_above_ground: areasAboveGround,
     // The street objects (docs/CHUNK_FORMAT.md, Street objects): drawn, with their evidence; listed with why; counts per kind.
-    objects: objectsDrawn, objects_listed: objectsListed, objects_by_kind: judged.counts, objects_tags_not_read: objectsTagsNotRead,
+    objects: objects.drawn, objects_listed: objects.listed, objects_by_kind: objects.counts, objects_tags_not_read: objects.tagsNotRead,
     // The place's tree list the trees were placed from (docs/CHUNK_FORMAT.md, Trees): its files, its sources, its count; null without one.
-    tree_list: treeList,
+    tree_list: objects.treeList,
     // A cut-down build: the failing spots it does not build, listed apart.
     ...(option("cells") != null ? { failing_elsewhere: todo.failing.filter((i) => elsewhere.has(i.id)).map((i) => i.id), pieces_not_shipped: piecesNotShipped } : {}) }));
   console.log(`unsolved spots (todo.json): ${Object.entries(todo.counts).map(([kind, { open, decided }]) => `${kind} ${open} open${decided ? `, ${decided} decided` : ""}`).join("; ")}${todo.stale.length ? `; ${todo.stale.length} decisions for spots no longer found: ${todo.stale.map((d) => d.id).join(" ")}` : ""}`);

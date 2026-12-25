@@ -8,8 +8,11 @@ import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { difference, intersect } from "./booleans.mjs";
 import { area, bounds, boundsOverlap, orient } from "./geometry.mjs";
 import { createProjection } from "./projection.mjs";
+import { parseTileId, tileId } from "./quad-grid.mjs";
+import { groundUnder, keysInDisc } from "./slice.mjs";
 import { tileStage, triangulate } from "./tile-meshes.mjs";
 import { tileGlb } from "./tiles3d-write.mjs";
+import { checkedSurface } from "../walls/ground.mjs";
 
 const fileOf = (dir, { L, x, y }) => join(dir, [L, x, y].join("-") + ".zst");
 
@@ -152,13 +155,37 @@ function partOf(part, triangles) {
   return { ...part, positions: Float64Array.from(positions), normals: Float64Array.from(normals), indices: Int32Array.from(indices) };
 }
 
+/** Where street objects ({ id, kind, at (plan metres), quarter, levels,
+ * radius_m }) stand on the land in one level 1 tile, in their order: {
+ * heights: [[tile id, height to a tenth of a millimetre]] by level, the finest
+ * first }, or { water: why } for one whose disc meets the sea its quarter
+ * draws. Only that quarter is read: the sea drawn past its side is not seen
+ * (the sea past the place's land is: place-objects.mjs seaAt). */
+export function standObjects({ dir, tile, objects }) {
+  const meshes = new Map();
+  const mesh = (id) => {
+    if (!meshes.has(id)) meshes.set(id, checkedSurface(readLand(dir, parseTileId(id)).stage, { name: id }));
+    return meshes.get(id);
+  };
+  return objects.map(({ id, kind, at, quarter, levels, radius_m }) => {
+    const wet = keysInDisc(mesh(quarter), at, radius_m).find((key) => key.startsWith("sea"));
+    if (wet) return { water: `the drawn water (${wet}) within ${radius_m} m of its anchor` };
+    return { heights: [...levels].sort().map((level) => {
+      const name = level === 0 ? quarter : tileId(tile.L, tile.x, tile.y);
+      const under = groundUnder(mesh(name), at);
+      if (!under) throw new Error(`street object ${id} (${kind}) at plan ${at.join(", ")}: no ground under it in tile ${name}`);
+      return [name, Math.round(under.height * 10000) / 10000];
+    }) };
+  });
+}
+
 /** The land's tile with its buildings: boxes ({ footprint, ... }) and solids
- * (tile-meshes.mjs tileStage's buildings and pieces), and their pads. Of the
- * land only the paint under a pad changes. */
-export function withBuildings(ground, rectMm, { buildings, pieces, pads }) {
+ * (tile-meshes.mjs tileStage's buildings and pieces), their pads, and its
+ * street objects. Of the land only the paint under a pad changes. */
+export function withBuildings(ground, rectMm, { buildings, pieces, pads, objects }) {
   const land = painted(ground, pads);
-  if (!buildings.length && !pieces.length) return land;
-  const own = tileStage({ palette: [], vertices: [], triangles: [], buildings, barriers: [], pieces, decks: [], objects: [] },
+  if (!buildings.length && !pieces.length && !objects.length) return land;
+  const own = tileStage({ palette: [], vertices: [], triangles: [], buildings, barriers: [], pieces, decks: [], objects },
     { level: land.level, rect: rectMm, skirt_m: land.skirt_m, name: land.name });
   const palette = [...land.palette];
   const first = land.parts.reduce((n, p) => (p.node === "pieces" ? Math.max(n, p.group + 1) : n), 0);
@@ -172,6 +199,7 @@ export function withBuildings(ground, rectMm, { buildings, pieces, pads }) {
     ...land, palette, buildings: own.buildings,
     parts: [...land.parts, ...own.parts.filter((p) => p.node === "buildings"), ...solids],
     ...(land.collision && { collision: { convex: [...land.collision.convex, ...own.collision.convex] } }),
+    ...(own.objects && { objects: own.objects }),
     ...(own.lights && { lights: [...(land.lights ?? []), ...own.lights] }),
   };
 }

@@ -24,16 +24,20 @@ import { EAST_CELL as WORLD_EAST_CELL, PROJECTION, writeWorldPlace } from "./fix
 import { createProjection } from "../pipeline/lib/projection.mjs";
 import { temporaryDir } from "./helpers.mjs";
 import { treeTiles } from "./reader.mjs";
-import { cellOf } from "../pipeline/lib/quad-grid.mjs";
+import { cellOf, parseTileId, tileId } from "../pipeline/lib/quad-grid.mjs";
 
 const BUILD = fileURLToPath(new URL("../pipeline/build-slice.mjs", import.meta.url));
 const build = (place, out) => new Promise((done) => {
   execFile(process.execPath, [BUILD, place, out, `--start=${EAST_CELL}`, "--grade"], { maxBuffer: 64 * 2 ** 20 }, (error, stdout, stderr) => done({ code: error ? error.code : 0, output: `${stdout}${stderr}` }));
 });
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
-// Every T0 tile of a build's world tree (tests/reader.mjs). The tiles carry no street objects
-// (docs/TILES3D_FORMAT.md: NOT YET BUILT); the build's data (todo.json objects) says where each stands.
+// Every T0 tile of a build's world tree (tests/reader.mjs). The build's data (todo.json objects) says where each object stands.
 const tilesOf = (out) => treeTiles(out, { projection: createProjection(ORIGIN) });
+// The objects a tile's file holds (docs/TILES3D_FORMAT.md, Street objects), by kind, variant and height.
+const objectsIn = (out, id) => {
+  const glb = readFileSync(join(out, "tiles", "w", "t", `${id}.glb`));
+  return (JSON.parse(glb.toString("utf8", 20, 20 + glb.readUInt32LE(12))).asset.extras.objects ?? []).map((o) => [OBJECT_KINDS[o.kind].kind, o.at[1]]);
+};
 // The T2 cell (no "+") a drawn object's record stands in.
 const cellOfRecord = (record) => {
   const [lon, lat] = createProjection(ORIGIN).toLonLat([record.position[0], -record.position[2]]);
@@ -96,6 +100,20 @@ test("street objects end to end: drawn where mapped on the drawn ground, listed 
     near(record.position[1], groundAt(tiles.find((t) => t.id === record.quarter), plan), 1e-3, `${id}: its height on the drawn ground`);
     // A pit under the water level that no water reaches is ground (lib/open-sea.mjs).
     if (o.pit) assert.ok(record.position[1] < WATER_LEVEL_M, `${id}: at ${record.position[1]}, not in the pit`);
+  }
+  // Each tile's file holds its objects and no others: the lamps at T1 too, on that tile's own ground.
+  for (const id of new Set(todo.objects.map((o) => o.quarter))) {
+    const here = todo.objects.filter((o) => o.quarter === id).map((o) => [o.kind, o.position[1]]);
+    assert.deepEqual(objectsIn(out, id).sort(), here.sort(), id);
+  }
+  const over = Map.groupBy(todo.objects.filter((o) => o.kind === "street_lamp"), (o) => {
+    const { x, y } = parseTileId(o.quarter);
+    return tileId(17, x >> 1, y >> 1);
+  });
+  for (const [id, lamps] of over) {
+    const held = objectsIn(out, id);
+    assert.deepEqual(held.map(([kind]) => kind), lamps.map((o) => o.kind), id);
+    for (const [, height] of held) assert.ok(lamps.some((o) => Math.abs(o.position[1] - height) < 0.5), `${id}: a lamp at ${height} m`);
   }
   // The bench pair either side of the cell edge: one each side.
   assert.deepEqual([cellOfRecord(drawn.get("n113")), cellOfRecord(drawn.get("n114"))], [WEST_CELL, EAST_CELL].map((c) => c.replace("+", "")));

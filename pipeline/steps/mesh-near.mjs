@@ -7,7 +7,6 @@ import { tileId, tilesUnder } from "../lib/quad-grid.mjs";
 import { LEVELS, levelTolerances, quarterBarriers } from "../lib/slice.mjs";
 import { round3 } from "../lib/util.mjs";
 import { boxOf, boxesMeet, grow } from "../lib/way-geometry.mjs";
-import { compareIds } from "../lib/street-objects.mjs";
 
 /** The barriers of any tile (slice.mjs quarterBarriers), cut from those whose box meets it. */
 export function tileBarriers(barrierLines, lower) {
@@ -83,7 +82,6 @@ export async function meshNear({
   writer: { windows, fitting, L2, ALL_LEVELS, checks, worst, judgeBound, meshSeconds, levelSeconds, writeTile, openGround },
   massing,
   pieces: { quarterPieces },
-  objects: { judged, quarterObjects },
 }) {
   // Levels 0, 1 and 2: one exact partition of the full cells' quarters, each
   // quarter at levels 0 and 1, each cell at level 2, on the same borders.
@@ -138,7 +136,6 @@ export async function meshNear({
       mesh.barriers = barriersOf(mesh);
       mesh.pieces = seatCrossings(quarterPieces.get(unit.name) ?? [], mesh);
       mesh.decks = quarterDecks.get(unit.name) ?? [];
-      mesh.objects = quarterObjects(unit.name, mesh, 0);
       writeTile(unit, mesh, { level: 0, skirt_m: ALL_LEVELS[0].skirt_m }, {
         border_vertices: onBorder(mesh, unit.rect), border_vertices_simplified: simplifiedBorder(mesh, unit.rect, LEVELS[0].vertical_tolerance_m), quarter_seconds: seconds,
       });
@@ -162,11 +159,9 @@ export async function meshNear({
       if (level === 1) {
         mesh.barriers = barriersOf(mesh);
         mesh.pieces = names.flatMap((name) => (quarterPieces.get(name) ?? []).filter(p => (p.through ?? 4) >= 1));
-        mesh.objects = names.flatMap((name) => quarterObjects(name, mesh, 1));
       } else {
         mesh.barriers = barriersOf(mesh).map((b) => farBarrier(b, L2)).filter(Boolean);
         mesh.pieces = names.flatMap((name) => quarterPieces.get(name) ?? []).filter(p => (p.through ?? 4) >= 2);
-        mesh.objects = []; // street objects: levels 0 and 1 only (docs/CHUNK_FORMAT.md, Street objects)
       }
       mesh.decks = names.flatMap((name) => quarterDecks.get(name) ?? []);
       writeTile(t, mesh, { level, skirt_m: ALL_LEVELS[level].skirt_m }, {
@@ -177,20 +172,5 @@ export async function meshNear({
   });
   console.log();
   levelSeconds.levels_0_1_2 = round3((performance.now() - t0) / 1000);
-  // The street objects as built: one the drawn water stands under (level 0)
-  // moved to the list; the counts. (The library: write-world-tree, beside the tiles.)
-  for (const o of judged.drawn.filter((x) => x.water)) {
-    judged.listed.push({ id: o.id, kind: o.kind, reason: "on_water", why: o.water, at: o.at });
-    judged.counts[o.kind].drawn -= 1;
-    judged.counts[o.kind].listed.on_water = (judged.counts[o.kind].listed.on_water ?? 0) + 1;
-  }
-  const objectsDrawn = judged.drawn.filter((o) => !o.water).map(({ kind_index: _k, variant_index: _v, model_index: _m, flags: _f, at: _a, water: _w, ...o }) => o);
-  const objectsListed = judged.listed.sort((a, b) => compareIds(a.id, b.id));
-  const guessed = (what) => objectsDrawn.filter((o) => o.evidence[what] === "guess").length;
-  // A tag on a drawn object that no rule reads (a direction outside 0 to 360,
-  // a colour no variant has): listed, never quietly overruled.
-  const objectsTagsNotRead = objectsDrawn.filter((o) => o.tags_not_read).map((o) => ({ id: o.id, kind: o.kind, tags: o.tags_not_read }));
-  console.log(`street objects (todo.json objects, objects_listed, objects_by_kind): ${objectsDrawn.length} drawn (${guessed("heading")} with a guessed heading, ${guessed("form")} a guessed form), ${objectsListed.length} listed, not drawn; ${objectsTagsNotRead.length} with a tag not read (todo.json objects_tags_not_read): ${Object.entries(judged.counts).map(([kind, c]) => `${kind} ${c.drawn} drawn${Object.keys(c.listed).length ? ` (${Object.entries(c.listed).map(([why, n]) => `${n} ${why}`).join(", ")})` : ""}`).join("; ") || "none"}`);
-
-  return { startQuarters, tick, unitsOf, objectsDrawn, objectsListed, objectsTagsNotRead };
+  return { startQuarters, tick, unitsOf };
 }

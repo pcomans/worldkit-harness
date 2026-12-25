@@ -97,6 +97,6 @@ test("the land forgets the boxes its walls were fitted against, and takes the re
   writeLand(dir, { opts: { ...tile, rectMm: rect }, stage: land([box(12)]), barriers: [] });
   const bare = readLand(dir, tile).stage;
   assert.deepEqual(bare, { ...land(), buildings: 0 });
-  assert.deepEqual(withBuildings(bare, rect, { buildings: [box(30)], pieces: [], pads: [] }), land([box(30)]));
-  assert.equal(withBuildings(bare, rect, { buildings: [], pieces: [], pads: [] }), bare);
+  assert.deepEqual(withBuildings(bare, rect, { buildings: [box(30)], pieces: [], objects: [], pads: [] }), land([box(30)]));
+  assert.equal(withBuildings(bare, rect, { buildings: [], pieces: [], objects: [], pads: [] }), bare);
 });

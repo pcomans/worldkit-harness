@@ -6,27 +6,33 @@ The [contributor cache guide](CONTRIBUTOR_CACHE_PLAN.md) covers automatic read-o
 
 The [grading benchmark](GRADING_LOCALITY_PROPOSAL.md#grading-gate-0-results) measured a survey edit on two synthetic cells. All three grading computations together used 8.05% of elapsed time. The regional solver is unchanged.
 
-## A building changed on the land already made
+## Buildings and decorations changed on the land already made
 
-A build makes the land first: the ground, roads, structures, walls and street
-objects ([build-land.mjs](../pipeline/build-land.mjs)). In it a building is
-its basic massing: the map's outline at its measured height. The building
-files are not given to these steps, so none can change the land. The finished
-buildings are put on it afterwards.
+A build makes the land first: the ground, roads, structures and walls
+([build-land.mjs](../pipeline/build-land.mjs)). In it a building is its basic
+massing: the map's outline at its measured height. The building files and the
+tree lists are not given to these steps, so none can change the land. The
+finished buildings and the street objects (lamps, benches, trees) are put on it
+afterwards. Each object stands on the ground as its tile draws it, mapped walls
+included.
 
 What the later steps may read of the land is named in one list and saved with
 its tiles ([saved-land.mjs](../pipeline/lib/saved-land.mjs)). Every build
 reads it back from there, whether it made the land or an earlier one did, so
 there is one path and both give the same bytes.
 [main-build](../tools/main-build.mjs) keeps the land with the checkpoints,
-keyed by everything but the buildings. A change to the code, the map, the
-survey or a decision makes the land again; a building file does not.
+keyed by everything but the buildings, the tree lists, the assets pin (models
+and textures) and the recipe's `object_palette`. A change to the code, the map,
+the survey or a decision makes the land again. So a lamp the map adds or a new
+kind of object still does.
 
-A block takes this for each building it holds, its own and those in the ring.
+A block takes this for each building and tree it holds, its own and those in the ring.
+Of the other tree lists it is given all but the trees, so that a tree no list
+has still fails its build.
 A hero across a border is therefore built in both blocks, and they agree on it
 as they do today. [The test](../tests/saved-land.test.mjs) builds two
-neighbouring cells apart, changes and removes a hero in one, and compares every
-file with a build from nothing.
+neighbouring cells apart, changes and removes a hero and moves a tree in one, and
+compares every file with a build from nothing.
 
 ## Placement on a large selection
 

@@ -1031,6 +1031,12 @@ export const writeRoofShapesFiles = (root, files, options) => writeDerivedFiles(
 export const readRoofShapes = (tree, placeId) => readDerivedFiles("roofs", tree, placeId);
 /** The tree derive step's files (writeDerivedFiles "trees"). */
 export const writeTreesFiles = (root, files, options) => writeDerivedFiles("trees", root, files, options);
+/** Empties a trees file of its trees (another block's), for a build that needs to know the list is there and what it was derived from. */
+export function emptyTrees(path) {
+  const body = readGenerated(path);
+  if (body == null) throw new Error(derivedEditedText("trees", path));
+  writeAtomic(path, generatedJson({ ...body, trees: [] }, DERIVED.trees.text));
+}
 /** The world tree's trees files for a build (readDerivedFiles "trees"). */
 export const readTrees = (tree, placeId) => readDerivedFiles("trees", tree, placeId);
 

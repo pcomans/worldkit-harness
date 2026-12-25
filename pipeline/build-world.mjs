@@ -1,4 +1,4 @@
-// One build: the land, then the buildings on it. build-slice.mjs makes a private
+// One build: the land, then the buildings and street objects on it. build-slice.mjs makes a private
 // copy of the code (lib/code-copy.mjs) and runs this file from it.
 import { buildInputs } from "./lib/shared-cache.mjs";
 import { workerPool } from "./lib/worker-pool.mjs";
@@ -8,6 +8,7 @@ import { recordBuildings } from "./steps/record-buildings.mjs";
 import { buildBuildings } from "./steps/build-buildings.mjs";
 import { listBuildings } from "./steps/list-buildings.mjs";
 import { tileBuildings } from "./steps/tile-buildings.mjs";
+import { placeObjects } from "./steps/place-objects.mjs";
 import { addBuildings } from "./steps/add-buildings.mjs";
 import { measureTiles } from "./steps/measure-tiles.mjs";
 import { writeWorldTree } from "./steps/write-world-tree.mjs";
@@ -43,7 +44,7 @@ export async function buildWorld(args, observer, command) {
   using folder = landFolder();
   using held = new DisposableStack();
   const scene = folder.made ? null : await buildLand({ run, observer, inputs, land: folder, held, took });
-  const { site, world, layers, terrain, plans, walls, decks, starts, pieces, objects, nearTiles, writer, roadChecks, issues } = folder.open(run);
+  const { site, world, layers, terrain, plans, walls, decks, starts, pieces, nearTiles, writer, roadChecks, issues } = folder.open(run);
   took(folder.made ? "the land an earlier build made read" : "the land read back");
   await using workers = workerPool();
 
@@ -55,8 +56,10 @@ export async function buildWorld(args, observer, command) {
   const buildingLists = listBuildings({ site, world, layers, decks, shapes, buildings });
   const boxes = tileBuildings({ files, quarterRecords, shapes, layers });
   took("buildings shaped");
-  const materials = await addBuildings({ workers, site, files, land: folder, writer, observer, quarterRecords, buildings, boxes });
-  took("the buildings put on the land");
+  const objects = await placeObjects({ workers, land: folder, site, world, layers, decks });
+  took("street objects placed");
+  const materials = await addBuildings({ workers, site, files, land: folder, writer, observer, quarterRecords, buildings, boxes, objects });
+  took("buildings and street objects put on the land");
   await measureTiles({ workers, writer });
   took("the tiles measured");
   const treeOutput = writeWorldTree({ site, starts, layers, writer, nearTiles, objects });
@@ -64,7 +67,7 @@ export async function buildWorld(args, observer, command) {
   const review = reviewIssues({ site, world, layers, terrain, plans, decks, buildings, buildingLists, objects, issues });
   const drive = checkDrive({ site, layers, plans, decks });
   took("issues reviewed and the drive checked");
-  writeTodo({ site, world, layers, files, plans, walls, decks, pieces, buildings, buildingLists, objects, nearTiles, issues, review, drive });
+  writeTodo({ site, world, layers, files, plans, walls, decks, pieces, buildings, buildingLists, objects, issues, review, drive });
   const stats = writeStats({ site, world, writer, treeOutput });
   const verdict = buildResult({ site, world, layers, terrain, decks, buildings, boxes, writer, roadChecks, issues, review, drive, stats });
   // A completed build may report failures. An interrupted one never seals a capture.

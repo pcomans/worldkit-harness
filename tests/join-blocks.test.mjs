@@ -72,7 +72,7 @@ function stored(name, block, out, changed = {}) {
   const dir = join(root, name);
   mkdirSync(dir);
   cpSync(out, join(dir, "out"), { recursive: true });
-  const inputs = { harness: "a", place: "made-up", shared: "b", buildings: {}, data: { files: 1, sha256: "c" }, toolchain: { node: "v0" }, flags: ["--grade", ...(block ? [`--block=${block}`] : []), "--start=made-up"] };
+  const inputs = { harness: "a", place: "made-up", shared: "b", look: "d", onLand: {}, data: { files: 1, sha256: "c" }, toolchain: { node: "v0" }, flags: ["--grade", ...(block ? [`--block=${block}`] : []), "--start=made-up"] };
   writeFileSync(join(dir, "complete.json"), JSON.stringify({ key: name, ...inputs, ...changed }));
   return dir;
 }
@@ -131,7 +131,7 @@ test("a join refuses builds of other code or data, a build of no block, and a bl
 });
 
 test("a join takes blocks built before and after an edit to a building only one of them holds, and refuses it when both do", () => {
-  const building = (cell, sha256) => ({ buildings: { "made-up/buildings/w1": { cells: [cell], sha256 } } });
+  const building = (cell, sha256) => ({ onLand: { "made-up/buildings/w1": { cells: [cell], sha256 } } });
   const [inner, border] = [tileId(16, 4 * X + 1, 4 * Y), tileId(16, 4 * X + 3, 4 * Y)];
   const pair = (name, mine, theirs) => [stored(`${name}-west`, WEST, west, mine), stored(`${name}-east`, EAST, east, theirs)];
   assert.equal(builtBlocks(pair("apart", building(inner, "new"), {})).builds.size, 2);
@@ -175,6 +175,18 @@ test("two drawings of a tile that differ in their water are not near each other"
   assert.equal(tileApart(tile, drawn(water(9)), drawn(water(9))), 0);
   assert.equal(tileApart(tile, drawn(water(9)), drawn(water(99))), Infinity);
   assert.equal(tileApart(tile, drawn(water(9)), drawn({})), Infinity);
+});
+
+test("a street object is as far apart as the heights it stands at, on the ground that counts", () => {
+  const tile = { L: 18, x: 16 * X, y: 16 * Y };
+  const drawn = (height, more = {}) => flat(tile.L, tile.x, tile.y, WATER, 0, { objects: [{ kind: 0, variant: 0, model: 0, flags: 0, heading: 0, scale: 1, at: [5, height, -5], ...more }] });
+  assert.ok(Math.abs(tileApart(tile, drawn(20), drawn(20.01)) - 0.01) < 1e-9);
+  assert.equal(tileApart(tile, drawn(20), drawn(20, { heading: 9 })), Infinity);
+  assert.equal(tileApart(tile, drawn(20), flat(tile.L, tile.x, tile.y, WATER)), Infinity);
+  const nowhere = () => false;
+  assert.equal(tileApart(tile, drawn(20), drawn(25), nowhere), 0);
+  assert.equal(tileApart(tile, drawn(20), drawn(20, { heading: 9 }), nowhere), Infinity);
+  assert.equal(tileApart(tile, drawn(20), flat(tile.L, tile.x, tile.y, WATER), nowhere), Infinity);
 });
 
 test("a join takes a neighbour's tile drawn as near as a T0 tile keeps to its surface, and refuses one farther off", () => {

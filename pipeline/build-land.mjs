@@ -1,5 +1,5 @@
-// The land's steps, in order: the ground, roads, structures, walls and street
-// objects, every tile of them meshed. A building is its basic massing here
+// The land's steps, in order: the ground, roads, structures and walls, every
+// tile of them meshed. A building is its basic massing here
 // (mass-buildings.mjs), so no building file can change the land.
 import { checkpoints } from "./lib/checkpoints.mjs";
 import { workerPool } from "./lib/worker-pool.mjs";
@@ -11,7 +11,6 @@ import { planBarriers } from "./steps/plan-barriers.mjs";
 import { createTileWriter } from "./steps/create-tile-writer.mjs";
 import { massBuildings } from "./steps/mass-buildings.mjs";
 import { placePieces } from "./steps/place-pieces.mjs";
-import { placeObjects } from "./steps/place-objects.mjs";
 import { meshNear } from "./steps/mesh-near.mjs";
 import { meshFar } from "./steps/mesh-far.mjs";
 import { restoreTiles, saveTiles } from "./steps/tile-checkpoint.mjs";
@@ -36,18 +35,16 @@ export async function buildLand({ run, observer, inputs, land, held, took }) {
   const massing = fit && massBuildings({ site, world, layers, terrain, plans, decks });
   const pieces = placePieces({ site, world, decks });
   took("the basic massing made");
-  const objects = placeObjects({ site, world, layers, decks });
-  took("street objects placed");
   // The tiles are meshed on every core (worker-pool.mjs).
   await using workers = workerPool({ answer: ({ name, key }) => writer.windows.lookup(name, key) });
   const tiles = fit && done.saved("tiles");
   let nearTiles;
-  if (tiles) nearTiles = restoreTiles(tiles, { writer, fit, objects });
+  if (tiles) nearTiles = restoreTiles(tiles, { writer, fit });
   else {
-    nearTiles = await meshNear({ workers, site, world, starts, layers, terrain, plans, walls, decks, writer, massing, pieces, objects });
+    nearTiles = await meshNear({ workers, site, world, starts, layers, terrain, plans, walls, decks, writer, massing, pieces });
     took("the near tiles made");
     await meshFar({ workers, site, world, layers, terrain, decks, writer, nearTiles });
-    if (fit) done.save("tiles", (folder) => saveTiles(folder, { writer, fit, nearTiles, objects }));
+    if (fit) done.save("tiles", (folder) => saveTiles(folder, { writer, fit, nearTiles }));
   }
   writer.checkFarGround();
   took(tiles ? "the tiles read back" : "the far tiles made");
@@ -58,7 +55,7 @@ export async function buildLand({ run, observer, inputs, land, held, took }) {
   took("the shipped roads checked");
   const issues = findIssues({ site, world, layers, terrain, plans, walls: placedWalls, decks });
   took("unsolved spots found");
-  land.save({ site, world, layers, terrain, plans, walls: { ...walls, ...placedWalls }, decks, starts, pieces, objects, nearTiles, writer, roadChecks, issues });
+  land.save({ site, world, layers, terrain, plans, walls: { ...walls, ...placedWalls }, decks, starts, pieces, nearTiles, writer, roadChecks, issues });
   took("the land saved");
   return fit?.scene ?? null;
 }

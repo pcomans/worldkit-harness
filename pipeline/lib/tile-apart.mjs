@@ -3,6 +3,7 @@
 // which points a simplified surface keeps.
 
 import { readTile } from "./glb-read.mjs";
+import { tileSizeM } from "./quad-grid.mjs";
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -32,21 +33,30 @@ function things(tile, glb) {
       out.get(key).push([at(a), at(b), at(c)]);
     }
   }
-  const { objects, lights } = read.json.asset.extras ?? {};
-  return { drawn: out, beside: JSON.stringify([objects, lights, read.water_mask && [...read.water_mask]]) };
+  const { objects = [], lights } = read.json.asset.extras ?? {};
+  return { drawn: out, objects, beside: JSON.stringify([lights, read.water_mask && [...read.water_mask]]) };
+}
+
+// Where each street object stands (tile frame, metres), by all it is but its height.
+function standing({ L, y }, objects) {
+  const { W, H } = tileSizeM(L, y);
+  return new Map(objects.map(({ at: [u, height, v], ...o }) => [JSON.stringify([u, v, o]), [u * W, height, v * H]]));
 }
 
 /**
  * The farthest any corner or middle of a triangle in one drawing of a tile
  * ({ L, x, y }) lies from the same thing in the other, metres. Infinity where
- * one draws a thing the other does not, or its street objects, lights or water
- * mask differ. Normals and collision shapes are not compared. Ground is
- * measured only at the points (tile frame, metres) that `ground` takes.
+ * one draws a thing the other does not, or its lights or water mask differ.
+ * Normals and collision shapes are not compared. Ground, and how high the
+ * street objects stand on it, are measured only at the points (tile frame,
+ * metres) that `ground` takes.
  */
 export function tileApart(tile, one, other, ground = () => true) {
   const [a, b] = [things(tile, one), things(tile, other)];
   if (a.beside !== b.beside || a.drawn.size !== b.drawn.size || [...a.drawn.keys()].some((key) => !b.drawn.has(key))) return Infinity;
-  let apart = 0;
+  const [here, there] = [a, b].map(({ objects }) => standing(tile, objects));
+  if (here.size !== there.size || [...here.keys()].some((key) => !there.has(key))) return Infinity;
+  let apart = Math.max(0, ...[...here].filter(([, at]) => ground(at)).map(([key, at]) => Math.abs(at[1] - there.get(key)[1])));
   for (const [key, triangles] of a.drawn) for (const [from, to] of [[triangles, b.drawn.get(key)], [b.drawn.get(key), triangles]]) {
     const same = new Set(to.map(String)), taken = key.startsWith("ground ") ? ground : () => true;
     for (const t of from) {

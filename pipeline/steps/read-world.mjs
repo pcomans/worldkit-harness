@@ -7,7 +7,7 @@ import { levelsOutlineShiftM, surveyGaps, surveyGapsText } from "../lib/survey-g
 import { loadPlaceTerrain } from "../lib/terrain-raster.mjs";
 import { compareSourceKeys } from "../lib/util.mjs";
 import { checkFootprints, pieceGround, pieceMesh, readPiece } from "../lib/pieces.mjs";
-import { readDecks, readRoofShapes, readTrees, loadWorldTree, readHeights } from "../lib/world-tree.mjs";
+import { readDecks, readRoofShapes, loadWorldTree, readHeights } from "../lib/world-tree.mjs";
 
 /** The world tree (docs/WORLD.md): the place's decisions, pieces and buildings,
  * one folder each, in T2 squares; --world=<folder> stands in for the place's
@@ -51,10 +51,6 @@ export function readWorld({
   const decksSurveyDiffers = decksMeasured && heights && JSON.stringify(decksMeasured.survey) !== JSON.stringify(heights.survey)
     ? { decks: decksMeasured.survey, heights: heights.survey } : null;
   if (decksSurveyDiffers) console.log(`decks: measured on the survey ${decksSurveyDiffers.decks.id} (flown ${decksSurveyDiffers.decks.flown}), the roof heights on ${decksSurveyDiffers.heights.id} (flown ${decksSurveyDiffers.heights.flown}): two surveys`);
-  // The place's trees (docs/CHUNK_FORMAT.md, Trees): the tree's trees files,
-  // written once by the tree derive step; null without any. Files the build
-  // refuses (treesRead.failures) fail it.
-  const treesRead = tree ? readTrees(tree, place.id) : null;
   // The place's hand-made pieces (docs/PIECES.md): each owns the ground in
   // its footprint (the graded field takes its ground there) and ships its
   // solids in the tile of the quarter holding its footprint's centroid.
@@ -138,7 +134,7 @@ export function readWorld({
   })]);
 
   return {
-    tree, decisions, wallPurposes, heightsRead, heights, roofsRead, roofShapes, roofChoices, decksRead, decksMeasured, decksSurveyDiffers, treesRead, pieces, piecesElsewhere,
+    tree, decisions, wallPurposes, heightsRead, heights, roofsRead, roofShapes, roofChoices, decksRead, decksMeasured, decksSurveyDiffers, pieces, piecesElsewhere,
     startCodes, kindOf, fullCodes, quarters, noDataOutside, x2Blocks, x4Blocks, near, whole,
   };
 }

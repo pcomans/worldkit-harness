@@ -268,11 +268,11 @@ A build directory holds:
 
 The street lamps, benches and fire hydrants the map has are drawn at their
 mapped positions as our own low-polygon models in a San Francisco look; no
-rule places any object the map does not have, and nothing is moved. The
-pipeline judges and stores them (the kind table, the checks, the library,
-the build's data). NOT YET BUILT on the world tree: the objects are judged
-and listed, but not written into its tiles (docs/TILES3D_FORMAT.md, Street
-objects), so the game draws none.
+rule places any object the map does not have, and nothing is moved. They are
+judged and placed once the land is finished
+([place-objects.mjs](../pipeline/steps/place-objects.mjs)), so changing them
+never changes it, and written into its tiles (docs/TILES3D_FORMAT.md, Street
+objects).
 
 **The one kind table** (`pipeline/lib/street-objects.mjs` `OBJECT_KINDS`;
 classify.mjs reads its point kinds from it): per kind the map tags
@@ -333,8 +333,8 @@ that reads heights would draw them, later. Structural pier footprints participat
 `on_deck` check (see [Piers](PLACE.md#piers)).
 
 **Height**: the ground the tile draws under the anchor, read from that
-tile's own mesh (slice.mjs `groundUnder`): at T0 the drawn, graded ground,
-at T1 its own ground (within its tolerance).
+finished tile, its walls placed (land-tiles.mjs `standObjects`): at T0 the
+drawn, graded ground, at T1 its own ground (within its tolerance).
 No ground there fails the build, naming the object.
 
 **Heading** (degrees clockwise from north; the model's front, -Z, faces

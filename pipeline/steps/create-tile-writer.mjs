@@ -114,7 +114,7 @@ export function createTileWriter({
       name: id, level: settings.level, tag: `l${settings.level}`, triangles: stats.triangles, vertices: stats.vertices, triangles_by_key: stats.quarters[0].triangles_by_key,
       buildings: 0, bytes: null, // add-buildings.mjs
       brotli_bytes: null, // measure-tiles.mjs
-      worst_tolerances: round3(mesh.worst ?? 0), objects: stage.objects?.length ?? 0,
+      worst_tolerances: round3(mesh.worst ?? 0), objects: 0, // add-buildings.mjs
       ...(mesh.openings?.length ? { openings: mesh.openings } : {}), ...extra,
     });
   }

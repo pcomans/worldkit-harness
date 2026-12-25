@@ -48,8 +48,7 @@ const HANDED = {
     "deckFailures",
   ],
   pieces: ["piecesNotShipped"],
-  objects: ["judged", "treeList", "treeModels", "treeListFailures"],
-  nearTiles: ["startQuarters", "objectsDrawn", "objectsListed", "objectsTagsNotRead"],
+  nearTiles: ["startQuarters"],
   writer: ["ALL_LEVELS", "L2", "L3", "L4", "worldTiles", "waterCandidates", "statsRows", "keptOffSides", "worst", "meshSeconds", "levelSeconds", "beyondBound"],
   roadChecks: ["gate"],
   issues: [
@@ -132,7 +131,9 @@ export function landFolder(checkpoints = process.env.WK_CHECKPOINTS) {
       mkdirSync(out, { recursive: true });
       if (made) for (const name of WRITTEN) if (existsSync(join(dir, name))) copyFileSync(join(dir, name), join(out, name));
       const { site, world, layers, plans, decks, issues, ground } = land;
-      site.place.world = loadPlace(recipe).world;
+      // What the land does not depend on, as the recipe has it now.
+      const { world: root, object_palette } = loadPlace(recipe);
+      Object.assign(site.place, { world: root, object_palette });
       const projection = createProjection(site.place.origin), lattice = createPlanLattice(projection);
       const option = (name) => (name === "cells" ? site.cells : given(name));
       const gridIdAt = (p) => {

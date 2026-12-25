@@ -855,7 +855,7 @@ function partitionBoundaries({ N, X0, Y0, PG: G, cells, words, owned, layerKeys 
 // The ground a mesh draws at a plan point (metres): { height, key } of its
 // first ground triangle holding the point (not the skirt or the sea past
 // the outline), the height interpolated in its plane; null where none
-// does. The street objects stand on it (street-objects.mjs, build-slice.mjs).
+// does. The street objects stand on it (land-tiles.mjs standObjects).
 export function groundUnder({ vertices, triangles }, p) {
   for (const { key, corners } of triangles) {
     if (key === "skirt" || key === "sea:outside") continue;
@@ -871,7 +871,7 @@ export function groundUnder({ vertices, triangles }, p) {
 
 // The keys of a mesh's triangles (not the skirt) that meet a disc (plan
 // metres: centre p, radius r): holding p, or an edge nearer than r. The
-// street objects' check of the drawn water (build-slice.mjs quarterObjects).
+// street objects' check of the drawn water (land-tiles.mjs standObjects).
 export function keysInDisc({ vertices, triangles }, p, r) {
   const keys = new Set();
   const near = (a, b) => {

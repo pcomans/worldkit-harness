@@ -94,7 +94,7 @@ test("even coincident pieces with identical materials and colours keep their bui
   const address = { L: T_LEVELS[0], x: X0, y: Y0 };
   const land = tileStage({ palette: [], vertices: [], triangles: [], buildings: [], barriers: [], pieces: [], decks: [], objects: [] }, { level: 0, rect: rectMm, skirt_m: 0.55, name: "made up" });
   const decode = (second) => {
-    const stage = withBuildings(land, rectMm, { buildings: [], pieces: [first, second], pads: [] });
+    const stage = withBuildings(land, rectMm, { buildings: [], pieces: [first, second], objects: [], pads: [] });
     return readTreeTile(tileGlb(stage, { ...address, rectMm, projection, materials: MATERIALS }), { ...address, projection });
   };
   const before = decode(draw("w900601", "brick.0", "glass.1"));

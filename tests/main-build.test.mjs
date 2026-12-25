@@ -9,12 +9,14 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempDisposableSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { blockIn, BUILD_ARGS, HEAP, dataDigest, inputKey, keepNewest, lockedBuild, lookup, mainBuild, readStore, toolchainNow } from "../tools/main-build.mjs";
+import { blockIn, BUILD_ARGS, HEAP, dataDigest, inputKey, landKey, keepNewest, lockedBuild, lookup, mainBuild, readStore, toolchainNow } from "../tools/main-build.mjs";
+import { squarePath } from "../pipeline/lib/quad-grid.mjs";
+import { readGenerated, writeTreesFiles } from "../pipeline/lib/world-tree.mjs";
 import { pinOf } from "../tools/world-assets.mjs";
 import { ownEnv } from "./own-env.mjs";
 
@@ -120,13 +122,19 @@ function world(placesFiles = {}) {
 const record = (dir) => JSON.parse(readFileSync(join(dir, "complete.json"), "utf8"));
 
 test("the key: the same inputs give the same key; each input changed gives another", () => {
-  const base = { harness: "a".repeat(40), place: "p", shared: "b", buildings: {}, data: { files: 1, sha256: "c" }, toolchain: TOOLS, flags: ["--grade"] };
+  const base = { harness: "a".repeat(40), place: "p", shared: "b", look: "h", onLand: {}, data: { files: 1, sha256: "c" }, toolchain: TOOLS, flags: ["--grade"] };
   const k = inputKey(base);
   assert.match(k, KEY);
   assert.equal(inputKey({ ...base }), k);
-  for (const changed of [{ harness: "d".repeat(40) }, { shared: "e" }, { buildings: { w1: { cells: ["16/1/1"], sha256: "f" } } }, { place: "q" }, { data: { files: 1, sha256: "f" } }, { toolchain: { ...TOOLS, node: "v1" } }, { toolchain: { ...TOOLS, osmium: "osmium version 9" } }, { flags: [] }, { flags: ["--grade=0.02"] }]) {
+  for (const changed of [{ harness: "d".repeat(40) }, { shared: "e" }, { look: "e" }, { onLand: { w1: { cells: ["16/1/1"], sha256: "f" } } }, { place: "q" }, { data: { files: 1, sha256: "f" } }, { toolchain: { ...TOOLS, node: "v1" } }, { toolchain: { ...TOOLS, osmium: "osmium version 9" } }, { flags: [] }, { flags: ["--grade=0.02"] }]) {
     assert.notEqual(inputKey({ ...base, ...changed }), k, JSON.stringify(changed));
   }
+});
+
+test("the land's key: what stands on it and how that looks leave it, every other input changes it", () => {
+  const base = { harness: "a", place: "p", shared: "b", look: "h", onLand: {}, data: { sha256: "c" }, toolchain: TOOLS, flags: [] };
+  for (const same of [{ look: "e" }, { onLand: { w1: { cells: [], sha256: "f" } } }]) assert.equal(landKey({ ...base, ...same }), landKey(base));
+  for (const other of [{ harness: "d" }, { shared: "e" }, { place: "q" }, { data: { sha256: "f" } }, { toolchain: { node: "v1" } }, { flags: ["--grade"] }]) assert.notEqual(landKey({ ...base, ...other }), landKey(base));
 });
 
 test("a block (--block): passed to the build, in the key and the record; the lookup needs the same", async () => {
@@ -144,14 +152,22 @@ test("a block (--block): passed to the build, in the key and the record; the loo
   }
 });
 
-test("an edit to a building asks for the blocks that hold it to be built again, no others: each is given the buildings in its cells and those round it", async () => {
+// A made-up tree list as the derive step writes it.
+function treeList(square, trees, survey = "made up") {
+  using dir = mkdtempDisposableSync(join(tmpdir(), "trees-"));
+  writeTreesFiles(dir.path, [{ square, survey, trees }], { placeSquares: new Set() });
+  return readFileSync(join(dir.path, squarePath(square), "trees.json"), "utf8");
+}
+
+test("an edit to a building or a tree asks for the blocks that hold it to be built again, no others: each is given those in its cells and those round it", async () => {
   // Blocks side by side, [13653, 11833] and the next but one; buildings by the cells they stand in.
   const [near, far] = ["14/13653/11833", "14/13655/11833"];
   const cell = (dx) => `16/${4 * 13653 + dx}/${4 * 11833 + 1}`;
   const folder = (square, key) => `made-up-place/world/${square}/buildings/${key}`;
   const [inNear, inRing, spanning, inFar] = [folder(cell(1), "w1"), folder(cell(4), "w2"), folder(`15/${2 * 13653 + 1}/${2 * 11833}`, "w3"), folder(cell(9), "w4")];
   const coverage = JSON.stringify([cell(2), cell(3)]);
-  const w = world({ ...Object.fromEntries([inNear, inRing, spanning, inFar].map((f) => [`${f}/look.json`, "{}"])), [`${spanning}/coverage.json`]: coverage, "made-up-place/world/wall-purposes.json": "{}" });
+  const trees = (square) => `made-up-place/world/selections/made-up-place/${square}/trees.json`;
+  const w = world({ ...Object.fromEntries([inNear, inRing, spanning, inFar].map((f) => [`${f}/look.json`, "{}"])), [`${spanning}/coverage.json`]: coverage, [trees(cell(5))]: treeList(cell(5), ["oak"]), [trees(cell(6))]: treeList(cell(6), ["elm"]), "made-up-place/world/wall-purposes.json": "{}" });
   try {
     const both = async () => [await w.run("ok", { block: near }), await w.run("ok", { block: far })];
     const first = await both();
@@ -162,6 +178,15 @@ test("an edit to a building asks for the blocks that hold it to be built again, 
     assert.deepEqual((await both()).map((r) => r.state), ["reused", "built"]);
     w.commit(w.placesUp, `${spanning}/look.json`, '{"made":"up"}');
     assert.deepEqual((await both()).map((r) => r.state), ["built", "reused"]);
+    // A tree on its cell's border may be drawn in the next one, so the lists just past the ring count too.
+    w.commit(w.placesUp, trees(cell(6)), treeList(cell(6), ["fir"]));
+    const planted = await both();
+    assert.deepEqual(planted.map((r) => r.state), ["reused", "built"]);
+    // Of the other lists a block gets all but the trees: that they are there, and of which survey.
+    const lists = (r) => [cell(5), cell(6)].map((c) => readGenerated(join(r.dir, "places", trees(c)))).map((l) => [l.survey, l.trees]);
+    assert.deepEqual(planted.map(lists), [[["made up", ["oak"]], ["made up", []]], [["made up", []], ["made up", ["fir"]]]]);
+    w.commit(w.placesUp, trees(cell(6)), treeList(cell(6), ["fir"], "another"));
+    assert.deepEqual((await both()).map((r) => r.state), ["built", "built"]);
     // Everything else is every block's.
     const places = w.commit(w.placesUp, "made-up-place/world/wall-purposes.json", '{"made":"up"}');
     const last = await both();
@@ -508,9 +533,10 @@ test("the CLI refuses a wrong command", () => {
   }
 });
 
-test("a stopped run leaves its checkpoints, and a complete one its land, to runs that differ only in buildings", async () => {
+test("a stopped run leaves its checkpoints, and a complete one its land, to runs that differ only in what stands on it", async () => {
   const hero = "made-up-place/world/16/54614/47331/buildings/w200/building.json";
-  const w = world({ [hero]: "{}" });
+  const trees = "made-up-place/world/selections/made-up-place/16/54614/47331/trees.json";
+  const w = world({ [hero]: "{}", [trees]: treeList("16/54614/47331", []) });
   try {
     // Saves one step, then stops the first time; the next run lists what it was given.
     const script = `
@@ -548,6 +574,16 @@ test("a stopped run leaves its checkpoints, and a complete one its land, to runs
     assert.notEqual(swapped.key, built.key);
     assert.deepEqual(given().at(-1), ["land"]);
     assert.deepEqual(lands(), [land]);
+    // Other trees on it too, and other lamps by the recipe.
+    const recipe = JSON.parse(readFileSync(join(w.placesUp, "made-up-place/place.json"), "utf8"));
+    let last = swapped.key;
+    for (const [path, text] of [[trees, treeList("16/54614/47331", ["oak"])], ["made-up-place/place.json", JSON.stringify({ ...recipe, object_palette: [{ name: "made up" }] })]]) {
+      w.commit(w.placesUp, path, text);
+      const { key } = await w.run("ok", { command, start: "MADEUP23+" });
+      assert.notEqual(key, last, path);
+      assert.deepEqual([given().at(-1), lands()], [["land"], [land]], path);
+      last = key;
+    }
     // Data that changed under a run that only read the land: the land was made of what its key says.
     w.commit(w.placesUp, hero, '{"taller":false}');
     const tile = join(w.data, "cloud", "tiles", "0-0-0.laz"), was = readFileSync(tile);

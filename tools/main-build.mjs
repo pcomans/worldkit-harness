@@ -21,7 +21,7 @@
 //
 // The key is the SHA-256 of: the harness commit, the place's folder, the
 // place's files the build is given (lib/place-files.mjs: a block is given the
-// buildings in the cells it holds, no others), the data's digest (dataDigest:
+// buildings and trees in the cells it holds, no others), the data's digest (dataDigest:
 // every file's bytes, nested ones too), the toolchain (toolchainNow: node's version, osmium's first
 // line) and the build's options (buildFlags). A run fetches both
 // repositories (`git fetch origin`) and keys origin/main of each.
@@ -56,8 +56,8 @@
 //
 // <store>/checkpoints/<land key>/ holds the land (pipeline/lib/saved-land.mjs):
 // the ground, roads, structures and walls. Its key is the build's without the
-// buildings, so a run that differs only in buildings puts them on the land
-// already made. Until the land is whole the folder holds what an unfinished run
+// buildings and trees and what says how they look, so a run that differs only
+// in those puts them on the land already made. Until the land is whole the folder holds what an unfinished run
 // got done of it (pipeline/lib/checkpoints.mjs), and the next run goes on from
 // there. It is kept as long as a build in the store has that land.
 //
@@ -86,6 +86,7 @@ import { createHash } from "node:crypto";
 import { cacheRoot, ensureDownloads, snapshotData } from "../pipeline/lib/shared-cache.mjs";
 import { fileDigest as fileHash } from "../pipeline/lib/file-inventory.mjs";
 import { inventory } from "../pipeline/lib/file-inventory.mjs";
+import { emptyTrees } from "../pipeline/lib/world-tree.mjs";
 import { tmpdir, totalmem } from "node:os";
 import { mkdtempDisposableSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -120,26 +121,26 @@ const COMPLETE = /^[0-9a-f]{64}$/;
 const RUN = /^([0-9a-f]{64})\.(\d+)$/;
 
 /** The key of a build's inputs {harness (commit), place (its folder), shared,
- * buildings (lib/place-files.mjs), data (dataDigest), toolchain
+ * look, onLand (lib/place-files.mjs), data (dataDigest), toolchain
  * (toolchainNow), flags}: SHA-256 hex. */
-export function inputKey({ harness, place, shared, buildings, data, toolchain, flags }) {
-  return createHash("sha256").update(JSON.stringify({ harness, place, shared, buildings, data, toolchain, flags })).digest("hex");
+export function inputKey({ harness, place, shared, look, onLand, data, toolchain, flags }) {
+  return createHash("sha256").update(JSON.stringify({ harness, place, shared, look, onLand, data, toolchain, flags })).digest("hex");
 }
 
-/** The key of the land of those inputs: no building changes it. */
-export const landKey = (inputs) => inputKey({ ...inputs, buildings: null });
+/** The key of the land of those inputs: nothing that stands on it changes it. */
+export const landKey = (inputs) => inputKey({ ...inputs, look: null, onLand: null });
 
 /** The folder in `folder` (cloud-block.mjs --to) that holds the build of a
  * block from these commits, by all of its record but the machine's tools; or
  * undefined. The data is the one the place's files pin. */
 export function blockIn(folder, { harness, repo, places, place, block }) {
   if (!existsSync(folder)) return undefined;
-  const { shared, buildings } = placeFiles(repo, places, place, block);
-  const wanted = JSON.stringify([harness, place, shared, buildings, buildFlags({ block })]);
+  const { shared, look, onLand } = placeFiles(repo, places, place, block);
+  const wanted = JSON.stringify([harness, place, shared, look, onLand, buildFlags({ block })]);
   return readdirSync(folder).map((name) => join(folder, name)).find((dir) => {
     if (!existsSync(join(dir, "complete.json"))) return false;
     const c = JSON.parse(readFileSync(join(dir, "complete.json"), "utf8"));
-    return JSON.stringify([c.harness, c.place, c.shared, c.buildings, c.flags]) === wanted;
+    return JSON.stringify([c.harness, c.place, c.shared, c.look, c.onLand, c.flags]) === wanted;
   });
 }
 
@@ -321,9 +322,9 @@ function keyed({ harness, harnessSha, placesSha, places, place, data, toolchain,
       data = snapshotData(downloads);
     }
   }
-  const { paths, without, ...files } = placeFiles(places, placesSha, place, block);
+  const { paths, without, treeless, ...files } = placeFiles(places, placesSha, place, block);
   const inputs = { harness: harnessSha, places: placesSha, place, ...files, data: dataDigest(data), toolchain, flags: buildFlags({ block, start }) };
-  return { inputs, key: inputKey(inputs), downloads, assets, paths, without };
+  return { inputs, key: inputKey(inputs), downloads, assets, paths, without, treeless };
 }
 
 /** The lookup (header): the line of the build of the current mains, or with
@@ -349,7 +350,7 @@ export function lookup({ harness = ROOT, places, place, data, store, block, star
 export async function mainBuild({ harness = ROOT, places, place, data, store, block, start, env = process.env, command, budgetMin, captureMeshes = false, say = console.log, keep = KEEP, toolchain = toolchainNow(), wallToolchain = wallEnvironment }) {
   if (captureMeshes && [process.env,env].some(vars=>Object.keys(vars).some(k=>/BLOB_READ_WRITE_TOKEN|VERCEL_OIDC_TOKEN|VERCEL_TOKEN/.test(k))))
     throw Error("The capture job must not receive upload credentials");
-  const { inputs, key, downloads, assets, paths, without } = keyed({ harness, env, wallToolchain, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, block, start });
+  const { inputs, key, downloads, assets, paths, without, treeless } = keyed({ harness, env, wallToolchain, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, block, start });
   if (captureMeshes) {
     if (!downloads || !assets) throw Error("Mesh capture requires pinned downloads and assets");
     if (existsSync(store) && readdirSync(store).length) throw Error("Mesh capture requires a fresh empty store. Refusing reuse.");
@@ -390,7 +391,7 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, bl
   // One run at a time makes a land; another that wants it meanwhile keeps none.
   const reads = existsSync(join(landDir, "land"));
   const makes = !reads && !readStore(store).some((e) => e.state === "building" && e.dir !== runDir && e.land === land);
-  if (reads) say(`ON THE LAND of ${landDir}: only the buildings are built`);
+  if (reads) say(`ON THE LAND of ${landDir}: only what stands on it is built`);
   if (makes && existsSync(landDir)) {
     // A save cut short (checkpoints.mjs) is no use to anyone.
     for (const n of readdirSync(landDir)) if (n.startsWith(".")) rmSync(join(landDir, n), { recursive: true, force: true });
@@ -399,6 +400,11 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, bl
   async function buildIn(runDir) {
     archive(inputs.places, join(runDir, "places"), places, paths);
     for (const folder of without) rmSync(join(runDir, "places", folder), { recursive: true });
+    try {
+      for (const list of treeless) emptyTrees(join(runDir, "places", list));
+    } catch (e) {
+      return fail(e.message);
+    }
     const placeDir = join(runDir, "places", place);
     if (existsSync(join(placeDir, "data"))) return fail(`the places' origin/main holds ${place}/data itself; the data folder is given with --data`);
     if (!captureMeshes) symlinkSync(resolve(data), join(placeDir, "data"));

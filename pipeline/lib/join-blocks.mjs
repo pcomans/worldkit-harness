@@ -73,7 +73,7 @@ function refuseDifferingCopies(blocks, sea, built, near_m, bare) {
 
 /** The blocks main-build.mjs built in `dirs`: { builds: Map block -> its output,
  * failing: [[block, verdict]] of those that fail their own checks }. Each must have been built from the same code, place, data and tools, and from the
- * same files of every building that both hold (tools/lib/place-files.mjs): one
+ * same files of every building and tree that both hold (tools/lib/place-files.mjs): one
  * edited since asks for the blocks that hold it to be built again, no others. */
 export function builtBlocks(dirs) {
   const blocks = new Map();
@@ -81,21 +81,21 @@ export function builtBlocks(dirs) {
   const failing = [];
   let first;
   for (const dir of dirs) {
-    const { flags, harness, place, shared, buildings, data, toolchain, verdict } = JSON.parse(readFileSync(join(dir, "complete.json"), "utf8"));
+    const { flags, harness, place, shared, look, onLand, data, toolchain, verdict } = JSON.parse(readFileSync(join(dir, "complete.json"), "utf8"));
     const block = flags.find((flag) => flag.startsWith("--block="))?.slice(8);
     if (!block) throw new Error(`${dir} is not the build of a block (main-build.mjs --block)`);
     if (blocks.has(block)) throw new Error(`block ${block} is given twice`);
-    const from = { harness, place, shared, data, toolchain, flags: flags.filter((flag) => !flag.startsWith("--block=")) };
+    const from = { harness, place, shared, look, data, toolchain, flags: flags.filter((flag) => !flag.startsWith("--block=")) };
     first ??= { block, from };
     for (const [what, value] of Object.entries(from)) {
       if (JSON.stringify(value) !== JSON.stringify(first.from[what])) throw new Error(`blocks ${first.block} and ${block} were built with a different ${what}: ${JSON.stringify(first.from[what])} and ${JSON.stringify(value)}`);
     }
     blocks.set(block, join(dir, "out"));
-    given.set(block, { buildings, holds: new Set(JSON.parse(readFileSync(join(dir, "out", "world.json"), "utf8")).grid_cells) });
+    given.set(block, { onLand, holds: new Set(JSON.parse(readFileSync(join(dir, "out", "world.json"), "utf8")).grid_cells) });
     if (verdict) failing.push([block, verdict]);
   }
-  for (const [block, { buildings }] of given) for (const [other, there] of given) for (const [folder, { cells, sha256 }] of Object.entries(buildings)) {
-    if (there.buildings[folder]?.sha256 !== sha256 && cells.some((cell) => there.holds.has(cell))) throw new Error(`blocks ${block} and ${other} were built with different files in ${folder}: build the older one again`);
+  for (const [block, { onLand }] of given) for (const [other, there] of given) for (const [path, { cells, sha256 }] of Object.entries(onLand)) {
+    if (there.onLand[path]?.sha256 !== sha256 && cells.some((cell) => there.holds.has(cell))) throw new Error(`blocks ${block} and ${other} were built with different files in ${path}: build the older one again`);
   }
   return { builds: blocks, failing };
 }

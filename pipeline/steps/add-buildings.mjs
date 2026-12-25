@@ -7,7 +7,7 @@ import { LEVELS } from "../lib/slice.mjs";
 import { readSwatchLibrary, tileMaterials } from "../lib/swatch-library.mjs";
 import { MATERIALS } from "../lib/tile-meshes.mjs";
 
-/** Put the buildings on the finished land, and write each tile as the game
+/** Put the buildings and street objects on the finished land, and write each tile as the game
  * reads it. Returns the materials they are drawn in. */
 export async function addBuildings({
   workers,
@@ -16,6 +16,7 @@ export async function addBuildings({
   land, writer, observer, quarterRecords,
   buildings: { quarterPads, quarterShelters, quarterFileSolids, quarterLookSolids },
   boxes: { shellsAt, nearBoxes, farFileSolids },
+  objects: { objectsIn },
 }) {
   // The game's table and one per textured swatch (swatch-library.mjs).
   const materials = tileMaterials(MATERIALS, PALETTE, readSwatchLibrary(PALETTE, assets ? join(assets, "textures/swatches") : undefined));
@@ -36,7 +37,7 @@ export async function addBuildings({
       : level === 1 ? [...shelters, ...heroes.map((f) => f.far)] : [...shelters.filter((p) => (p.through ?? 4) >= level), ...farFileSolids(heroes, far[level])];
     const [w, s, e, n] = lattice.rect(L, x, y).map((v) => v / 1000);
     const rect = { min_x: w, min_y: s, max_x: e, max_y: n };
-    return { buildings, pieces, pads: level <= 2 ? pads.filter((pad) => boundsOverlap(bounds(pad.shape), rect)) : [] };
+    return { buildings, pieces, objects: objectsIn.get(tileId(L, x, y)) ?? [], pads: level <= 2 ? pads.filter((pad) => boundsOverlap(bounds(pad.shape), rect)) : [] };
   };
   using shared = workers.share("land", { dir: land.tiles, origin: place.origin, materials });
   await workers.inOrder(writer.worldTiles.length, (k) => {
@@ -44,7 +45,8 @@ export async function addBuildings({
     if (stats.name !== id) throw new Error(`${id}: the tiles and their rows of stats are not in one order`);
     const mine = own(tile);
     stats.buildings = mine.buildings.length;
-    if (mine.buildings.length || mine.pieces.length || mine.pads.length) writer.waterCandidates.delete(id);
+    stats.objects = mine.objects.length;
+    if (mine.buildings.length || mine.pieces.length || mine.objects.length || mine.pads.length) writer.waterCandidates.delete(id);
     return { name: `tile ${id}`, task: "finishTile", data: { land: shared, tile, own: mine, observed: !!observer.tile } };
   }, (k, { glb, opts, stage, barriers }) => {
     writer.worldTiles[k].glb = Buffer.from(glb.buffer, glb.byteOffset, glb.length);

@@ -1,27 +1,26 @@
 import { join } from "node:path";
 import { distanceToLine, pointInMultiPolygon, ribbonParts } from "../lib/geometry.mjs";
-import { groundUnder, keysInDisc } from "../lib/slice.mjs";
 import { OBJECT_KINDS } from "../lib/object-kinds.mjs";
-import { headingUnits, judgeObjects } from "../lib/street-objects.mjs";
+import { parentTile, parseTileId, tileId } from "../lib/quad-grid.mjs";
+import { compareIds, headingUnits, judgeObjects } from "../lib/street-objects.mjs";
 import { treePoints } from "../lib/derive-trees.mjs";
 import { readTreeModels } from "../lib/tree-models.mjs";
 import { round3 } from "../lib/util.mjs";
+import { readTrees } from "../lib/world-tree.mjs";
 
-/** Judge each street object against the surfaces that will be drawn. */
-export function placeObjects({
+/** Judges each street object against what the build draws, and stands it on
+ * the finished land. Returns `objectsIn`: tile id -> its objects as the tile
+ * holds them (tile-meshes.mjs), and the build's data. */
+export async function placeObjects({
+  workers, land,
   site: { assets, place, water, projection, clip, piers },
-  world: { pieces, treesRead },
+  world: { tree, pieces },
   layers: { features, areas, buildings },
   decks: { ownerAt, drawnDecks, drawnRoads },
 }) {
-  // The street objects (docs/CHUNK_FORMAT.md, Street objects; street-objects.mjs): every mapped
-  // point of a known kind in a full quarter, judged against what the build
-  // draws (its buildings, pieces, water, decks and vehicle roads), in that
-  // order, nothing moved; a kind without a model listed. Each drawn one goes
-  // to the quarter holding its anchor, at the tile levels its kind shows,
-  // standing on the ground that level draws (its height read from the tile's
-  // own mesh below). The library of their models
-  // is written once (library.json).
+  // Every mapped point of a known kind in a full quarter (docs/CHUNK_FORMAT.md,
+  // Street objects), judged in that order, nothing moved; a kind without a
+  // model listed.
   const objectWorld = {
     quarterAt: ([x, y]) => ownerAt(x, y) ?? null,
     // Every drawn building once, from the map's list: a building drawn from
@@ -46,7 +45,9 @@ export function placeObjects({
     palette: (place.object_palette ?? []).map((a) => ({ name: a.name, shape: [[a.outline.map((p) => projection.toPlan(p))]], choices: Object.fromEntries(Object.entries(a).filter(([k]) => k !== "name" && k !== "outline")) })),
   };
   // The map's trees are placed from the place's tree list (treePoints), not
-  // from its points: the list says which are drawn and of what species.
+  // from its points: the list says which are drawn and of what species. Files
+  // the build refuses (failures) fail it.
+  const treesRead = tree ? readTrees(tree, place.id) : null;
   const trees = treePoints(features.filter((f) => f.point && f.tags.natural === "tree"), treesRead, projection, (p) => objectWorld.quarterAt(p) != null && pointInMultiPolygon(p, clip));
   const judged = judgeObjects([...features.filter((f) => f.point && f.tags.natural !== "tree").map((f) => ({ id: f.source_key, at: f.point, tags: f.tags })), ...trees.points], objectWorld);
   for (const t of trees.listed) {
@@ -55,39 +56,45 @@ export function placeObjects({
     const count = (judged.counts.tree ??= { drawn: 0, listed: {} });
     count.listed[t.reason] = (count.listed[t.reason] ?? 0) + 1;
   }
-  const objectsOf = new Map(); // quarter name -> drawn objects
+  // Each stands on the ground its tile draws: at level 0 its quarter's, at
+  // level 1 that of the tile over it. A worker answers for both at once.
+  const nameOf = ({ L, x, y }) => tileId(L, x, y);
+  const over = new Map(); // level 1 tile id -> { tile, objects }
   for (const o of judged.drawn) {
-    if (!objectsOf.has(o.quarter)) objectsOf.set(o.quarter, []);
-    objectsOf.get(o.quarter).push(o);
+    const { L, x, y } = parseTileId(o.quarter), tile = parentTile(L, x, y), id = nameOf(tile);
+    if (!over.has(id)) over.set(id, { tile, objects: [] });
+    over.get(id).objects.push(o);
   }
-  const KIND_LEVELS = new Map(OBJECT_KINDS.filter((k) => k.model).map((k) => [k.kind, k.levels]));
-  const KIND_RADIUS = new Map(OBJECT_KINDS.filter((k) => k.model).map((k) => [k.kind, k.radius_m]));
-  // A quarter's objects at a level: each on that level's ground (its mesh's
-  // own triangle under the anchor). At level 0 one whose disc (the anchor and
-  // its kind's radius, as every check) meets the drawn sea (the survey under
-  // the water level) is listed on_water, not drawn: the mesh is the one truth
-  // of where the water is. Read in the anchor's quarter's mesh only: a disc
-  // reaching over a quarter's side into the next quarter's drawn sea is not
-  // seen (the sea past the place's land is: objectWorld.seaAt). One with no
-  // ground under it fails the build, named.
-  function quarterObjects(name, mesh, level) {
-    const out = [];
-    for (const o of objectsOf.get(name) ?? []) {
-      if (!KIND_LEVELS.get(o.kind).includes(level)) continue;
-      const under = groundUnder(mesh, o.at);
-      if (!under) throw new Error(`street object ${o.id} (${o.kind}) at plan ${o.at.join(", ")}: no ground under it in its quarter ${name}'s level ${level} tile`);
-      const wet = level === 0 ? keysInDisc(mesh, o.at, KIND_RADIUS.get(o.kind)).find((key) => key.startsWith("sea")) : null;
-      if (wet) {
-        o.water = `the drawn water (${wet}) within ${KIND_RADIUS.get(o.kind)} m of its anchor`;
-        continue;
-      }
-      if (o.water) continue;
-      // The build's data: its world position, the height as the tile stores it (a tenth of a millimetre).
-      if (level === 0) o.position = [round3(o.at[0]), Math.round(under.height * 10000) / 10000, round3(-o.at[1])];
-      out.push({ kind_index: o.kind_index, variant_index: o.variant_index, model_index: o.model_index, flags: o.flags, heading: headingUnits(o.heading_deg), scale: o.scale, position: [o.at[0], under.height, -o.at[1]] });
+  const kinds = new Map(OBJECT_KINDS.filter((k) => k.model).map((k) => [k.kind, k]));
+  const jobs = [...over.values()], objectsIn = new Map(), drawn = [];
+  await workers.inOrder(jobs.length, (k) => ({
+    name: `street objects of ${nameOf(jobs[k].tile)}`, task: "standObjects",
+    data: { dir: land.tiles, tile: jobs[k].tile, objects: jobs[k].objects.map(({ id, kind, at, quarter }) => ({ id, kind, at, quarter, levels: kinds.get(kind).levels, radius_m: kinds.get(kind).radius_m })) },
+  }), (k, stood) => stood.forEach(({ water, heights }, i) => {
+    const o = jobs[k].objects[i];
+    if (water) {
+      judged.listed.push({ id: o.id, kind: o.kind, reason: "on_water", why: water, at: o.at });
+      judged.counts[o.kind].drawn -= 1;
+      judged.counts[o.kind].listed.on_water = (judged.counts[o.kind].listed.on_water ?? 0) + 1;
+      return;
     }
-    return out;
-  }
-
-  return { judged, quarterObjects, treeModels: objectWorld.treeModels, treeListFailures: trees.failures, treeList: trees.list };
+    for (const [name, height] of heights) {
+      if (!objectsIn.has(name)) objectsIn.set(name, []);
+      objectsIn.get(name).push({
+        kind_index: o.kind_index, variant_index: o.variant_index, model_index: o.model_index, flags: o.flags, heading: headingUnits(o.heading_deg), scale: o.scale,
+        position: [o.at[0], height, -o.at[1]],
+      });
+    }
+    // The build's data: its world position.
+    const { kind_index: _k, variant_index: _v, model_index: _m, flags: _f, at: _a, ...record } = o;
+    drawn.push({ ...record, position: [round3(o.at[0]), heights[0][1], round3(-o.at[1])] });
+  }));
+  drawn.sort((a, b) => compareIds(a.id, b.id));
+  judged.listed.sort((a, b) => compareIds(a.id, b.id));
+  const guessed = (what) => drawn.filter((o) => o.evidence[what] === "guess").length;
+  // A tag on a drawn object that no rule reads (a direction outside 0 to 360,
+  // a colour no variant has): listed, never quietly overruled.
+  const tagsNotRead = drawn.filter((o) => o.tags_not_read).map((o) => ({ id: o.id, kind: o.kind, tags: o.tags_not_read }));
+  console.log(`street objects (todo.json objects, objects_listed, objects_by_kind): ${drawn.length} drawn (${guessed("heading")} with a guessed heading, ${guessed("form")} a guessed form), ${judged.listed.length} listed, not drawn; ${tagsNotRead.length} with a tag not read (todo.json objects_tags_not_read): ${Object.entries(judged.counts).map(([kind, c]) => `${kind} ${c.drawn} drawn${Object.keys(c.listed).length ? ` (${Object.entries(c.listed).map(([why, n]) => `${n} ${why}`).join(", ")})` : ""}`).join("; ") || "none"}`);
+  return { objectsIn, drawn, listed: judged.listed, tagsNotRead, counts: judged.counts, treeModels: objectWorld.treeModels, treeListFailures: trees.failures, treeList: trees.list };
 }

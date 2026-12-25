@@ -187,6 +187,9 @@ test("the build's trees from the list: drawn with their species, a stacked one l
   // No list: the map's trees listed, none drawn.
   const none = treePoints(features, null, projection, everywhere);
   assert.deepEqual([none.points.length, none.listed.length, new Set(none.listed.map((t) => t.reason))], [0, MAP.length, new Set(["no_tree_list"])]);
+  // A block's lists without their trees (tools/lib/place-files.mjs) are lists all the same: a map tree they lack is a failure.
+  const bare = treePoints(features, { ...read, entries: new Map() }, projection, everywhere);
+  assert.deepEqual([bare.listed, bare.failures.length], [[], MAP.length]);
   // The map moved a tree past MOVED_M, removed one, added one in the build: each a failure naming it; one outside the build is not.
   const moved = features.map((f) => (f.source_key === "n3" ? { ...f, point: [40 + MOVED_M + 0.01, 0] } : f)).filter((f) => f.source_key !== "n7");
   moved.push({ source_key: "n9", point: [200, 0], tags: { natural: "tree" } }, { source_key: "n10", point: [900, 0], tags: { natural: "tree" } });
