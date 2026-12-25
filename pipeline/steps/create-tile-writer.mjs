@@ -52,6 +52,13 @@ export function createTileWriter({
   // The whole-ground check per level (0 to 4): the full cells', and at level
   // 4 the context cells' too.
   const checks = [groundCheck(), groundCheck(), groundCheck(), groundCheck(), groundCheck()];
+  // The far tiles' ground, for their levels' checks (checkFarGround): kept
+  // apart until every tile is made, so a checkpoint can hold it.
+  const farGround = [];
+  function checkFarGround() {
+    for (const { level, ground } of farGround) checks[level].add(ground);
+    farGround.length = 0;
+  }
   const worst = [0, 0, 0, 0, 0];
   // The tiles whose land lies beyond the bound (docs/SHAPES.md, The bound):
   // drawn as meshed, and each fails the build, said.
@@ -133,7 +140,7 @@ export function createTileWriter({
 
   return {
     windows: { lookup: meshSession(), observe: observer?.window },
-    fitting: !!fit, materials, L2, L3, L4, ALL_LEVELS, statsRows, checks, worst, beyondBound, judgeBound, meshSeconds, levelSeconds, worldTiles, waterCandidates, keptOffSides, writeTile, openGround,
+    fitting: !!fit, materials, L2, L3, L4, ALL_LEVELS, statsRows, checks, farGround, checkFarGround, worst, beyondBound, judgeBound, meshSeconds, levelSeconds, worldTiles, waterCandidates, keptOffSides, writeTile, openGround,
   };
 }
 

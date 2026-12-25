@@ -51,6 +51,11 @@
 // moves while a run builds, the next run builds the new main; no run builds
 // an older main.
 //
+// <store>/checkpoints/<key>/ holds what an unfinished run got done
+// (pipeline/lib/checkpoints.mjs): every tile as meshed, the road check. The
+// next run of the same key goes on from there. It is removed once a build
+// of the key is complete, and when a build of another key starts.
+//
 // After a build completes, the store keeps the KEEP newest complete builds
 // (by when their run started) and removes the rest, and every run folder
 // whose processes run no more: REMOVED and KEPT lines, each with its size.
@@ -345,6 +350,16 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
   rmSync(runDir, { recursive: true, force: true });
   mkdirSync(runDir);
   writeFileSync(join(runDir, "run.json"), JSON.stringify({ procs: [me] }));
+  // What an unfinished run of these same inputs got done (pipeline/lib/checkpoints.mjs).
+  // Another key's is of no use any more, unless its build still runs.
+  const checkpointsOf = (k) => join(resolve(store), "checkpoints", k);
+  const building = new Set(readStore(store).filter((e) => e.state === "building").map((e) => e.key));
+  if (existsSync(join(store, "checkpoints"))) for (const k of readdirSync(join(store, "checkpoints"))) if (k !== key && !building.has(k)) rmSync(checkpointsOf(k), { recursive: true, force: true });
+  if (existsSync(checkpointsOf(key))) {
+    // A save cut short (checkpoints.mjs) is no use to anyone.
+    for (const n of readdirSync(checkpointsOf(key))) if (n.startsWith(".")) rmSync(join(checkpointsOf(key), n), { recursive: true, force: true });
+    say(`GOING ON from ${readdirSync(checkpointsOf(key)).join(", ") || "nothing"}: an earlier run of the same inputs`);
+  }
   const started = new Date().toISOString();
   writeFileSync(join(runDir, "inputs.json"), JSON.stringify({ key, ...inputs, started }, null, 1));
   async function buildIn(runDir) {
@@ -374,7 +389,7 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
     const t0 = Date.now();
     const [code, signal, err] = await new Promise((settle) => {
       const world = join(runDir, "places");
-      const childEnv = { ...env, WK_WORLD_ROOT: existsSync(join(world,"assets.lock.json")) ? world : "" };
+      const childEnv = { ...env, WK_WORLD_ROOT: existsSync(join(world,"assets.lock.json")) ? world : "", WK_CHECKPOINTS: captureMeshes ? "" : checkpointsOf(key) };
       if (captureMeshes) Object.assign(childEnv,{WK_CACHE_ROOT:cacheRoot(),WK_CACHE_REMOTE:"",WK_PUBLIC_BUILD_CACHE:"off"});
       const child = spawn(cmd[0], cmd.slice(1), { cwd: src, env:childEnv, stdio: ["ignore", fo, "pipe"] });
       createInterface({ input: child.stderr }).on("line", (l) => {
@@ -399,10 +414,10 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
     try {
       after = dataDigest(data);
     } catch (e) {
-      return fail(`the data could not be read again after the build: ${e.message}`);
+      return discard(`the data could not be read again after the build: ${e.message}`);
     }
-    if (inputs.toolchain.walls && JSON.stringify(wallToolchain(env, harness, inputs.harness)) !== JSON.stringify(inputs.toolchain.walls)) return fail("Wall solver environment changed during the build");
-    if (after.sha256 !== inputs.data.sha256) return fail(`the data folder ${data} changed during the build (${inputs.data.files} files before, ${after.files} after, digest ${inputs.data.sha256.slice(0, 12)} then ${after.sha256.slice(0, 12)}): the build's inputs are not known`);
+    if (inputs.toolchain.walls && JSON.stringify(wallToolchain(env, harness, inputs.harness)) !== JSON.stringify(inputs.toolchain.walls)) return discard("Wall solver environment changed during the build");
+    if (after.sha256 !== inputs.data.sha256) return discard(`the data folder ${data} changed during the build (${inputs.data.files} files before, ${after.files} after, digest ${inputs.data.sha256.slice(0, 12)} then ${after.sha256.slice(0, 12)}): the build's inputs are not known`);
     const complete = { key, ...inputs, started, finished: new Date().toISOString(), seconds: Math.round((Date.now() - t0) / 1000), verdict: r.verdict, bytes: bytesOf(runDir) };
     if (existsSync(pin)) {
       const {commit} = JSON.parse(readFileSync(pin));
@@ -422,6 +437,11 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
     writeFileSync(join(runDir, "failed.json"), JSON.stringify({ key, why, at: new Date().toISOString() }, null, 1));
     say(`NOT COMPLETE ${runDir}: ${why}`);
     return { state: "failed", key, dir: runDir, why };
+  };
+  // The inputs were not the key's all along: nor is what the run saved.
+  const discard = (why) => {
+    rmSync(checkpointsOf(key), { recursive: true, force: true });
+    return fail(why);
   };
   let r;
   let renamed = false;
@@ -443,6 +463,7 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
     // The run's claim ends with it, whatever happened, after the rename.
     rmSync(join(renamed ? dir : runDir, "run.json"), { force: true });
   }
+  rmSync(checkpointsOf(key), { recursive: true, force: true });
   say(`BUILT ${dir} in ${r.complete.seconds} s: ${r.verdict ? `failing its checks: ${r.verdict}` : "passed"}; ${mb(r.complete.bytes)}`);
   for (const e of keepNewest(store, keep)) say(`REMOVED ${e.name} (${e.state}, started ${e.started || "?"}): ${mb(e.bytes)}`);
   for (const e of readStore(store)) say(`KEPT ${e.name} (${e.state}, started ${e.started}${e.complete ? `, harness ${e.complete.harness.slice(0, 8)}, places ${e.complete.places.slice(0, 8)}` : ""}): ${mb(e.bytes)}`);

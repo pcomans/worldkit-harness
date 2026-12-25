@@ -1,6 +1,7 @@
 // The steps of one build, in order. build-slice.mjs makes a private copy of the
 // code (lib/code-copy.mjs) and runs this file from it.
 import { buildInputs } from "./lib/shared-cache.mjs";
+import { checkpoints } from "./lib/checkpoints.mjs";
 import { workerPool } from "./lib/worker-pool.mjs";
 import { prepareAssets } from "../tools/world-assets.mjs";
 import { refuseRoadless } from "./lib/start-stretch.mjs";
@@ -21,6 +22,7 @@ import { tileBuildings } from "./steps/tile-buildings.mjs";
 import { placeObjects } from "./steps/place-objects.mjs";
 import { meshNear } from "./steps/mesh-near.mjs";
 import { meshFar } from "./steps/mesh-far.mjs";
+import { restoreTiles, saveTiles } from "./steps/tile-checkpoint.mjs";
 import { placeMappedWalls } from "./steps/place-mapped-walls.mjs";
 import { meshWallTerrain } from "./steps/mesh-wall-terrain.mjs";
 import { measureTiles } from "./steps/measure-tiles.mjs";
@@ -48,6 +50,7 @@ function stepClock() {
 // before encoding and read the exact bytes sent to the world tree.
 export async function buildWorld(args, observer, command) {
   const took = stepClock();
+  const done = checkpoints(process.env.WK_CHECKPOINTS);
   using inputs = buildInputs();
   const site = readSite({ args, observer, command, inputs });
   site.assets = prepareAssets(site.out);
@@ -76,15 +79,22 @@ export async function buildWorld(args, observer, command) {
   took("street objects placed");
   // The tiles are meshed on every core (worker-pool.mjs).
   await using workers = workerPool({ answer: ({ name, key }) => writer.windows.lookup(name, key) });
-  const nearTiles = await meshNear({ workers, site, world, layers, files, terrain, plans, walls, decks, writer, shapes, buildings, boxes, objects });
-  took("the near tiles made");
-  await meshFar({ workers, site, world, layers, terrain, decks, writer, shapes, buildings, boxes, nearTiles });
-  took("the far tiles made");
+  const tiles = fit && done.saved("tiles");
+  let nearTiles;
+  if (tiles) nearTiles = restoreTiles(tiles, { writer, fit, objects });
+  else {
+    nearTiles = await meshNear({ workers, site, world, layers, files, terrain, plans, walls, decks, writer, shapes, buildings, boxes, objects });
+    took("the near tiles made");
+    await meshFar({ workers, site, world, layers, terrain, decks, writer, shapes, buildings, boxes, nearTiles });
+    if (fit) done.save("tiles", (folder) => saveTiles(folder, { writer, fit, nearTiles, objects }));
+  }
+  writer.checkFarGround();
+  took(tiles ? "the tiles read back" : "the far tiles made");
   const placement = placeMappedWalls({ fit, site, layers, plans, walls, writer });
   const placedWalls = meshWallTerrain({ fit, placement, walls, site, world, terrain, writer, nearTiles, observer });
   await measureTiles({ workers, writer });
   took("walls placed and tiles measured");
-  const roadChecks = checkRoads({ site, world, terrain, plans, decks, writer });
+  const roadChecks = checkRoads({ site, world, terrain, plans, decks, writer, done });
   took("the shipped roads checked");
   const treeOutput = writeWorldTree({ site, world, layers, decks, writer, nearTiles, objects });
   took("the world tree written");

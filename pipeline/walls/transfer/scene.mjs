@@ -2,7 +2,7 @@
 // Retain the study's portable record of each barrier's map ownership.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, linkSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { serialize } from "node:v8";
 import { zstdCompressSync } from "node:zlib";
@@ -21,6 +21,19 @@ function sources() {
   return Object.fromEntries(
     names.map((file) => [file, sha(readFileSync(new URL(file, base)))]),
   );
+}
+
+// The tiles' files are written once and never changed: linked, copied only
+// to another file system.
+function link(names, from, to) {
+  for (const name of names) {
+    try {
+      linkSync(join(from, name), join(to, name));
+    } catch (error) {
+      if (error.code !== "EXDEV") throw error;
+      copyFileSync(join(from, name), join(to, name));
+    }
+  }
 }
 
 export function capture(dir) {
@@ -48,6 +61,17 @@ export function capture(dir) {
       const bytes = zstdCompressSync(serialize({ opts, stage, barriers }));
       const stageSha256 = save(id + ".zst", bytes);
       index.push({ ...opts, id, sha256: sha(glb), stageSha256 });
+    },
+    /** Puts the tiles so far in a new folder; returns their index, for restore. */
+    save(to) {
+      mkdirSync(to);
+      link(index.map(({ id }) => id + ".zst"), dir, to);
+      return index;
+    },
+    restore(from, saved) {
+      if (index.length) throw Error("Tiles captured before the saved ones");
+      link(saved.map(({ id }) => id + ".zst"), from, dir);
+      for (const row of saved) index.push(row);
     },
     finish({ materials, ...site }, { tiles, metadata }) {
       if (!identity || !index.length || index.length !== tiles.length)

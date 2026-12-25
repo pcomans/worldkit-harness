@@ -40,6 +40,7 @@ export function checkRoads({
   plans: { viewOf },
   decks: { carriedZones, underCarried },
   writer: { levelSeconds },
+  done,
 }) {
   // The gate on the graded roads as shipped (grade-gate-areas.mjs, at
   // level 0): the ground is the place less its water, on the full quarters.
@@ -70,7 +71,8 @@ export function checkRoads({
       return true;
     };
     const { fit, field, settings, tolerance, report, drivable, lines } = graded;
-    gate = gradeGateByArea({ fitMesh: fit.mesh(), shipped: { triangles: graded.shipped }, fieldAt: field.vertexElevation, g: field.gridM, limits: settings.limits, noiseM: settings.noiseM, ground, toleranceM: tolerance, drivable, ribbons: { lines, widths: Object.fromEntries(fit.ways.map((w) => [w.source_key, w.width_m])), unbuilt: fit.unbuilt } });
+    const read = done.value("road-gate", () => ({ gate: gradeGateByArea({ fitMesh: fit.mesh(), shipped: { triangles: graded.shipped }, fieldAt: field.vertexElevation, g: field.gridM, limits: settings.limits, noiseM: settings.noiseM, ground, toleranceM: tolerance, drivable, ribbons: { lines, widths: Object.fromEntries(fit.ways.map((w) => [w.source_key, w.width_m])), unbuilt: fit.unbuilt } }), notShipped, notShippedProfiled }));
+    ({ gate, notShipped, notShippedProfiled } = read);
     graded.shipped = null;
     if (carriedZones.length) {
       gate.under_carried_decks = { stretches: carriedZones.length, points_not_read: notShipped };

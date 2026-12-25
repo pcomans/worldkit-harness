@@ -14,7 +14,7 @@ export async function meshFar({
   terrain: { farSurface, allSea },
   decks: { quarterDecks, drawnRoads, quarterSupports },
   workers,
-  writer: { windows, L3, L4, checks, worst, judgeBound, levelSeconds, writeTile },
+  writer: { windows, L3, L4, farGround, worst, judgeBound, levelSeconds, writeTile },
   shapes: { quarterRecords },
   buildings: { quarterFileSolids },
   boxes: { shellsAt, farFileSolids },
@@ -72,7 +72,7 @@ export async function meshFar({
         judgeBound(built);
         const mesh = { ...part, bounds: groups[k].rect, barriers: [] };
         // The part covers its own cells of the block, not the pad cells.
-        checks[settings.level].add({ ...part, name: `${block.id} l${settings.level}`, bounds: full.map((cell) => cell.rect) });
+        farGround.push({ level: settings.level, ground: { name: `${block.id} l${settings.level}`, bounds: full.map((cell) => cell.rect), vertices: part.vertices, triangles: part.triangles } });
         const names = full.flatMap((cell) => unitsOf(16, cell.x, cell.y));
         // The decks of its cells (docs/DECKS.md): far levels draw them too.
         // The far levels draw no tube (its ground is whole there).

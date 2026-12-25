@@ -461,6 +461,45 @@ test("the CLI refuses a wrong command", () => {
   }
 });
 
+test("a run that stopped leaves its checkpoints to the next run of the same inputs, never to other inputs, and a complete build none", async () => {
+  const w = world();
+  try {
+    // Saves one step, then stops the first time; the next run lists what it was given.
+    const script = `
+      import { appendFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+      const dir = process.env.WK_CHECKPOINTS;
+      const given = existsSync(dir) ? readdirSync(dir) : [];
+      appendFileSync(${JSON.stringify(join(w.root, "given.log"))}, JSON.stringify(given) + "\\n");
+      mkdirSync(dir + "/tiles", { recursive: true });
+      if (process.env.FAKE_BUILD === "stop") { mkdirSync(dir + "/.tiles-cut"); process.exit(3); }
+      if (process.env.FAKE_BUILD === "change-data") writeFileSync(process.env.FAKE_BUILD_DATA, "changed while building");
+      mkdirSync(process.argv.at(-1), { recursive: true });
+      writeFileSync(process.argv.at(-1) + "/world.json", "{}");
+      console.log("Wrote 1 tiles for 1 grid cells");
+    `.replaceAll("\\\\n", "\\n");
+    const command = (_src, _place, out) => [process.execPath, "--input-type=module", "-e", script, out];
+    const given = () => readFileSync(join(w.root, "given.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const stopped = await w.run("stop", { command });
+    assert.equal(stopped.state, "failed");
+    assert.deepEqual(readdirSync(join(w.store, "checkpoints")), [stopped.key]);
+    // Other inputs: its own folder, and the stopped run's is gone.
+    const other = await w.run("stop", { command, start: "MADEUP23+" });
+    assert.notEqual(other.key, stopped.key);
+    assert.deepEqual(readdirSync(join(w.store, "checkpoints")), [other.key]);
+    const built = await w.run("ok", { command, start: "MADEUP23+" });
+    assert.equal(built.state, "built", w.lines.join("\n"));
+    assert.ok(w.lines.some((l) => /^GOING ON from tiles:/.test(l)));
+    assert.deepEqual(given(), [[], [], ["tiles"]]);
+    assert.deepEqual(readdirSync(join(w.store, "checkpoints")), []);
+    // Data that changed under a run: what it saved may be of either.
+    const changed = await w.run("change-data", { command });
+    assert.match(changed.why, /changed during the build/);
+    assert.deepEqual(readdirSync(join(w.store, "checkpoints")), []);
+  } finally {
+    w.done();
+  }
+});
+
 test("the real command: the joined build under the machine lock, its heap and flags", () => {
   const argv = lockedBuild("/src", "/p/place.json", "/o", "abcdef0123456789", 60);
   assert.deepEqual(argv.slice(1, 7), [join(ROOT, "tools/machine-lock.mjs"), "run", "--name=main-build-abcdef0123456789", "--budget-min=60", "--max-wait-min=300", "--max-load-wait-min=300"]);
