@@ -254,17 +254,24 @@ class Surface:
         self.lines = sh.STRtree(sh.linestrings(visible) if visible else [])
         self.openings = sh.STRtree(sh.linestrings(missing) if missing else [])
 
-    def protect_grade(self, neighbours, portals):
-        """Share the finished pavement and portal cuts across tile boundaries.
+    def protect_edges(self, neighbours, portals):
+        """Share the pavement, portal cuts and shores across tile boundaries.
 
         The bank sharing an edge may be on another tile. Include every level
         the patch edits so coincident samples always get the same weight.
+        A shore is every point of the water, and of the upright faces
+        ("skirt") where the land meets the sea outside: these have two
+        heights at one plan point, and the sea may have no tile here.
         """
         fixed = [sh.Polygon(ring, holes) for ring, *holes in portals]
+        self.shore = set()
         for land in neighbours:
             for part in land:
                 if "key" not in part:
                     raise ValueError("Missing ground key. Extract the scene again.")
+                if part["node"] == "water" or part["key"] == "skirt":
+                    plan = np.reshape(part["positions"], (-1, 3))[:, [0, 2]]
+                    self.shore.update(map(tuple, plan))
                 if part["key"] != "road:vehicle":
                     continue
                 xy = np.reshape(part["positions"], (-1, 3))[:, [0, 2]] * [1, -1]
@@ -348,10 +355,6 @@ class Surface:
         self.stats["tiles"] += 1
         rect = np.asarray(record["rect"], float) * 0.001
         tris = self.zone(rect)
-        water = set()
-        for p in land:
-            if p["node"] == "water":
-                water.update(map(tuple, np.reshape(p["positions"], (-1, 3))[:, [0, 2]]))
         boost = np.empty((0, 2))
         crease = np.empty((0, 2), dtype=int)
         if record["L"] == 18 and len(tris):
@@ -394,8 +397,8 @@ class Surface:
                 factor = self.grade_weight(xy[nearby])
                 weight[nearby] *= factor
                 self.stats["gradePinned"] += int((factor == 0).sum())
-            if water:
-                shore = np.array([(x, -y) in water for x, y in xy])
+            if self.shore:
+                shore = np.array([(x, -y) in self.shore for x, y in xy])
                 self.stats["waterPinned"] += int((shore & (weight > 0)).sum())
                 weight[shore] = 0.0
             active = np.flatnonzero(weight > 0)

@@ -599,7 +599,7 @@ def generate(study, capture, stock, output, key, osm=None):
         for r in records
         if r["L"] >= 16 and r["land"] and surface.near(r["rect"], margin=surface.blend)
     )
-    surface.protect_grade(neighbours, context["tubeOpenings"])
+    surface.protect_edges(neighbours, context["tubeOpenings"])
     plan = {
         "sourceHash": inventory["sourceHash"],
         "ways": list(summary),

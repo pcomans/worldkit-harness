@@ -110,6 +110,8 @@ count refers to connected groups after clipping.
 `surface.gradePinned` counts neighbouring vertex entries held at the
 existing grade by pavement and tunnel cuts. The count includes repeated
 entries at tile edges and across levels. It excludes the pavement itself.
+`surface.waterPinned` counts entries held at a shore, whichever tile the
+water is in.
 A way intersecting the build may have a connected neighbour entirely
 outside it. Compare each way's `in_scope_m`, `outside_m`, `openings_m`
 and `inPlace` in metres. `changed_m` compares sections with the original
