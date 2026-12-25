@@ -68,7 +68,7 @@ export async function buildWorld(args, observer, command) {
   const shapes = shapeBuildings({ site, world, layers, files, terrain, plans });
   const buildings = buildBuildings({ site, world, layers, files, plans, decks, shapes });
   const buildingLists = listBuildings({ site, world, layers, decks, shapes, buildings });
-  const boxes = tileBuildings({ site, files, shapes });
+  const boxes = tileBuildings({ site, files, shapes, layers });
   took("buildings shaped");
   const objects = placeObjects({ site, world, layers, decks });
   took("street objects placed");

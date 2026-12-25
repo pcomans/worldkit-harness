@@ -116,9 +116,13 @@ function cutsOf(line, givesWay, widths, half) {
       let best = null;
       for (let d = 0; d <= SLIDE_M; d += STEP_M) for (const s of d ? [line - d, line + d] : [line]) {
         const clear = candidate(s);
-        if (clear !== null && (!best || clear - d / 4 > best.score)) best = { s, score: clear - d / 4 };
+        if (clear === null) continue;
+        // A place decides a tie, never which way round the run is walked:
+        // roads elsewhere can turn it.
+        const [score, at] = [Math.round((clear - d / 4) * 1e6) / 1e6, placeAt({ points, arc }, s)];
+        if (!best || score > best.score || (score === best.score && (at[0] - best.at[0] || at[1] - best.at[1]) < 0)) best = { s, score, at };
       }
-      if (best) found.push({ ...best, at: placeAt({ points, arc }, best.s) });
+      if (best) found.push(best);
     }
   }
   // Of two cuts whose contexts would meet the better goes ahead, decided
@@ -202,7 +206,9 @@ export function cutRuns(ways, joined, base = DEFAULT_LIMITS.grade_change_base_m)
       const [strip] = stretch(a, b, []);
       drawn.push(strip.way);
       for (const piece of pieces) if (piece.from <= a && piece.to >= b) runsOver.set(piece.way, [...(runsOver.get(piece.way) ?? []), strip.way]);
-      const context = stretch(a - CONTEXT_M, b + CONTEXT_M, [a, b]);
+      // Walked the way the joint's own road is drawn, whichever way round the run goes.
+      const along = stretch(a - CONTEXT_M, b + CONTEXT_M, [a, b]);
+      const context = strip.part.reversed ? along.toReversed().map((c) => ({ ...c, part: { ...c.part, reversed: !c.part.reversed } })) : along;
       joints.push({ way: strip.way, context: context.map(({ way, part }) => ({ way: contexts.push(way) - 1, ...part })), middle: pointAt(cuts[i]), half });
     });
   }

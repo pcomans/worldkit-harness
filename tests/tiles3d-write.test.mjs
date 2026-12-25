@@ -465,6 +465,52 @@ test("sideMismatches gives each differing side's gap in mm: the unpartnered poin
   assert.ok(flat[0].gap_mm < 0.5, `gap ${flat[0].gap_mm} mm on the line`);
 });
 
+test("sideMismatches compares heights where both tiles have a point: refused past their rounding, not within it", () => {
+  const east = { L, x: X + 1, y: Y, rectMm: rectOf(L, X + 1, Y) };
+  const a = { L, x: X, y: Y, glb: write(T0_TILE()) };
+  const lifted = (dy) => {
+    const tile = T0_TILE(east.rectMm);
+    return sideMismatches([CELL_TILE, a, { ...east, glb: write({ ...tile, parts: tile.parts.map((p) => ({ ...p, positions: p.positions.map((v, k) => (k % 3 === 1 ? v + dy : v)) })) }, east) }]);
+  };
+  const found = lifted(0.02);
+  assert.equal(found.length, 1);
+  assert.deepEqual([found[0].side, found[0].only_a, found[0].only_b], ["east", 0, 0]);
+  assert.ok(found[0].apart >= 3, `${found[0].apart} points at another height`);
+  assert.ok(Math.abs(found[0].gap_mm - 20) < 1, `gap ${found[0].gap_mm} mm, 20 mm wanted`);
+  assert.deepEqual(lifted(0.00001), []);
+});
+
+test("sideMismatches at a shore: a pond that touches the side under both tiles' ground is no gap; ground against the neighbour's water alone is", () => {
+  const east = { L, x: X + 1, y: Y, rectMm: rectOf(L, X + 1, Y) };
+  const a = { L, x: X, y: Y, glb: write(T0_TILE()) };
+  const [w, s, , n] = east.rectMm;
+  const my = Math.round((s + n) / 2);
+  const low = ([x, y, z]) => [x, y - 0.3, z];
+  const water = (points) => part("water", 0, [points]);
+  const pond = T0_TILE(east.rectMm, [water([low(P(w, my)), low(P(w + 20000, my - 5000)), low(P(w + 20000, my + 5000))])]);
+  assert.deepEqual(sideMismatches([CELL_TILE, a, { ...east, glb: write(pond, east) }]), []);
+  const flooded = T0_TILE(east.rectMm);
+  flooded.parts = flooded.parts.filter((p) => !p.skirt).map((p) => ({ ...p, node: "water", positions: p.positions.map((v, k) => (k % 3 === 1 ? v - 2 : v)) }));
+  const found = sideMismatches([CELL_TILE, a, { ...east, glb: write(flooded, east) }]);
+  assert.equal(found.length, 1);
+  assert.ok(Math.abs(found[0].gap_mm - 2000) < 1, `gap ${found[0].gap_mm} mm`);
+});
+
+test("sideMismatches where land ends on the side: its top over water both tiles have is no gap; that water at two heights is", () => {
+  const east = { L, x: X + 1, y: Y, rectMm: rectOf(L, X + 1, Y) };
+  const flooded = (tile, dy) => tile.parts.filter((p) => !p.skirt).map((p) => ({ ...p, node: "water", positions: p.positions.map((v, k) => (k % 3 === 1 ? v + dy : v)) }));
+  const bank = T0_TILE();
+  const a = { L, x: X, y: Y, glb: write({ ...bank, parts: [...bank.parts, ...flooded(bank, -2)] }) };
+  const sea = (dy) => {
+    const tile = T0_TILE(east.rectMm);
+    return sideMismatches([CELL_TILE, a, { ...east, glb: write({ ...tile, parts: flooded(tile, dy) }, east) }]);
+  };
+  assert.deepEqual(sea(-2), []);
+  const found = sea(-2.5);
+  assert.equal(found.length, 1);
+  assert.ok(Math.abs(found[0].gap_mm - 500) < 1, `gap ${found[0].gap_mm} mm, the water's 500 mm wanted`);
+});
+
 // PHP-249: every implicit tile's region has the root's heights (−4096 to
 // 12288 m); a viewer culls by it, so ground beyond them is refused by name.
 test("refused by name: a point above or below the world's heights (−4096 to 12288 m)", () => {

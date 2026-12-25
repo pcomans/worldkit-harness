@@ -3,6 +3,7 @@ import test from "node:test";
 import { Worker } from "node:worker_threads";
 
 import { FAR_LEVELS, farBuilding, levelLayers, levelSea } from "../pipeline/lib/far-levels.mjs";
+import { createSurvey, meshTile } from "../pipeline/lib/far-mesh.mjs";
 import { ClipType, combine, intersect } from "../pipeline/lib/booleans.mjs";
 import { area, bounds, canonicalMultiPolygon, distanceToLine, pointInMultiPolygon, rectangle } from "../pipeline/lib/geometry.mjs";
 import { round3 } from "../pipeline/lib/util.mjs";
@@ -725,4 +726,23 @@ test("the mesher fails on a boundary span it cannot refine, instead of hanging",
   await worker.terminate();
   assert.ok(!result.hung, "the mesher did not end within 20 s");
   assert.match(result.threw ?? "", /has no survey to refine it by/u);
+});
+
+test("a road known but not drawn holds the point where it meets one that is, as when both are drawn", () => {
+  const street = road("w1", "vehicle", 8, [[0, 0], [50, 0.2], [100, 0]]);
+  const path = road("w2", "pedestrian", 4, [[50, 0.2], [50, 60]]);
+  const streetOf = (drawn, beyond) => levelLayers(FAR_LEVELS[0], { turning: new Set(), sea: null, roads: drawn, areas: [], beyond }).find((layer) => layer.id === "road:vehicle").parts;
+  assert.notDeepEqual(streetOf([street], []), streetOf([street, path], []));
+  assert.deepEqual(streetOf([street], [path]), streetOf([street, path], []));
+});
+
+test("a tile's mesh does not depend on the order its cells were cut in", () => {
+  const [cells, G] = [8, 1000];
+  const heights = Array.from({ length: (cells + 1) ** 2 }, (_, k) => 5 + ((k * 7) % 5) / 10);
+  const owner = Array.from({ length: cells * cells }, (_, k) => { const [c, r] = [k % cells, cells - 1 - Math.floor(k / cells)]; return c === r ? -2 : c > r ? 0 : 1; });
+  const cuts = Array.from({ length: cells }, (_, c) => ({ cell: c + (cells - 1 - c) * cells, triangles: [{ owner: 0, corners: [[0, 0], [G, 0], [G, G]] }, { owner: 1, corners: [[0, 0], [G, G], [0, G]] }] }));
+  const mesh = (order) => meshTile({ tile: { owner, cuts: order }, cells, G, isGround: () => true, keepsShape: () => false, survey: createSurvey(heights, cells, G), outlineMm: 500, verticalM: 0.1 });
+  const other = cuts.map(({ cell, triangles }) => ({ cell, triangles: triangles.toReversed().map(({ owner: o, corners: [a, b, c] }) => ({ owner: o, corners: [b, c, a] })) }));
+  assert.ok(mesh(cuts).triangles.length > 20);
+  assert.deepEqual(mesh(other).vertices, mesh(cuts).vertices);
 });

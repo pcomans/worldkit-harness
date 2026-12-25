@@ -5,7 +5,8 @@ import { fullFootprint } from "./open-water.mjs";
 // mask: a PNG in a property texture; the water node goes in P3); writeWorld
 // writes the world tree (tileset.json and the subtree files) round the
 // tiles' GLBs; sideMismatches lists points on a shared side that only one of
-// two same-level neighbours has, where the cells on both sides are built. Positions are 16-bit
+// two same-level neighbours has, or that they have at different heights,
+// where the cells on both sides are built. Positions are 16-bit
 // (KHR_mesh_quantization) over the tile's rectangle (ground, water and decks), grown by whole tiles for
 // a record that overhangs; heights over each mesh's own range. 16 bits
 // always: there is no setting for fewer (owner, 2026-12-03).
@@ -809,9 +810,14 @@ export function writeWorld({ out, tiles, metadata }) {
  * to T2 tile lies in one cell); a point within one 16-bit step of a cell line
  * lies on both stretches beside it, so a stretch's ends are on it. Beside a
  * cell not built a tile's side is the edge of the built world, not shared.
- * Returns [{ a, b, side: "east" | "north", only_a, only_b, gap_mm }] for the
- * pairs that differ; gap_mm: the largest height (mm) of an unpartnered point
- * off the neighbour's side line, straight between its points. Refused, by
+ * Returns [{ a, b, side: "east" | "north", only_a, only_b, apart, gap_mm }]
+ * for the pairs that differ; apart: the points both have, but whose
+ * ground, or whose water, stands further apart than the two tiles' height
+ * rounding (half a step each); ground is held to the neighbour's water only
+ * where neither kind is in both (land may end on a side: its top stands over
+ * water that both tiles have); gap_mm: the largest height (mm) between the two at such
+ * a point, or of an unpartnered point off the neighbour's side line, straight
+ * between its points. Refused, by
  * tile: a tile with no built cell under it among the tiles given (for a T0
  * or T1 tile, its cell), and a point on a side lying over its own tile's
  * cells not built only (a tile's ground covers only its built cells).
@@ -836,19 +842,25 @@ export function sideMismatches(tiles) {
     if (Math.abs(s - r) * (Q_MAX / k) <= 1) return [r - 1, r].filter((j) => j >= 0 && j < k);
     return [Math.min(k - 1, Math.floor(s))];
   };
-  // Per tile and side: q along the side -> the highest height there (a
-  // skirt's bottom shares its top's q and lies below it; ground has no other
-  // vertical face on a side).
+  // Per tile and side: q along the side -> the highest point there, h, and the
+  // highest of its ground and of its water (a skirt's bottom shares its top's
+  // q and lies below it; ground has no other vertical face on a side).
   const sides = new Map();
+  const rounding = new Map(); // tile -> half its coarsest height step on a side
   for (const t of tiles) {
     const id = tileId(t.L, t.x, t.y);
     const k = stretchesOf(t.L);
     const cells = t.L >= 16 ? [cellAt(t, "north", 0)] : Array.from({ length: k * k }, (_, i) => [t.x * k + (i % k), t.y * k + Math.floor(i / k)]);
     if (!cells.some(isBuilt)) throw new Error(`tile ${id}: no built cell (a T2 tile) under it among the tiles given: the side check reads which cells are built from their T2 tiles, so give it the world's tiles at every level`);
     const s = { west: new Map(), east: new Map(), north: new Map(), south: new Map() };
-    const put = (side, q, h) => s[side].set(q, Math.max(s[side].get(q) ?? -Infinity, h));
+    let step = 0;
     for (const m of readTile(t.glb, t).meshes()) {
       if (!CUT_ON_SIDES.has(m.kind)) continue;
+      step = Math.max(step, m.scale[1]);
+      const put = (side, q, h) => {
+        const at = s[side].get(q) ?? {};
+        s[side].set(q, { ...at, h: Math.max(at.h ?? -Infinity, h), [m.kind]: Math.max(at[m.kind] ?? -Infinity, h) });
+      };
       for (const p of m.points) {
         const h = p.tile[1];
         if (p.q[0] === 0) put("west", p.q[2], h);
@@ -857,6 +869,7 @@ export function sideMismatches(tiles) {
         if (p.q[2] === Q_MAX) put("south", p.q[0], h);
       }
     }
+    rounding.set(id, step / 2);
     for (const [side, points] of Object.entries(s)) {
       for (const q of points.keys()) {
         const own = stretchesAt(q, k).map((j) => cellAt(t, side, j));
@@ -871,9 +884,9 @@ export function sideMismatches(tiles) {
     const qs = [...B.keys()].sort((u, v) => u - v);
     let k = qs.findIndex((u) => u >= q);
     if (k < 0) k = qs.length - 1;
-    if (k === 0 || qs[k] === q) return B.get(qs[k]);
+    if (k === 0 || qs[k] === q) return B.get(qs[k]).h;
     const [q0, q1] = [qs[k - 1], qs[k]];
-    return B.get(q0) + ((q - q0) / (q1 - q0)) * (B.get(q1) - B.get(q0));
+    return B.get(q0).h + ((q - q0) / (q1 - q0)) * (B.get(q1).h - B.get(q0).h);
   };
   const found = [];
   for (const t of tiles) {
@@ -886,10 +899,19 @@ export function sideMismatches(tiles) {
       const u = { L: t.L, x: bx, y: by };
       // A point needs a partner where the cells on both sides of the stretch it lies on are built.
       const shared = (q) => stretchesAt(q, k).some((j) => isBuilt(cellAt(t, mine, j)) && isBuilt(cellAt(u, theirs, j)));
-      const gaps = (A, B) => [...A].filter(([q]) => !B.has(q) && shared(q)).map(([q, h]) => Math.abs(h - lineAt(B, q)) * 1000);
+      const gaps = (A, B) => [...A].filter(([q]) => !B.has(q) && shared(q)).map(([q, { h }]) => Math.abs(h - lineAt(B, q)) * 1000);
       const [A, B] = [sides.get(a)[mine], sides.get(b)[theirs]];
       const [ga, gb] = [gaps(A, B), gaps(B, A)];
-      if (ga.length || gb.length) found.push({ a, b, side, only_a: ga.length, only_b: gb.length, gap_mm: Math.round(Math.max(...ga, ...gb) * 1000) / 1000 });
+      const allowed = (rounding.get(a) + rounding.get(b)) * 1000 + 1e-6;
+      const apart = [];
+      for (const [q, m] of A) {
+        const n = B.get(q);
+        if (!n || !shared(q)) continue;
+        const both = [...CUT_ON_SIDES].filter((kind) => kind in m && kind in n);
+        const gap = 1000 * (both.length ? Math.max(...both.map((kind) => Math.abs(m[kind] - n[kind]))) : Math.abs(m.h - n.h));
+        if (gap > allowed) apart.push(gap);
+      }
+      if (ga.length || gb.length || apart.length) found.push({ a, b, side, only_a: ga.length, only_b: gb.length, apart: apart.length, gap_mm: Math.round(Math.max(...ga, ...gb, ...apart) * 1000) / 1000 });
     }
   }
   return found;

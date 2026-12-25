@@ -15,7 +15,7 @@ import { clearanceOf, clipSolidToRect, decksAcrossWays, deckMesh, deckText, join
 
 /** Assemble the road slabs, supports and boundaries of carried roads. */
 export function buildDecks({
-  site: { place, water, piers, projection, inventory, mapFeatures, deckInPlace, inPlace },
+  site: { lattice, place, water, piers, projection, inventory, mapFeatures, deckInPlace, inPlace },
   world: { decksRead, decksMeasured, pieces, quarters },
   layers: {
     all, passagePlan, features, structureFiles, carried, decksOverPassages, stretches, betweenDecks, structures, deckPlanned,
@@ -59,13 +59,12 @@ export function buildDecks({
   // and 4, so a long deck collides where the player is, as the ground does.
   const quarterDecks = new Map(); // quarter name -> deck meshes
   const deckSurfaces = [];
-  let deckChunksNotBuilt = 0;
   // A structure's roadway draws the stations it bears (docs/STRUCTURES.md):
   // the same mesher over the same plan, at the roadway's width, thickness and
   // colour, shifted by its u_m; the build draws the rest, the two meeting on
   // the row at the range's end.
   const ownerAt = quarterOwner(quarters);
-  const quarterOf = (x, y) => ownerAt(x, y)?.name ?? null;
+  const quarterOf = (x, y) => { const q = lattice.at(18, [x, y]); return `18/${q.x}/${q.y}`; };
   for (const plan of drawnDecks) {
     for (const c of slabPieces(plan, structuresPlanned.owners.get(plan.key) ?? [], quarterOf)) {
       // Each piece meshed from the whole part (its rows' turns read across
@@ -76,10 +75,6 @@ export function buildDecks({
         : { caps: c.caps, span: [c.from, c.to], rowsAt: c.rowsAt }) };
       // Exposure at a cell border depends on neighbours outside a partial build.
       deckSurfaces.push(slab);
-      if (c.name == null) {
-        deckChunksNotBuilt += 1;
-        continue;
-      }
       if (!quarterDecks.has(c.name)) quarterDecks.set(c.name, []);
       quarterDecks.get(c.name).push(slab);
     }
@@ -225,7 +220,7 @@ export function buildDecks({
   if (deckOverlaps.length) console.log(`decks overlapping as one surface (todo.json decks, each deck's lists.overlaps): ${deckOverlaps.length} deck sides; ${deckOverlaps.filter(({ o }) => o.capped).length} with the tilt capped at the class's crossfall, leaving up to ${Math.max(0, ...deckOverlaps.map(({ o }) => o.left_m ?? 0))} m`);
   if (deckPlan.decks.length) {
     const count = (status) => deckPlan.decks.filter((plan) => plan.status === status).length;
-    console.log(`decks (todo.json decks${decksMeasured ? `; measured by the survey ${decksMeasured.survey.id}, flown ${decksMeasured.survey.flown}, ${decksMeasured.files.length} decks file${decksMeasured.files.length === 1 ? "" : "s"}` : "; no decks file: every deck a guess"}): ${deckPlan.decks.length} structure ways; ${count("measured")} measured, ${count("guess")} a guess, ${count("on_ground")} on the ground (drawn as ground roads), ${count("not_drawn")} not drawn; needs design: ${drawnDecks.filter((plan) => plan.lists.needs_design === "unsupported").length} without designed supports, ${drawnDecks.filter((plan) => plan.lists.needs_design === "landmark").length} landmarks${deckChunksNotBuilt ? `; ${deckChunksNotBuilt} stretches in cells this build does not build` : ""}`);
+    console.log(`decks (todo.json decks${decksMeasured ? `; measured by the survey ${decksMeasured.survey.id}, flown ${decksMeasured.survey.flown}, ${decksMeasured.files.length} decks file${decksMeasured.files.length === 1 ? "" : "s"}` : "; no decks file: every deck a guess"}): ${deckPlan.decks.length} structure ways; ${count("measured")} measured, ${count("guess")} a guess, ${count("on_ground")} on the ground (drawn as ground roads), ${count("not_drawn")} not drawn; needs design: ${drawnDecks.filter((plan) => plan.lists.needs_design === "unsupported").length} without designed supports, ${drawnDecks.filter((plan) => plan.lists.needs_design === "landmark").length} landmarks`);
   }
   // Authored profiles and landmarks use the complete line, including
   // any portion outside this selection's outline.

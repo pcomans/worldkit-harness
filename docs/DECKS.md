@@ -129,7 +129,9 @@ and tile borders fixed. The original solids serve T1 and T2.
 Ground borders use the same orange colliding solids as the raised
 edges. The optional `inferred_road_edges` list in `todo.json` records
 each planned run’s source way, kind and endpoints in local plan metres
-before clipping to tiles. Flags `sidewalk`, `corner` and `lowered` mean
+before clipping to tiles. A run ends where the road, the kind or the
+drawing does, and at every 256 m of the plan's grid: a block built alone
+cuts a curb where the whole place does. Flags `sidewalk`, `corner` and `lowered` mean
 the run includes that detail somewhere. Several runs can describe a
 single corner. All profiles are inferred. Mismatched widths or heights
 at deck landings can still leave gaps.

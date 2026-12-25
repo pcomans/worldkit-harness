@@ -52,7 +52,6 @@ export function shapeBuildings({
   // The box of every building of the place, drawn by this build or not, so
   // a cut-down build lists the same lifts as a full one (as it does spots).
   const quarterRecords = new Map(); // quarter name -> records
-  const contextRecords = new Map(); // cell code -> records
   // With measured roof heights (docs/HEIGHTS.md): each building's height is
   // the survey's where its measurement passes the trust checks and the
   // precedence takes it (roof-heights.mjs chooseHeight), else the map's; the
@@ -396,7 +395,7 @@ export function shapeBuildings({
   }
 
   return {
-    quarterRecords, contextRecords, heightChoices, raisedOf, boxOf, inParts, bandsOf, canopyOf, roofOf, worldAt, openingsOf,
+    quarterRecords, heightChoices, raisedOf, boxOf, inParts, bandsOf, canopyOf, roofOf, worldAt, openingsOf,
     pieceList, openedList, passageOf, lookListedOf, lookBandsOf,
   };
 }

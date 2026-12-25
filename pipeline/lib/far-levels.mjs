@@ -150,7 +150,7 @@ function ribbonAt(line, width, tolerance, round) {
 // areas (docs/SHAPES.md, From the same source shapes). turning: the "x,y"
 // keys of the nodes the map marks as a turning circle or loop
 // (structures.mjs findStructures), where a dead end stays round.
-export function levelLayers(level, { sea, roads, areas, turning }) {
+export function levelLayers(level, { sea, roads, areas, turning, beyond = [] }) {
   if (!(turning instanceof Set)) throw new Error(`levelLayers (the level of outline tolerance ${level.outline_tolerance_m} m): no turning nodes given (a Set of "x,y" keys, structures.mjs findStructures), got ${turning}`);
   const kept = (road) => {
     const minimum = road.road_class === "vehicle" ? level.min_road_width_m : level.min_path_width_m;
@@ -159,7 +159,7 @@ export function levelLayers(level, { sea, roads, areas, turning }) {
   // Junctions: a node two kept ways share (where one ends on another, or
   // they cross), or a way passes twice, stays put in each of them.
   const keptRoads = roads.filter(kept);
-  const { pinned, round } = roadJunctions(keptRoads.map(road => ({ line: road.feature.line, vehicle: road.road_class === "vehicle" })), turning);
+  const { pinned, round } = roadJunctions([...keptRoads, ...beyond.filter(kept)].map(road => ({ line: road.feature.line, vehicle: road.road_class === "vehicle" })), turning);
   // A ribbon as the near tier's, its arcs within half the outline
   // tolerance (as every other boundary, Meshing a tile).
   const ribbon = (road) => ribbonAt(simplifyPinned(road.feature.line, level.outline_tolerance_m, pinned),

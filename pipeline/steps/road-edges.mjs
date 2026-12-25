@@ -7,6 +7,7 @@ import { freeway } from "../lib/freeway-supports.mjs";
 import { ClipType, combine, intersect } from "../lib/booleans.mjs";
 import { BoxIndex, distance, ON_EDGE_M } from "../lib/way-geometry.mjs";
 import { slabRows } from "../lib/decks.mjs";
+import { compareSourceKeys } from "../lib/util.mjs";
 
 const section = [
   [0, -0.46],
@@ -385,6 +386,24 @@ function indexRoads(roads, obstacles, decks) {
   return { owners, joints, sidewalks, crossings, paved, blocked, pavement };
 }
 
+// Where a straight edge is stepped: at fixed lines of the plan, under a metre
+// apart, never as a share of its length. An edge can be a whole street long,
+// and where it ends must not move the curb at its other end.
+const STATION_M = 0.7;
+function stations(a, b) {
+  const along = Math.abs(b[0] - a[0]) >= Math.abs(b[1] - a[1]) ? 0 : 1, across = 1 - along;
+  const [low, high] = a[along] < b[along] ? [a, b] : [b, a];
+  const slope = (high[across] - low[across]) / (high[along] - low[along]);
+  const points = [];
+  for (let k = Math.ceil(low[along] / STATION_M); k * STATION_M < high[along]; k++) {
+    const at = k * STATION_M, p = [];
+    p[along] = at;
+    p[across] = low[across] + (at - low[along]) * slope;
+    if (distance(p, a) > 0.25 && distance(p, b) > 0.25) points.push(p);
+  }
+  return low === a ? points : points.reverse();
+}
+
 function perimeterRows(outline, { owners, joints, sidewalks, crossings }) {
   // Two mapped ways can meet at an almost straight angle. Their caps
   // sometimes leave a hairline cut back to the centre of the street.
@@ -400,15 +419,22 @@ function perimeterRows(outline, { owners, joints, sidewalks, crossings }) {
     }
     ring.push(p);
   }
+  // The same across the closing seam: a cut the outline starts in.
+  while (ring.length > 3) {
+    if (distance(ring.at(-2), ring[0]) < ARC_CHORD_M) ring.pop();
+    else if (distance(ring.at(-1), ring[1]) < ARC_CHORD_M) ring.shift();
+    else break;
+    if (distance(ring.at(-1), ring[0]) < ON_EDGE_M) ring.pop();
+  }
   if (ring.length < 3 || Math.abs(signedRingArea(ring)) < 0.02) return [];
   const rows = [];
   for (let i = 0; i < ring.length; i++) {
     const a = ring[i],
       b = ring[(i + 1) % ring.length];
-    const n = Math.ceil(distance(a, b));
-    for (let k = 0; k < n; k++) {
-      const p = mix(a, b, k / n);
-      const mid = mix(a, b, (k + 0.5) / n);
+    const marks = [a, ...stations(a, b), b];
+    for (let k = 0; k < marks.length - 1; k++) {
+      const p = marks[k];
+      const mid = mix(p, marks[k + 1], 0.5);
       const owner = ownerAt(mid, owners, joints);
       rows.push({ p, road: owner?.road, ...(owner && treatment(owner, mid, normal(a, b), sidewalks, crossings)) });
     }
@@ -518,10 +544,16 @@ function cornerPavement(rows, blocked) {
   return combine(ClipType.Union, strips, []).map(polygon => [polygon]);
 }
 
+// Cutting a solid on the tiles' sides costs its length times the tiles its box
+// meets: a long curb is cut where it crosses these lines of the plan, the
+// same ones however much of the street is in the place.
+const RUN_SQUARE_M = 256;
+const square = (p) => p.map((v) => Math.floor(v / RUN_SQUARE_M)).join();
+
 export function groundEdges({ roads, ground, obstacles = [], decks = [] }) {
   const index = indexRoads(roads, obstacles, decks);
-  const cornerParts = [], solids = [],
-    reports = [];
+  const cornerParts = [],
+    runs = [];
   for (const outline of combine(ClipType.Union, index.pavement, []).flat()) {
     const rows = perimeterRows(outline, index);
     placeSections(rows, ground);
@@ -532,8 +564,8 @@ export function groundEdges({ roads, ground, obstacles = [], decks = [] }) {
       if (run.length) {
         const { road, kind } = run[0],
           key = road.feature.source_key;
-        solids.push(sweep(key, run, -1, kind));
-        reports.push({
+        const solid = sweep(key, run, -1, kind);
+        const report = {
           source_key: key,
           kind,
           invented: true,
@@ -542,24 +574,29 @@ export function groundEdges({ roads, ground, obstacles = [], decks = [] }) {
           ...(run.some((r) => r.w > 0.45) && { sidewalk: true }),
           ...(run.some((r) => r.corner) && { corner: true }),
           ...(run.some((r) => r.lowered) && { lowered: true }),
-        });
+        };
+        runs.push({ solid, report });
       }
       run = [];
     }
-    for (let i = 0; i < rows.length; i++) {
-      const a = rows[i],
-        b = rows[(i + 1) % rows.length];
-      if (a.road !== run[0]?.road || a.kind !== run[0]?.kind || run.length >= 512) finish();
-      if (!a.draw) {
-        finish();
-        continue;
-      }
-      if (!run.length) run.push(a);
-      run.push(b);
+    // The outline is a ring that the union may start anywhere. Start at a
+    // break between runs, or the run there is cut in two, with two caps
+    // inside the curb; a curb with no break, at its least point.
+    const at = (i) => rows[i % rows.length];
+    const goesOn = (a, b) => a.draw && b.draw && a.road === b.road && a.kind === b.kind && square(a.p) === square(b.p);
+    const breaks = rows.filter((b, i) => !goesOn(rows.at(i - 1), b));
+    const first = rows.indexOf((breaks.length ? breaks : rows).reduce((a, b) => (b.p[0] - a.p[0] || b.p[1] - a.p[1]) < 0 ? b : a, breaks[0] ?? rows[0]));
+    for (let i = first; i < first + rows.length; i++) {
+      if (!goesOn(at(i + rows.length - 1), at(i))) finish();
+      if (!at(i).draw) continue;
+      if (!run.length) run.push(at(i));
+      run.push(at(i + 1));
     }
     finish();
   }
-  return { solids, reports, cornerParts };
+  // By street, then by where it starts: no order of the union's reaches a tile.
+  runs.sort(({ report: a }, { report: b }) => compareSourceKeys(a.source_key, b.source_key) || a.from[0] - b.from[0] || a.from[1] - b.from[1]);
+  return { solids: runs.map((r) => r.solid), reports: runs.map((r) => r.report), cornerParts };
 }
 
 

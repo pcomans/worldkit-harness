@@ -211,7 +211,10 @@ measured in November 2026 on one place of 193 tiles, levels 0 to 4.
 - **Guard:** the build refuses a world tree whose same-level neighbours
   differ on a side, naming both tiles, the side and the gap, before
   writing it (refuseDifferingSides, on tiles3d-write.mjs sideMismatches);
-  before, it counted them and wrote the tree.
+  before, it counted them and wrote the tree. Since 2026-12-24 it compares
+  heights too: until then it asked only for a point at the same place, and a
+  tile lifted a metre passed. Where both have a point, its ground, and
+  its water, may each differ by the two tiles' height rounding, no more.
 - **Sides beside cells not built (2026-12-04, the island and the 41-cell
   downtown, refused 12 and 2 sides):** a T3 or T4 tile is a block of cells
   and ships only its built ones (build-slice.mjs: a block's cells not built

@@ -41,7 +41,7 @@ test("a change of way and class leaves no transverse cap and tapers the barrier 
   assert.ok(reports.every((r) => r.invented));
   assert.ok(solids.every((s) => s.positions.every((p) => Math.abs(p[2]) >= 2.999)));
   const top = (x) =>
-    Math.max(...solids.flatMap((s) => s.positions.filter((p) => Math.abs(p[0] - x) < 1).map((p) => p[1] - p[0] / 20)));
+    Math.max(...solids.flatMap((s) => s.positions.filter((p) => Math.abs(p[0] - x) <= 0.35).map((p) => p[1] - p[0] / 20)));
   assert.ok(top(-20) > 0.89 && top(0) < 0.17 && top(-3) > 0.2 && top(-3) < 0.85);
 });
 
@@ -100,14 +100,52 @@ test("respect an explicitly one-sided sidewalk on a reversed way", () => {
 
 test("the inside and outside of a closed block join without coincident end caps", () => {
   const loop = road("a", [
-    [0, 0],
-    [30, 0],
-    [30, 30],
-    [0, 30],
-    [0, 0],
+    [50, 50],
+    [80, 50],
+    [80, 80],
+    [50, 80],
+    [50, 50],
   ]);
   const { solids } = generate([loop]);
   assert.equal(solids.length, 2);
+});
+
+// The union of the pavement decides where an outline starts: here at one of
+// the block's outer corners, each in the middle of a street, which no curb
+// may be cut at.
+test("a street's curb is one run wherever its outline starts", () => {
+  const streets = [[[1, 30], [1, 1], [90, 1]], [[90, 1], [120, 1], [120, 30]], [[120, 30], [120, 60], [90, 60]], [[90, 60], [1, 60], [1, 30]]];
+  const turns = [([x, y]) => [x, y], ([x, y]) => [-y, x], ([x, y]) => [-x, -y], ([x, y]) => [y, -x]];
+  // Clear of the lines long runs are cut at, turned or not.
+  const place = ([x, y]) => [x + 60, y + 60];
+  for (const [quarters, turn] of turns.entries()) {
+    const { solids } = generate(streets.map((line, k) => road(`w${k + 1}`, line.map((p) => turn(place(p))))), { ground: () => 0 });
+    assert.deepEqual(solids.map((s) => s.key), [1, 1, 2, 2, 3, 3, 4, 4].map((k) => `support:w${k}`), `${quarters} quarter turns: one run inside the block and one outside for each street, by street`);
+  }
+});
+
+test("a curb is the same whatever streets far off are in the place", () => {
+  const near = [road("w1", [[-40, 7], [1700, 7]]), road("w2", [[300, 7], [300, 90]]), road("w3", [[700, -200], [700, 200]])];
+  const far = [road("w4", [[1500, 7], [1500, -300]]), road("w5", [[1700, 7], [1700, 400], [-300, 400]])];
+  const curbs = (roads) => {
+    const { solids, reports } = generate(roads, { ground: () => 0 });
+    return solids.filter((_, i) => reports[i].source_key < "w4" && Math.max(reports[i].from[0], reports[i].to[0]) < 710).map(({ key, positions, groups }) => ({ key, positions, triangles: groups[0].triangles }));
+  };
+  const alone = curbs(near);
+  assert.ok(alone.length > 8);
+  assert.deepEqual(curbs([...near, ...far]), alone);
+});
+
+test("a curb with no end is the same however its road's points are turned round", () => {
+  const ring = Array.from({ length: 24 }, (_, k) => [100 + 20 * Math.cos((k * Math.PI) / 12), 100 + 20 * Math.sin((k * Math.PI) / 12)]);
+  const runs = (from) => {
+    const line = [...ring.slice(from), ...ring.slice(0, from)];
+    return generate([road("w1", [...line, line[0]])], { ground: () => 0 }).reports;
+  };
+  const whole = runs(0);
+  assert.equal(whole.length, 2);
+  for (const r of whole) assert.deepEqual(r.from, r.to);
+  for (const from of [5, 11, 17]) assert.deepEqual(runs(from).map(({ from: p }) => p.map((v) => v.toFixed(3))), whole.map(({ from: p }) => p.map((v) => v.toFixed(3))));
 });
 
 test("polygon rounding does not lose a side of an axis-aligned street", () => {
@@ -259,7 +297,7 @@ test("a crest inside a crossing cannot poke through the walk between its sampled
   const top = seated.flatMap(s => s.positions).filter(([, y, z]) => y > 0 && z < -3.02);
   const near = top.filter(([x]) => x >= 30 && x <= 31);
   assert.ok(near.length && near.every(([, y]) => y > 0.017 && y < 0.025));
-  assert.ok(seated.some(s => s.positions.some(([x, y, z]) => x === 30 && z > 3 && y === 0.008)));
+  assert.ok(seated.some(s => s.positions.some(([x, y, z]) => Math.abs(x - 30) <= 0.35 && z > 3 && y === 0.008)));
   for (const s of seated) assert.deepEqual(closedSolidFaults({ positions: s.positions, triangles: s.groups[0].triangles }), []);
 });
 

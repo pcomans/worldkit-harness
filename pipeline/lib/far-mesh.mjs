@@ -125,7 +125,10 @@ function constraintEdges(tile, cells, G, isGround) {
     if (twin && (twin.owner === owner || keyOf(b) < keyOf(a))) continue;
     result.push({ a, b, left: owner, right: twin ? twin.owner : NONE, seam: (sidesOf(a, W) & sidesOf(b, W)) !== 0 });
   }
-  return result;
+  // By place, not by how the partition happened to cut its cells: a cell on
+  // the tile's side is cut by the ground beyond it too, and the order here
+  // numbers the mesh's points, which settles its ties.
+  return result.sort((s, t) => s.a[0] - t.a[0] || s.a[1] - t.a[1] || s.b[0] - t.b[0] || s.b[1] - t.b[1]);
 }
 
 // The graph cut into chains at its junctions (docs/SHAPES.md): [{ points,

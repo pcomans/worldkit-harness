@@ -10,7 +10,9 @@ import { DEFAULT_LIMITS } from "../pipeline/lib/pavement-ways.mjs";
 import { atFault, measureRibbon } from "../pipeline/lib/way-check.mjs";
 import { fitWays } from "../pipeline/lib/way-fit.mjs";
 import { planWays } from "../pipeline/lib/way-order.mjs";
+import { joinRuns } from "../pipeline/lib/way-ribbon.mjs";
 import { roadScope } from "../pipeline/lib/way-scope.mjs";
+import { cutRuns } from "../pipeline/lib/way-spans.mjs";
 
 const settings = { gridM: 1, surveyM: 1, noiseM: 0.02, limits: DEFAULT_LIMITS };
 const way = (source_key, road_class, line, width_m = 6) => ({ source_key, road_class, width_m, line });
@@ -67,6 +69,22 @@ test("a long road is cut where its own line says: roads it hosts and roads elsew
   assert.deepEqual(cuts(roads), alone);
   assert.deepEqual(cuts([...roads, way("w0", "motorway", [[-400, 500], [1100, 500]], 12)]), alone);
   assert.deepEqual(cuts(roads.toReversed()), alone);
+});
+
+test("a run is cut at the same places, each read the same way, whichever way round it is walked", () => {
+  // Streets at even steps either side of a cut line leave two places as good as each other.
+  const main = [way("w1", "primary", [[0, 0], [1800, 0]]), way("w2", "primary", [[2600, 60], [1800, 0]])];
+  const streets = Array.from({ length: 12 }, (_, k) => way(`v${10 + k}`, "motorway", [[128 + 256 * Math.floor(k / 2) + (k % 2 ? 20 : -20), -50], [128 + 256 * Math.floor(k / 2) + (k % 2 ? 20 : -20), 0]]));
+  const ways = [...main, ...streets, way("v1", "motorway", [[256, -50], [256, 0]]), way("v2", "motorway", [[768, -50], [768, 0]])];
+  const joined = joinRuns(ways);
+  const turned = { ...joined, runs: joined.runs.map((run) => ({ ...run, parts: run.parts.toReversed().map((part) => ({ ...part, reversed: !part.reversed })) })) };
+  const joints = (runs) => {
+    const cut = cutRuns(ways, runs);
+    return cut.joints.map(({ middle, context }) => ({ middle, context: context.map(({ way: k, reversed }) => [cut.ways[k].source_key, cut.ways[k].line, reversed]) })).sort((a, b) => a.middle[0] - b.middle[0]);
+  };
+  const cuts = joints(joined);
+  assert.ok(cuts.length >= 4, `${cuts.length} cuts`);
+  assert.deepEqual(joints(turned), cuts);
 });
 
 test("the seams hold the limits, leave nothing undrawn, and lie where the whole run would", () => {

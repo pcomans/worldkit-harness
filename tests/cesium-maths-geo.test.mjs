@@ -300,8 +300,8 @@ cesiumTest("maths.neighbours-across-180-in-writer", `${QT}:273`, () => {
   // reads which cells are built from them; the neighbour's cells across 180° are column 0's).
   const cells = (x) => Array.from({ length: 16 }, (_, i) => [4 * x + (i % 4), 4 * y + Math.floor(i / 4)]).map(([cx, cy]) => ({ L: 16, x: cx, y: cy, glb: tileWith(16, cx, cy, (r) => [groundFan(r, ringOf(r))]) }));
   const [last, zero, one, west, east] = [cells(cols - 1), cells(0), cells(1), cells(cols / 2 - 1), cells(cols / 2)];
-  assert.deepEqual(sideMismatches([withExtra(cols - 1), plain(0), ...last, ...zero]), [{ a: `${L}/${cols - 1}/${y}`, b: `${L}/0/${y}`, side: "east", only_a: 1, only_b: 0, gap_mm: 0 }], "across 180°");
-  assert.deepEqual(sideMismatches([withExtra(cols / 2 - 1), plain(cols / 2), ...west, ...east]), [{ a: `${L}/${cols / 2 - 1}/${y}`, b: `${L}/${cols / 2}/${y}`, side: "east", only_a: 1, only_b: 0, gap_mm: 0 }], "across the prime meridian");
+  assert.deepEqual(sideMismatches([withExtra(cols - 1), plain(0), ...last, ...zero]), [{ a: `${L}/${cols - 1}/${y}`, b: `${L}/0/${y}`, side: "east", only_a: 1, only_b: 0, apart: 0, gap_mm: 0 }], "across 180°");
+  assert.deepEqual(sideMismatches([withExtra(cols / 2 - 1), plain(cols / 2), ...west, ...east]), [{ a: `${L}/${cols / 2 - 1}/${y}`, b: `${L}/${cols / 2}/${y}`, side: "east", only_a: 1, only_b: 0, apart: 0, gap_mm: 0 }], "across the prime meridian");
   assert.deepEqual(sideMismatches([withExtra(cols - 1), plain(1), ...last, ...one]), [], "column 1 is not beside the last");
   assert.deepEqual(sideMismatches([plain(cols - 1), plain(0), ...last, ...zero]), [], "matching sides across 180°");
 });

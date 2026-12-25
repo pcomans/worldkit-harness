@@ -1,7 +1,7 @@
 import { pierContact } from "../lib/pier-decks.mjs";
 import { groundProfile } from "../lib/buildings.mjs";
 import { boxesOnNothing } from "../lib/rests-on.mjs";
-import { bandedShells, paintBoxes } from "../lib/building-parts.mjs";
+import { bandedShells, paintBoxes, polysOf } from "../lib/building-parts.mjs";
 import { farBuilding } from "../lib/far-levels.mjs";
 import { bounds, centroid } from "../lib/geometry.mjs";
 import { LEVELS } from "../lib/slice.mjs";
@@ -12,7 +12,8 @@ import { unpaintedNearBoxes } from "./near-boxes.mjs";
 export function tileBuildings({
   site: { surface },
   files: { fileBuildings },
-  shapes: { quarterRecords, contextRecords, worldAt },
+  shapes: { quarterRecords, raisedOf, bandsOf, lookBandsOf, worldAt },
+  layers: { allBuildings },
 }) {
   // Every building's footprint by 50 m cells, so a far level's simplified
   // footprint is kept out of its neighbours' (farBuilding).
@@ -20,7 +21,14 @@ export function tileBuildings({
   // (A hero, drawn from its building file, by its outline as drawn; a look's
   // building is among the records.)
   const filePolys = [...fileBuildings.values()].filter((f) => !f.look).flatMap((f) => f.drawn.map((polygon) => [f.key, [polygon]]));
-  for (const [key, footprint] of [...[...quarterRecords.values(), ...contextRecords.values()].flat().flatMap((record) => record.polys.map((polygon) => [record.source_key, polygon])), ...filePolys]) {
+  // Every building of the map near enough to touch, in the cells built or not: a shell is no matter of which cells are built.
+  const records = [...quarterRecords.values()].flat(), recorded = new Set(records.map((record) => record.source_key));
+  const beyond = allBuildings.flatMap(({ feature: { source_key: key }, footprint, drawn }) => {
+    const banded = bandsOf.get(key) ?? lookBandsOf.get(key), file = fileBuildings.get(key);
+    if (recorded.has(key) || (file && !file.look) || (!banded && raisedOf.get(key)?.drawable === false)) return [];
+    return polysOf({ footprint, drawn }, banded).map((polygon) => [key, polygon]);
+  });
+  for (const [key, footprint] of [...records.flatMap((record) => record.polys.map((polygon) => [record.source_key, polygon])), ...beyond, ...filePolys]) {
     const box = bounds(footprint);
     for (let i = Math.floor(box.min_x / 50); i <= Math.floor(box.max_x / 50); i += 1) for (let j = Math.floor(box.min_y / 50); j <= Math.floor(box.max_y / 50); j += 1) {
       if (!footprintCells.has(`${i},${j}`)) footprintCells.set(`${i},${j}`, []);

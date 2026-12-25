@@ -10,7 +10,7 @@ import { round3 } from "../lib/util.mjs";
 export async function meshFar({
   site: { place, water, surface, terrainClip: clip, lattice, keepOffOf, gridCells },
   world: { x2Blocks, x4Blocks, near },
-  layers: { structures, areas, all },
+  layers: { structures, areas, all, roads },
   terrain: { farSurface, allSea },
   decks: { quarterDecks, drawnRoads, quarterSupports },
   workers,
@@ -26,6 +26,8 @@ export async function meshFar({
   // block meshed as one with its full and context cells as owners apart, so
   // they share the line between them; the borders simplified by the level's
   // own tolerance.
+  // Every road known, near the cells built or not: where two meet is no matter of which cells are built.
+  const drawnNear = new Set(roads.map((road) => road.feature.source_key));
   for (const [settings, blocks] of [[L3, x2Blocks], [L4, x4Blocks]]) {
     const t0 = performance.now();
     const levelSettings = { ...settings };
@@ -35,7 +37,7 @@ export async function meshFar({
     // What level 1 found to be sea is water here too: a coarse level closes
     // a narrow channel, and the harbour behind it is no pit for that.
     const levelSeaPolygons = openSea(wet, clip, [...mappedWater(all.areas), ...allSea.map((polygon) => [polygon])]).sea.filter((polygon) => boundsOverlap(bounds([polygon]), near));
-    const layers = levelLayers(levelSettings, { sea: null, roads: drawnRoads, areas, turning: structures.turning }).map((layer) => ({ id: layer.id, polygons: layer.parts.flat() }));
+    const layers = levelLayers(levelSettings, { sea: null, roads: drawnRoads, areas, turning: structures.turning, beyond: all.roads.filter((road) => !drawnNear.has(road.feature.source_key)) }).map((layer) => ({ id: layer.id, polygons: layer.parts.flat() }));
     if (water != null) layers.unshift({ id: "sea", polygons: intersect(levelSeaPolygons, clip) });
     // The level's tiles (T3: grid level 15, T4: 14), each a group of its
     // grid cells: "full" where the cell is built, "pad" (meshed and dropped)

@@ -231,7 +231,8 @@ test("a look above two passages preserves every lower wall, portal and ceiling, 
   }
   const tops = new Set(boxes(dressed[0]).map((b) => b.top_m));
   assert.equal(tops.size, 1);
-  const points = dressed[0].flatMap((t) => t.pieces.flatMap((p) => p.triangles.flatMap((tri) => tri.points))).filter(inside);
+  // The look's own pieces: the curbs of the street through it stop half a metre from its walls.
+  const points = dressed[0].flatMap((t) => t.pieces.flatMap((p) => p.triangles.flatMap((tri) => tri.points))).filter(inside).filter(([x]) => x > 59.7 && x < 80.3);
   assert.ok(points.length > 0);
   const step = Math.max(...dressed[0].map((t) => Math.max(t.steps.pieces?.[1] ?? 0, t.steps.buildings?.[1] ?? 0)));
   assert.ok(Math.abs(Math.min(...points.map((p) => p[1])) - [...tops][0]) <= step + 1e-6);

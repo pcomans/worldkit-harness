@@ -4,6 +4,7 @@ import { intersect } from "../lib/booleans.mjs";
 import { liftRecord } from "../lib/buildings.mjs";
 import { migratedWords } from "../lib/look-file.mjs";
 import { STEP_LISTED_M, edgeSteps } from "../lib/building-draw.mjs";
+import { polysOf } from "../lib/building-parts.mjs";
 import { area, centroid, bounds, boundsOverlap, pointInMultiPolygon } from "../lib/geometry.mjs";
 import { OPENING_MARGIN_M, PIECE_M, overGuess, wallsAcrossWays, SLAB_M } from "../lib/passages.mjs";
 import { compareSourceKeys, round3, stableJson } from "../lib/util.mjs";
@@ -18,7 +19,7 @@ export function buildBuildings({
   plans: { nearGridM, groundHeight },
   decks: { ownerAt, quarterSupports, drawnRoads, cornerParts },
   shapes: {
-    quarterRecords, contextRecords, raisedOf, boxOf, bandsOf, canopyOf, roofOf, worldAt, openingsOf, pieceList, passageOf,
+    quarterRecords, raisedOf, boxOf, bandsOf, canopyOf, roofOf, worldAt, openingsOf, pieceList, passageOf,
     lookListedOf, lookBandsOf,
   },
 }) {
@@ -74,7 +75,7 @@ export function buildBuildings({
         const canopy = !file && drawn === footprint && canopyOf(feature, footprint, banded);
         if (!file && !canopy) roofOf(feature, footprint, { parts: true });
         const shapes = openingsOf.get(feature.source_key);
-        return { pier, source_key: feature.source_key, footprint: drawn, base_elevation_m: banded.foot_m, height_m: banded.bands.at(-1).hi_m, polys: banded.bands.flatMap((b) => b.plan.map((polygon) => [polygon])), bands: banded.bands,
+        return { pier, source_key: feature.source_key, footprint: drawn, base_elevation_m: banded.foot_m, height_m: banded.bands.at(-1).hi_m, polys: polysOf({ footprint, drawn }, banded), bands: banded.bands,
           ...(shapes ? { near: shapes } : {}), ...(canopy ? { canopy } : {}), ...painted };
       }
       // A footprint a rule changed is drawn one polygon a box (a tile's
@@ -82,19 +83,13 @@ export function buildBuildings({
       const changed = drawn !== footprint;
       const shapes = openingsOf.get(feature.source_key);
       const roof = file ? file.gable : roofOf(feature, footprint, { changed, openings: !!shapes, box });
-      return { pier, source_key: feature.source_key, footprint: drawn, base_elevation_m: box.base_elevation_m, height_m: box.height_m, polys: changed ? drawn.map((polygon) => [polygon]) : [drawn], ...(box.raised ? { raised: true } : {}),
+      return { pier, source_key: feature.source_key, footprint: drawn, base_elevation_m: box.base_elevation_m, height_m: box.height_m, polys: polysOf({ footprint, drawn }), ...(box.raised ? { raised: true } : {}),
         ...(shapes ? { near: shapes } : {}), ...(roof ? { roof } : {}), ...painted };
     };
     const quarter = ownerAt(x, y);
     if (quarter) {
       if (!quarterRecords.has(quarter.name)) quarterRecords.set(quarter.name, []);
       quarterRecords.get(quarter.name).push(record());
-      continue;
-    }
-    const code = codes.find((c) => kindOf.get(c) === "context" && (([x0, y0, x1, y1]) => x * 1000 >= x0 && x * 1000 < x1 && y * 1000 >= y0 && y * 1000 < y1)(cellRect(...cellIndex(c))));
-    if (code) {
-      if (!contextRecords.has(code)) contextRecords.set(code, []);
-      contextRecords.get(code).push(record());
     }
   }
   // Each piece's solids belong to the quarter holding its footprint's

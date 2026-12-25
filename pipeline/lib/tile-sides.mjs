@@ -171,13 +171,14 @@ export function offSides(mesh, { rect, keepOff, verticalM, name }) {
  * The world tree's tiles [{ L, x, y, glb }] (as writeWorld takes them,
  * every level: its T2 tiles say which cells are built): refuses, naming
  * every pair, when two same-level neighbours put different points on the
- * side they share where the cells on both sides are built (tiles3d-write.mjs
- * sideMismatches: a point only one of them has there; it also refuses a
+ * side they share, or the same points at different heights, where the cells
+ * on both sides are built (tiles3d-write.mjs sideMismatches; it also refuses a
  * point over its own tile's cells not built). Returns nothing when every
  * shared side is the same in both tiles.
  */
 export function refuseDifferingSides(tiles) {
   const found = sideMismatches(tiles);
   if (found.length === 0) return;
-  throw new Error(`world tree: ${found.length} shared side${found.length === 1 ? "" : "s"} where the neighbours' points differ (every point on a side is in both tiles: docs/TILES3D_DECISIONS.md D25):\n${found.map((d) => `  ${d.a} ${d.side} / ${d.b}: ${d.only_a + d.only_b} point${d.only_a + d.only_b === 1 ? "" : "s"} without a partner, gap ${d.gap_mm} mm`).join("\n")}`);
+  const points = (n, what) => (n ? [`${n} point${n === 1 ? "" : "s"} ${what}`] : []);
+  throw new Error(`world tree: ${found.length} shared side${found.length === 1 ? "" : "s"} where the neighbours' points differ (every point on a side is in both tiles, at one height: docs/TILES3D_DECISIONS.md D25):\n${found.map((d) => `  ${d.a} ${d.side} / ${d.b}: ${[...points(d.only_a + d.only_b, "without a partner"), ...points(d.apart, "at another height")].join(", ")}, gap ${d.gap_mm} mm`).join("\n")}`);
 }

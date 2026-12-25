@@ -431,6 +431,15 @@ export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, b
 }
 
 /**
+ * The polygons a building is drawn as, each a box of its own: every band's
+ * (rule e), a changed footprint's one by one, or the unchanged footprint whole.
+ */
+export function polysOf({ footprint, drawn }, banded = null) {
+  if (banded) return banded.bands.flatMap((b) => b.plan.map((polygon) => [polygon]));
+  return drawn !== footprint ? drawn.map((polygon) => [polygon]) : [drawn];
+}
+
+/**
  * A banded record's boxes at levels 0 and 1 (build-slice.mjs nearBoxes):
  * its bands (bandBoxes); with openings (passages.mjs, rule d, cut in its
  * lowest band), that band's boxes are its plan less its openings and the

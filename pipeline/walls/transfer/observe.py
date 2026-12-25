@@ -121,73 +121,18 @@ def source_info(action, path):
 
 
 def centers(lines):
-    """One common lattice for all the connected traces in a survey group."""
-    bounds = np.reshape(lines.bounds, (2, 2))
-    n = np.ceil((bounds[1] - bounds[0] + 48) / 1200).astype(int)
-    start = np.round(bounds.mean(0) - 600 * (n - 1)).astype(int)
-    for i in range(n[0]):
-        for j in range(n[1]):
-            c = start + np.array([i, j]) * 1200
+    """The fixed cells of the plan the traces pass through, 1,200 m a side."""
+    west, south, east, north = np.floor(np.array(lines.bounds) / 1200).astype(int)
+    for i in range(west, east + 1):
+        for j in range(south, north + 1):
+            c = np.array([i, j]) * 1200 + 600
             if lines.intersects(sh.box(*(c - 600), *(c + 600))):
-                yield (f"{i}{j}" if max(n) < 10 else f"{i}_{j}"), c
+                yield f"{i}_{j}", c
 
 
 def automatic_groups(inventory):
-    """Keep connected structures together. Recenter overlapping grids as a unit.
-
-    Regions with no walls need no observations. A continuation outside the
-    place contributes to its whole network without claiming another cell.
-    """
-    traces = defaultdict(list)
-    owners = defaultdict(set)
-    for row in inventory.values():
-        network = row["network"]
-        traces[network].append(sh.LineString(row["line"]))
-        if row["owner"] != "adjacent":
-            owners[network].add(row["owner"])
-    groups = [{name} for name in sorted(set().union(*owners.values()))]
-    if any(not owners[key] for key in traces):
-        raise ValueError("Connected structure without a place area")
-
-    def geometry(names):
-        return sh.union_all(
-            [
-                line
-                for key in sorted(traces)
-                if owners[key] & names
-                for line in traces[key]
-            ]
-        )
-
-    # A merge moves the cell centres. Check its new neighbours until all
-    # interiors are disjoint. The number of groups drops on every merge.
-    while groups:
-        layouts = [geometry(names) for names in groups]
-        domains = [
-            sh.union_all([sh.box(*(c - 600), *(c + 600)) for _, c in centers(g)])
-            for g in layouts
-        ]
-        pair = next(
-            (
-                (a, b)
-                for a, b in itertools.combinations(range(len(groups)), 2)
-                if domains[a].intersection(domains[b]).area > 0
-            ),
-            None,
-        )
-        if pair is None:
-            order = sorted(
-                range(len(groups)),
-                key=lambda k: (
-                    -layouts[k].bounds[3],
-                    layouts[k].bounds[0],
-                    sorted(groups[k]),
-                ),
-            )
-            return {f"g{i}-": sorted(groups[k]) for i, k in enumerate(order)}
-        a, b = pair
-        groups[a].update(groups.pop(b))
-    return {}
+    """Every structure reads the same fixed cells, so one group holds them all."""
+    return {"c": sorted({r["owner"] for r in inventory.values() if r["owner"] != "adjacent"})}
 
 
 def plan_grid(inventory, groups, *, building=False):
