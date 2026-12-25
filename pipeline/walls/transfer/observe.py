@@ -9,12 +9,14 @@ import hashlib
 import io
 import itertools
 import json
+import os
 import re
 import subprocess as sp
 import sys
 import time
 import xml.etree.ElementTree as et
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import laspy
@@ -744,6 +746,69 @@ def order_first_hits(pts, *, missing=0):
     }
 
 
+def first_returns(row):
+    """One survey file's first returns, by the cells that observe them.
+
+    Runs in a worker process. Each cell gets its lowest and highest return
+    in each square metre that has one, and its corridor points.
+    """
+    frame = survey_frame
+    key = row["key"]
+    d, i, j, _h = map(int, key.split("-"))
+    a, b = frame["corner"]
+    res = frame["span"] / 2**d
+    (mx, my), limit = frame["middle"], frame["limit"]
+    tile = np.flatnonzero(
+        (a + i * res < mx + limit)
+        & (a + (i + 1) * res > mx - limit)
+        & (b + j * res < my + limit)
+        & (b + (j + 1) * res > my - limit)
+    )
+    if not len(tile):
+        return None
+    sha, data = read_node(frame["folder"] / "ept-data" / (key + ".laz"), row)
+    if len(data) != row["points"]:
+        raise ValueError(("changed point count", key))
+    out = {"sha256": sha, "raw": len(data), "projected": 0, "cells": []}
+    cls = np.asarray(data.classification)
+    mask = (data.return_number == 1) & (data.withheld == 0) & (cls != 7) & (cls != 18)
+    (x0, y0), (nx, ny), step, grid = (frame[k] for k in ("lo", "size", "step", "grid"))
+    u = (np.asarray(data.x) - x0) / step
+    v = (np.asarray(data.y) - y0) / step
+    mask &= (u > 0) & (v > 0) & (u < nx) & (v < ny)
+    if not mask.any():
+        return out
+    m = np.flatnonzero(mask)
+    out["projected"] = len(m)
+    pts = np.array(
+        [map_coordinates(g, [v[m], u[m]], order=1) for g in grid.transpose(2, 0, 1)]
+    ).T
+    z = np.rint((np.asarray(data.z)[m] - 30.0) * 100).astype("i")
+    flags = np.where(cls[m] == 2, 1, -1)
+    multiplicity = np.asarray(data.number_of_returns)[m]
+    for k in tile:
+        label = list(frame["centers"])[k]
+        p = np.rint((pts - frame["centers"][label]) * 100).astype("i")
+        ids = np.flatnonzero(((p >= -75000) & (p < 75000)).all(1))
+        if not len(ids):
+            continue
+        x, y = (p[ids] // 100 + 750).T
+        squares, own = np.unique(y * 1500 + x, return_inverse=True)
+        high = np.full(len(squares), -1000000, "i")
+        low = -high
+        np.maximum.at(high, own, z[ids])
+        np.minimum.at(low, own, z[ids])
+        sel = ids[frame["keep"][label][y, x]]
+        rows = np.column_stack([p[sel], z[sel], flags[sel], multiplicity[sel]])
+        out["cells"].append((label, squares, high, low, len(ids), rows.astype("i")))
+    return out
+
+
+def set_frame(frame):
+    global survey_frame
+    survey_frame = frame
+
+
 def cloud(here, folder, sources, scale, origin):
     whole = here / "whole"
     meta = read(folder / "nodes.json")
@@ -752,13 +817,10 @@ def cloud(here, folder, sources, scale, origin):
     ept = read(folder / "ept.json")
     nodes = meta["nodes"]
     warped = read(here / "field/transform.json")
-    x0, y0 = warped["lo"]
     nx, ny = warped["sz"]
-    step = warped["step"]
     grid = np.array(warped["pts"])
     assert grid.shape == (ny + 1, nx + 1, 2) and warped["dev"] < 0.005
     a, b, _, end = ept["bounds"][:4]
-    span = end - a
     centers = read(whole / "ledger/tilexy.json")
     ways = read(whole / "ledger/walls.json")
     lines = [w["line"] for w in ways.values()]
@@ -777,72 +839,52 @@ def cloud(here, folder, sources, scale, origin):
     if (abs(lat) >= 85).any():
         raise ValueError("Outside the supported EPT projection")
     limit = np.maximum(1000, 761 / np.cos(np.radians(np.abs(lat) + 0.05)))
+    set_up = {
+        "folder": folder,
+        "corner": (a, b),
+        "span": end - a,
+        "middle": (mx, my),
+        "limit": limit,
+        "lo": warped["lo"],
+        "size": (nx, ny),
+        "step": warped["step"],
+        "grid": grid,
+        "centers": centers,
+        "keep": keep,
+    }
     count = total = projected = 0
-    stamp("grouping", len(nodes), "survey nodes for", len(centers), "cells")
-    for num, r in enumerate(nodes):
-        key = r["key"]
-        d, i, j, _h = map(int, key.split("-"))
-        res = span / 2**d
-        tile = np.flatnonzero(
-            (a + i * res < mx + limit)
-            & (a + (i + 1) * res > mx - limit)
-            & (b + j * res < my + limit)
-            & (b + (j + 1) * res > my - limit)
-        )
-        if not len(tile):
-            continue
-        file = folder / "ept-data" / (key + ".laz")
-        hashes[key], data = read_node(file, r)
-        if len(data) != r["points"]:
-            raise ValueError(("changed point count", key))
-        count += 1
-        total += len(data)
-        if count % 500 == 0:
-            stamp(
-                count, "tiles", total, "raw", projected, "first", num, "of", len(nodes)
-            )
-        cls = np.asarray(data.classification)
-        mask = (
-            (data.return_number == 1) & (data.withheld == 0) & (cls != 7) & (cls != 18)
-        )
-        xx = np.asarray(data.x)
-        yy = np.asarray(data.y)
-        u = (xx - x0) / step
-        v = (yy - y0) / step
-        mask &= (u > 0) & (v > 0) & (u < nx) & (v < ny)
-        if not mask.any():
-            continue
-        m = np.flatnonzero(mask)
-        projected += len(m)
-        pts = np.array(
-            [map_coordinates(g, [v[m], u[m]], order=1) for g in grid.transpose(2, 0, 1)]
-        ).T
-        z = np.rint((np.asarray(data.z)[m] - 30.0) * 100).astype("i")
-        flags = np.where(cls[m] == 2, 1, -1)
-        multiplicity = np.asarray(data.number_of_returns)[m]
-        for k in tile:
-            label = list(centers)[k]
-            p = np.rint((pts - centers[label]) * 100).astype("i")
-            ids = np.flatnonzero(((p >= -75000) & (p < 75000)).all(1))
-            if not len(ids):
+    workers = int(os.environ["WK_BUILD_WORKERS"])
+    stamp("reading", len(nodes), "survey nodes for", len(centers), "cells in", workers, "processes")
+    # (Not a multiprocessing.Pool: that waits for ever for a worker that was killed.)
+    with ProcessPoolExecutor(workers, initializer=set_frame, initargs=(set_up,)) as pool:
+        # In the manifest's order, so the points do not depend on the workers.
+        for num, (r, found) in enumerate(
+            zip(nodes, pool.map(first_returns, nodes, chunksize=8), strict=True)
+        ):
+            if found is None:
                 continue
-            x, y = (p[ids] // 100 + 750).T
-            np.maximum.at(top[label], (y, x), z[ids])
-            np.minimum.at(bottom[label], (y, x), z[ids])
-            sel = ids[keep[label][y, x]]
-            if len(sel):
-                # Some files contain first hits with an impossible zero
-                # total. Keep their locations, never count these as single
-                # or multiple returns. Reconcile the gaps at each boundary.
-                unavailable = int(np.count_nonzero(multiplicity[sel] == 0))
-                if unavailable:
-                    unknown_counts[label][key] = unavailable
-                batches[label].append(
-                    np.column_stack(
-                        [p[sel], z[sel], flags[sel], multiplicity[sel]]
-                    ).astype("i")
+            key = r["key"]
+            hashes[key] = found["sha256"]
+            count += 1
+            total += found["raw"]
+            projected += found["projected"]
+            if count % 500 == 0:
+                stamp(
+                    count, "tiles", total, "raw", projected, "first", num, "of", len(nodes)
                 )
-            chosen[label] += [len(ids), len(sel), np.count_nonzero(flags[sel] > 0)]
+            for label, squares, high, low, seen, rows in found["cells"]:
+                at = np.unravel_index(squares, top[label].shape)
+                top[label][at] = np.maximum(top[label][at], high)
+                bottom[label][at] = np.minimum(bottom[label][at], low)
+                if len(rows):
+                    # Some files contain first hits with an impossible zero
+                    # total. Keep their locations, never count these as single
+                    # or multiple returns. Reconcile the gaps at each boundary.
+                    unavailable = int(np.count_nonzero(rows[:, 4] == 0))
+                    if unavailable:
+                        unknown_counts[label][key] = unavailable
+                    batches[label].append(rows)
+                chosen[label] += [seen, len(rows), np.count_nonzero(rows[:, 3] > 0)]
     journal = {}
     for t, c in centers.items():
         target = whole / "observations" / t

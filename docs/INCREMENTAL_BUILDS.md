@@ -41,7 +41,8 @@ The ground of each level is made by the
 [build's workers](../pipeline/lib/worker-pool.mjs), threads that run the
 tasks in [tile-worker.mjs](../pipeline/tile-worker.mjs). There is one per
 core. `WK_BUILD_WORKERS=<n>` sets another number, for a machine that has
-other work. One worker is the same path. Tests of one
+other work, and also how many processes read the laser survey for the mapped
+walls. One worker is the same path. Tests of one
 place's ground call the same steps in turn (`buildQuarters`). In order:
 
 1. **The partition**, in bands of 256 grid rows

@@ -7,6 +7,7 @@ import { eptDatumOf } from "../lib/point-cloud.mjs";
 import { checkSurveyNodes, publishSolution, restoreSolution } from "../lib/shared-cache.mjs";
 import { digest } from "../lib/file-inventory.mjs";
 import { solveFile, solverVersion } from "../lib/solve-cache.mjs";
+import { workerCount } from "../lib/worker-pool.mjs";
 import { isSurfaceWall } from "../walls/transfer/survey-plan.mjs";
 import { capture } from "../walls/transfer/scene.mjs";
 
@@ -54,7 +55,7 @@ function runFit(place, work, site) {
   try {
     execFileSync("python3", ["-IBu", script, place, work, cache, code], {
       stdio: "inherit",
-      env: { ...process.env, OPENBLAS_NUM_THREADS: "1", OMP_NUM_THREADS: "3" },
+      env: { ...process.env, OPENBLAS_NUM_THREADS: "1", OMP_NUM_THREADS: "3", WK_BUILD_WORKERS: String(workerCount()) },
     });
   } catch (cause) {
     throw Error(`Wall survey or fit failed for ${place}. See the error above and pipeline/walls/requirements.txt.`, { cause });
