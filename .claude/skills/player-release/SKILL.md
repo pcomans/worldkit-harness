@@ -39,7 +39,8 @@ the right fix.
 - [ ] The build that goes out opened the live world and was played: in a desktop
       browser, and on an iPhone over several fresh loads with the Demo from the
       Debug menu. Peak memory on the phone and frame times are compared with the
-      player it replaces. For the Mac app, the same on a Mac.
+      player it replaces. The Mac app goes out by itself once it is on main, so
+      play it on a Mac before that.
 - [ ] The published files hold no path of the machine that built them.
 - [ ] The public address serves the new player, and the rest of the site is as
       it was.
@@ -54,8 +55,10 @@ If a phone or a permission is missing, say which box stays open.
   settings, [SAFARI.md](../../../docs/SAFARI.md) how to measure and debug on an
   iPhone, and [PUBLISHING.md](../../../docs/PUBLISHING.md) the Mac app's release
   and what the channel holds.
-- The Mac app is released by the workflow in the public repository once main is
-  mirrored there. It costs everyone a download, so ship it for what the app
+- The Mac app releases itself: once main is mirrored to the public repository,
+  the workflow there builds every player change, and its launch check keeps back
+  one that cannot open the live world until it can. Nobody holds it or starts
+  it. Every release costs people a download, so land in the player what the app
   itself needs. The rest of this list is about the browser player.
 - The website is not deployed from Git, and several people publish to it. A
   deployment replaces the whole site, so start from the files and the settings

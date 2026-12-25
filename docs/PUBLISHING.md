@@ -146,21 +146,40 @@ it:
 ```
 
 The [Mac release workflow](../.github/workflows/mac-release.yml) makes the
-download, in `worldkit-harness` only: it is switched off in the development
-repository, so a new download comes with a snapshot. It runs on pushes to
-main that change the player's code, the workflow, the asset pin or the
-licences, and by hand from the Actions page. It builds `WorldKit.app` with
-[`mac-app.sh`](../player/mac-app.sh) and the public repository variable
-`WK_WORLD_CHANNEL` as the world it opens. It then starts the app and requires
-one opened release, ground under the player, every tree and texture loaded,
-no error in the log and a picture. Only main can use the `mac-signing`
-environment, which signs, notarizes and staples the app. The GitHub release
-holds the ZIP and its checksum.
+download, in the public `worldkit-harness` only: it is switched off in the
+development repository, whose releases end at build 22. A player change
+reaches people in two steps:
+
+1. **Main is mirrored to `worldkit-harness`.** This is not automatic. A
+   Claude session does it after each merge, once a scan finds nothing private,
+   and it stops when that session does.
+2. **The workflow releases it.** This needs nobody. On every push to the
+   public main, and every three hours, it compares main with the commit of the
+   newest release. If something that goes into the app differs, it builds and
+   releases it. A release that failed or was skipped is made by a later run.
+   Never re-run an old one: it would publish its old code as the newest.
+   A run by hand from the Actions page builds even if nothing differs, unless
+   another run replaces it in the queue. A new list of places in
+   `worldkit-places` needs one, or goes out with the next player change.
+
+It builds `WorldKit.app` with [`mac-app.sh`](../player/mac-app.sh) and the
+public repository variable `WK_WORLD_CHANNEL` as the world it opens. It then
+starts the app and requires one opened release, ground under the player,
+every tree and texture loaded, no error in the log and a picture. A player
+that needs a world which is not live yet fails here, before it is signed, and
+comes out by itself once that world is live. So nothing is held back by hand.
+Only main can use the `mac-signing` environment, which signs, notarizes and
+staples the app. The GitHub release holds the ZIP and its checksum.
+
+The installed app does not update itself or say that it is old. Its build
+number is in the menu bar, under About. The newest is the number in the title
+of the [latest release](https://github.com/pcomans/worldkit-harness/releases/latest).
 
 Setting the public variable `WK_SMOKE_CHANNEL` launches a fixture during
 verification and suppresses the GitHub release. The embedded URL remains
-unchanged. Remove the variable before a production push. Reuse the app for
-compatible world updates.
+unchanged. Remove the variable as soon as the test is done: until then no
+release comes out, and a player change is signed again every three hours.
+Reuse the app for compatible world updates.
 
 A future GitHub world publishing job can run the same publish command
 with a private write credential scoped to that job. Keep the website,

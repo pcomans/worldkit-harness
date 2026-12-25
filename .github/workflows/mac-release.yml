@@ -1,38 +1,52 @@
 name: Mac release
+# Looks again every three hours: at a player whose release failed or was skipped, or that had to
+# wait for its world to go live.
 on:
   push:
     branches: [main]
-    paths:
-      - 'player/**'
-      - '!player/web/**'
-      - '!**/*.md'
-      - '.github/mac/**'
-      - '.github/workflows/mac-release.yml'
-      - 'assets.lock.json'
-      - 'tools/world-assets.mjs'
-      - 'tools/machine-lock.mjs'
-      - 'pipeline/lib/file-inventory.mjs'
-      - 'LICENSE*'
+  schedule:
+    - cron: '17 */3 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Keep a running notarization alive. Only the newest queued push needs a build.
+# One release at a time, and a running notarization is kept alive. Only the newest in the queue is needed.
 concurrency:
-  group: worldkit-mac-${{ github.event_name }}-${{ github.ref }}
+  group: worldkit-mac-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  # Is there anything in the app that the newest release does not have?
+  due:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      number: ${{ steps.compare.outputs.number }}
+      due: ${{ steps.compare.outputs.due }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release view --json tagName --jq .tagName)
+          number=${tag#mac-}
+          echo "number=$((${number%%-*} + 1))" >> "$GITHUB_OUTPUT"
+          changed=$(git diff --name-only "$tag" HEAD -- player ':!player/web' ':!player/*.md' .github/mac \
+            assets.lock.json tools/world-assets.mjs tools/machine-lock.mjs pipeline/lib/file-inventory.mjs 'LICENSE*')
+          echo "In the app since $tag: ${changed:-nothing}"
+          if [[ -n $changed ]]; then echo "due=true" >> "$GITHUB_OUTPUT"; fi
+
   build:
+    needs: due
+    if: needs.due.outputs.due == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 75
-    outputs:
-      number: ${{ steps.number.outputs.number }}
     steps:
-      # Goes on from build 22, the last one released before worldkit-harness made them.
-      - id: number
-        run: echo "number=$((GITHUB_RUN_NUMBER + 21))" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -43,7 +57,7 @@ jobs:
       - run: node --test tests/mac-launch.test.mjs
       - name: Build and launch the player
         env:
-          WK_BUILD: ${{ steps.number.outputs.number }}
+          WK_BUILD: ${{ needs.due.outputs.number }}
           WK_WORLD_CHANNEL: ${{ vars.WK_WORLD_CHANNEL }}
           WK_SMOKE_CHANNEL: ${{ vars.WK_SMOKE_CHANNEL }}
         run: |
@@ -92,7 +106,7 @@ jobs:
           overwrite: true
 
   release:
-    needs: [build, sign]
+    needs: [due, build, sign]
     if: github.ref == 'refs/heads/main' && vars.WK_SMOKE_CHANNEL == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -105,7 +119,7 @@ jobs:
       - name: Publish the verified ZIP and checksum
         env:
           GH_TOKEN: ${{ github.token }}
-          WK_BUILD: ${{ needs.build.outputs.number }}
+          WK_BUILD: ${{ needs.due.outputs.number }}
         run: |
           zip="worldkit-macos-arm64-$GITHUB_SHA.zip"
           sha256sum --check "$zip.sha256"
