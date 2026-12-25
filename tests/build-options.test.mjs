@@ -33,3 +33,9 @@ test("the options it knows are not refused as options (the missing place is what
   assert.notEqual(r.status, 0);
   assert.doesNotMatch(r.stderr, /unknown option|takes a value/);
 });
+
+test("a block's build takes no start cell: it finds one itself", () => {
+  const r = build("--grade", "--block=14/1/1", "--start=16/4/4");
+  assert.equal(r.status, 2, `${r.stdout}${r.stderr}`);
+  assert.match(r.stderr, /--start is for a whole place/);
+});

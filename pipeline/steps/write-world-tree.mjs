@@ -3,7 +3,6 @@ import { tileId } from "../lib/quad-grid.mjs";
 import { rmSync, writeFileSync } from "node:fs";
 import { OBJECT_LIBRARY_FILE, objectLibrary } from "../lib/object-models.mjs";
 import { join } from "node:path";
-import { startStretch } from "../lib/start-stretch.mjs";
 import { writeWorld } from "../lib/tiles3d-write.mjs";
 import { refuseDifferingSides } from "../lib/tile-sides.mjs";
 import { drapeOnMesh, mergedMesh } from "../lib/slice.mjs";
@@ -12,24 +11,21 @@ import { round3, stableJson } from "../lib/util.mjs";
 /** Set starts, check shared sides and publish the complete local tree. */
 export function writeWorldTree({
   site,
-  world: { startCodes },
+  starts: startStretches,
   layers: { seaBuilt },
-  decks: { drawnRoads },
   writer: { ALL_LEVELS, worldTiles, waterCandidates, statsRows, keptOffSides },
   nearTiles: { startQuarters },
   objects: { treeModels },
 }) {
-  const { out, water, projection, gridCells, codes } = site;
+  const { option, out, water, projection, gridCells, codes } = site;
   const meshed = performance.now();
 
-  // Where a car can start: in each start cell, the middle of the longest
-  // straight stretch of road there (start-stretch.mjs), facing along it.
-  const stretchIn = startStretch(site, drawnRoads);
-  const carStarts = startCodes.map((code) => {
-    const [from, to] = stretchIn(code);
+  // Where a car can start: the middle of each start cell's stretch of road
+  // (start-stretch.mjs), facing along it.
+  const carStarts = [...startStretches].map(([code, [from, to]]) => {
     const middle = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
     const [start] = drapeOnMesh([middle, [middle[0] + (to[0] - from[0]) * 1e-3, middle[1] + (to[1] - from[1]) * 1e-3]], mergedMesh(startQuarters.get(code)));
-    if (!start) throw new Error(`the start cell ${code}: no drawn ground under the middle of its longest stretch of vehicle road (plan ${round3(middle[0])}, ${round3(middle[1])}): pass --start=<another cell>`);
+    if (!start) throw new Error(`the start cell ${code}: no drawn ground under the middle of its longest stretch of vehicle road (plan ${round3(middle[0])}, ${round3(middle[1])})`);
     const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
     return { cell: code, position: [start[0], round3(start[1]), start[2]], forward: [round3((to[0] - from[0]) / length), 0, round3(-(to[1] - from[1]) / length)] };
   });
@@ -51,7 +47,7 @@ export function writeWorldTree({
     // The sea cells built (docs/CHUNK_FORMAT.md, world.json), when the place has any.
     ...(seaBuilt.length ? { sea_cells: seaBuilt } : {}),
     levels: ALL_LEVELS,
-    car_start: carStarts[0],
+    ...(carStarts.length ? { car_start: carStarts[0] } : {}),
     car_starts: carStarts,
   }));
   // The old single index is gone: remove one left by an earlier build here.
@@ -65,9 +61,8 @@ export function writeWorldTree({
   // above, with its subtrees and tileset.json, in <out>/tiles. The world's
   // water level is the place's; a place that says "none" leaves it out (no
   // water drawn).
-  // Every world has a start (docs/TILES3D_FORMAT.md, World metadata): its
-  // car starts, one per start cell, at least one (above: a start cell with no
-  // vehicle road the car may use is refused by name).
+  // Every world has a start (docs/TILES3D_FORMAT.md, World metadata). A
+  // block's build is no world yet: the join sees to it.
   const starts = carStarts.map(({ cell, position: [x, y, z], forward }) => {
     const [lon, lat] = projection.toLonLat([x, -z]);
     const heading = (Math.atan2(forward[0], -forward[2]) * 180) / Math.PI;
@@ -97,7 +92,7 @@ export function writeWorldTree({
       draw_hysteresis_m: ALL_LEVELS[4].hysteresis_m, starts,
     },
   };
-  const worldWritten = writeWorld({ ...output, tiles });
+  const worldWritten = writeWorld({ ...output, tiles, block: option("block") != null });
   // The street objects' models, once, beside tileset.json: the game reads
   // the tiles' objects against it (docs/CHUNK_FORMAT.md, Street objects).
   writeFileSync(join(out, "tiles", OBJECT_LIBRARY_FILE), `${JSON.stringify(objectLibrary(treeModels))}\n`);

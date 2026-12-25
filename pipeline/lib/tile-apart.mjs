@@ -40,17 +40,18 @@ function things(tile, glb) {
  * The farthest any corner or middle of a triangle in one drawing of a tile
  * ({ L, x, y }) lies from the same thing in the other, metres. Infinity where
  * one draws a thing the other does not, or its street objects, lights or water
- * mask differ. Normals and collision shapes are not compared.
+ * mask differ. Normals and collision shapes are not compared. Ground is
+ * measured only at the points (tile frame, metres) that `ground` takes.
  */
-export function tileApart(tile, one, other) {
+export function tileApart(tile, one, other, ground = () => true) {
   const [a, b] = [things(tile, one), things(tile, other)];
   if (a.beside !== b.beside || a.drawn.size !== b.drawn.size || [...a.drawn.keys()].some((key) => !b.drawn.has(key))) return Infinity;
   let apart = 0;
   for (const [key, triangles] of a.drawn) for (const [from, to] of [[triangles, b.drawn.get(key)], [b.drawn.get(key), triangles]]) {
-    const same = new Set(to.map(String));
+    const same = new Set(to.map(String)), taken = key.startsWith("ground ") ? ground : () => true;
     for (const t of from) {
       if (same.has(String(t))) continue;
-      for (const p of [...t, middle(t)]) {
+      for (const p of [...t, middle(t)].filter(taken)) {
         let near = Infinity;
         for (const u of to) if ((near = Math.min(near, toTriangle(p, u))) <= apart) break;
         apart = Math.max(apart, near);

@@ -42,6 +42,7 @@ export function readSite({ args, observer, command, inputs }) {
   let cellsNamed = given("cells");
   const option = (name) => (name === "cells" ? cellsNamed : given(name));
   if (cellsNamed != null && given("block") != null) throw new UsageError("build-slice: --cells or --block, not both");
+  if (given("start") != null && given("block") != null) throw new UsageError("build-slice: --start is for a whole place: a block's build finds a road to start on itself");
   const [recipe, out] = args.filter((arg) => !arg.startsWith("--"));
   // A real place is built only under the machine lock (docs/PRACTICES.md, Running the tests).
   const refusal = recipe && placeLockRefusal(recipe, command);

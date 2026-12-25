@@ -1,6 +1,6 @@
 // [Build the world] Builds one block of the world on a cloud machine, and goes on by itself where a lost machine stopped.
 //
-//   node tools/cloud-block.mjs "${WK_CLOUD_ARGS[@]}" --block=14/<x>/<y> [--start=16/<x>/<y>] --budget-min=<minutes> --to=<folder>
+//   node tools/cloud-block.mjs "${WK_CLOUD_ARGS[@]}" --block=14/<x>/<y> --budget-min=<minutes> --to=<folder>
 //   node tools/cloud-block.mjs "${WK_CLOUD_ARGS[@]}" --base
 //
 // WK_CLOUD_ARGS (paths.local.sh): --scope=<Vercel team> --project=<Vercel
@@ -153,7 +153,7 @@ export async function buildBlock(box, o, every = 20) {
   const minutes = Number(o["budget-min"]);
   const seen = new Set();
   let saved = 0; // what the build has on the drive to go on from
-  const args = [`--places=/tmp/places`, `--place=${o.place}`, `--data=/tmp/places/${o.place}/data`, `--store=${DRIVE}/store`, `--block=${o.block}`, ...(o.start ? [`--start=${o.start}`] : [])].join(" ");
+  const args = [`--places=/tmp/places`, `--place=${o.place}`, `--data=/tmp/places/${o.place}/data`, `--store=${DRIVE}/store`, `--block=${o.block}`].join(" ");
   for (let lost = 0; lost < TRIES;) {
     let machine = box.drive(drive).currentSandboxName;
     const asked = machine && (await box.ask(machine, `cat ${ASKED}`));
@@ -212,14 +212,14 @@ export async function buildBlock(box, o, every = 20) {
 }
 
 function usage(why) {
-  console.error(`usage: node tools/cloud-block.mjs --scope=<team> --project=<project> --drive=<base drive> --places=<checkout> --place=<folder> (--base | --block=14/<x>/<y> [--start=16/<x>/<y>] --budget-min=<minutes> --to=<folder>) (${why})`);
+  console.error(`usage: node tools/cloud-block.mjs --scope=<team> --project=<project> --drive=<base drive> --places=<checkout> --place=<folder> (--base | --block=14/<x>/<y> --budget-min=<minutes> --to=<folder>) (${why})`);
   process.exit(2);
 }
 
 async function main() {
   const o = {};
   for (const arg of process.argv.slice(2)) {
-    const [, name, value] = /^--(base|(?:scope|project|drive|places|place|block|start|budget-min|to)(?==))(?:=(.+))?$/.exec(arg) ?? usage(`unknown or empty argument ${arg}`);
+    const [, name, value] = /^--(base|(?:scope|project|drive|places|place|block|budget-min|to)(?==))(?:=(.+))?$/.exec(arg) ?? usage(`unknown or empty argument ${arg}`);
     o[name] = value ?? true;
   }
   for (const name of ["scope", "project", "drive", "places", "place", ...(o.base ? [] : ["block", "budget-min", "to"])]) if (!o[name]) usage(`no --${name}`);

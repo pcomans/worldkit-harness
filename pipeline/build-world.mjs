@@ -3,6 +3,7 @@
 import { buildInputs } from "./lib/shared-cache.mjs";
 import { checkpoints } from "./lib/checkpoints.mjs";
 import { workerPool } from "./lib/worker-pool.mjs";
+import { chooseStarts } from "./lib/start-stretch.mjs";
 import { solvePlace } from "./solve-place.mjs";
 import { planStructures } from "./steps/plan-structures.mjs";
 import { buildDecks } from "./steps/build-decks.mjs";
@@ -50,6 +51,8 @@ export async function buildWorld(args, observer, command) {
   const plans = planStructures({ site, world, layers, terrain });
   const walls = planBarriers({ site, layers, plans });
   const decks = buildDecks({ site, world, layers, plans });
+  const starts = chooseStarts(site, decks.drawnRoads, world.startCodes);
+  console.log(`car start: ${[...starts.keys()].join(", ") || "none: no road in this block for the car"}`);
   took("structures, barriers and decks built");
   const writer = createTileWriter({ site, plans, fit, observer });
   const shapes = shapeBuildings({ site, world, layers, files, terrain, plans });
@@ -65,7 +68,7 @@ export async function buildWorld(args, observer, command) {
   let nearTiles;
   if (tiles) nearTiles = restoreTiles(tiles, { writer, fit, objects });
   else {
-    nearTiles = await meshNear({ workers, site, world, layers, files, terrain, plans, walls, decks, writer, shapes, buildings, boxes, objects });
+    nearTiles = await meshNear({ workers, site, world, starts, layers, files, terrain, plans, walls, decks, writer, shapes, buildings, boxes, objects });
     took("the near tiles made");
     await meshFar({ workers, site, world, layers, terrain, decks, writer, shapes, buildings, boxes, nearTiles });
     if (fit) done.save("tiles", (folder) => saveTiles(folder, { writer, fit, nearTiles, objects }));
@@ -78,7 +81,7 @@ export async function buildWorld(args, observer, command) {
   took("walls placed and tiles measured");
   const roadChecks = await checkRoads({ workers, site, world, terrain, plans, decks, writer, done });
   took("the shipped roads checked");
-  const treeOutput = writeWorldTree({ site, world, layers, decks, writer, nearTiles, objects });
+  const treeOutput = writeWorldTree({ site, starts, layers, writer, nearTiles, objects });
   took("the world tree written");
   const issues = findIssues({ site, world, layers, terrain, plans, walls: placedWalls, decks });
   took("unsolved spots found");

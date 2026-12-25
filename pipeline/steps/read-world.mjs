@@ -64,22 +64,13 @@ export function readWorld({
   if (pieces.length > 0 && gradeTolerance == null) throw new Error("the place has pieces: their ground is laid in the graded field, so build it with --grade");
   // --start=<code>[,<code>...]: the car starts, the first the default
   // (world.json car_start; every one in car_starts, picked by the game's
-  // ?start=<code>); without it, the middle of the T2 cells with land
-  // in the grid cells built (a sea cell holds none: its ground is the water).
-  const landCodes = startable;
-  if (landCodes.length === 0) throw new Error(`the grid cells built (${gridCells.map((cell) => cell.id).join(", ")}) hold none of the place's land: no land to start the car on; build a cell with land too`);
-  const startCodes = option("start") ? option("start").split(",") : [landCodes[Math.floor(landCodes.length / 2)]];
-  for (const code of startCodes) if (!startable.includes(code)) throw new Error(`the start cell ${code} has no land in the grid cells built${option("cells") == null ? " (it is not one of the place's cells)" : ` (--cells=${option("cells")})`}: pass --start=<a cell with land in them>`);
-  const startCode = startCodes[0];
-  // Said, so a change in it shows: the tests that run round the start cover
-  // the ground round this cell.
-  console.log(option("start")
-    ? `start cell${startCodes.length > 1 ? "s" : ""}: ${startCodes.join(", ")} (given by --start${startCodes.length > 1 ? "; the first is world.json car_start" : ""})`
-    : `start cell: ${startCode} (the default: the middle of the ${landCodes.length} cell${landCodes.length === 1 ? "" : "s"} built${option("cells") == null ? "" : " (with land in the grid cells built)"}, sorted; --start=<code> picks another)`);
+  // ?start=<code>). Without it the build picks one (start-stretch.mjs).
+  const startCodes = option("start")?.split(",") ?? null;
+  for (const code of startCodes ?? []) if (!startable.includes(code)) throw new Error(`the start cell ${code} has no land in the grid cells built${option("cells") == null ? " (it is not one of the place's cells)" : ` (--cells=${option("cells")})`}: pass --start=<a cell with land in them>`);
   const kindOf = new Map();
   {
     const beyond = option("context-beyond") == null ? Infinity : Number(option("context-beyond"));
-    const [ci, cj] = cellIndex(option("context-centre") ?? startCode);
+    const [ci, cj] = cellIndex(option("context-centre") ?? startCodes?.[0] ?? gridCells[Math.floor(gridCells.length / 2)].id);
     for (const code of codes) {
       const [i, j] = cellIndex(code);
       kindOf.set(code, Math.max(Math.abs(i - ci), Math.abs(j - cj)) > beyond ? "context" : "full");

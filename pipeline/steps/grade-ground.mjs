@@ -20,7 +20,7 @@ import { profileGroundOf, roadGround } from "../lib/road-ground.mjs";
 import { deckWays, roadPieces, stationsOf } from "../lib/decks.mjs";
 
 // Whether any of a line lies in the outline: a straight street may cross it with no point inside.
-const meetsLand = (line, clip) => line.some((p) => pointInMultiPolygon(p, clip)) || (boundsOverlap(bounds([[line]]), bounds(clip)) && clipLine(line, clip).length > 0);
+const meetsLand = (line, clip) => line.some((p) => pointInMultiPolygon(p, clip)) || (clip.length > 0 && boundsOverlap(bounds([[line]]), bounds(clip)) && clipLine(line, clip).length > 0);
 
 // The water inside the place's outline, everywhere in it, and the dry pits
 // below its level (lib/open-sea.mjs): { sea, pits }.

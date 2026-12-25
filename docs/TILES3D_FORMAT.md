@@ -229,7 +229,7 @@ and layer. Keep the skirt bottom as the tile's lowest point.
 | `level_vertical_tolerance_m` | FLOAT64[5] | T0 to T4: how far a tile's land may lie off the survey (the build's meshing tolerance; not the selection's error). |
 | `level_skirt_m` | FLOAT64[5] | T0 to T4: the skirts' depth baked in the tiles. |
 | `draw_hysteresis_m` | FLOAT64 | The draw distance's hysteresis. |
-| `starts_name` | STRING[] | Starts, at least one, the first the default: a name each (the cell id it is in). A car start on a road, one per start cell (`build-slice.mjs --start=<cell>,...`). A world with none is refused. |
+| `starts_name` | STRING[] | Starts, at least one, the first the default: a name each (the cell id it is in). A car start on a road: one the build picks, or one per cell given (`build-slice.mjs --start=<cell>,...`). A world with none is refused; the build of one block may have none until it is joined. |
 | `starts_lat`, `starts_lon` | FLOAT64[] | Each start's latitude and longitude, degrees. |
 | `starts_height_m` | FLOAT64[] | Its height (the ground under it). |
 | `starts_heading_deg` | FLOAT64[] | Its heading, degrees clockwise from north. |

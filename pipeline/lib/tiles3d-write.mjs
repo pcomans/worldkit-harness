@@ -673,13 +673,14 @@ function subtreeBytes(avail, content, root, L0, sx, sy) {
  * L14). tiles: [{ L, x, y, glb (bytes) or openWater: true }] at tile levels T0..T4; metadata:
  * { water_level_m (left out: no water), level_vertical_tolerance_m [5], level_skirt_m [5],
  * draw_hysteresis_m, starts: [{ name, lat, lon, height_m, heading_deg }]
- * (at least one; the first is the default) }. Refused: a tile at no tile
+ * (at least one; the first is the default) }. block: this is the build of one
+ * block, no world yet: it may have no start. Refused: a tile at no tile
  * level or given twice, a tile below T4 without its parent tile, a cell (T2)
  * without all four of its T1 and sixteen T0 tiles, a T0 or T1 tile without
  * its cell, a tile with a water mask in a world without water_level_m,
  * missing or malformed metadata.
  */
-export function writeWorld({ out, tiles, metadata }) {
+export function writeWorld({ out, tiles, metadata, block = false }) {
   const m = metadata ?? {};
   const num = (v) => typeof v === "number" && Number.isFinite(v);
   // The water level: a number, or left out (format v3: no water drawn).
@@ -687,7 +688,7 @@ export function writeWorld({ out, tiles, metadata }) {
   if (water && !num(m.water_level_m)) throw new Error(`world: water_level_m ${typeof m.water_level_m === "string" ? JSON.stringify(m.water_level_m) : String(m.water_level_m)} must be a number, or left out (no water)`);
   for (const k of ["level_vertical_tolerance_m", "level_skirt_m"]) if (!Array.isArray(m[k]) || m[k].length !== 5 || !m[k].every(num)) throw new Error(`world: ${k} must be five numbers (T0 to T4)`);
   if (!num(m.draw_hysteresis_m)) throw new Error("world: draw_hysteresis_m is required, a number");
-  if (!Array.isArray(m.starts) || m.starts.length === 0) throw new Error("world: at least one start is required (the first is the default)");
+  if (!Array.isArray(m.starts) || (m.starts.length === 0 && !block)) throw new Error("world: at least one start is required (the first is the default)");
   for (const s of m.starts) if (typeof s.name !== "string" || !s.name || ![s.lat, s.lon, s.height_m, s.heading_deg].every(num)) throw new Error(`world: start ${JSON.stringify(s)} needs a name, lat, lon, height_m and heading_deg`);
   const content = new Set();
   const built = new Set();

@@ -400,8 +400,9 @@ function wholePieces(minimum) {
 // side, as far as its opening and closing look; a piece of water or land
 // that crosses a band line is judged whole (wholePieces), so a band is
 // given once every piece in it is decided: a whole of at least min_area_m2
-// is decided at once, a smaller one where it ends.
+// is decided at once, a smaller one where it ends. No land, no water inside it.
 function* seaBands(surface, clip, gridM, water, margin, level, bandM) {
+  if (!clip.length) return;
   const radius = level.outline_tolerance_m;
   const box = bounds(clip);
   const columns = [Math.floor((box.min_x - margin) / gridM), Math.ceil((box.max_x + margin) / gridM)];

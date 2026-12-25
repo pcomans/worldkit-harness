@@ -22,7 +22,8 @@ export function tileBarriers(barrierLines, lower) {
 /** Mesh levels 0 to 2 on a shared partition. Retain the actual road triangles for the gate. */
 export async function meshNear({
   site: { place, water, cellRect, cellIndex, terrainClip, lattice, keepOffOf, gridCells },
-  world: { startCodes, quarters },
+  world: { quarters },
+  starts,
   layers: { areas },
   files: { fileBuildings },
   terrain: { sea, nearSurface, tolerances, graded },
@@ -38,7 +39,7 @@ export async function meshNear({
 }) {
   // Levels 0, 1 and 2: one exact partition of the full cells' quarters, each
   // quarter at levels 0 and 1, each cell at level 2, on the same borders.
-  const startQuarters = new Map(startCodes.map((code) => [code, []]));
+  const startQuarters = new Map([...starts.keys()].map((code) => [code, []]));
   // Barriers' feet are lowered by level 1's tolerance at every level, so a
   // barrier's end on a tile's side has one height at any (slice.mjs).
   const barriersOf = tileBarriers(barrierLines, LEVELS[1].vertical_tolerance_m);
@@ -98,7 +99,7 @@ export async function meshNear({
         border_vertices: onBorder(mesh, unit.rect), border_vertices_simplified: simplifiedBorder(mesh, unit.rect, LEVELS[0].vertical_tolerance_m), quarter_seconds: seconds,
       });
       // The start's ground: the T0 tiles meeting its T2 cell.
-      for (const code of startCodes) if (rectsMeet(unit.rect, cellRect(...cellIndex(code)))) startQuarters.get(code).push(mesh);
+      for (const code of starts.keys()) if (rectsMeet(unit.rect, cellRect(...cellIndex(code)))) startQuarters.get(code).push(mesh);
       tick("sixteenths (T0)", k, quarters.length, seconds);
     },
     onGroup: (k, [built], seconds) => {

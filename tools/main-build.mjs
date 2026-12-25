@@ -13,9 +13,9 @@
 // WK_MAIN_BUILD_ARGS (paths.local.sh): --places=<a checkout of the places
 // repository: its origin/main is built> --place=<the place's folder in it>
 // --data=<the place's downloaded data folder> --store=<the store, outside
-// every repository>, and --start=<code>[,<code>...] where the place's
-// default start cell has no road for the car (pipeline/build-slice.mjs
-// --start): passed to the build, and part of the key and of the lookup.
+// every repository>, and --start=<code>[,<code>...] to have the game begin
+// somewhere else than the build picks (pipeline/build-slice.mjs --start):
+// passed to the build, and part of the key and of the lookup.
 // --block=14/<x>/<y> builds one block of the place, on any machine, for
 // pipeline/join-blocks.mjs: passed on and part of the key in the same way.
 //
@@ -475,7 +475,7 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, bl
 }
 
 function usage(why) {
-  process.stderr.write(`usage: node tools/main-build.mjs --places=<checkout> --place=<folder> --data=<folder> --store=<folder> [--block=14/<x>/<y>] [--start=<code>[,<code>...]] [--budget-min=<minutes> [--capture-meshes] | --print-latest | --for=<harness commit> --places-sha=<places commit>] (${why})\n`);
+  process.stderr.write(`usage: node tools/main-build.mjs --places=<checkout> --place=<folder> --data=<folder> --store=<folder> [--block=14/<x>/<y> | --start=<code>[,<code>...]] [--budget-min=<minutes> [--capture-meshes] | --print-latest | --for=<harness commit> --places-sha=<places commit>] (${why})\n`);
   process.exit(2);
 }
 
@@ -492,6 +492,7 @@ async function main() {
   }
   if (o["places-sha"] && !o.for) usage("--places-sha only with --for");
   if (o.captureMeshes && (o.latest || o.for)) usage("capture requires a fresh build");
+  if (o.block && o.start) usage("--start is for a whole place: a block's build finds a road to start on itself");
   if (!o.store) usage("no --store");
   for (const k of ["places", "place", "data"]) if (!o[k]) usage(`no --${k}`);
   if (o.for && !o["places-sha"]) usage("--for needs --places-sha: the places commit the base was built with is named, never guessed");

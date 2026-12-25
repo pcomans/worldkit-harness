@@ -29,7 +29,7 @@ import { contentUri, tileAt } from "../pipeline/lib/quad-grid.mjs";
 import { clipGeoJson } from "../tools/lib/fetch-plan.mjs";
 import { ClipType, combine, difference } from "../pipeline/lib/booleans.mjs";
 import { area } from "../pipeline/lib/geometry.mjs";
-import { CELLS, LINE_LON, SPAN_AREAS, WATER, lonLat, writeSeaPlace } from "./fixtures/sea-place.mjs";
+import { CELLS, LINE_LON, OPEN, SPAN_AREAS, WATER, lonLat, writeSeaPlace } from "./fixtures/sea-place.mjs";
 import { checkBuiltPlace } from "./built-place-check.mjs";
 import { planBox, treeTiles } from "./reader.mjs";
 import { ORIGIN } from "./fixtures/sea-place.mjs";
@@ -37,7 +37,7 @@ import { temporaryDir } from "./helpers.mjs";
 
 const BUILD = fileURLToPath(new URL("../pipeline/build-slice.mjs", import.meta.url));
 const build = (place, out, extra = []) => new Promise((done) => {
-  execFile(process.execPath, [BUILD, place, out, ...(extra.some(a=>a.startsWith("--start=")) ? [] : [`--start=${JSON.parse(readFileSync(place)).id === "sea-corner" ? CELLS.N : CELLS.SW}`]), ...extra], { maxBuffer: 64 * 2 ** 20 }, (error, stdout, stderr) => done({ code: error ? error.code : 0, output: `${stdout}${stderr}` }));
+  execFile(process.execPath, [BUILD, place, out, ...(extra.some((a) => /^--(start|block)=/u.test(a)) ? [] : [`--start=${JSON.parse(readFileSync(place)).id === "sea-corner" ? CELLS.N : CELLS.SW}`]), ...extra], { maxBuffer: 64 * 2 ** 20 }, (error, stdout, stderr) => done({ code: error ? error.code : 0, output: `${stdout}${stderr}` }));
 });
 const refusedBy = async (dir, name, options, pattern, extra = []) => {
   const result = await build(writeSeaPlace(join(dir, name), options), join(dir, name, "out"), extra);
@@ -181,6 +181,23 @@ test("with no sea area, a deck is drawn over a land cell's water outside the out
     assert.ok(far > east - 2 && far < east + 0.01, `the deck ends at x ${far}, the place's grid cells at ${east}`);
     assert.equal(deck.lists.ends.filter((e) => e.what === "place_edge").length, 1, JSON.stringify(deck.lists.ends));
   }
+});
+
+test("a block with no land in or near it is built: the sea, and the bridge over it", { timeout: 600_000 }, async () => {
+  const dir = temporaryDir();
+  const ways = [{ id: 62, points: [[140, 120], [3080, 120]], tags: { highway: "primary", bridge: "yes", layer: "1" } }];
+  const [, x, y] = OPEN.cells[8].split("/").map(Number);
+  const out = join(dir, "out");
+  const result = await build(writeSeaPlace(join(dir, "open"), { layout: "open", ways }), out, ["--grade", `--block=14/${x >> 2}/${y >> 2}`]);
+  assert.equal(result.code, 0, result.output.slice(-3000));
+  const world = JSON.parse(readFileSync(join(out, "world.json"), "utf8"));
+  assert.deepEqual([world.cells, world.car_starts], [[], []]);
+  assert.ok(deckPoints(out).some((p) => gridIdAt([p.x, p.y]) === OPEN.cells[8]), "no bridge");
+  const { problems, tiles } = checkBuiltPlace(out, projection);
+  assert.deepEqual(problems, []);
+  const sea = tiles.filter((t) => t.level === 2 && world.sea_cells.includes(t.id));
+  assert.deepEqual(sea.map((t) => t.id).sort(), world.grid_cells);
+  for (const t of sea) assert.ok(t.triangles.some((tri) => tri.key === "sea:outside" && tri.h.every((h) => h === WATER)), `${t.id}: no sea`);
 });
 
 test("a sea area refused, writing nothing: its map not in the extract (the record of the outline only); a start cell with no land", { timeout: 600_000 }, async () => {

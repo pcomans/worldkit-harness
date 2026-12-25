@@ -26,7 +26,7 @@ const WIDTH = -WEST / 4;
 const CELLS = 13;
 const blockOf = (k) => `14/${(X >> 2) + k}/${Y >> 2}`;
 
-function writePlace(dir, { extra = [], ground = () => 0, water = "none" } = {}) {
+function writePlace(dir, { extra = [], ground = () => 0, water = "none", footpaths } = {}) {
   mkdirSync(dir, { recursive: true });
   const east = WEST + CELLS * WIDTH;
   const outline = [[WEST + 5, 15], [east - 5, 15], [east - 5, 200], [WEST + 5, 200]].map(lonLat);
@@ -43,7 +43,7 @@ function writePlace(dir, { extra = [], ground = () => 0, water = "none" } = {}) 
   };
   const each = (make) => Array.from({ length: CELLS }, (_, k) => make(k, WEST + k * WIDTH));
   const ways = [
-    ...each((k, x) => way(k + 1, [[x + 30, 80], [x + WIDTH - 30, 80]], { highway: "residential" })),
+    ...each((k, x) => way(k + 1, [[x + 30, 80], [x + WIDTH - 30, 80]], { highway: k >> 2 === footpaths ? "footway" : "residential" })),
     ...each((k, x) => way(k + 101, [[x + 60, 120], [x + 80, 120], [x + 80, 140], [x + 60, 140]], { building: "yes", height: "9" }, true)),
     ...extra.map(([points, tags], k) => way(k + 201, points, tags)),
   ];
@@ -59,14 +59,15 @@ const build = (name, k, args, made) => new Promise((done) => {
   const dir = join(root, name);
   const place = writePlace(join(dir, "input"), made);
   const env = { ...process.env, WK_CACHE_ROOT: join(dir, "cache"), WK_CACHE_REMOTE: "", WK_PUBLIC_BUILD_CACHE: "off" };
-  execFile(process.execPath, [BUILD, place, join(dir, "out"), "--grade", `--start=16/${X + 4 * k}/${Y}`, ...args], { cwd: dir, env, maxBuffer: 64 * 2 ** 20 }, (error, stdout, stderr) => {
+  execFile(process.execPath, [BUILD, place, join(dir, "out"), "--grade", ...args], { cwd: dir, env, maxBuffer: 64 * 2 ** 20 }, (error, stdout, stderr) => {
     assert.equal(error, null, `${name}: ${stdout.slice(-1500)}${stderr.slice(-1500)}`);
     const tiles = join(dir, "out", "tiles");
     const mine = readdirSync(tiles, { recursive: true }).filter((file) => {
       const [, L, x] = /[/\\](1[678])[/\\](\d+)[/\\]\d+\.glb$/.exec(file)?.map(Number) ?? [];
       return L && x >> (L - 14) === (X >> 2) + k;
     });
-    done({ sections: Number(/^road sections: (\d+) solved/m.exec(stdout)[1]), tiles: Object.fromEntries(mine.map((file) => [file, readFileSync(join(tiles, file)).toString("base64")])) });
+    const { car_starts } = JSON.parse(readFileSync(join(dir, "out", "world.json"), "utf8"));
+    done({ car_starts, sections: Number(/^road sections: (\d+) solved/m.exec(stdout)[1]), tiles: Object.fromEntries(mine.map((file) => [file, readFileSync(join(tiles, file)).toString("base64")])) });
   });
 });
 const same = (block, whole) => {
@@ -92,4 +93,10 @@ test("what runs past a block's ring is drawn in it as in the whole place: a stre
   };
   const [whole, block] = await Promise.all([build("whole-past", 1, [], made), build("block-past", 1, [`--block=${blockOf(1)}`], made)]);
   same(block, whole);
+});
+
+test("a block with no road for the car is built, with no start: nobody has to know which blocks have one", { timeout: 300_000 }, async () => {
+  const { car_starts, tiles } = await build("block-roadless", 1, [`--block=${blockOf(1)}`], { footpaths: 1 });
+  assert.deepEqual(car_starts, []);
+  assert.ok(Object.keys(tiles).length >= 4 * 5);
 });

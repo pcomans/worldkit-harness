@@ -85,9 +85,9 @@ test("a machine lost while it is set up is followed by another", async () => {
 });
 
 test("a machine that builds the block another way is neither followed nor stopped", async () => {
-  const { box, did, drives } = made([[`saved 1\n${DONE}`]], `${ARGS} --start=16/24/8`);
+  const { box, did, drives } = made([[`saved 1\n${DONE}`]], ARGS.replace("--block=", "--made-up --block="));
   drives.set(DRIVE, { currentSandboxName: "m0" });
-  await assert.rejects(buildBlock(box, order(), 0), /m0 is building this block with .*--start=16\/24\/8, not /);
+  await assert.rejects(buildBlock(box, order(), 0), /m0 is building this block with .*--made-up .*, not /);
   assert.deepEqual(did, []);
 });
 

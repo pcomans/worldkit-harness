@@ -118,8 +118,8 @@ Paths in commands and in `sources.json` are relative to the repository root.
 
 1. **New place only:** writes a skeleton `place.json`: origin at the clip
    polygon's centroid, the default `terrain_grid_m` (1) and `chunk_size_m`
-   (128), data under `data/`. (No spawn: the build starts the car in the
-   cell it is given, `--start`.)
+   (128), data under `data/`. (No spawn: the build starts the car on a
+   road it picks.)
 2. **OSM:** the map snapshot is settled first (The map snapshot, below):
    the one the place's `sources.json` records, or with `--latest-snapshot`
    Geofabrik's newest; a place recording none is refused unless the run

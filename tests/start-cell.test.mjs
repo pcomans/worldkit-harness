@@ -1,8 +1,8 @@
 // The start cell (pipeline/build-slice.mjs): without --start the car starts
-// in the middle of the place's cells taken in sorted order, the same order
+// in the cell with a road nearest the middle of the place's cells in sorted order, the same order
 // whether or not the place has a sea area and whatever order the cells are
 // given in; with --start, in the cell given. The build prints one line
-// naming the start cell and why, and world.json car_start.cell records it.
+// naming the start cell, and world.json car_start.cell records it.
 //
 // A made-up land-only place (no sea area, no water level) on the synthetic
 // origin (open ocean), its outline over four cells of one x4 block: SW
@@ -70,10 +70,10 @@ function writePlace(dir, highway = "residential") {
 const build = (place, out, extra = []) => new Promise((done) => {
   execFile(process.execPath, [BUILD, place, out, ...extra], { maxBuffer: 64 * 2 ** 20 }, (error, stdout, stderr) => done({ code: error ? error.code : 0, stdout, output: `${stdout}${stderr}` }));
 });
-const startLines = (stdout) => stdout.split("\n").filter((line) => line.startsWith("start cell"));
+const startLines = (stdout) => stdout.split("\n").filter((line) => line.startsWith("car start"));
 const carStart = (out) => JSON.parse(readFileSync(join(out, "world.json"), "utf8")).car_start;
 
-test("a land-only place starts in the middle of its sorted cells, in any order given, or in the cell --start gives; one line says which and why", { timeout: 300_000 }, async () => {
+test("a land-only place starts in the middle of its sorted cells, in any order given, or in the cell --start gives; one line says which", { timeout: 300_000 }, async () => {
   const sorted = Object.values(CELLS).sort();
   const middle = sorted[Math.floor(sorted.length / 2)];
   // The case tells the two orders apart: sorted, the middle is N; column by
@@ -98,26 +98,26 @@ test("a land-only place starts in the middle of its sorted cells, in any order g
 
   // Without --start: the middle of the four sorted cells, said, and in world.json.
   assert.equal(carStart(join(dir, "plain")).cell, middle);
-  assert.deepEqual(startLines(plain.stdout), [`start cell: ${middle} (the default: the middle of the 4 cells built, sorted; --start=<code> picks another)`]);
+  assert.deepEqual(startLines(plain.stdout), [`car start: ${middle}`]);
   // The same cells listed in another order: the same start.
   assert.equal(carStart(join(dir, "listed")).cell, middle);
-  assert.deepEqual(startLines(listed.stdout), [`start cell: ${middle} (the default: the middle of the 4 cells built (with land in the grid cells built), sorted; --start=<code> picks another)`]);
+  assert.deepEqual(startLines(listed.stdout), [`car start: ${middle}`]);
   // With --start: that cell.
   assert.equal(carStart(join(dir, "given")).cell, CELLS.N);
-  assert.deepEqual(startLines(given.stdout), [`start cell: ${CELLS.N} (given by --start)`]);
+  assert.deepEqual(startLines(given.stdout), [`car start: ${CELLS.N}`]);
   // world.json cells: the hand work's cells built, sorted, without the "+" (what the suspect finder files its lists by).
   for (const name of ["plain", "listed", "given"]) assert.deepEqual(JSON.parse(readFileSync(join(dir, name, "world.json"), "utf8")).cells, sorted.map((c) => c.replace("+", "")), name);
   // world.json grid_cells: the grid cells built, the same in each.
   for (const name of ["listed", "given"]) assert.deepEqual(JSON.parse(readFileSync(join(dir, name, "world.json"), "utf8")).grid_cells, gridCells, name);
 });
 
-test("a place with no vehicle road gets no start: the build refuses, naming the start cell, and writes no world tree (no walking start, nothing guessed)", { timeout: 300_000 }, async () => {
+test("a place with no vehicle road gets no start: the build refuses and writes no world tree (no walking start, nothing guessed)", { timeout: 300_000 }, async () => {
   const dir = temporaryDir();
   // The same place, its streets footways: nothing a car may drive on.
   const place = writePlace(join(dir, "place"), "footway");
   const run = await build(place, join(dir, "out"));
   assert.notEqual(run.code, 0, run.output.slice(-3000));
-  assert.match(run.output, new RegExp(`Error: the start cell ${CELLS.E} has no stretch of vehicle road on the ground the car may use: pass --start=<a cell with one>`, "u"));
+  assert.match(run.output, /Error: no cell built has a stretch of vehicle road on the ground the car may use/u);
   assert.doesNotMatch(run.stdout, /^step: the ground graded/m, "refused only after the long steps");
   assert.equal(existsSync(join(dir, "out", "tiles", "tileset.json")), false, "a world tree was written");
   assert.equal(existsSync(join(dir, "out", "world.json")), false, "world.json was written");

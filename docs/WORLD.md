@@ -23,7 +23,7 @@ from source geometry before rounding local mesh coordinates.
 | Operation | Address or input |
 | --- | --- |
 | Build a subset | `--cells=16/54614/47442,16/54615/47442` |
-| Choose a car start during build | `--start=16/54614/47442` selects a built land cell with a usable vehicle road |
+| Choose where the game begins | Nothing to do: the build picks a road the car may use near the middle. `--start=16/54614/47442` names another cell of a whole place. A block's build takes none |
 | Inspect the build | `world.json.grid_cells` includes accepted sea cells. `world.json.cells` is the sorted land subset used for review lists. |
 | Select a position in the player | `--at <lat,lon>` starts at a point. |
 | Locate a tile on disk | For an address with content use [contentUri](../pipeline/lib/quad-grid.mjs). The east subtree subtracts `2^L` from global x for storage. Built open water has no file. |
@@ -330,10 +330,13 @@ places, data or tools, by the record each build keeps (`complete.json`), a
 block built without a neighbouring cell the world has, any two tiles whose
 shared side differs, open water included, and any tile at a block's side that
 the two blocks' builds draw more than 3 cm apart, as near as a T0 tile keeps
-to its surface: two builds add up the same numbers in another order. It names neighbouring blocks that
+to its surface: two builds add up the same numbers in another order. (Ground:
+in the half of the tile next to the block. A road is graded a little
+differently at the ring's outer side, and that fades on the way in.) It names neighbouring blocks that
 were not given: the world ends there.
 
-Only blocks with land are built. The join makes the rest of the place's sea
+Blocks with land are built, and blocks of sea that something is drawn in, a
+bridge say: the join names those it lacks. It makes the rest of the place's sea
 itself, from the list of sea cells in each build's `todo.json`
 ([sea-tiles.mjs](../pipeline/lib/sea-tiles.mjs)).
 

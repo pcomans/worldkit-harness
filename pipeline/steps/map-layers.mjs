@@ -173,8 +173,9 @@ export function mapLayers({
   // passage), an area, drawn as nothing by a stated rule, or no class. A
   // value with no class fails the build, its ways named: a road type the
   // rules do not know is a listed fault, never a silent hole.
-  const clipBox = bounds(clip);
-  const featureInPlace = (f) => (f.line
+  // A block that is only sea has no land for a feature to be on.
+  const clipBox = clip.length ? bounds(clip) : null;
+  const featureInPlace = (f) => clipBox != null && (f.line
     ? boundsOverlap(bounds([[f.line]]), clipBox) && clipLine(f.line, clip).length > 0
     : boundsOverlap(bounds(f.area), clipBox) && (f.area.some((polygon) => polygon[0].some((p) => pointInMultiPolygon(p, clip))) || pointInMultiPolygon(clip[0][0][0], f.area)));
   // What the map puts below the ground (classify.mjs belowGround,
