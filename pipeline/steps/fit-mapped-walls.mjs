@@ -45,7 +45,7 @@ export function wallSurvey({ placePath, mapFeatures }, graded) {
 function runFit(place, work, site) {
   const script = resolve(import.meta.dirname, "../walls/regular.py");
   const code = solverVersion("walls");
-  const expected = execFileSync("python3", ["-IB", script, "--key", place, code], {encoding:"utf8"}).trim();
+  const expected = execFileSync("python3", ["-IB", script, "--plan", place, work, code], {encoding:"utf8", stdio: ["ignore", "pipe", "inherit"]}).trim().split("\n").at(-1);
   const address = digest(JSON.stringify([expected,site.downloadId]));
   const file = solveFile(site.place, "walls", address);
   using transaction = mkdtempDisposableSync(join(dirname(file), ".walls-"));

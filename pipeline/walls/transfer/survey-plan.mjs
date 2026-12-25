@@ -1,4 +1,7 @@
 // Convert the place's plan and survey transform to the observation frame.
+// All that the fit takes from the map and the place's settings is in the files
+// written here, and a saved fit's key holds them (fit_cache.py), so an edit to
+// the code that writes them costs a new fit only if it changes one of them.
 import fs from "node:fs";
 import { dirname, join } from "node:path";
 import {
@@ -10,6 +13,7 @@ import {
   planTransform,
 } from "../../lib/point-cloud.mjs";
 import { terrainInputs } from "./source.mjs";
+import { readTerrainGrid } from "../../lib/terrain-raster.mjs";
 import { readOsmFeatures } from "../../lib/osm.mjs";
 import {
   belowGround,
@@ -43,7 +47,7 @@ function convert(placePath, dest) {
   const proj = createProjection(place.origin);
   const features = readOsmFeatures(resolve(base, place.osm), proj, place.road_surveys);
   const s = findStructures(features);
-  const raisedTypes = {}, wallKeys = [];
+  const raisedTypes = {}, wallKeys = [], height = {}, min_height = {};
   const buildings = [],
     piers = [],
     ways = [],
@@ -54,7 +58,11 @@ function convert(placePath, dest) {
     const tags = f.tags,
       key = f.source_key;
     if (tags.barrier === "wall" || tags.barrier === "retaining_wall") {
-      if (isSurfaceWall(f)) wallKeys.push(key);
+      if (!isSurfaceWall(f)) continue;
+      wallKeys.push(key);
+      const [top, bottom] = [parseMetres(tags.height), parseMetres(tags.min_height)];
+      if (top) height[key] = top;
+      if (bottom !== null) min_height[key] = bottom;
       continue;
     }
     const v = classify(f);
@@ -103,7 +111,12 @@ function convert(placePath, dest) {
     "open-line piers retained in the production base only.",
   );
   save("scale.json", metresPerDegree(place.origin.lat));
-  save("terrains.json", terrainInputs(place, source));
+  save("heights.json", { height, min_height });
+  save("terrains.json", terrainInputs(place, source).map((row) => {
+    // The same geographic frame, raster tie point and no-data interpretation as the place.
+    const { value, ...grid } = readTerrainGrid(resolve(base, row.file));
+    return { ...row, grid };
+  }));
   const path = resolve(base, source.point_cloud.folder, "ept.json");
   const e = readEpt(path);
   if (e.dataType !== "laszip")
@@ -170,13 +183,5 @@ function convert(placePath, dest) {
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-) {
-  if (["wall-heights", "wall-bases"].includes(process.argv[2])) {
-    const base = process.argv[2] === "wall-bases";
-    const tags = JSON.parse(fs.readFileSync(0));
-    const heights = Object.entries(tags)
-      .map(([key, value]) => [key, parseMetres(value)])
-      .filter(([, h]) => Number.isFinite(h) && (base ? h >= 0 : h > 0));
-    process.stdout.write(JSON.stringify(Object.fromEntries(heights)));
-  } else convert(...process.argv.slice(2));
-}
+)
+  convert(...process.argv.slice(2));

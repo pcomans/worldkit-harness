@@ -134,16 +134,16 @@ export function solverSources(root, group) {
       if (path.endsWith(".mjs")) trace(path);
       else add(path);
     }
-    for (const entry of ["pipeline/steps/fit-mapped-walls.mjs", "tools/lib/point-cloud-fetch.mjs",
-      "pipeline/walls/transfer/source.mjs", "pipeline/walls/transfer/survey-plan.mjs"]) trace(entry);
+    // Its key holds what it takes from the map and the survey (fit_cache.py),
+    // so what prepares those is not bound, nor what calls it.
   } else if (group === "grading") {
     for (const step of ["read-site", "read-world", "map-layers", "grade-ground"])
       trace("pipeline/steps/" + step + ".mjs");
   } else throw Error("Unknown producer group " + group);
   // How a saved result is written and read back.
   add("pipeline/lib/solution-archive.mjs");
-  if (!local) {
-    // Their steps read files and are handed values no key holds: what calls
+  if (group === "grading") {
+    // Its steps read files and are handed values no key holds: what calls
     // them is bound too, and the table tile-meshes.mjs reads.
     add("pipeline/solve-place.mjs");
     add("assets/materials.json");

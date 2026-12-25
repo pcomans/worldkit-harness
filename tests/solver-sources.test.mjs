@@ -103,7 +103,14 @@ test("saved roads, ground and walls outlive edits to the build after them, and n
   };
   for (const name of ["pipeline/build-world.mjs", "pipeline/tile-worker.mjs", "pipeline/lib/checkpoints.mjs", "pipeline/lib/grade-gate-areas.mjs", "pipeline/steps/check-roads.mjs", "pipeline/steps/build-decks.mjs"])
     assert.deepEqual(changed(name), [false, false], name);
-  assert.deepEqual(changed("pipeline/solve-place.mjs"), [true, true]);
+  assert.deepEqual(changed("pipeline/solve-place.mjs"), [true, false]);
+  // What prepares the map for the wall fit: its key holds the result instead.
+  for (const name of ["pipeline/lib/decks.mjs", "pipeline/lib/place.mjs", "pipeline/lib/osm.mjs", "pipeline/lib/structures.mjs"])
+    assert.deepEqual(changed(name), [true, false], name);
+  for (const name of ["pipeline/walls/transfer/survey-plan.mjs", "pipeline/steps/fit-mapped-walls.mjs", "tools/lib/point-cloud-fetch.mjs"])
+    assert.equal(changed(name)[1], false, name);
+  for (const name of ["pipeline/walls/transfer/observe.py", "pipeline/walls/fit/crest.py", "pipeline/walls/kernels/skin.cpp", "pipeline/walls/fit/class.mjs", "pipeline/lib/barrier-tops.mjs", "pipeline/lib/solution-archive.mjs"])
+    assert.equal(changed(name)[1], true, name);
 });
 
 test("a saved window outlives edits to the build round it, and none to how it is meshed or stored", () => {

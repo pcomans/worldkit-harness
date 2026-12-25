@@ -5,7 +5,6 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { readExtractRecord } from "../../lib/extract-record.mjs";
 import { terrainAreas } from "../../lib/place.mjs";
-import { readTerrainGrid } from "../../lib/terrain-raster.mjs";
 import { readOsmFeatures } from "../../lib/osm.mjs";
 import { createProjection } from "../../lib/projection.mjs";
 
@@ -89,14 +88,10 @@ if (
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   const [action, file] = process.argv.slice(2);
-  if (action === "grid") {
-    // Use the same geographic frame, raster tie point and no-data interpretation as the place.
-    const { value, ...grid } = readTerrainGrid(file);
-    console.log(JSON.stringify(grid));
-  } else if (action === "bridges") {
+  if (action === "bridges") {
     const identity = JSON.parse(fs.readFileSync(0));
     console.log(JSON.stringify(bridgeOutlines(file, identity)));
   } else if (action === "identity")
     console.log(JSON.stringify(placeIdentity(file)));
-  else throw Error("Expected grid TERRAIN, identity PLACE or bridges OSM");
+  else throw Error("Expected identity PLACE or bridges OSM");
 }

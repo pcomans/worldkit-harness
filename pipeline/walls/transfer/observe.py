@@ -381,36 +381,22 @@ def wall_roles(tags):
     return {k: tags[k] for k in fields if k in tags}
 
 
-def wall_heights(inventory):
+def wall_heights(inventory, parsed):
     """OSM height describes a dimension. Never treat it as elevation."""
     tags = {
         k: r["tags"]["height"] for k, r in inventory.items() if "height" in r["tags"]
     }
-    if not tags:
-        return {}
-
-    def metres(values, command):
-        return json.loads(
-            sp.check_output(
-                ["node", Path(__file__).with_name("survey-plan.mjs"), command],
-                input=json.dumps(values, allow_nan=False).encode(),
-            )
-        )
-
-    measured = metres(tags, "wall-heights")
-    lower = {
-        k: inventory[k]["tags"]["min_height"]
-        for k in measured
-        if "min_height" in inventory[k]["tags"]
-    }
-    if lower:
-        starts = metres(lower, "wall-bases")
-        for k in lower:
-            if k not in starts or starts[k] >= measured[k]:
-                raise ValueError(
-                    f"{k}: inconsistent or unparseable min_height and height"
-                )
-            measured[k] -= starts[k]
+    # The map's heights are by way. A run cut from one (surveyed_runs) names it.
+    tops, starts = parsed["height"], parsed["min_height"]
+    ways = {k: inventory[k].get("source", k) for k in tags}
+    measured = {k: tops[way] for k, way in ways.items() if way in tops}
+    for k in measured:
+        if "min_height" not in inventory[k]["tags"]:
+            continue
+        start = starts.get(ways[k])
+        if start is None or start >= measured[k]:
+            raise ValueError(f"{k}: inconsistent or unparseable min_height and height")
+        measured[k] -= start
     for key in sorted(tags.keys() - measured.keys()):
         print("Unparsed wall height", key, repr(tags[key]), flush=True)
     return measured
@@ -495,7 +481,7 @@ def share_map(here, ctx, inventory, boxes, zones, origin, scale, groups, develop
     cells = [sh.box(*(np.array(c) - 600), *(np.array(c) + 600)) for c in tiles.values()]
     assert abs(sh.union_all(cells).area - 1440000 * len(cells)) < 0.01
     src = list(inventory.items())
-    dimensions = wall_heights(inventory)
+    dimensions = wall_heights(inventory, read(here / "field/heights.json"))
     w = {}
     net = {}
     for k, v in src:
@@ -631,17 +617,16 @@ def share_map(here, ctx, inventory, boxes, zones, origin, scale, groups, develop
     return groups
 
 
-def read_grid(path):
-    info = source_info("grid", path)
+def read_grid(path, info):
     grid = tifffile.imread(path, out="memmap")
     if grid.shape != (info["height"], info["width"]):
         raise ValueError(f"Unexpected raster shape {path}")
     return grid, info
 
 
-def dem(here, paths, origin, scale):
+def dem(here, rasters, origin, scale):
     tiles = read(here / "whole/ledger/tilexy.json")
-    grids = [read_grid(path) for path in paths]
+    grids = [read_grid(path, info) for path, info in rasters]
     ex, ny = scale * 0.000004491576420597607
     w, h = round(1398 / ex), round(1398 / ny)
     table = {}
@@ -935,6 +920,21 @@ def cloud(here, folder, sources, scale, origin):
     )
 
 
+def plan(place, here):
+    """Write what the fit takes from the map. Return the digest of each file."""
+    field = here / "field"
+    field.mkdir(parents=True)
+    sp.run(
+        ["node", Path(__file__).with_name("survey-plan.mjs"), place, field],
+        check=True,
+    )
+    return planned(here)
+
+
+def planned(here):
+    return {p.name: digest(p) for p in sorted((here / "field").iterdir())}
+
+
 def prepare(base, here, groups, development):
     here = here.resolve()
     place_file = (base / "place.json" if base.is_dir() else base).resolve()
@@ -949,11 +949,6 @@ def prepare(base, here, groups, development):
     folder = base / sources["point_cloud"]["folder"]
     identity = source_info("identity", place_file)
     field = here / "field"
-    field.mkdir(parents=True)
-    sp.run(
-        ["node", Path(__file__).with_name("survey-plan.mjs"), place_file, field],
-        check=True,
-    )
     scale = np.array(read(field / "scale.json"))
     origin = np.array([place["origin"][k] for k in ("lon", "lat")])
     areas = place.get("areas")
@@ -983,7 +978,7 @@ def prepare(base, here, groups, development):
         groups,
         development,
     )
-    dem(here, [base / row["file"] for row in terrains], origin, scale)
+    dem(here, [(base / row["file"], row["grid"]) for row in terrains], origin, scale)
     cloud(here, folder, sources, scale, origin)
     if source_info("identity", place_file) != identity:
         raise ValueError("Source changed while converting the survey")
@@ -1020,4 +1015,6 @@ if __name__ == "__main__":
     )
     parser.add_argument("--train-count", type=int, required=True)
     args = parser.parse_args()
+    place = args.place / "place.json" if args.place.is_dir() else args.place
+    plan(place.resolve(), args.output.resolve())
     prepare(args.place, args.output, read(args.groups), args.train_count)

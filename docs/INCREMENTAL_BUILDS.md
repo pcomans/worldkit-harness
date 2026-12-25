@@ -244,7 +244,13 @@ and to the formulas between the survey's heights and the fit
 heights. Most of the time roads take is in their sections, so an edit to
 the loading steps reads the place's roads again but solves few of them.
 
-The place's roads, the field and the walls get heights through functions of the
+The wall fit takes what it needs from the map and the place's settings from a
+few files ([survey-plan.mjs](../pipeline/walls/transfer/survey-plan.mjs)), made
+in seconds before every fit. Its key holds them, the survey's identity and the
+fitter's own code. The code that makes them can change, and a saved fit stays
+good while they come out the same.
+
+The place's roads and the field get heights through functions of the
 steps that call them. Their keys do not hold those heights, so they stay
 bound to the whole of those steps, and to [solve-place.mjs](../pipeline/solve-place.mjs),
 which runs them. The rest of the build ([build-world.mjs](../pipeline/build-world.mjs))
@@ -255,7 +261,8 @@ A change to a footprint can invalidate terrain even when the code is identical.
 | Source edit between invocations | Grading group | Road sections | Wall fit | Windows |
 | --- | --- | --- | --- | --- |
 | Façade generation in `look-facade.mjs` | Reuse | Reuse | Reuse | Reuse |
-| Placing objects in `street-objects.mjs` | Recompute | Reuse | Recompute | Reuse |
+| Placing objects in `street-objects.mjs` | Reuse | Reuse | Reuse | Reuse |
+| Bridges in `decks.mjs` | Recompute | Reuse | Reuse | Reuse |
 | Road fit in `way-fit.mjs` | Recompute | Recompute | Reuse | Reuse |
 | Wall subprocess in `walls/fit/class.mjs` | Reuse | Reuse | Recompute | Reuse |
 | Shared rules in `classify.mjs` | Recompute | Recompute | Recompute | Reuse |
@@ -276,8 +283,8 @@ Tile assembly, placement and validation still run.
   execution, run from [a copy](#a-builds-own-copy-of-the-code).
 - **Keep uncertain dependencies together.** All three groups include the Node
   version, platform, architecture, the archive format and the installed files
-  of each package they import, with the packages those declare. Grading and
-  walls include the build entry point and the material table too. This can
+  of each package they import, with the packages those declare. Grading
+  includes the build entry point and the material table too. This can
   invalidate more than necessary. Nested installations that could shadow a package
   and unsupported dynamic imports stop lookup. When adding a subprocess,
   a non-imported data file or a new producer step, register its inputs

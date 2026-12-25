@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import solve
 import fit_cache
-from transfer.observe import prepare, source_info
+from transfer.observe import plan, planned, prepare, source_info
 
 
 def fit(place: Path, work: Path, cache: Path, code: str):
@@ -24,7 +24,7 @@ def fit(place: Path, work: Path, cache: Path, code: str):
         raise ValueError("Use a separate private scratch directory")
     source, fitted = work / "observations", work / "fitted"
     identity = source_info("identity", place)
-    key = fit_cache.solve_key(identity, code)
+    key = fit_cache.solve_key(identity, planned(source), code)
     reused = fit_cache.restore(cache, key, place, fitted)
     if not reused:
         if not prepare(place, source, groups=None, development=None):
@@ -61,8 +61,11 @@ if __name__ == "__main__":
     if sys.argv[1] == "--toolchain":
         print(json.dumps(fit_cache.toolchain(sys.stdin.read())))
         sys.exit()
-    if sys.argv[1] == "--key":
-        print(fit_cache.solve_key(source_info("identity", Path(sys.argv[2])), sys.argv[3]))
+    if sys.argv[1] == "--plan":
+        # Prepare the map in the private working directory. Print the fit's key alone.
+        place, work = (Path(p).resolve() for p in sys.argv[2:4])
+        files = plan(place, work / "observations")
+        print(fit_cache.solve_key(source_info("identity", place), files, sys.argv[4]))
         sys.exit()
     place, work, cache = map(Path, sys.argv[1:4])
     summary = fit(place.resolve(), work.resolve(), cache, sys.argv[4])

@@ -35,8 +35,10 @@ def toolchain(requirements=None):
     ]
 
 
-def solve_key(identity, code):
-    raw = json.dumps([identity, code, toolchain()], sort_keys=True, allow_nan=False)
+def solve_key(identity, plan, code):
+    # The survey, what the fit takes from the map (observe.plan), and the
+    # fitter's own code. What prepares the map is not in it, only its result.
+    raw = json.dumps([identity, plan, code, toolchain()], sort_keys=True, allow_nan=False)
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
