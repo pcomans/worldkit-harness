@@ -1,6 +1,6 @@
 // Turns OSM tags into what the pipeline emits. Unknown tags emit nothing.
 
-import { objectKind } from "./street-objects.mjs";
+import { objectKind } from "./object-kinds.mjs";
 import { compareSourceKeys } from "./util.mjs";
 
 // Highway values drawn as road ribbons. A vehicle road's value is the
@@ -340,7 +340,7 @@ function classifyPoint({ tags }) {
   if (OPENING_BARRIERS.includes(tags.barrier)) {
     return { kind: "opening", width_m: positiveMetres(tags.width, 0.3, 20) ?? DEFAULT_OPENING_WIDTH_M };
   }
-  // A street object (street-objects.mjs OBJECT_KINDS, the one kind table):
+  // A street object (object-kinds.mjs OBJECT_KINDS, the one kind table):
   // drawn or listed by the build's own judgement of it (judgeObjects).
   const object = objectKind(tags);
   return object ? { kind: "object", object_kind: object.kind } : null;

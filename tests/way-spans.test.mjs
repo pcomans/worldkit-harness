@@ -1,6 +1,8 @@
 // Long roads fitted in sections (docs/GRADING.md, Spans and joints): what an
 // edit can change is known before the solve, nothing else changes, the edit
 // is made in full, and edits solved apart compose.
+import { passageGround } from "../pipeline/lib/passages.mjs";
+import { passageGroundOf, roadGround, surveyHeightOf } from "../pipeline/lib/road-ground.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fingerprint } from "../pipeline/lib/solve-cache.mjs";
@@ -244,4 +246,35 @@ test("separate height fits still need an overlap check across their drawn edges"
   assert.equal(reports[0].measure, "overlap");
   assert.deepEqual(reports[0].ways.toSorted(), ["w1", "w2"]);
   assert(Math.abs(Math.abs(reports[0].value) - 0.12) < 1e-9);
+});
+
+test("the key of a road through a building passage holds the survey beside the passage, which it still reads", () => {
+  const G = 1;
+  const line = [[0.3, 0.2], [60.3, 0.7]];
+  const way = { source_key: "w1", line, width_m: 6, road_class: "residential" };
+  const inside = [[20.3, -10], [32.6, -10], [32.6, 10], [20.3, 10]];
+  const settings = { gridM: G, limits: DEFAULT_LIMITS, surveyM: G, noiseM: 0.02 };
+  const fitted = (raised) => {
+    const survey = surveyHeightOf({ vertexElevation: (i, j) => 10 + 0.02 * i + 0.01 * j + 0.05 * Math.sin(i / 3) + (raised?.[0] === i && raised[1] === j ? 0.3 : 0) }, G);
+    const { nodes } = passageGround([{ key: "w1", line }], [[inside]], survey).ways.get("w1");
+    const ground = roadGround({ survey, profiles: new Map(), passages: new Map([["w1", passageGroundOf([nodes])]]), covered: new Map() });
+    const [keys, results] = [[], []];
+    fitWays([way], ground, settings, { groundOf: () => [null, [nodes]], reuse: (inputs, solve) => {
+      const result = solve();
+      keys.push(fingerprint(inputs()));
+      results.push(fingerprint(result));
+      return result;
+    } });
+    return { key: keys.join(), result: results.join() };
+  };
+  const before = fitted(null);
+  let moved = 0;
+  // The survey's nodes by the passage's two mouths.
+  for (const i of [20, 21, 32, 33]) for (let j = -3; j <= 4; j += 1) {
+    const after = fitted([i, j]);
+    if (after.result === before.result) continue;
+    moved += 1;
+    assert.notEqual(after.key, before.key, `node ${i}, ${j}`);
+  }
+  assert.ok(moved >= 7, `${moved} nodes move the road`);
 });

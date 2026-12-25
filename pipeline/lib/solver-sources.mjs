@@ -50,7 +50,7 @@ function dependencies(name, bytes, sha) {
  * SHA-256]] }. */
 export function solverSources(root, group) {
   const files = new Map();
-  const local = group === "window" || group === "partition"; // read their key alone
+  const local = ["window", "partition", "section"].includes(group); // read their key alone
   function add(name) {
     const bytes = readFileSync(member(root, name));
     files.set(name, digest(bytes));
@@ -106,7 +106,7 @@ export function solverSources(root, group) {
       if (ref.checkout) { trace(ref.checkout); continue; }
       if (isBuiltin(ref)) {
         // What a window's key does not hold, its mesher may not reach.
-        if (local) throw Error(`${name}: the terrain ${group === "window" ? "mesher" : "partition"} must not import ${ref}: a saved ${group} is bound to its key and its code alone`);
+        if (local) throw Error(`${name}: the ${{ window: "terrain mesher", partition: "terrain partition", section: "road fit" }[group]} must not import ${ref}: a saved ${group} is bound to its key and its code alone`);
         continue;
       }
       if (ref.startsWith("./") || ref.startsWith("../")) {
@@ -122,6 +122,11 @@ export function solverSources(root, group) {
     trace("pipeline/lib/mesh-inputs.mjs");
   } else if (group === "partition") {
     trace("pipeline/lib/cut-band.mjs");
+  } else if (group === "section") {
+    // Its key holds its drawing, the heights under it, what makes its ground
+    // differ from the survey and its hosts (way-fit.mjs inputsOf).
+    trace("pipeline/lib/way-fit.mjs");
+    trace("pipeline/lib/road-ground.mjs");
   } else if (group === "walls") {
     for (const path of globSync(["pipeline/walls/*.py", "pipeline/walls/requirements.txt",
       "pipeline/walls/fit/*.{py,mjs}", "pipeline/walls/kernels/*.cpp",

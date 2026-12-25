@@ -14,6 +14,7 @@
 
 import { stationFrame } from "./station-frame.mjs";
 import { DRAW_OVER_GROUND_M, STACKED_M, layerOf, lineDigest, readMeasurement, stationsOf, underDeck } from "./decks.mjs";
+import { profileAt } from "./road-ground.mjs";
 import { invariant, round3 } from "./util.mjs";
 
 export const DECK_PROFILE_FILE = "profile.json";
@@ -48,15 +49,6 @@ export function validateDeckProfile(body, label) {
     if (k > 0) invariant(st[0] > body.stations[k - 1][0], `${where}: not after the station before it (${body.stations[k - 1][0]} m): stations in order along the way`);
   });
   return body;
-}
-
-// The profile's height at s, straight between its stations (s within them).
-function profileAt(stations, s) {
-  let k = 1;
-  while (k < stations.length - 1 && stations[k][0] < s) k += 1;
-  if (stations.length === 1) return stations[0][1];
-  const [a, b] = [stations[k - 1], stations[k]];
-  return a[1] + ((b[1] - a[1]) * (s - a[0])) / (b[0] - a[0]);
 }
 
 /**
@@ -176,23 +168,4 @@ export function groundedRuns({ key, line, stations, surveyAt, moveLimit }) {
   if (all.length - 1 - b >= 2) runs.push({ from_m: all[b + 1].s, to_m: all.at(-1).s });
   invariant(runs.length < 2, `${key}: a ground road with a hand profile on the ground at both ends (${runs.map((r) => `${round3(r.from_m)}–${round3(r.to_m)} m`).join(" and ")}), raised between: not built (docs/DECKS.md, A ground road under a deck)`);
   return runs;
-}
-
-/** The profile's height under plan point p: at p's foot on the way's line (the profile is level across). */
-export function profileGroundOf(line, stations) {
-  const S = [0];
-  for (let k = 1; k < line.length; k += 1) S.push(S[k - 1] + Math.hypot(line[k][0] - line[k - 1][0], line[k][1] - line[k - 1][1]));
-  return (x, y) => {
-    let best = { s: 0, d: Infinity };
-    for (let k = 1; k < line.length; k += 1) {
-      const [a, b] = [line[k - 1], line[k]];
-      const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-      const l2 = dx * dx + dy * dy;
-      if (l2 === 0) continue;
-      const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l2));
-      const d = Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy);
-      if (d < best.d) best = { s: S[k - 1] + t * Math.sqrt(l2), d };
-    }
-    return profileAt(stations, best.s);
-  };
 }

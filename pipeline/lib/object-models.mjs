@@ -18,7 +18,7 @@
 // one stops the build, naming the variant.
 
 import { closedSolidFaults, signedVolume } from "./solid-checks.mjs";
-import { OBJECT_KINDS } from "./street-objects.mjs";
+import { OBJECT_KINDS } from "./object-kinds.mjs";
 import { round3 } from "./util.mjs";
 
 // Triangle budgets per kind: [floor, ceiling].

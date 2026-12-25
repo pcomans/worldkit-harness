@@ -8,7 +8,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { FLAGS, OBJECT_KINDS, chooseVariant, headingUnits, judgeObjects, objectKind, readDirection } from "../pipeline/lib/street-objects.mjs";
+import { OBJECT_KINDS, objectKind } from "../pipeline/lib/object-kinds.mjs";
+import { FLAGS, chooseVariant, headingUnits, judgeObjects, readDirection } from "../pipeline/lib/street-objects.mjs";
 
 const box = (x0, y0, x1, y1) => [[[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]]];
 const point = (id, at, tags) => ({ id, at, tags });

@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { distanceToLine, pointInMultiPolygon, ribbonParts } from "../lib/geometry.mjs";
 import { groundUnder, keysInDisc } from "../lib/slice.mjs";
-import { OBJECT_KINDS, headingUnits, judgeObjects } from "../lib/street-objects.mjs";
+import { OBJECT_KINDS } from "../lib/object-kinds.mjs";
+import { headingUnits, judgeObjects } from "../lib/street-objects.mjs";
 import { treePoints } from "../lib/derive-trees.mjs";
 import { readTreeModels } from "../lib/tree-models.mjs";
 import { round3 } from "../lib/util.mjs";

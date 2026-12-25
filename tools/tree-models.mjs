@@ -30,7 +30,7 @@ import { fileURLToPath } from "node:url";
 
 import { TREE_ASSETS } from "../pipeline/lib/tree-species.mjs";
 import { TREE_MODELS_DIR, TREE_MODELS_FILE, TREE_MODELS_FORMAT, TREE_MODELS_VERSION, readTreeModels } from "../pipeline/lib/tree-models.mjs";
-import { OBJECT_KINDS } from "../pipeline/lib/street-objects.mjs";
+import { OBJECT_KINDS } from "../pipeline/lib/object-kinds.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const EXPORT = join(ROOT, "tools/lib/tree_export.py");

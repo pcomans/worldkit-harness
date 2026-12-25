@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { objectLibrary } from "../pipeline/lib/object-models.mjs";
-import { OBJECT_KINDS } from "../pipeline/lib/street-objects.mjs";
+import { OBJECT_KINDS } from "../pipeline/lib/object-kinds.mjs";
 import { readTreeModels } from "../pipeline/lib/tree-models.mjs";
 import { EAST_CELL, OBJECTS, SURVEY, WATER_LEVEL_M, WEST_CELL, writeObjectsPlace } from "./fixtures/objects-place.mjs";
 import { lookSet } from "./fixtures/look-set.mjs";

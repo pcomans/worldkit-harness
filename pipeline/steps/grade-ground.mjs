@@ -8,12 +8,13 @@ import { DEFAULT_LIMITS, pavementWays } from "../lib/pavement-ways.mjs";
 import { fitWays } from "../lib/way-fit.mjs";
 import { TriangleStore } from "../lib/triangle-store.mjs";
 import { DRIVABLE, MAX_MOVE_M, movesOverLimit } from "../lib/way-check.mjs";
-import { coveredElevation, coveredProblem, coveredReads, coveredStretches } from "../lib/covered.mjs";
+import { coveredProblem, coveredReads, coveredStretches } from "../lib/covered.mjs";
 import { stageCache } from "../lib/solve-cache.mjs";
 import { gradedField } from "../lib/ground-field.mjs";
 import { suspectedWalls } from "../lib/wall-steps.mjs";
 import { JOIN_SLOPE, MOVE_TOLERANCE_M, STEP_SLOPE } from "../lib/pieces.mjs";
-import { groundedRuns, profileGroundOf } from "../lib/deck-profile.mjs";
+import { groundedRuns } from "../lib/deck-profile.mjs";
+import { profileGroundOf, roadGround } from "../lib/road-ground.mjs";
 import { deckWays, roadPieces, stationsOf } from "../lib/decks.mjs";
 
 // The water inside the place's outline, everywhere in it, and the dry pits
@@ -83,11 +84,10 @@ export function groundInputs({
     return deckWidths.get(f.source_key);
   };
   const covered = coveredStretches(ways.filter((w) => !profiledKeys.has(w.source_key)), features.filter((f) => !decksOverPassages.notDrawn.has(f.source_key)), structures, widthOfDeck, (x, y) => survey([x, y]), settings.limits);
-  const coveredGround = new Map([...covered].map(([key, stretches]) => [key, coveredElevation(ways.find((w) => w.source_key === key).line, stretches, (x, y) => survey([x, y]))]));
   // A drawn passage's ground inside its building (rule d): its portals'
   // survey, interpolated along the passages; elsewhere as before.
   const profileGround = new Map(profiledRuns.map((r) => [r.way.source_key, r.ground]));
-  const ground = (x, y, key) => profileGround.get(key)?.(x, y) ?? passageGround.groundOf.get(key)?.(x, y) ?? (coveredGround.get(key) ?? ((a, b) => survey([a, b])))(x, y);
+  const ground = roadGround({ survey: surveyHeight, profiles: profileGround, passages: passageGround.groundOf, covered: new Map([...covered].map(([key, stretches]) => [key, { line: ways.find((w) => w.source_key === key).line, stretches }])) });
   const readsOf = (key) => {
     const { line, width_m } = ways.find((w) => w.source_key === key);
     return coveredReads(line, covered.get(key), width_m, G, (x, y) => survey([x, y]));

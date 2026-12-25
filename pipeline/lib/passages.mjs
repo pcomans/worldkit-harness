@@ -37,6 +37,7 @@
 // g. A covered=* way, or one with no such tag, running through a building
 //    is drawn as before (on the ground, through the box): listed.
 
+import { passageGroundOf } from "./road-ground.mjs";
 import { ClipType, combine, difference, intersect, openedBy, shrunkBy } from "./booleans.mjs";
 import { buildingOnLand, cleanPolygons, clipOverlaps, partsInside } from "./building-rules.mjs";
 import { classify, ROAD_CLASSES, structureWidth } from "./classify.mjs";
@@ -249,38 +250,6 @@ export function passageGround(ways, footprint, survey) {
   // Each node with whether the stretch to it from the one before runs inside.
   for (const [key, pts] of lines) out.set(key, { nodes: pts.map((n, k) => ({ p: n.p, z: n.z, inside: n.inside, portal: n.portal === true, from_inside: k > 0 && (pts[k - 1].into ?? []).includes(n) })) });
   return { ways: out, portals: portals.map(({ node, at, ways: w }) => ({ p: node.p, z_m: node.z == null ? null : round3(node.z), read_at: at.map(round3), ways: w })) };
-}
-
-/**
- * The ground the fit reads along a passage way: (x, y) → the passage's
- * ground where the point's nearest stretch of the way runs inside a
- * building between two points with a ground (interpolated along it, the
- * same across it: under a building there is no crossfall to keep), else
- * null (the caller's ground). pieces: per building passageGround's nodes
- * of this way.
- */
-export function passageGroundOf(pieces) {
-  // Every stretch of the way, inside (both ends with a ground, one inside)
-  // or not: a point reads the passage's ground only where its nearest
-  // stretch is one inside.
-  const segs = [];
-  for (const nodes of pieces) for (let k = 1; k < nodes.length; k += 1) {
-    const [a, b] = [nodes[k - 1], nodes[k]];
-    segs.push({ a, b, inside: a.z != null && b.z != null && (a.inside || b.inside || b.from_inside) });
-  }
-  if (!segs.some((g) => g.inside)) return null;
-  return (x, y) => {
-    let best = null;
-    for (const { a, b, inside } of segs) {
-      const d = [b.p[0] - a.p[0], b.p[1] - a.p[1]];
-      const l2 = d[0] ** 2 + d[1] ** 2;
-      if (l2 === 0) continue;
-      const t = Math.max(0, Math.min(1, ((x - a.p[0]) * d[0] + (y - a.p[1]) * d[1]) / l2));
-      const dist = Math.hypot(a.p[0] + t * d[0] - x, a.p[1] + t * d[1] - y);
-      if (!best || dist < best.dist - 1e-9 || (dist <= best.dist + 1e-9 && inside && !best.inside)) best = { dist, inside, z: inside ? a.z + t * (b.z - a.z) : null };
-    }
-    return Number.isFinite(best?.z) ? best.z : null;
-  };
 }
 
 /**

@@ -15,7 +15,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { MIN_WALL_M, OPENING_MARGIN_M, OVER_GUESS_M, PIECE_M, PORTAL_READ_M, SLAB_M, aboveGroundReason, asDrawn, openingBoxes, openingCeilings, openingPlan, overGuess, wallsAcrossWays, passageGround, passageGroundOf, passageGrounds, passageLevel, planPassages, readAsDrawn, throughBuildings } from "../pipeline/lib/passages.mjs";
+import { passageGroundOf } from "../pipeline/lib/road-ground.mjs";
+import { MIN_WALL_M, OPENING_MARGIN_M, OVER_GUESS_M, PIECE_M, PORTAL_READ_M, SLAB_M, aboveGroundReason, asDrawn, openingBoxes, openingCeilings, openingPlan, overGuess, wallsAcrossWays, passageGround, passageGrounds, passageLevel, planPassages, readAsDrawn, throughBuildings } from "../pipeline/lib/passages.mjs";
 import { CLEARANCE_M, decksAcrossWays, maxheightNotRead, maxheightOf } from "../pipeline/lib/decks.mjs";
 import { checkPassages, passageRoutes } from "../pipeline/lib/drive-routes.mjs";
 import { surfaceIndex } from "../pipeline/lib/drive-check.mjs";

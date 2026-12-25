@@ -38,7 +38,7 @@ export function fingerprint(inputs) {
   return code.digest("hex");
 }
 
-const GROUPS = { roads: "grading", run: "grading", field: "grading", automatic: "grading", walls: "walls", window: "window", partition: "partition" };
+const GROUPS = { roads: "grading", run: "section", field: "grading", automatic: "grading", walls: "walls", window: "window", partition: "partition" };
 
 /** What a saved result of `stage` is bound to: the code that makes it. */
 export function solverVersion(stage) {

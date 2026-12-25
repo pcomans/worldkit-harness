@@ -10,7 +10,7 @@ import test from "node:test";
 
 import { BUDGETS, BURY_M, OBJECT_LIBRARY_VERSION, objectLibrary, variantSolid } from "../pipeline/lib/object-models.mjs";
 import { closedSolidFaults, shells } from "../pipeline/lib/solid-checks.mjs";
-import { OBJECT_KINDS } from "../pipeline/lib/street-objects.mjs";
+import { OBJECT_KINDS } from "../pipeline/lib/object-kinds.mjs";
 
 const meshOf = (solid) => ({ positions: solid.positions, triangles: solid.groups.flatMap((g) => g.triangles) });
 const triangles = (solid) => solid.groups.reduce((n, g) => n + g.triangles.length, 0);

@@ -220,10 +220,11 @@ the same version. No public service was used.
 
 ## Solver source identity
 
-The ordinary builder checks three groups of [producer dependencies](../pipeline/lib/solver-sources.mjs).
-Roads, the graded field and its automatic comparison share one source
-group. Wall fitting and terrain meshing each have their own. Each stage
-still hashes its own inputs.
+The ordinary builder checks five groups of [producer dependencies](../pipeline/lib/solver-sources.mjs).
+The place's roads read as a whole, the graded field and its automatic
+comparison share one source group. Each road section, the wall fit, the
+ground partition and terrain meshing have their own. Each stage still
+hashes its own inputs.
 
 A terrain window's key holds every value its mesher reads, so a saved
 window is bound to little code: [mesh-inputs.mjs](../pipeline/lib/mesh-inputs.mjs),
@@ -232,21 +233,28 @@ imports. The lookup stops if that code imports a Node module, since a file
 or a clock is not in the key. Changing how a build reports a fault, cuts the
 partition or writes a tile keeps every saved window.
 
-The roads, the field and the walls get heights through functions of the
+A road section is bound in the same way: to the fit ([way-fit.mjs](../pipeline/lib/way-fit.mjs))
+and to the formulas between the survey's heights and the fit
+([road-ground.mjs](../pipeline/lib/road-ground.mjs)). Its key holds those
+heights. Most of the time roads take is in their sections, so an edit to
+the loading steps reads the place's roads again but solves few of them.
+
+The place's roads, the field and the walls get heights through functions of the
 steps that call them. Their keys do not hold those heights, so they stay
 bound to the whole of those steps.
 
 A change to a footprint can invalidate terrain even when the code is identical.
 
-| Source edit between invocations | Grading group | Wall fit | Windows |
-| --- | --- | --- | --- |
-| Façade generation in `look-facade.mjs` | Reuse | Reuse | Reuse |
-| Road fit in `way-fit.mjs` | Recompute | Reuse | Reuse |
-| Wall subprocess in `walls/fit/class.mjs` | Reuse | Recompute | Reuse |
-| Shared rules in `classify.mjs` | Recompute | Recompute | Reuse |
-| Tile planning in `slice.mjs` | Recompute | Reuse | Reuse |
-| Mesher in `far-mesh.mjs` | Recompute | Reuse | Recompute |
-| An npm package none of them imports | Reuse | Reuse | Reuse |
+| Source edit between invocations | Grading group | Road sections | Wall fit | Windows |
+| --- | --- | --- | --- | --- |
+| Façade generation in `look-facade.mjs` | Reuse | Reuse | Reuse | Reuse |
+| Placing objects in `street-objects.mjs` | Recompute | Reuse | Recompute | Reuse |
+| Road fit in `way-fit.mjs` | Recompute | Recompute | Reuse | Reuse |
+| Wall subprocess in `walls/fit/class.mjs` | Reuse | Reuse | Recompute | Reuse |
+| Shared rules in `classify.mjs` | Recompute | Recompute | Recompute | Reuse |
+| Tile planning in `slice.mjs` | Recompute | Reuse | Reuse | Reuse |
+| Mesher in `far-mesh.mjs` | Recompute | Reuse | Reuse | Recompute |
+| An npm package none of them imports | Reuse | Reuse | Reuse | Reuse |
 
 The table assumes identical input values, runtime and installed dependencies.
 It describes key eligibility. A missing or damaged object cannot supply a hit.

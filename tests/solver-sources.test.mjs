@@ -83,7 +83,7 @@ function loadedFor(root, entries) {
 }
 
 const steps = (...names) => names.map((name) => `pipeline/steps/${name}.mjs`);
-for (const [group, entries, least] of [["window", ["pipeline/lib/mesh-inputs.mjs"], 8], ["partition", ["pipeline/lib/cut-band.mjs"], 6], ["grading", steps("read-site", "read-world", "map-layers", "grade-ground"), 60]]) {
+for (const [group, entries, least] of [["window", ["pipeline/lib/mesh-inputs.mjs"], 8], ["partition", ["pipeline/lib/cut-band.mjs"], 6], ["section", ["pipeline/lib/way-fit.mjs", "pipeline/lib/road-ground.mjs"], 20], ["grading", steps("read-site", "read-world", "map-layers", "grade-ground"), 60]]) {
   test(`every file Node loads for the ${group} solver is bound by its key`, () => {
     const loaded = loadedFor(repository, entries).filter((name) => !name.endsWith(".json"));
     assert.ok(loaded.length >= least && loaded.some((name) => name.startsWith("node_modules/")), `${loaded.length} files`);
@@ -106,6 +106,20 @@ test("a saved window outlives edits to the build round it, and none to how it is
     assert.equal(changed(name), false, name);
   for (const name of ["pipeline/lib/solution-archive.mjs", "pipeline/lib/far-mesh.mjs", "pipeline/lib/mesh-inputs.mjs", "pipeline/lib/util.mjs",
     "node_modules/robust-predicates/esm/orient2d.js", "node_modules/robust-predicates/package.json"]) assert.equal(changed(name), true, name);
+});
+
+test("a saved road section outlives edits to what is placed beside roads, and none to how it is fitted", () => {
+  const { edit, version } = editable();
+  const before = version("section");
+  const changed = (name) => {
+    const restore = edit(name);
+    const same = version("section") === before;
+    restore();
+    return !same;
+  };
+  for (const name of ["street-objects", "tree-models", "building-rules", "roof-shapes", "passages", "deck-profile", "slice", "ground-field", "place"]) assert.equal(changed(`pipeline/lib/${name}.mjs`), false, name);
+  for (const name of ["map-layers", "grade-ground", "read-world", "read-site"]) assert.equal(changed(`pipeline/steps/${name}.mjs`), false, name);
+  for (const name of ["way-fit", "way-solve", "road-ground", "covered", "classify", "solution-archive"]) assert.equal(changed(`pipeline/lib/${name}.mjs`), true, name);
 });
 
 test("the terrain mesher may not reach past a window's key", () => {
@@ -146,7 +160,7 @@ test("a dependency of a dependency is bound, wherever Node finds it, and a missi
 
 for (const field of ["version","platform","arch"]) {
   test("injected change to " + field + " prevents cross-runtime reuse", t => {
-    const groups = ["window","walls","grading"];
+    const groups = ["window","walls","section","grading"];
     const before = groups.map(group=>solverSources(join(import.meta.dirname,".."),group));
     t.mock.property(process,field,"synthetic-change");
     for (const [i,group] of groups.entries()) {

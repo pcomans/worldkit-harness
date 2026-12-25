@@ -21,7 +21,7 @@ export function bufferedHash() {
 }
 
 export function profileCache(source) {
-  if (digest(source)!=="cc046299008307479ef43c9ec4962625cbea1f2c02f3a37a1d02f4091974ccd3")
+  if (digest(source)!=="1031287fa086d9e4c7c9fd34bc179fdc87b69c69c835ef639acf489f9c2882a7")
     throw Error("Review solve-cache.mjs before profiling its checks");
   // The original control and candidate receive identical timer boundaries.
   const imports = 'import {bufferedHash} from '+JSON.stringify(import.meta.url)

@@ -9,7 +9,7 @@ import { ClipType, combine } from "./booleans.mjs";
 import { FAR_LEVEL_DEFAULTS, FAR_LEVEL_NOT_READ, FAR_LEVEL_SETTINGS_READ } from "./far-levels.mjs";
 import { ROAD_CLASSES } from "./classify.mjs";
 import { checkInventoryField } from "./deck-inventory.mjs";
-import { OBJECT_KINDS } from "./street-objects.mjs";
+import { OBJECT_KINDS } from "./object-kinds.mjs";
 import { canonicalMultiPolygon } from "./geometry.mjs";
 import { invariant } from "./util.mjs";
 

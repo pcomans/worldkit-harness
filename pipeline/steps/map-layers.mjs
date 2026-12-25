@@ -4,6 +4,7 @@ import { containsSquare } from "../lib/quad-grid.mjs";
 import { buildingOnLand } from "../lib/building-rules.mjs";
 import { belowGroundDrops, classify, roadTypeCounts, roadWidthFailures, roadWidthsNotRead, unclassifiedRoadFailures } from "../lib/classify.mjs";
 import { area, bounds, boundsOverlap, canonicalMultiPolygon, centroid, clipLine, lineLength, pointInMultiPolygon, ribbonParts } from "../lib/geometry.mjs";
+import { surveyHeightOf } from "../lib/road-ground.mjs";
 import { aboveGroundReason, openingPlan, passageGrounds, readAsDrawn, throughBuildings } from "../lib/passages.mjs";
 import { compareSourceKeys, round3 } from "../lib/util.mjs";
 import { findStructures } from "../lib/structures.mjs";
@@ -34,20 +35,7 @@ export function mapLayers({
   const seaBuilt = seaCodes.filter((code) => builtIds.has(code));
   if (seaBuilt.length) console.log(`sea cells (place.sea_area): ${seaBuilt.join(", ")}, built as the water at ${water} m, nothing under it`);
   // The survey's ground at a plan point (the mesher's triangles), null off it.
-  const surveyHeight = (x, y) => {
-    const G = place.terrain_grid_m;
-    const [i, j] = [Math.floor(x / G), Math.floor(y / G)];
-    const [u, v] = [x / G - i, y / G - j];
-    const corners = u >= v ? [[1 - u, i, j], [u - v, i + 1, j], [v, i + 1, j + 1]] : [[1 - v, i, j], [v - u, i, j + 1], [u, i + 1, j + 1]];
-    let sum = 0;
-    for (const [w, a, b] of corners) {
-      if (w === 0) continue;
-      const h = surface.vertexElevation(a, b);
-      if (h == null) return null;
-      sum += w * h;
-    }
-    return sum;
-  };
+  const surveyHeight = surveyHeightOf(surface, place.terrain_grid_m);
   // The map as every program reads it (passages.mjs readAsDrawn): the
   // buildings drawn and their rules (building-rules.mjs; docs/SHAPES.md,
   // Buildings: parts, overlaps and raised bases): (a) a polygon tagged

@@ -41,7 +41,8 @@ export { SPAN_M };
 
 // Fits the ways of `input` ({ source_key, line, width_m, road_class }) to
 // `elevation` ((east, north) in plan metres, and the way's source key → metres: a way's
-// own reading where its survey is not its ground, covered.mjs) with settings {
+// own reading where its survey is not its ground, covered.mjs; the survey
+// itself with no key) with settings {
 // gridM, limits, surveyM (the survey's resolution: samples are this far
 // apart), noiseM (how far survey heights may lie from the true surface:
 // a move by the limits of more than twice it is reported) }. Returns the
@@ -254,6 +255,9 @@ function inputsOf(plan, r, grounds, elevation, groundOf, settings) {
     ...drawing,
     own: used.map((way) => groundOf(ways[way].source_key)),
     survey: [...nodes.values()].map(([way, x, y]) => elevation(x * G, y * G, ways[way].source_key) ?? null),
+    // A way with ground of its own over part of it (a passage) still reads
+    // between these nodes beside that part, so the survey at each counts too.
+    under: [...nodes.values()].map(([way, x, y]) => (groundOf(ways[way].source_key) == null ? null : elevation(x * G, y * G) ?? null)),
     grounds: grounds.map(({ run, near }) => ({ name: names[run], host: hostRuns[r].has(run), joint: beside[r].has(run), hosts: grounds.filter((other) => hostRuns[run].has(other.run)).map((other) => names[other.run]), near })),
   };
 }

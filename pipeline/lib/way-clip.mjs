@@ -454,12 +454,13 @@ function triangulate(polygon) {
   const triangles = [];
   const index = earcut(points.flat(), holes, 2);
   for (let i = 0; i < index.length; i += 3) triangles.push([index[i], index[i + 1], index[i + 2]]);
+  const name = (a, b) => (a < b ? a * points.length + b : b * points.length + a);
   const boundary = new Set();
   let start = 0;
   for (const ring of polygon) {
     for (let i = 0; i < ring.length; i += 1) {
       const [a, b] = [start + i, start + ((i + 1) % ring.length)];
-      boundary.add(`${Math.min(a, b)},${Math.max(a, b)}`);
+      boundary.add(name(a, b));
     }
     start += ring.length;
   }
@@ -489,24 +490,50 @@ function triangulate(polygon) {
       break;
     }
   }
-  for (let flipped = true; flipped;) {
-    flipped = false;
-    for (let x = 0; x < triangles.length && !flipped; x += 1) {
-      for (let e = 0; e < 3 && !flipped; e += 1) {
-        const [a, b, c] = [triangles[x][e], triangles[x][(e + 1) % 3], triangles[x][(e + 2) % 3]];
-        if (boundary.has(`${Math.min(a, b)},${Math.max(a, b)}`)) continue;
-        const y = triangles.findIndex((T, k) => k !== x && T.includes(a) && T.includes(b));
-        if (y < 0) continue;
-        const d = triangles[y].find((v) => v !== a && v !== b);
-        let [T1, T2] = [[a, d, c], [d, b, c]];
-        if (orient(T1) < 0 && orient(T2) < 0) [T1, T2] = [T1.reverse(), T2.reverse()];
-        if (!(orient(T1) > 0 && orient(T2) > 0)) continue;
-        if (Math.min(smallest(T1), smallest(T2)) > Math.min(smallest(triangles[x]), smallest(triangles[y])) + 1e-12) {
-          [triangles[x], triangles[y]] = [T1, T2];
-          flipped = true;
-        }
+  // Always the first edge, in the triangles' order, that a flip improves. A
+  // triangle found with none is looked at again only once a triangle on one
+  // of its edges has changed.
+  const holders = new Map(); // an edge -> the triangles it is on
+  const edgesOf = (T) => [0, 1, 2].map((i) => name(T[i], T[(i + 1) % 3]));
+  const settled = new Uint8Array(triangles.length);
+  let next = 0;
+  const touch = (edges) => {
+    for (const edge of edges) for (const k of holders.get(edge) ?? []) {
+      settled[k] = 0;
+      next = Math.min(next, k);
+    }
+  };
+  const hold = (x) => {
+    for (const edge of edgesOf(triangles[x])) holders.has(edge) ? holders.get(edge).add(x) : holders.set(edge, new Set([x]));
+  };
+  const drop = (x) => {
+    for (const edge of edgesOf(triangles[x])) holders.get(edge).delete(x);
+  };
+  triangles.forEach((_, x) => hold(x));
+  const improve = (x) => {
+    for (let e = 0; e < 3; e += 1) {
+      const [a, b, c] = [triangles[x][e], triangles[x][(e + 1) % 3], triangles[x][(e + 2) % 3]];
+      if (boundary.has(name(a, b))) continue;
+      const y = Math.min(...[...holders.get(name(a, b))].filter((k) => k !== x));
+      if (y === Infinity) continue;
+      const d = triangles[y].find((v) => v !== a && v !== b);
+      let [T1, T2] = [[a, d, c], [d, b, c]];
+      if (orient(T1) < 0 && orient(T2) < 0) [T1, T2] = [T1.reverse(), T2.reverse()];
+      if (!(orient(T1) > 0 && orient(T2) > 0)) continue;
+      if (Math.min(smallest(T1), smallest(T2)) > Math.min(smallest(triangles[x]), smallest(triangles[y])) + 1e-12) {
+        const before = [x, y].flatMap((k) => edgesOf(triangles[k]));
+        [x, y].forEach(drop);
+        [triangles[x], triangles[y]] = [T1, T2];
+        [x, y].forEach(hold);
+        touch([...before, ...edgesOf(T1), ...edgesOf(T2)]);
+        return;
       }
     }
+    settled[x] = 1;
+  };
+  while (next < triangles.length) {
+    if (settled[next]) next += 1;
+    else improve(next);
   }
   return triangles.map((T) => T.map((i) => points[i])).filter((T) => ground([T]));
 }
