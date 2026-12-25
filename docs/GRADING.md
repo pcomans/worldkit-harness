@@ -1753,7 +1753,7 @@ Owner-agreed principle (2026-11-13): a spot goes on this list only where a
 general rule cannot solve it. It is a standing list any later work can add
 to, not a phase. Every build writes it, one file beside its other outputs
 (`todo.json`, unsolved.mjs), and prints a summary; it repeats no fact the
-build computes elsewhere. Seven kinds, for now:
+build computes elsewhere. Eight kinds, for now:
 
 - `tunnel_mouth`: a tunnel's end in the place (tunnels are not drawn: a
   gap, the ground road ending square at the mouth), id
@@ -1792,6 +1792,18 @@ build computes elsewhere. Seven kinds, for now:
 - `odd_water`: an inland water whose outline's ground varies too much to lie
   flat, and every stormwater basin (Inland water), id `odd_water:<way>`;
   size, the ground's range along its outline.
+- `sidewalk_in_hole`: a mapped sidewalk (`footway=sidewalk`, on the ground)
+  that the survey drops away under and rises again on every side, by 1.5 m
+  or more (sidewalk-holes.mjs), id `sidewalk_in_hole:<way>`. A street's
+  sidewalk seldom lies so far below its street: a building site open on the
+  day the survey was flown does. The survey cannot tell, so the build fills
+  nothing. Look at a photo newer than the survey: fill a hole that is gone
+  with a piece whose ground patch has `null` corners round its rim
+  ([PIECES.md](PIECES.md)), and accept a real one. Size, the depth along the
+  sidewalk in the ground as drawn, so a piece that fills it leaves 0;
+  `survey_depth_m`, the survey's. Not found: a hole no mapped sidewalk
+  crosses, one that reaches more than 9 m from the sidewalk (a whole lot
+  dug out beside it), and one the sidewalk's end lies in.
 
 Ids are built from map ids alone, never from positions or lengths, so they
 stay the same from build to build while the map's ways do; a way split,
@@ -1812,7 +1824,7 @@ largest vertical step across one field cell in it).
 **What fails the build.** Until the place accepts it: every
 `road_moved_too_far` and `ground_moved_too_far`; a `tunnel_mouth`,
 `bridge_end`, `retaining_wall` or `road_under_structure` whose size is
-past `max_move_m`; and any item with a `problem` (a covered stretch longer
+past `max_move_m`; a `sidewalk_in_hole` deeper than that; and any item with a `problem` (a covered stretch longer
 than 60 m, one with an end on no open ground, a way from a mouth with no
 open ground on it). An accept is `{"decision": "accept", "size_m": <the
 item's size>, "patches": [{"lon_lat": [lon, lat], "size_m": <the patch's>,

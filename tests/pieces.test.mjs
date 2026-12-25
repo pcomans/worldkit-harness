@@ -364,6 +364,12 @@ test("a piece replaces only the barriers and buildings it lists: one held and no
   // Listed but not held: fails, naming it.
   const extra = pieceReplacements([{ ...p, replaces: ["w20", "w21", "w30", "w31", "w99"] }], { barriers, buildings });
   assert.deepEqual(extra.failing.map((f) => f.why), ["it lists w99 in replaces, but its footprint holds no barrier or building w99: remove it from replaces"]);
+  // A building the piece's ground runs under stays; one listed both ways, or not held, fails.
+  const both = { ...p, replaces: ["w20", "w21"], under: ["w30", "w31"] };
+  const stays = pieceReplacements([both], { barriers, buildings });
+  assert.deepEqual([stays.failing, stays.buildings.size], [[], 0]);
+  assert.match(pieceReplacements([{ ...both, replaces: ["w20", "w21", "w30"] }], { barriers, buildings }).failing[0].why, /w30 in both/u);
+  assert.match(pieceReplacements([{ ...both, under: ["w30", "w31", "w32"] }], { barriers, buildings }).failing[0].why, /w32 in under.*remove/u);
   // Nothing listed: nothing left out, everything held named.
   const none = pieceReplacements([{ ...p, replaces: undefined }], { barriers, buildings });
   assert.equal(none.buildings.size + none.barriers.size, 0);

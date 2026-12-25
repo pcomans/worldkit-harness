@@ -5,6 +5,7 @@ import { ATTACH_M, attributeMoves, project } from "../lib/ground-moves.mjs";
 import { structureSpots, withCovers } from "../lib/unsolved.mjs";
 import { fittedDescription } from "../walls/diagnostics.mjs";
 import { wallGroups } from "../lib/wall-steps.mjs";
+import { holeAlong, sidewalkHoles } from "../lib/sidewalk-holes.mjs";
 import { onlyBefore } from "../lib/piece-spots.mjs";
 import { deckTopAt, findSmears, groundSeenIndex, smearAt } from "../lib/decks.mjs";
 
@@ -83,6 +84,14 @@ export function findIssues({
     const f = featureOf.get(key);
     return f?.line ?? (f?.area ? f.area.flatMap((polygon) => polygon[0]) : null);
   };
+  // Sidewalks over a hole in the survey, each sized by what is left of the
+  // hole in the ground as drawn: a piece that fills it leaves none.
+  const holeItems = sidewalkHoles(features, surveyHeight, { skip: structures.ways }).filter((h) => inPlace(h.at)).map((h) => {
+    const left = holeAlong(h.line, groundHeight);
+    return { id: `sidewalk_in_hole:${h.source_key}`, kind: "sidewalk_in_hole", at: h.at, line: h.line,
+      did: `kept the survey's ground, which drops ${round3(h.depth_m)} m under the sidewalk and rises again on every side, over ${h.length_m} m of it: a hole open when the survey was flown, or a real one`,
+      size_m: left?.depth_m ?? 0, size: "the depth of the hole along the sidewalk in the ground as drawn", survey_depth_m: round3(h.depth_m), length_m: h.length_m };
+  });
   // The covered stretches under a structure, each its own item; a mouth's is the tunnel_mouth's.
   const coveredItems = [];
   const coveredZones = [];
@@ -130,7 +139,7 @@ export function findIssues({
   // the pieces where the place has any, for what a footprint touches; and
   // each item's size without them.
   const groundOf = new Map();
-  const sizeBeforeOf = new Map();
+  const sizeBeforeOf = new Map(holeItems.map((i) => [i.id, i.survey_depth_m]));
   const pairs = (xy) => Array.from({ length: xy.length / 2 }, (_, k) => [xy[2 * k], xy[2 * k + 1]]);
   if (graded) {
     const moveStarted = performance.now();
@@ -213,7 +222,7 @@ export function findIssues({
   }
 
   return {
-    viewField, outlineRange, maxMove, structureItems, wallItems, deckSmears, mapGeometryOf, coveredItems, movedItems, groundItems,
+    viewField, outlineRange, maxMove, structureItems, wallItems, deckSmears, mapGeometryOf, coveredItems, movedItems, groundItems, holeItems,
     groundOf, sizeBeforeOf,
   };
 }

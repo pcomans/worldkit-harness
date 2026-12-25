@@ -236,3 +236,10 @@ test("the place's palette (docs/PLACE.md, object_palette): read; refused naming 
     [[], /object_palette must be a non-empty array/u],
   ]) assert.throws(() => check(palette), why);
 });
+
+test("a piece with solids draws what stands on it; one of ground alone leaves the street's objects standing", () => {
+  const hydrant = [{ id: "n900", at: [0, 54], tags: { emergency: "fire_hydrant" } }];
+  const on = (solids) => judge(hydrant, { ...SCENE(), pieces: [{ key: "dig", shape: box(-5, 52, 5, 65), solids }] });
+  assert.deepEqual(on(1).listed.map((o) => o.reason), ["in_piece"]);
+  assert.deepEqual([on(0).listed, on(0).drawn.map((o) => o.id)], [[], ["n900"]]);
+});

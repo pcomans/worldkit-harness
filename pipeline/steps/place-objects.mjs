@@ -27,7 +27,7 @@ export function placeObjects({
     // Every drawn building once, from the map's list: a building drawn from
     // a look or a building file is in it too (its outline as drawn).
     buildings: buildings.filter((b) => b.drawn.length).map((b) => ({ key: b.feature.source_key, shape: b.drawn })),
-    pieces: pieces.map(({ ground }) => ({ key: ground.id, shape: ground.footprint })),
+    pieces: pieces.map(({ piece, ground }) => ({ key: ground.id, shape: ground.footprint, solids: (piece.solids ?? []).length })),
     water: areas.filter((a) => a.material === "area_water").map((a) => ({ key: a.feature.source_key, shape: a.shape })),
     seaAt: (p, r) => {
       if (water == null) return null;

@@ -178,7 +178,8 @@ finds (`stale`) fails the build, which names its folder and says to remove
 it. `"decision": "accept"` (exactly, in lower case) lets the build pass on
 an item that fails it (a `road_moved_too_far`, a `ground_moved_too_far`, a
 `tunnel_mouth`, `bridge_end`, `retaining_wall` or `road_under_structure`
-whose ground moves past `max_move_m`, or a covered stretch with a problem),
+whose ground moves past `max_move_m`, a `sidewalk_in_hole` deeper than it,
+or a covered stretch with a problem),
 with the item's size as `size_m` (the largest move of the ground there, in
 metres) and every patch of ground past the limit it covers as `patches`; a
 failing item in `todo.json` carries that accept, ready to read and copy, as

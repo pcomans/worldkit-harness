@@ -167,6 +167,7 @@ const indoorWhy = (tags) => (tags.indoor === "yes" ? "indoor=yes" : tags.level !
 export function judgeObjects(points, world) {
   const drawn = [];
   const listed = [];
+  const pieces = world.pieces.filter((p) => p.solids > 0);
   const counts = {};
   const count = (kind) => (counts[kind] ??= { drawn: 0, listed: {} });
   const list = (p, kind, reason, why) => {
@@ -194,7 +195,7 @@ export function judgeObjects(points, world) {
       list(p, kind, "inside_building", `within ${r} m of the building ${building.key}`);
       continue;
     }
-    const piece = hit(world.pieces, p.at, r);
+    const piece = hit(pieces, p.at, r);
     if (piece) {
       list(p, kind, "in_piece", `within ${r} m of the piece ${piece.key}'s footprint (the piece draws what stands there)`);
       continue;

@@ -24,7 +24,9 @@
 //   are one). The survey describes the input step. The item distinguishes
 //   fitted spans from ordinary barriers and remaining omissions;
 // - odd_water: an inland water whose outline's ground varies too much to
-//   lie flat, and every stormwater basin (drawn as ground).
+//   lie flat, and every stormwater basin (drawn as ground);
+// - sidewalk_in_hole: a mapped sidewalk the survey drops away under
+//   (sidewalk-holes.mjs), as over a building site open when it was flown.
 //
 // Each item: { id (kind and map object: stable between builds while the
 // map's ways are unchanged), kind, at (plan), did (what the build did
@@ -33,14 +35,16 @@
 // tunnel_mouth, bridge_end, retaining_wall, road_under_structure or
 // road_moved_too_far the size is the largest move of the ground the build
 // makes within its reach (ground-moves.mjs; for a road_moved_too_far at
-// least its centre line's move); for a ground_moved_too_far, its patch's.
+// least its centre line's move); for a ground_moved_too_far, its patch's;
+// for a sidewalk_in_hole, the hole's depth in the ground as drawn.
 //
 // An item fails the build until a decision accepts it when: it is a
 // road_moved_too_far or a ground_moved_too_far; it is a tunnel_mouth,
 // bridge_end, retaining_wall or road_under_structure whose size is past
 // the move limit (a covered stretch's own road cut or filled past it, an
 // 8 m crest cut under a deck among them, fails like any other move: the
-// accept records that someone looked); or the build found a problem with
+// accept records that someone looked); it is a sidewalk_in_hole deeper than
+// the move limit; or the build found a problem with
 // it (`problem`: a covered stretch longer than COVER_LIMIT_M, or one with
 // an end on no open ground).
 //
@@ -90,7 +94,7 @@
 // decision whose item the build no longer finds (`stale`) fails the build
 // too, to be removed.
 
-export const KINDS = Object.freeze(["tunnel_mouth", "bridge_end", "road_moved_too_far", "ground_moved_too_far", "road_under_structure", "retaining_wall", "odd_water"]);
+export const KINDS = Object.freeze(["tunnel_mouth", "bridge_end", "road_moved_too_far", "ground_moved_too_far", "road_under_structure", "retaining_wall", "odd_water", "sidewalk_in_hole"]);
 // The kinds that always fail the build until accepted.
 export const FAILING = Object.freeze(["road_moved_too_far", "ground_moved_too_far"]);
 // The kinds that fail the build until accepted when their size (the ground
@@ -335,6 +339,7 @@ export function failReason(item, maxMove) {
   // covers all its ground (build-slice.mjs: found only without the pieces).
   if (FAILING.includes(item.kind) && !(item.kind === "ground_moved_too_far" && !(item.size_m > maxMove))) return `${item.kind.replaceAll("_", " ")}: ${item.size_m} m past the move limit of ${maxMove} m${causeOf(item)}`;
   if (item.problem) return item.problem;
+  if (item.kind === "sidewalk_in_hole" && item.size_m > maxMove) return `the sidewalk runs through a hole ${item.size_m} m deep, past the limit of ${maxMove} m: a street's sidewalk is rarely so far below its street, so look at a photo newer than the survey`;
   if (FAILING_BY_MOVE.includes(item.kind) && item.size_m > maxMove) return `the ground within its reach lies ${item.size_m} m off the survey, past the move limit of ${maxMove} m${causeOf(item)}`;
   return null;
 }
@@ -426,6 +431,7 @@ export function unsolvedSpots(items, decisions = {}, maxMove = 2, { graded = tru
       // The fit's move of a road's own centre line is not the ground's: no
       // piece changes it.
       if (item.kind === "road_moved_too_far") item.failing = `${reason}; a piece cannot resolve it: the fit moves the road's own centre line, which a piece's footprint does not change (list it in the piece's touches and accept it, or change the map)`;
+      else if (reason && item.kind === "sidewalk_in_hole") item.failing = `${reason}; its piece "${decision.piece}" leaves that much of the hole: raise its ground or widen its footprint`;
       else if (reason) item.failing = `${reason}; its piece "${decision.piece}" owns only the ground inside its footprint, and this lies outside it (if the piece does not resolve it, list it in its touches and decide it on its own)`;
       return reason != null;
     }

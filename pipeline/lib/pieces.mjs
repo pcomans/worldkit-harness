@@ -80,7 +80,7 @@ const OUTSIDE_M = 0.02;
 export const SOLID_BELOW_M = 30;
 export const SOLID_ABOVE_M = 50;
 
-const FIELDS = ["format", "version", "id", "note", "footprint", "max_move_m", "replaces", "touches", "ground", "solids"];
+const FIELDS = ["format", "version", "id", "note", "footprint", "max_move_m", "replaces", "under", "touches", "ground", "solids"];
 const isPoint = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
 const isRing = (ring) => Array.isArray(ring) && ring.length >= 3 && ring.every(isPoint);
 const isColour = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/iu.test(c);
@@ -253,6 +253,7 @@ export function validatePiece(piece, label = "piece") {
   invariant(footprintFault == null, `${name}: its footprint is not a simple polygon: ${footprintFault}`);
   invariant(Number.isFinite(piece.max_move_m) && piece.max_move_m >= 0, `${name}: max_move_m must be a number of metres, at least 0: the largest move off the survey its ground makes anywhere in its footprint`);
   invariant(piece.replaces === undefined || isKeys(piece.replaces), `${name}: replaces must be a list of map keys, each once`);
+  invariant(piece.under === undefined || isKeys(piece.under), `${name}: under must be a list of map keys, each once`);
   invariant(piece.touches === undefined || isKeys(piece.touches), `${name}: touches must be a list of unsolved spots' ids, each once`);
   invariant(Array.isArray(piece.ground ?? []), `${name}: ground must be a list`);
   (piece.ground ?? []).forEach((patch, k) => {
@@ -490,6 +491,7 @@ export function pieceReplacements(pieces, { barriers = [], buildings = [] }) {
   for (const piece of pieces) {
     const footprint = [[piece.footprint.map(plan)]];
     const listed = new Set(piece.replaces ?? []);
+    const under = new Set(piece.under ?? []);
     const held = new Set();
     const heldBarriers = barriers.filter(({ line }) => clipLine(line, footprint).some((part) => lineLength(part) >= 0.01)).map((b) => b.key);
     const heldBuildings = buildings.filter(({ footprint: f }) => area(intersect(f, footprint)) > 1e-4).map((b) => b.key);
@@ -500,10 +502,12 @@ export function pieceReplacements(pieces, { barriers = [], buildings = [] }) {
     }
     for (const key of heldBuildings) {
       held.add(key);
-      if (!listed.has(key)) failing.push({ id: piece.id, why: `its footprint overlaps the building ${key}, which it does not list in replaces: list it (the building is then left out whole) or move the footprint off it` });
-      else replacedBuildings.add(key);
+      if (listed.has(key) && under.has(key)) failing.push({ id: piece.id, why: `it lists the building ${key} in both replaces and under: one or the other` });
+      else if (listed.has(key)) replacedBuildings.add(key);
+      else if (!under.has(key)) failing.push({ id: piece.id, why: `its footprint overlaps the building ${key}, which it lists in neither replaces (the building is then left out whole) nor under (it stays, on the piece's ground): list it or move the footprint off it` });
     }
     for (const key of listed) if (!held.has(key)) failing.push({ id: piece.id, why: `it lists ${key} in replaces, but its footprint holds no barrier or building ${key}: remove it from replaces` });
+    for (const key of under) if (!heldBuildings.includes(key)) failing.push({ id: piece.id, why: `it lists ${key} in under, but its footprint holds no building ${key}: remove it from under` });
   }
   return { failing, buildings: replacedBuildings, barriers: replacedBarriers };
 }

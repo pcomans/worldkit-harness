@@ -311,8 +311,8 @@ listed with its reason and map id, not drawn:
 2. a kind without a model: `no_model`;
 3. `indoor=yes` or any `level` tag: `indoor`;
 4. a drawn building (a map box or a building file): `inside_building`;
-5. a hand-made piece's footprint (the piece draws what stands there):
-   `in_piece`;
+5. the footprint of a hand-made piece with solids (the piece draws what
+   stands there): `in_piece`. A piece of ground alone keeps the objects on it;
 6. a water area (`area_water`), the sea outside the place's land (with a
    water level), or, read in the anchor's quarter's T0 mesh, the drawn sea
    within the disc (the survey under the water level inside the land; a

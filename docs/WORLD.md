@@ -153,6 +153,7 @@ rules change:
 | `road_moved_too_far` | The road way's whole mapped line. Not the stretches the fit moves too far, which move with the fit. |
 | `ground_moved_too_far` | The whole mapped line or outline of the way or water named in its id. Not the patches' boxes, which move with the rules. (An id naming no map object, `ground_moved_too_far:null`, falls back on its largest move's point, which does move.) |
 | `odd_water` | The water's mapped outline. |
+| `sidewalk_in_hole` | The sidewalk way's whole mapped line. |
 
 What a spot's id or square can depend on besides the map snapshot (each
 a rule of the build, so a change of that rule can give a spot another id

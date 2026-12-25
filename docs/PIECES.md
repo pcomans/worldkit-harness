@@ -163,6 +163,10 @@ lists it in `touches`. Its floor lies at most 4 m under the survey
 - `replaces`: the map keys (`w…`) of the barriers and buildings the
   footprint holds, which the piece draws instead (below, What it
   replaces). Optional when it holds none.
+- `under`: the map keys of the buildings the footprint holds that stay,
+  standing on the piece's ground. For ground that is wrong up to a wall and
+  beneath it, as a filled dig beside a tower. A box stands on the piece's
+  ground; a building file keeps the base its author gave it.
 - `ground`: patches, each a polygon of `[lon, lat, height]` corners inside the
   footprint (on its edge within 5 mm counts). A height of `null` is the
   build's own ground at that corner: the survey, or a graded road's or a
@@ -303,7 +307,8 @@ map's do.
 A footprint does not remove what the map puts in it by itself. The build
 lists the barriers whose line has a stretch (a centimetre or more) inside
 a footprint and the buildings whose footprint overlaps one; each must be
-in the piece's `replaces`, and every key there must be one of them. Either
+in the piece's `replaces` (a building that stays, in `under` instead), and
+every key there must be one of them. Either
 way round the build fails, naming the piece and the key (pieces.mjs
 `pieceReplacements`). A replaced building is left out whole, a replaced
 barrier's stretch inside the footprint is cut out (the rest of its line is

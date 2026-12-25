@@ -19,7 +19,7 @@ export function reviewIssues({
   buildingLists: { heightEntries, heightFailures },
   objects: { treeListFailures },
   issues: {
-    viewField, outlineRange, maxMove, structureItems, wallItems, mapGeometryOf, coveredItems, movedItems, groundItems, groundOf,
+    viewField, outlineRange, maxMove, structureItems, wallItems, mapGeometryOf, coveredItems, movedItems, groundItems, holeItems, groundOf,
     sizeBeforeOf,
   },
 }) {
@@ -35,6 +35,7 @@ export function reviewIssues({
     ...groundItems,
     ...coveredItems,
     ...wallItems.map(({ lines: _, ...i }) => i),
+    ...holeItems,
     ...(graded?.field.waters ?? []).filter((w) => !w.flattened).map((w) => ({ id: `odd_water:${w.source_key}`, kind: "odd_water", at: w.at, line: all.areas.find((a) => a.feature.source_key === w.source_key).shape[0][0],
       did: "kept the ground (not flattened): its outline's ground varies too much for a water's level", size_m: w.edge_range_m, size: "the ground's range along its outline" })),
     ...all.areas.filter((a) => a.material === "area_basin" && inPlace(centroid(a.shape))).map((a) => ({ id: `odd_water:${a.feature.source_key}`, kind: "odd_water", at: centroid(a.shape), line: a.shape[0][0],

@@ -35,7 +35,7 @@ export function lookNeighbourhood(footprint) {
 /** Resolve the masses, openings, looks and roofs against the graded field. */
 export function shapeBuildings({
   site: { place, projection, surface, mapFeatures, piers, clip, surfaceOf = () => surface },
-  world: { tree, heights, roofShapes, roofChoices },
+  world: { tree, heights, roofShapes, roofChoices, pieces },
   layers: { all, passagePlan, partsNotDrawn, partShapes, allBuildings, passageLines, openingsPlanned },
   files: { fileBuildings },
   terrain: { nearSurface },
@@ -65,10 +65,23 @@ export function shapeBuildings({
   const raisedOf = new Map();
   const [footOf, highOf, takenOf] = [new Map(), new Map(), new Map()]; // per building: its lowest and highest outline ground, its height as taken
   const baseEvidence = new Map();
+  // A building a piece keeps (`under`, docs/PIECES.md) stands on the piece's
+  // ground: the survey there is what the piece corrects.
+  const onPiece = new Set(pieces.flatMap(({ piece }) => piece.under ?? []));
+  const pieceGround = {
+    evidence: "inferred: lowest ground along the outline, as a piece draws it",
+    profileAlong: (a, b) => {
+      const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1])));
+      return Array.from({ length: n + 1 }, (_, i) => {
+        const [x, y] = [a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n];
+        return [x, groundHeight(x, y), -y];
+      });
+    },
+  };
   const boxOf = new Map(allBuildings.map(({ feature, footprint }) => {
     const key = feature.source_key;
     const support = pierUnder(footprint, piers.decks);
-    const ground = support ? deckSurface(support) : surfaceOf(key);
+    const ground = support ? deckSurface(support) : onPiece.has(key) ? pieceGround : surfaceOf(key);
     baseEvidence.set(key, support ? (support.floating ? "guess: " : "measured: ") + support.key + " " + support.evidence : ground.evidence ?? "measured: lowest survey ground along the outline");
     const profile = groundProfile(footprint, ground);
     footOf.set(key, profile.base_elevation_m);
