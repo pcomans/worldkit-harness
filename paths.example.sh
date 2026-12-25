@@ -36,6 +36,11 @@ WK_MAIN_BUILD_ARGS=(
   --data=/path/to/the/place/data
   --store="$HOME/.worldkit-cache/main-builds"
 )
+# Building blocks on cloud machines (tools/cloud-block.mjs): the Vercel team
+# and project that pay for them, the name of the base drive, the places
+# checkout whose origin/main is built, and the place's folder in it.
+# WK_CLOUD_ARGS=(--scope=the-team --project=the-project --drive=the-base-drive
+#   --places=/path/to/places-checkout --place=the-place-folder)
 # Separate private evidence from completed scratch job outputs (docs/WORLD_STORAGE.md).
 # export WK_REFERENCE_ROOT=/path/to/private-references
 # export WK_REFERENCE_REMOTE=private:reference-bucket

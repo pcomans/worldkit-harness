@@ -74,7 +74,7 @@ function skirtTris([w, s, e, n], depth) {
   const quads = [[[w, s], [e, s]], [[e, s], [e, n]], [[e, n], [w, n]], [[w, n], [w, s]]];
   return quads.flatMap(([a, b]) => {
     const [A, Bp] = [P(...a), P(...b)];
-    return [[A, down(A), Bp], [Bp, down(A), down(Bp)]];
+    return [[A, down(A), Bp], [A, Bp, down(A)], [Bp, down(A), down(Bp)], [Bp, down(Bp), down(A)]]; // drawn from both sides
   });
 }
 const T0_TILE = (rect = RECT, extraParts = [], collision = undefined) => ({
@@ -310,11 +310,11 @@ test("T0 collision: ground without its skirts, hulls on render vertices, KHR_phy
   const shapes = t.collision();
   const land = shapes.find((sh) => sh.body === "ground");
   assert.equal(land.shape, "trimesh");
-  assert.equal(land.faces.length, 8, "the 8 ground triangles, none of the 8 skirt ones");
+  assert.equal(land.faces.length, 8, "the 8 ground triangles, none of the 16 skirt ones");
   const hull = shapes.find((sh) => sh.shape === "convex");
   assert.equal(hull.points.length, 3);
   const g = t.meshes().find((m) => m.kind === "ground");
-  assert.equal(g.triangles.length, 16, "the skirts are drawn");
+  assert.equal(g.triangles.length, 24, "the skirts are drawn, from both sides");
   // Without collision outside T0.
   const L1 = 17;
   const [x1, y1] = [X >> 1, Y >> 1];
@@ -509,6 +509,28 @@ test("sideMismatches where land ends on the side: its top over water both tiles 
   const found = sea(-2.5);
   assert.equal(found.length, 1);
   assert.ok(Math.abs(found[0].gap_mm - 500) < 1, `gap ${found[0].gap_mm} mm, the water's 500 mm wanted`);
+});
+
+test("sideMismatches where land ends on the side against the neighbour's water: its face must come down to it, its skirt does not count", () => {
+  const east = { L, x: X + 1, y: Y, rectMm: rectOf(L, X + 1, Y) };
+  const [, s, e, n] = RECT;
+  const my = Math.round((s + n) / 2);
+  const beside = (drop, face) => {
+    const down = (p) => [p[0], p[1] - drop, p[2]];
+    const quads = [[P(e, s), P(e, my)], [P(e, my), P(e, n)]];
+    const quay = part("ground", 0, quads.flatMap(([a, b]) => [[a, down(a), b], [b, down(a), down(b)]]));
+    const sea = T0_TILE(east.rectMm);
+    sea.parts = sea.parts.filter((p) => !p.skirt).map((p) => ({ ...p, node: "water", positions: p.positions.map((v, k) => (k % 3 === 1 ? v - drop : v)) }));
+    return sideMismatches([CELL_TILE, { L, x: X, y: Y, glb: write(T0_TILE(RECT, face ? [quay] : [])) }, { ...east, glb: write(sea, east) }]);
+  };
+  // 0.55 m is the skirt's own depth: its bottom, or the face's foot, is at the water.
+  for (const drop of [0.55, 2]) {
+    assert.deepEqual(beside(drop, true), [], `a face of ${drop} m`);
+    const found = beside(drop, false);
+    assert.equal(found.length, 1, `no face, ${drop} m`);
+    assert.equal(found[0].apart, 3, `every point of the side, ${drop} m`);
+    assert.ok(Math.abs(found[0].gap_mm - drop * 1000) < 1, `gap ${found[0].gap_mm} mm, ${drop * 1000} mm wanted`);
+  }
 });
 
 // PHP-249: every implicit tile's region has the root's heights (−4096 to

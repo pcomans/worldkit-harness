@@ -16,7 +16,7 @@ test("an option the build does not know is refused, named, with the options it k
   for (const [arg, name] of [["--stage=ways", "--stage"], ["--leave-out=areas", "--leave-out"], ["--bogus=1", "--bogus"], ["--grades", "--grades"], ["--Stage=ways", "--Stage"]]) {
     const r = build("--grade", arg);
     assert.equal(r.status, 2, `${arg}: ${r.stdout}${r.stderr}`);
-    assert.match(r.stderr, new RegExp(`^build-slice: unknown option ${name}: the options are --cells=, --start=, --context-beyond=, --context-centre=, --grade\\[=\\], --world=$`, "m"), arg);
+    assert.match(r.stderr, new RegExp(`^build-slice: unknown option ${name}: the options are --cells=, --block=, --start=, --context-beyond=, --context-centre=, --grade\\[=\\], --world=$`, "m"), arg);
   }
 });
 

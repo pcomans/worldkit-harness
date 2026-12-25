@@ -799,6 +799,37 @@ export function writeWorld({ out, tiles, metadata }) {
 }
 
 /**
+ * A read mesh's points (their indices in m.points) that are corners of more
+ * than its skirts. A skirt is drawn from both sides and nothing else is
+ * (docs/TILES3D_FORMAT.md): each of its triangles is there turned both ways.
+ */
+function solidPoints(m) {
+  const solid = new Set();
+  const standing = new Map(); // on a side's plane, a triangle's corners -> { turn: how many more are turned one way than the other, points }
+  let base = 0;
+  for (const { indices, q } of m.primitives) {
+    for (let t = 0; t < indices.length; t += 3) {
+      const corners = [0, 1, 2].map((k) => indices[t + k]);
+      const onSide = [0, 2].some((axis) => [0, Q_MAX].includes(q[3 * corners[0] + axis]) && corners.every((v) => q[3 * v + axis] === q[3 * corners[0] + axis]));
+      if (!onSide) {
+        for (const v of corners) solid.add(base + v);
+        continue;
+      }
+      const at = corners.map((v) => q.subarray(3 * v, 3 * v + 3).join());
+      if (new Set(at).size < 3) continue; // no area: turned neither way
+      const key = at.toSorted().join(" ");
+      const triangle = standing.get(key) ?? { turn: 0, points: [] };
+      triangle.turn += at.filter((p, k) => p < at[(k + 1) % 3]).length === 2 ? 1 : -1;
+      triangle.points.push(...corners.map((v) => base + v));
+      standing.set(key, triangle);
+    }
+    base += q.length / 3;
+  }
+  for (const { turn, points } of standing.values()) if (turn !== 0) for (const v of points) solid.add(v);
+  return solid;
+}
+
+/**
  * Points on a shared side that only one of two same-level neighbours puts
  * there (a T-junction): tiles [{ L, x, y, glb }], with the T2 tiles (grid
  * level 16) of the cells built: a cell is built where its T2 tile is given
@@ -815,7 +846,8 @@ export function writeWorld({ out, tiles, metadata }) {
  * ground, or whose water, stands further apart than the two tiles' height
  * rounding (half a step each); ground is held to the neighbour's water only
  * where neither kind is in both (land may end on a side: its top stands over
- * water that both tiles have); gap_mm: the largest height (mm) between the two at such
+ * water that both tiles have, or, with no water on its side of the line, its
+ * face comes down to the neighbour's, a point of it at the water); gap_mm: the largest height (mm) between the two at such
  * a point, or of an unpartnered point off the neighbour's side line, straight
  * between its points. Refused, by
  * tile: a tile with no built cell under it among the tiles given (for a T0
@@ -843,9 +875,10 @@ export function sideMismatches(tiles, water) {
     if (Math.abs(s - r) * (Q_MAX / k) <= 1) return [r - 1, r].filter((j) => j >= 0 && j < k);
     return [Math.min(k - 1, Math.floor(s))];
   };
-  // Per tile and side: q along the side -> the highest point there, h, and the
-  // highest of its ground and of its water (a skirt's bottom shares its top's
-  // q and lies below it; ground has no other vertical face on a side).
+  // Per tile and side: q along the side -> the highest point there, h, the
+  // highest of its ground and of its water, and every height there but the
+  // skirts', solid (the foot of the face where land ends on the side shares
+  // its top's q and lies below it; so does a skirt's bottom, which is no ground).
   const sides = new Map();
   const rounding = new Map(); // tile -> half its coarsest height step on a side
   for (const t of tiles) {
@@ -855,20 +888,21 @@ export function sideMismatches(tiles, water) {
     if (!cells.some(isBuilt)) throw new Error(`tile ${id}: no built cell (a T2 tile) under it among the tiles given: the side check reads which cells are built from their T2 tiles, so give it the world's tiles at every level`);
     const s = { west: new Map(), east: new Map(), north: new Map(), south: new Map() };
     let step = 0;
-    if (t.openWater) for (const side of Object.values(s)) for (const q of [0, Q_MAX]) side.set(q, { h: water, water });
+    if (t.openWater) for (const side of Object.values(s)) for (const q of [0, Q_MAX]) side.set(q, { h: water, water, solid: [water] });
     else for (const m of readTile(t.glb, t).meshes()) {
       if (!CUT_ON_SIDES.has(m.kind)) continue;
       step = Math.max(step, m.scale[1]);
-      const put = (side, q, h) => {
-        const at = s[side].get(q) ?? {};
-        s[side].set(q, { ...at, h: Math.max(at.h ?? -Infinity, h), [m.kind]: Math.max(at[m.kind] ?? -Infinity, h) });
-      };
-      for (const p of m.points) {
+      const solid = solidPoints(m);
+      for (const [i, p] of m.points.entries()) {
         const h = p.tile[1];
-        if (p.q[0] === 0) put("west", p.q[2], h);
-        if (p.q[0] === Q_MAX) put("east", p.q[2], h);
-        if (p.q[2] === 0) put("north", p.q[0], h);
-        if (p.q[2] === Q_MAX) put("south", p.q[0], h);
+        const put = (side, q) => {
+          const at = s[side].get(q) ?? { h: -Infinity, solid: [] };
+          s[side].set(q, { ...at, h: Math.max(at.h, h), solid: solid.has(i) ? [...at.solid, h] : at.solid, [m.kind]: Math.max(at[m.kind] ?? -Infinity, h) });
+        };
+        if (p.q[0] === 0) put("west", p.q[2]);
+        if (p.q[0] === Q_MAX) put("east", p.q[2]);
+        if (p.q[2] === 0) put("north", p.q[0]);
+        if (p.q[2] === Q_MAX) put("south", p.q[0]);
       }
     }
     rounding.set(id, step / 2);
@@ -910,7 +944,7 @@ export function sideMismatches(tiles, water) {
         const n = B.get(q);
         if (!n || !shared(q)) continue;
         const both = [...CUT_ON_SIDES].filter((kind) => kind in m && kind in n);
-        const gap = 1000 * (both.length ? Math.max(...both.map((kind) => Math.abs(m[kind] - n[kind]))) : Math.abs(m.h - n.h));
+        const gap = 1000 * (both.length ? Math.max(...both.map((kind) => Math.abs(m[kind] - n[kind]))) : Math.min(...("water" in m ? n : m).solid.map((h) => Math.abs(h - ("water" in m ? m : n).water))));
         if (gap > allowed) apart.push(gap);
       }
       if (ga.length || gb.length || apart.length) found.push({ a, b, side, only_a: ga.length, only_b: gb.length, apart: apart.length, gap_mm: Math.round(Math.max(...ga, ...gb, ...apart) * 1000) / 1000 });

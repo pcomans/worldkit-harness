@@ -6,7 +6,7 @@
 // compared or the owner reviews. The lead runs it by hand after every
 // landing; branches and reviews look it up.
 //
-//   node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}" --budget-min=<minutes> [--capture-meshes]
+//   node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}" --budget-min=<minutes> [--block=14/<x>/<y> | --capture-meshes]
 //   node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}" --print-latest
 //   node tools/main-build.mjs "${WK_MAIN_BUILD_ARGS[@]}" --for=<harness commit> --places-sha=<places commit>
 //
@@ -16,11 +16,13 @@
 // every repository>, and --start=<code>[,<code>...] where the place's
 // default start cell has no road for the car (pipeline/build-slice.mjs
 // --start): passed to the build, and part of the key and of the lookup.
+// --block=14/<x>/<y> builds one block of the place, on any machine, for
+// pipeline/join-blocks.mjs: passed on and part of the key in the same way.
 //
 // The key is the SHA-256 of: the harness commit, the places commit, the
 // place's folder, the data's digest (dataDigest: every file's bytes, nested
 // ones too), the toolchain (toolchainNow: node's version, osmium's first
-// line) and the build's options (buildFlags: BUILD_ARGS, then --start). A run fetches both
+// line) and the build's options (buildFlags). A run fetches both
 // repositories (`git fetch origin`) and keys origin/main of each.
 //
 // The store holds, by the whole key:
@@ -96,9 +98,9 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 /** The joined build's options (the lead's recipe, HANDOFF 2026-12-09): in the key. */
 export const BUILD_ARGS = ["--grade"];
 
-/** The build's options: BUILD_ARGS, then `--start=<start>` when given. */
-export function buildFlags(start) {
-  return start ? [...BUILD_ARGS, `--start=${start}`] : BUILD_ARGS;
+/** The build's options: BUILD_ARGS, then `--block=<block>` and `--start=<start>` when given. */
+export function buildFlags({ block, start }) {
+  return [...BUILD_ARGS, ...(block ? [`--block=${block}`] : []), ...(start ? [`--start=${start}`] : [])];
 }
 
 /** Node's heap for the joined build (the recipe): not in the key, it changes no output. */
@@ -270,7 +272,7 @@ function commitOf(repo, ref) {
 /** The inputs and key of harness commit `harnessSha` with places commit
  * `placesSha`, the data and toolchain as they are now, and the start cell
  * `start` (buildFlags). */
-function keyed({ harness, harnessSha, placesSha, places, place, data, toolchain, start, wallToolchain = wallEnvironment, env = process.env }) {
+function keyed({ harness, harnessSha, placesSha, places, place, data, toolchain, block, start, wallToolchain = wallEnvironment, env = process.env }) {
   try {
     execFileSync("git", ["cat-file", "-e", `${placesSha}:${place}/place.json`], { cwd: places, stdio: "ignore" });
   } catch {
@@ -295,22 +297,22 @@ function keyed({ harness, harnessSha, placesSha, places, place, data, toolchain,
       data = snapshotData(downloads);
     }
   }
-  const inputs = { harness: harnessSha, places: placesSha, place, data: dataDigest(data), toolchain, flags: buildFlags(start) };
+  const inputs = { harness: harnessSha, places: placesSha, place, data: dataDigest(data), toolchain, flags: buildFlags({ block, start }) };
   return { inputs, key: inputKey(inputs), downloads, assets };
 }
 
 /** The lookup (header): the line of the build of the current mains, or with
  * `forHarness` of that harness commit and places commit `placesSha` (both
  * required). Refusals throw, saying why. */
-export function lookup({ harness = ROOT, places, place, data, store, start, forHarness, placesSha, toolchain = toolchainNow() }) {
+export function lookup({ harness = ROOT, places, place, data, store, block, start, forHarness, placesSha, toolchain = toolchainNow() }) {
   if (!forHarness) {
-    const k = keyed({ harness, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, start });
+    const k = keyed({ harness, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, block, start });
     return buildOf(store, k.key, `main (harness ${k.inputs.harness}, places ${k.inputs.places})`);
   }
   if (!placesSha) throw new Error(`--for needs --places-sha: the places commit the base was built with is named, never guessed`);
   const harnessSha = commitOf(harness, forHarness);
   const p = commitOf(places, placesSha);
-  const k = keyed({ harness, harnessSha, placesSha: p, places, place, data, toolchain, start });
+  const k = keyed({ harness, harnessSha, placesSha: p, places, place, data, toolchain, block, start });
   return buildOf(store, k.key, `harness ${harnessSha} with places ${p}`);
 }
 
@@ -319,10 +321,10 @@ export function lookup({ harness = ROOT, places, place, data, store, start, forH
  * build's command line (default lockedBuild); `env` its environment;
  * `budgetMin` how long it should take (machine-lock.mjs), its alarm said here.
  * Refusals throw, naming what and where. */
-export async function mainBuild({ harness = ROOT, places, place, data, store, start, env = process.env, command, budgetMin, captureMeshes = false, say = console.log, keep = KEEP, toolchain = toolchainNow(), wallToolchain = wallEnvironment }) {
+export async function mainBuild({ harness = ROOT, places, place, data, store, block, start, env = process.env, command, budgetMin, captureMeshes = false, say = console.log, keep = KEEP, toolchain = toolchainNow(), wallToolchain = wallEnvironment }) {
   if (captureMeshes && [process.env,env].some(vars=>Object.keys(vars).some(k=>/BLOB_READ_WRITE_TOKEN|VERCEL_OIDC_TOKEN|VERCEL_TOKEN/.test(k))))
     throw Error("The capture job must not receive upload credentials");
-  const { inputs, key, downloads, assets } = keyed({ harness, env, wallToolchain, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, start });
+  const { inputs, key, downloads, assets } = keyed({ harness, env, wallToolchain, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, block, start });
   if (captureMeshes) {
     if (!downloads || !assets) throw Error("Mesh capture requires pinned downloads and assets");
     if (existsSync(store) && readdirSync(store).length) throw Error("Mesh capture requires a fresh empty store. Refusing reuse.");
@@ -471,7 +473,7 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, st
 }
 
 function usage(why) {
-  process.stderr.write(`usage: node tools/main-build.mjs --places=<checkout> --place=<folder> --data=<folder> --store=<folder> [--start=<code>[,<code>...]] [--budget-min=<minutes> [--capture-meshes] | --print-latest | --for=<harness commit> --places-sha=<places commit>] (${why})\n`);
+  process.stderr.write(`usage: node tools/main-build.mjs --places=<checkout> --place=<folder> --data=<folder> --store=<folder> [--block=14/<x>/<y>] [--start=<code>[,<code>...]] [--budget-min=<minutes> [--capture-meshes] | --print-latest | --for=<harness commit> --places-sha=<places commit>] (${why})\n`);
   process.exit(2);
 }
 
@@ -481,7 +483,7 @@ async function main() {
     if (a === "--capture-meshes") o.captureMeshes = true;
     else if (a === "--print-latest") o.latest = true;
     else {
-      const m = a.match(/^--(places|place|data|store|start|budget-min|for|places-sha)=(.+)$/);
+      const m = a.match(/^--(places|place|data|store|block|start|budget-min|for|places-sha)=(.+)$/);
       if (!m) usage(`unknown or empty argument ${a}`);
       o[m[1]] = m[2];
     }
@@ -493,7 +495,7 @@ async function main() {
   if (o.for && !o["places-sha"]) usage("--for needs --places-sha: the places commit the base was built with is named, never guessed");
   if (o.latest && o.for) usage("--print-latest or --for, not both");
   if (!o.latest && !o.for && !(Number(o["budget-min"]) > 0)) usage("a build takes --budget-min=<minutes>: how long it should take");
-  const where = { captureMeshes:o.captureMeshes, places: resolve(o.places), place: o.place, data: resolve(o.data), store: resolve(o.store), start: o.start };
+  const where = { captureMeshes:o.captureMeshes, places: resolve(o.places), place: o.place, data: resolve(o.data), store: resolve(o.store), block: o.block, start: o.start };
   try {
     if (o.latest || o.for) {
       console.log(lookup({ ...where, forHarness: o.for, placesSha: o["places-sha"] }));

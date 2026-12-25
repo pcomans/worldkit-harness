@@ -129,6 +129,21 @@ test("the key: the same inputs give the same key; each input changed gives anoth
   }
 });
 
+test("a block (--block): passed to the build, in the key and the record; the lookup needs the same", async () => {
+  const w = world();
+  try {
+    const whole = await w.run("ok");
+    const built = await w.run("ok", { block: "14/6/2" });
+    assert.equal(built.state, "built");
+    assert.notEqual(built.key, whole.key);
+    assert.deepEqual(record(built.dir).flags, [...BUILD_ARGS, "--block=14/6/2"]);
+    assert.match(w.find({ block: "14/6/2" }), new RegExp(`^${join(built.dir, "out")}\\t`));
+    assert.throws(() => w.find({ block: "14/6/3" }), /never built/);
+  } finally {
+    w.done();
+  }
+});
+
 test("a start cell (--start): passed to the build after the recipe's flags, in the key and the record; the lookup needs the same", async () => {
   const w = world();
   try {

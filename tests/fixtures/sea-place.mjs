@@ -19,6 +19,8 @@
 //   lines too) reads none and every vertex outside it reads data.
 // - "cliff": as "beside", but the land stands 4 m high (5 m above the
 //   water) up to the line between SW and E, the outline 0.8 m short of it.
+// - "wharf": as "cliff", the outline on the line itself, and a pier across
+//   it (x 180-330, y 95-135, its deck 4 m in the survey), so E is built.
 // - "corner": land in N (outline x 15–200, y 290–540), the sea area SW
 //   (the block's corner) and E (meeting the land only at a corner); the
 //   raster starts at y 279: no data over either sea cell.
@@ -167,6 +169,16 @@ const LAYOUTS = {
     area: [[205, -1], [475, -1], [475, 310], [205, 310]],
     coast: [COAST_SW],
     ground: (e) => (e < LINE_X ? 4 : 0.5),
+    extent: { halfEastM: 480, halfNorthM: 300, pixelM: 2 },
+    rasterOrigin: ORIGIN,
+    street: [[40, 120], [140, 120]],
+  },
+  wharf: {
+    outline: [[15, 15], [LINE_X, 15], [LINE_X, 260], [15, 260]],
+    area: [[205, -1], [475, -1], [475, 310], [205, 310]],
+    coast: [COAST_SW],
+    ways: [{ id: 60, points: ccw(180, 95, 330, 135), tags: { man_made: "pier", area: "yes" } }],
+    ground: (e, n) => (e < LINE_X || (e < 330 && n > 95 && n < 135) ? 4 : -2),
     extent: { halfEastM: 480, halfNorthM: 300, pixelM: 2 },
     rasterOrigin: ORIGIN,
     street: [[40, 120], [140, 120]],

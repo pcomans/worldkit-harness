@@ -63,6 +63,7 @@ import { area, bounds, boundsOverlap, clipLine, lineLength, pointInMultiPolygon,
 import { pierTag } from "./piers.mjs";
 import { findStructures } from "./structures.mjs";
 import { compareSourceKeys } from "./util.mjs";
+import { BoxIndex } from "./way-geometry.mjs";
 
 // Keys known in a water cell, with the values allowed (true: any value; an
 // array: those values; a function: those it accepts), besides the
@@ -162,22 +163,28 @@ const kindOf = (tags, keys) => {
   return keys.some((kv) => MAIN_KEYS.includes(keyOf(kv))) ? main.join(" + ") : `${main.join(" + ")} (${keys.map(keyOf).join(", ")})`;
 };
 
+// How far a point lies outside bounds, 0 in them.
+const offBox = (p, box) => Math.hypot(Math.max(box.min_x - p[0], 0, p[0] - box.max_x), Math.max(box.min_y - p[1], 0, p[1] - box.max_y));
+
 // The side of the coastline nearest `p`: "land" (its left), "water", or a
-// refusal's reason. segments: [a, b, way key], every coastline way's.
-function sideOf(p, segments) {
+// refusal's reason. coastWays: every coastline way's { box, segments: [a, b, way key] }.
+function sideOf(p, coastWays) {
   let best = Infinity;
   const near = [];
-  for (const [a, b, key] of segments) {
-    const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-    const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)));
-    // At an end, the node itself: a + 1 × (b − a) need not be b.
-    const q = t === 0 ? a : t === 1 ? b : [a[0] + t * dx, a[1] + t * dy];
-    const d = Math.hypot(p[0] - q[0], p[1] - q[1]);
-    if (d < best - 1e-9) {
-      best = d;
-      near.length = 0;
+  for (const { box, segments } of coastWays) {
+    if (offBox(p, box) > best + 1e-6) continue; // all of it is farther off
+    for (const [a, b, key] of segments) {
+      const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+      const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)));
+      // At an end, the node itself: a + 1 × (b − a) need not be b.
+      const q = t === 0 ? a : t === 1 ? b : [a[0] + t * dx, a[1] + t * dy];
+      const d = Math.hypot(p[0] - q[0], p[1] - q[1]);
+      if (d < best - 1e-9) {
+        best = d;
+        near.length = 0;
+      }
+      if (d <= best + 1e-9) near.push({ a, b, key, t, q });
     }
-    if (d <= best + 1e-9) near.push({ a, b, key, t, q });
   }
   const left = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0;
   const inner = near.filter((n) => n.t > 0 && n.t < 1);
@@ -195,6 +202,7 @@ function sideOf(p, segments) {
   // at v has no side there.
   const v = near[0].q;
   const same = (s) => s[0] === v[0] && s[1] === v[1];
+  const segments = coastWays.filter((way) => offBox(v, way.box) === 0).flatMap((way) => way.segments);
   const into = segments.filter(([, b]) => same(b));
   const out = segments.filter(([a]) => same(a));
   if (into.length !== 1 || out.length !== 1) return { refused: into.length + out.length === 1 ? `the coastline nearest its middle ends there (${ways})` : `${into.length + out.length} coastline segments meet at the point nearest its middle (${ways})` };
@@ -252,7 +260,7 @@ function clockwiseRings(coast) {
 export function seaAreaCells({ cells, features, reach, within }) {
   const coast = features.filter((f) => f.tags.natural === "coastline" && f.line?.length >= 2);
   if (cells.length && !coast.length) throw new Error("sea area: the map has no coastline (natural=coastline) to tell its cells' water from land: cut the extract to take in the coast round the sea area (tools/fetch_place.mjs)");
-  const segments = coast.flatMap((f) => f.line.slice(1).map((b, k) => [f.line[k], b, f.source_key]));
+  const coastWays = coast.map((f) => ({ box: bounds([[f.line]]), segments: f.line.slice(1).map((b, k) => [f.line[k], b, f.source_key]) }));
   const rings = clockwiseRings(coast);
   const wrongWay = new Map(rings.flatMap((ring) => ring.map((key) => [key, ring])));
   const outside = (p) => !pointInMultiPolygon(p, reach);
@@ -271,7 +279,7 @@ export function seaAreaCells({ cells, features, reach, within }) {
   // Which side of the coastline a point lies on: { land } or
   // { why }, the reason it cannot be told.
   const decide = (p) => {
-    const side = sideOf(p, segments);
+    const side = sideOf(p, coastWays);
     if (side.refused) return { why: side.refused };
     const ring = side.ways.split(", ").map((key) => wrongWay.get(key)).find(Boolean);
     if (ring) return { why: `the coastline nearest its middle (${side.ways}) is a closed ring wound clockwise (${ring.join(", ")}): water inside, land outside, a data error in the map` };
@@ -286,6 +294,20 @@ export function seaAreaCells({ cells, features, reach, within }) {
     const middles = [1, 3, 5, 7].flatMap((u) => [1, 3, 5, 7].map((v) => [x0 + (u / 8) * (x1 - x0), y0 + (v / 8) * (y1 - y0)]));
     return middles.filter((p) => within(p) && decide(p).land === false).length >= 8;
   };
+  // What may be in a cell, by bounds, in the map's order: the tests below
+  // decide. A cell is some 300 m and the index's own cells 8 m, so it is
+  // given everything at a fortieth of its size.
+  const indexed = (list) => {
+    const index = new BoxIndex();
+    const small = ({ min_x, min_y, max_x, max_y }) => [min_x / 40, min_y / 40, max_x / 40, max_y / 40];
+    for (const feature of list) {
+      const { point, line, area: shape } = feature;
+      const parts = [...(point ? [[[point]]] : []), ...(line?.length ? [[line]] : []), ...(shape ?? [])];
+      if (parts.length) index.add(small(bounds(parts)), feature);
+    }
+    return (box) => index.near(small(box));
+  };
+  const [coastNear, featuresNear] = [indexed(coast), indexed(features)];
   const result = new Map(); // code -> { what, why?, features?, side }
   const sorted = [...cells].sort((a, b) => compareSourceKeys(a.code, b.code));
   for (const { code, partly, rect: [x0, y0, x1, y1] } of sorted) {
@@ -294,7 +316,8 @@ export function seaAreaCells({ cells, features, reach, within }) {
     const crosses = (line, r = rect, b = box) => boundsOverlap(bounds([[line]]), b) && clipLine(line, r).some((piece) => lineLength(piece) > 0);
     // A coastline along the cell's side is shore too: the cell grown by a millimetre.
     const grown = rectangle(x0 - 0.001, y0 - 0.001, x1 + 0.001, y1 + 0.001);
-    if (coast.some((f) => crosses(f.line, grown, { min_x: x0 - 0.001, min_y: y0 - 0.001, max_x: x1 + 0.001, max_y: y1 + 0.001 }))) {
+    const grownBox = { min_x: x0 - 0.001, min_y: y0 - 0.001, max_x: x1 + 0.001, max_y: y1 + 0.001 };
+    if (coastNear(grownBox).some((f) => crosses(f.line, grown, grownBox))) {
       result.set(code, { what: "shore", built: mostlySea([x0, y0, x1, y1]) });
       continue;
     }
@@ -308,7 +331,7 @@ export function seaAreaCells({ cells, features, reach, within }) {
       result.set(code, { what: "land", side: "land" });
       continue;
     }
-    const mapped = features.flatMap((feature) => {
+    const mapped = featuresNear(box).flatMap((feature) => {
       const { point, line, area: shape } = feature;
       const inCell = (point != null && pointInMultiPolygon(point, rect))
         || (line?.length >= 2 && crosses(line))

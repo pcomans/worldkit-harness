@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { farLevelSettings, levelSea } from "../lib/far-levels.mjs";
-import { area, bounds, boundsOverlap, centroid, pointInMultiPolygon, ribbonParts } from "../lib/geometry.mjs";
+import { area, bounds, boundsOverlap, centroid, clipLine, pointInMultiPolygon, ribbonParts } from "../lib/geometry.mjs";
 import { mappedWater, openSea } from "../lib/open-sea.mjs";
 import { round3, stableJson } from "../lib/util.mjs";
 import { DEFAULT_LIMITS, pavementWays } from "../lib/pavement-ways.mjs";
@@ -17,14 +17,17 @@ import { groundedRuns } from "../lib/deck-profile.mjs";
 import { profileGroundOf, roadGround } from "../lib/road-ground.mjs";
 import { deckWays, roadPieces, stationsOf } from "../lib/decks.mjs";
 
+// Whether any of a line lies in the outline: a straight street may cross it with no point inside.
+const meetsLand = (line, clip) => line.some((p) => pointInMultiPolygon(p, clip)) || (boundsOverlap(bounds([[line]]), bounds(clip)) && clipLine(line, clip).length > 0);
+
 // The water inside the place's outline, everywhere in it, and the dry pits
 // below its level (lib/open-sea.mjs): { sea, pits }.
-function seaOf({ place, water, surface, terrainClip: clip }, whole, areas) {
+function seaOf({ place, water, surface, terrainClip: clip, outline }, whole, areas) {
   const level1 = farLevelSettings(place.far_levels, 0);
   const wet = water == null ? [] : [...levelSea(surface, clip, place.terrain_grid_m, water, 4 * level1.outline_tolerance_m, level1, level1.tile_chunks * place.chunk_size_m).bands]
     .flatMap((band) => band.parts.flat());
   // Judged before any is left out: a piece may reach the sea through another.
-  const { sea, pits } = openSea(wet, clip, mappedWater(areas));
+  const { sea, pits } = openSea(wet, outline, mappedWater(areas));
   return { sea: sea.filter((polygon) => boundsOverlap(bounds([polygon]), whole)), pits };
 }
 
@@ -57,7 +60,7 @@ export function groundInputs({
   // a structure).
   const profiledRuns = [...structures.ways].filter(([key, why]) => why === "profile" || (why === "approach" && deckEntries.get(key)?.profile)).flatMap(([key]) => {
     const [way] = pavementWays(features.filter((f) => f.source_key === key), place.graded_road_classes).ways;
-    if (!way || !way.line.some((p) => pointInMultiPolygon(p, clip))) return [];
+    if (!way || !meetsLand(way.line, clip)) return [];
     const stations = deckEntries.get(key)?.profile?.stations;
     if (!stations) throw new Error(`${key}: a ground road with a hand profile (structures "profile") with no profile read (deck-profile.mjs applyDeckProfiles)`);
     // (Its ribbon is round at the way's own ends, as before, and square where
@@ -68,7 +71,7 @@ export function groundInputs({
     return groundedRuns({ key, line: way.line, stations, surveyAt: survey, moveLimit }).map((r) => ({ ...r, way: { ...way, line: roadPieces(way.line, [{ from_m: 0, to_m: r.from_m }, { from_m: r.to_m, to_m: Infinity }])[0].line }, ground: profileGroundOf(way.line, stations), profile: [way.line, stations], caps: [r.from_m === 0, r.to_m === length] }));
   });
   const profiledKeys = new Set(profiledRuns.map((r) => r.way.source_key));
-  const ways = [...placeWays.filter((way) => way.line.some((p) => pointInMultiPolygon(p, clip))), ...profiledRuns.map((r) => r.way)];
+  const ways = [...placeWays.filter((way) => meetsLand(way.line, clip)), ...profiledRuns.map((r) => r.way)];
   const drivable = { grade_change: drivableGrade ?? DRIVABLE.grade_change, crossfall: drivableCrossfall ?? DRIVABLE.crossfall };
   const settings = { gridM: G, limits: { ...DEFAULT_LIMITS, ...limits }, surveyM: G, noiseM: 0.02 };
   // Where a ground road's survey is not its ground (covered.mjs): under a
@@ -115,14 +118,14 @@ export function scopeInputs({ site, world, layers }) {
 
 /** Measure the survey and construct the elevation field read by every level. */
 export function gradeGround({
-  site: { gradeTolerance: tolerance, out, place, water, surface, terrainClip: clip, terrainHashes },
+  site: { gradeTolerance: tolerance, out, place, water, surface, terrainClip: clip, outline, terrainHashes },
   world: { pieces, near, whole },
   layers: {
     all, surveyHeight, features, passageGround, deckEntries, decksOverPassages, structures, aboveGroundKeys, replaced,
     mappedBuildings, allBuildings,
   },
 }) {
-  const { sea: allSea, pits } = seaOf({ place, water, surface, terrainClip: clip }, whole, all.areas);
+  const { sea: allSea, pits } = seaOf({ place, water, surface, terrainClip: clip, outline }, whole, all.areas);
   for (const pit of pits) console.log(`dry pit below the water level, joined to no water: ${round3(area([pit]))} m² at plan ${centroid([pit]).map(round3).join(", ")} m`);
   const sea = allSea.filter((polygon) => boundsOverlap(bounds([polygon]), near));
   const sourcesRead = performance.now();
@@ -132,7 +135,7 @@ export function gradeGround({
   // survey steps across it. Listed in todo.json; no geometry changes for
   // them.
   const wallsStarted = performance.now();
-  const walls = suspectedWalls(all.barriers.filter(({ feature }) => feature.line.some((p) => pointInMultiPolygon(p, clip)))
+  const walls = suspectedWalls(all.barriers.filter(({ feature }) => meetsLand(feature.line, clip))
     .map(({ feature, classified }) => ({ source_key: feature.source_key, barrier_class: classified.barrier_class, line: feature.line })), surveyHeight);
   console.log(`retaining walls: ${walls.length} of ${all.barriers.length} barrier lines (${walls.filter((w) => w.suspected).length} where the survey steps; ${round3((performance.now() - wallsStarted) / 1000)} s)`);
 

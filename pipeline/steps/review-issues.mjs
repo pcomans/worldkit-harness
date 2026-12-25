@@ -10,7 +10,7 @@ import {
 /** Match unresolved spots to hand work and report what this build could check. */
 export function reviewIssues({
   site: { option, projection, placeCodes, gridCells, inPlace, codes },
-  world: { tree, decisions, heights, pieces },
+  world: { tree, decisions, heights, pieces, piecesElsewhere },
   layers: { all, ruledBuildings, features },
   terrain: { graded },
   plans: { viewOf, deckPlan },
@@ -96,7 +96,10 @@ export function reviewIssues({
   const covers = coversSquare(placeCodes, codes);
   const spotIds = new Set(spots.map((s) => s.id));
   const unchecked = new Map(Object.keys(decisions).filter((id) => !spotIds.has(id) && !covers(tree.spotFolders.get(id).code,tree.spotFolders.get(id).cells)).map((id) => [id, notCoveredText(tree.spotFolders.get(id).code)]));
-  const { todo } = buildVerdict({ items: spots, decisions, maxMove, graded: graded != null, pieces: piecesHold, pieceReports, unchecked, elsewhere });
+  // A spot here may be another block's piece's (a bridge is one spot, end to end): judged by what its footprint touches, as its own are.
+  const found = new Set(spots.map((item) => item.id));
+  const judgedPieces = { ...piecesHold, ...Object.fromEntries(Object.entries(pieceAcknowledgements(piecesElsewhere, withGeometry).pieces).map(([id, hold]) => [id, { ...hold, touches: hold.touches.filter((spot) => found.has(spot)) }])) };
+  const { todo } = buildVerdict({ items: spots, decisions, maxMove, graded: graded != null, pieces: judgedPieces, pieceReports, unchecked, elsewhere });
 
   // The world tree (docs/WORLD.md): each spot's square, from its fixed map
   // geometry (never from where its damage is): a tunnel's mouth its end
@@ -189,5 +192,5 @@ export function reviewIssues({
     for (const why of worldFailures) console.log(`  fails the build: ${why}`);
   }
 
-  return { piecesHold, spots, pieceReports, elsewhere, unchecked, todo, worldFailures, worldNotChecked, photosNeeded };
+  return { piecesHold: judgedPieces, spots, pieceReports, elsewhere, unchecked, todo, worldFailures, worldNotChecked, photosNeeded };
 }

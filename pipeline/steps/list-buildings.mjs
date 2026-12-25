@@ -8,7 +8,7 @@ import { HEIGHT_REASONS } from "../lib/roof-heights.mjs";
 
 /** Record inferred dimensions, decisions and unresolved passages. */
 export function listBuildings({
-  site: { projection, mapFeatures },
+  site: { projection, mapFeatures, elsewhere },
   world: { tree, heightsRead, heights, roofsRead, roofShapes, roofChoices },
   layers: {
     all, surveyHeight, passagePlan, partsNotDrawn, overlaps, drawnOutlines, passageGround, outlineOf, aboveGround, featureInPlace,
@@ -48,7 +48,9 @@ export function listBuildings({
     why: replaced.buildings.has(key) ? "a piece replaces it" : overWater.has(key) ? "its ground is water: not drawn (todo.json buildings_over_water)" : partsNotDrawn.has(key) ? `a part of ${partsNotDrawn.get(key).host}, inside its outline: drawn as its part, by the map's values (a part's height is not taken from the survey)` : mappedBuildings.some((b) => b.feature.source_key === key) ? "not drawn by the build" : "no longer a building of the place in the map",
   })) : [];
   for (const [id, d] of Object.entries(tree?.heightDeclarations ?? {})) {
-    if (!heightChoices.has(id.slice(HEIGHT_SPOT.length + 1))) heightFailures.push(`the folder ${d.folder}: its declaration "keep the map's height" is on ${id.slice(HEIGHT_SPOT.length + 1)}, which has no measurement in the tree's heights files${heights ? "" : " (it has none)"} or is no building of the place now: remove it`);
+    const key = id.slice(HEIGHT_SPOT.length + 1);
+    const inMap = mapFeatures.find((f) => f.source_key === key && f.area);
+    if (!heightChoices.has(key) && !(inMap && elsewhere(inMap))) heightFailures.push(`the folder ${d.folder}: its declaration "keep the map's height" is on ${key}, which has no measurement in the tree's heights files${heights ? "" : " (it has none)"} or is no building of the place now: remove it`);
   }
   if (heights) {
     const fromSurvey = heightEntries.filter((h) => h.used === "survey");

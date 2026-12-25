@@ -32,6 +32,46 @@ function tilesOf(dir, block) {
   return tiles;
 }
 
+/** Each block's build also draws its neighbour's tiles, from the same map and
+ * survey. Those that touch the block must be the neighbour's own, byte for
+ * byte: what differs there (a bridge's height, a building one side does not
+ * have) is seen where the blocks meet. Farther out the build knows too little. */
+function refuseDifferingCopies(blocks) {
+  const own = new Map(blocks.flatMap((b) => b.tiles.filter((t) => t.L === 18).map((t) => [tileId(t.L, t.x, t.y), t])));
+  const drawn = (t) => (t ? t.glb ?? "open water" : "nothing");
+  for (const b of blocks) for (const other of blocks) {
+    if (other === b || !b.world.grid_cells.some((cell) => blockOf(...parse(cell)) === other.block)) continue;
+    const [, x0, y0] = parse(b.block).map((v) => v * 16);
+    const wide = 2 ** 19;
+    const touches = ({ L, x, y }) => L === 18 && (x - x0 + 1 + wide) % wide <= 17 && y >= y0 - 1 && y <= y0 + 16;
+    const copies = tilesOf(b.dir, other.block).filter(touches);
+    const differing = copies.map((t) => [tileId(t.L, t.x, t.y), t]).filter(([id, t]) => Buffer.compare(Buffer.from(drawn(t)), Buffer.from(drawn(own.get(id)))) !== 0).map(([id]) => id);
+    if (differing.length) throw new Error(`blocks ${b.block} and ${other.block} draw ${differing.join(", ")} differently, where they meet`);
+  }
+}
+
+/** The blocks main-build.mjs built in `dirs`: { builds: Map block -> its output,
+ * failing: [[block, verdict]] of those that fail their own checks }. Each must have been built from the same code, place, data and tools. */
+export function builtBlocks(dirs) {
+  const blocks = new Map();
+  const failing = [];
+  let first;
+  for (const dir of dirs) {
+    const { flags, harness, places, place, data, toolchain, verdict } = JSON.parse(readFileSync(join(dir, "complete.json"), "utf8"));
+    const block = flags.find((flag) => flag.startsWith("--block="))?.slice(8);
+    if (!block) throw new Error(`${dir} is not the build of a block (main-build.mjs --block)`);
+    if (blocks.has(block)) throw new Error(`block ${block} is given twice`);
+    const from = { harness, places, place, data, toolchain, flags: flags.filter((flag) => !/^--(block|start)=/.test(flag)) };
+    first ??= { block, from };
+    for (const [what, value] of Object.entries(from)) {
+      if (JSON.stringify(value) !== JSON.stringify(first.from[what])) throw new Error(`blocks ${first.block} and ${block} were built with a different ${what}: ${JSON.stringify(first.from[what])} and ${JSON.stringify(value)}`);
+    }
+    blocks.set(block, join(dir, "out"));
+    if (verdict) failing.push([block, verdict]);
+  }
+  return { builds: blocks, failing };
+}
+
 /**
  * builds: Map block ("14/<x>/<y>") -> the folder build-slice.mjs wrote.
  * Returns { tiles, metadata, world, library, beyond }: writeWorld's tiles and
@@ -40,7 +80,8 @@ function tilesOf(dir, block) {
  * format; builds that differ in what holds for the whole world (its origin, water
  * level, tile levels, object library); a cell its own block's build leaves
  * out and another's holds; a block built without a cell beside it that the
- * world has; a world with no start; and sides that differ between blocks.
+ * world has; a world with no start; sides that differ between blocks; and
+ * tiles where two blocks meet that they draw differently.
  */
 export function joinBlocks(builds) {
   const blocks = [...builds].map(([block, dir]) => {
@@ -49,7 +90,7 @@ export function joinBlocks(builds) {
     const { starts_name, starts_lat, starts_lon, starts_height_m, starts_heading_deg, ...metadata } = properties;
     const starts = starts_name.map((name, i) => ({ name, lat: starts_lat[i], lon: starts_lon[i], height_m: starts_height_m[i], heading_deg: starts_heading_deg[i] }));
     const mine = (cell) => blockOf(...parse(cell)) === block;
-    return { block, world, metadata, starts, mine, holds: new Set(world.grid_cells), library: readFileSync(join(dir, "tiles", OBJECT_LIBRARY_FILE), "utf8"), tiles: tilesOf(dir, block) };
+    return { block, dir, world, metadata, starts, mine, holds: new Set(world.grid_cells), library: readFileSync(join(dir, "tiles", OBJECT_LIBRARY_FILE), "utf8"), tiles: tilesOf(dir, block) };
   });
   for (const b of blocks) if (b.metadata.format_version !== FORMAT_VERSION) throw new Error(`block ${b.block}: its tiles are format ${b.metadata.format_version}, not ${FORMAT_VERSION}: build it again`);
   const [first] = blocks;
@@ -76,6 +117,7 @@ export function joinBlocks(builds) {
   if (!starts.length) throw new Error("no block has a start in its own cells: build one with --start=<one of its cells>");
   const tiles = blocks.flatMap((b) => b.tiles);
   refuseDifferingSides(tiles, first.world.water_level_m);
+  refuseDifferingCopies(blocks);
 
   const own = (key) => blocks.flatMap((b) => (b.world[key] ?? []).filter(b.mine));
   const carStarts = blocks.flatMap((b) => b.world.car_starts.filter(({ cell }) => b.mine(cell))).sort((a, b) => order(a.cell, b.cell));

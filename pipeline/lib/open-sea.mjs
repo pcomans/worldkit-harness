@@ -25,12 +25,13 @@ export const mappedWater = (areas) => areas.filter((entry) => entry.material ===
  * that are water: those joined to the place's outline, where the open sea
  * lies, or lying on water the map holds. Ground dug below the water level
  * with neither (a garage ramp, a dock) is a dry pit, and stays land at the
- * survey. Returns { sea, pits }, a pit whole across the bands.
+ * survey. The outline is the whole place's, in a block's build too: where a
+ * block is cut there is no sea. Returns { sea, pits }, a pit whole across the bands.
  */
-export function openSea(polygons, clip, waterShapes) {
+export function openSea(polygons, outline, waterShapes) {
   // A piece is cut at the bands' lines: joined, it is judged once.
   const pieces = combine(ClipType.Union, polygons, []);
-  const edges = clip.flat().flatMap((ring) => ring.map((p, k) => [p, ring[(k + 1) % ring.length]]))
+  const edges = outline.flat().flatMap((ring) => ring.map((p, k) => [p, ring[(k + 1) % ring.length]]))
     .map((edge) => ({ edge, box: bounds([[edge]]) }));
   const waters = waterShapes.map((shape) => ({ shape, box: bounds(shape) }));
   const pits = pieces.filter((piece) => {

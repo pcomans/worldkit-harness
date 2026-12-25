@@ -1,4 +1,6 @@
 import { readWallPurposes } from "../walls/purposes.mjs";
+import { intersect } from "../lib/booleans.mjs";
+import { area } from "../lib/geometry.mjs";
 import { tileId, tilesUnder } from "../lib/quad-grid.mjs";
 import { createTerrainSurface } from "../lib/terrain-surface.mjs";
 import { levelsOutlineShiftM, surveyGaps, surveyGapsText } from "../lib/survey-gaps.mjs";
@@ -50,12 +52,15 @@ export function readWorld({
   // The place's hand-made pieces (docs/PIECES.md): each owns the ground in
   // its footprint (the graded field takes its ground there) and ships its
   // solids in the tile of the quarter holding its footprint's centroid.
-  const pieces = Object.entries(tree?.pieceFiles ?? {}).map(([id, file]) => {
+  const everyPiece = Object.entries(tree?.pieceFiles ?? {}).map(([id, file]) => {
     const piece = readPiece(file, projection);
     if (piece.id !== id) throw new Error(`${tree.pieceFolders.get(id).folder}: its piece.json is the piece "${piece.id}" (a piece's folder is named by its id)`);
     return { piece, ground: pieceGround(piece), mesh: pieceMesh(piece) };
   });
-  checkFootprints(pieces.map((p) => p.piece));
+  checkFootprints(everyPiece.map((p) => p.piece));
+  // A block (read-site.mjs) takes the pieces on its own land; the others are known for the spots they touch.
+  const here = (p) => option("block") == null || area(intersect(p.ground.footprint, clip)) > 0;
+  const [pieces, piecesElsewhere] = [everyPiece.filter(here), everyPiece.filter((p) => !here(p))];
   if (pieces.length > 0 && gradeTolerance == null) throw new Error("the place has pieces: their ground is laid in the graded field, so build it with --grade");
   // --start=<code>[,<code>...]: the car starts, the first the default
   // (world.json car_start; every one in car_starts, picked by the game's
@@ -136,7 +141,7 @@ export function readWorld({
   })]);
 
   return {
-    tree, decisions, wallPurposes, heightsRead, heights, roofsRead, roofShapes, roofChoices, decksRead, decksMeasured, decksSurveyDiffers, treesRead, pieces,
+    tree, decisions, wallPurposes, heightsRead, heights, roofsRead, roofShapes, roofChoices, decksRead, decksMeasured, decksSurveyDiffers, treesRead, pieces, piecesElsewhere,
     startCodes, kindOf, fullCodes, quarters, surveyGapsFound, noDataOutside, x2Blocks, x4Blocks, near, whole,
   };
 }

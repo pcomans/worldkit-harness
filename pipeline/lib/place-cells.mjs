@@ -8,7 +8,7 @@
 
 import { difference, intersect } from "./booleans.mjs";
 import { readExtractRecord } from "./extract-record.mjs";
-import { area, bounds, pointInMultiPolygon, rectangle } from "./geometry.mjs";
+import { area, bounds, boundsOverlap, pointInMultiPolygon, rectangle } from "./geometry.mjs";
 import { createPlanLattice, tileAt, tileBounds, tileId } from "./quad-grid.mjs";
 import { seaAreaCells } from "./sea-area.mjs";
 import { round3 } from "./util.mjs";
@@ -34,6 +34,17 @@ export function readSeaRecord(place, placePath, projection) {
   return record.map((polygon) => polygon.map((ring) => ring.map((point) => projection.toPlan(point))));
 }
 
+/** The cells a build of block `id` (14/<x>/<y>, a T4 tile) holds: its own and
+ * those round it, of `held`, the place's (16/<x>/<y>). */
+export function blockCells(id, held) {
+  const [, x, y] = /^14\/(\d+)\/(\d+)$/u.exec(id) ?? [];
+  if (id !== `14/${Number(x)}/${Number(y)}`) throw new Error(`--block=${id}: a block is a grid tile of level 14, 14/<x>/<y>`);
+  const row = (from, count) => Array.from({ length: count }, (_, k) => from + k);
+  const cells = (from, count) => row(4 * y + from, count).flatMap((j) => row(4 * x + from, count).map((i) => `16/${(i + 2 ** 17) % 2 ** 17}/${j}`)).filter((cell) => held.has(cell));
+  if (!cells(0, 4).length) throw new Error(`--block=${id}: none of its cells is one of the place's`);
+  return cells(-1, 6);
+}
+
 /**
  * The place's grid cells. place, projection; clip: the place's land (its
  * outline and the accepted pier extensions, piers.mjs placeLand), in plan; features:
@@ -51,6 +62,12 @@ export function readSeaRecord(place, placePath, projection) {
  */
 export function placeGridCells({ place, projection, clip, features, seaRecord }) {
   const lattice = createPlanLattice(projection);
+  // Whether a plan rectangle (metres) has any of the place's land in it.
+  const landBoxes = clip.map((polygon) => bounds([polygon]));
+  const onLand = (west, south, east, north) => {
+    const box = { min_x: west, min_y: south, max_x: east, max_y: north };
+    return landBoxes.some((land) => boundsOverlap(land, box)) && area(intersect(rectangle(west, south, east, north), clip)) > 0;
+  };
   let seaCodes = [];
   const seaRects = new Map();
   let seaArea = null;
@@ -66,7 +83,7 @@ export function placeGridCells({ place, projection, clip, features, seaRecord })
       for (let x = sw.x; x <= ne.x; x += 1) {
         const { west, south, east, north } = tileBounds(16, x, y);
         const rect = lattice.rect(16, x, y);
-        if (area(intersect(rectangle(...rect.map((v) => v / 1000)), clip)) > 0) continue;
+        if (onLand(...rect.map((v) => v / 1000))) continue;
         const cell = rectangle(west, south, east, north);
         const partly = area(difference(cell, areaRing)) > 0;
         if (partly && !(area(intersect(cell, areaRing)) > 0)) continue;
@@ -82,7 +99,7 @@ export function placeGridCells({ place, projection, clip, features, seaRecord })
     // on the line where a sea cell's tiles have only the water.
     const touches = (code) => {
       const [x0, y0, x1, y1] = rectOf.get(code).rect;
-      return area(intersect(rectangle(x0 - 0.0005, y0 - 0.0005, x1 + 0.0005, y1 + 0.0005), clip)) > 0;
+      return onLand(x0 - 0.0005, y0 - 0.0005, x1 + 0.0005, y1 + 0.0005);
     };
     seaArea.touched = [...seaArea.sea, ...seaArea.shore_built].filter(touches).sort();
     seaArea.sea = seaArea.sea.filter((code) => !touches(code));
@@ -100,7 +117,7 @@ export function placeGridCells({ place, projection, clip, features, seaRecord })
     for (let y = sw.y; y <= ne.y; y += 1) {
       for (let x = sw.x; x <= ne.x; x += 1) {
         const rect = lattice.rect(16, x, y);
-        if (area(intersect(rectangle(...rect.map((v) => v / 1000)), clip)) > 0) landGridCells.push({ id: tileId(16, x, y), x, y, rect });
+        if (onLand(...rect.map((v) => v / 1000))) landGridCells.push({ id: tileId(16, x, y), x, y, rect });
       }
     }
   }

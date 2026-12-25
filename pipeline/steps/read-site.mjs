@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { intersect } from "../lib/booleans.mjs";
-import { area, pointInMultiPolygon, rectangle } from "../lib/geometry.mjs";
+import { area, centroid, pointInMultiPolygon, rectangle } from "../lib/geometry.mjs";
 import { readOsmFeatures } from "../lib/osm.mjs";
 import { placeWater, surveyWater, validatePlace } from "../lib/place.mjs";
 import { placeLand } from "../lib/piers.mjs";
-import { placeGridCells, readSeaRecord } from "../lib/place-cells.mjs";
+import { blockCells, placeGridCells, readSeaRecord } from "../lib/place-cells.mjs";
 import { indexOf as cellIndex } from "../lib/quad-grid.mjs";
 import { keepOffMm, tileLinesMm } from "../lib/tiles3d-write.mjs";
 import { createProjection } from "../lib/projection.mjs";
@@ -23,12 +23,12 @@ export function readSite({ args, observer, command, inputs }) {
   // The options the build knows: refused, named, before anything is read
   // when one is not among them or one that takes a value has none (never
   // ignored: an option ignored gives a build other than the one asked for).
-  const VALUED = ["cells", "start", "context-beyond", "context-centre", "world"];
+  const VALUED = ["cells", "block", "start", "context-beyond", "context-centre", "world"];
   for (const arg of args.filter((a) => a.startsWith("--"))) {
     const name = arg.slice(2).split("=")[0];
     if (name === "grade") continue;
     if (!VALUED.includes(name)) {
-      throw new UsageError(`build-slice: unknown option --${name}: the options are ${[...VALUED.slice(0, 4).map((v) => `--${v}=`), "--grade[=]", ...VALUED.slice(4).map((v) => `--${v}=`)].join(", ")}`);
+      throw new UsageError(`build-slice: unknown option --${name}: the options are ${[...VALUED.slice(0, 5).map((v) => `--${v}=`), "--grade[=]", ...VALUED.slice(5).map((v) => `--${v}=`)].join(", ")}`);
     }
     if (!arg.includes("=")) {
       throw new UsageError(`build-slice: --${name} takes a value: --${name}=<value>`);
@@ -37,7 +37,11 @@ export function readSite({ args, observer, command, inputs }) {
   const grade = args.find((arg) => arg === "--grade" || arg.startsWith("--grade="));
   const gradeTolerance = grade == null ? null : grade.includes("=") ? Number(grade.slice(8)) : 0.01;
   if (grade && !(gradeTolerance > 0)) throw new Error(`--grade: the tolerance must be positive, not ${grade.slice(8)}`);
-  const option = (name) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
+  const given = (name) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
+  // --block names its cells once the place's are known (below).
+  let cellsNamed = given("cells");
+  const option = (name) => (name === "cells" ? cellsNamed : given(name));
+  if (cellsNamed != null && given("block") != null) throw new UsageError("build-slice: --cells or --block, not both");
   const [recipe, out] = args.filter((arg) => !arg.startsWith("--"));
   // A real place is built only under the machine lock (docs/PRACTICES.md, Running the tests).
   const refusal = recipe && placeLockRefusal(recipe, command);
@@ -103,7 +107,7 @@ export function readSite({ args, observer, command, inputs }) {
   // it, and every shape the build draws comes from it.
   const mapFeatures = [...readOsmFeatures(place.osm, projection, place.road_surveys)];
   // Coverage selects features and cells. Terrain excludes structural decks.
-  const { land: clip, terrainClip, piers } = placeLand(place, projection, mapFeatures, placePath);
+  let { land: clip, terrainClip, piers } = placeLand(place, projection, mapFeatures, placePath);
   if (water != null) console.log(`piers: ${piers.decks.length} decks, ${piers.refused.length} unresolved outside or without geometry (todo.json piers)`);
   for (const { key, tag, why } of piers.refused) console.log(`piers: ${key} (${tag}) unresolved: ${why}`);
   // The place's grid cells, land and sea, and where a deck is in the place
@@ -164,6 +168,7 @@ export function readSite({ args, observer, command, inputs }) {
   const keepOffOf = (L, x, y) => keepOffMm(lattice.rect(L, x, y), tileLinesMm(L, x, y, projection));
   const rectM = (rectMm) => rectangle(...rectMm.map((v) => v / 1000));
   const gridCells = [];
+  if (given("block") != null) cellsNamed = blockCells(given("block"), new Set([...landGridCells.map((cell) => cell.id), ...seaCodes])).join(",");
   if (option("cells") != null) {
     const refuse = (why) => {
       throw new Error(`--cells=${option("cells")}: ${why}`);
@@ -192,6 +197,18 @@ export function readSite({ args, observer, command, inputs }) {
     gridCells.sort((a, b) => a.y - b.y || a.x - b.x);
   }
   console.log(`grid cells (T2, grid level 16): ${gridCells.length}, from ${gridCells[0].id} to ${gridCells.at(-1).id}${option("cells") == null ? "" : " (given by --cells)"}`);
+  // A block is solved from the place inside its cells and the ring round
+  // them alone: what lies past the ring is another block's to solve. The
+  // ring's outer side is then the edge of a place, so what is drawn there
+  // is not what its own block draws; the join leaves the ring out.
+  const [wholeLand, outline] = [clip, terrainClip];
+  if (given("block") != null) {
+    const held = gridCells.flatMap((cell) => rectM(cell.rect));
+    [clip, terrainClip] = [intersect(clip, held), intersect(terrainClip, held)];
+  }
+  // A mapped building of the place that is another block's: what the world
+  // tree holds for it is not judged here.
+  const elsewhere = ({ area: footprint }) => pointInMultiPolygon(centroid(footprint), wholeLand) && !pointInMultiPolygon(centroid(footprint), clip);
   // A plan point (metres) in a grid cell built: by the lattice's lines.
   const builtIds = new Set(gridCells.map((cell) => cell.id));
   const inBuilt = (p) => builtIds.has(gridIdAt(p));
@@ -202,13 +219,13 @@ export function readSite({ args, observer, command, inputs }) {
   // A plan point on the place's land: inside its outline.
   const inPlace = (p) => pointInMultiPolygon(p, clip);
   // The land the build builds: the place's, within the grid cells built.
-  const builtLand = option("cells") == null ? clip : intersect(clip, gridCells.flatMap((cell) => rectM(cell.rect)));
+  const builtLand = given("cells") == null ? clip : intersect(clip, gridCells.flatMap((cell) => rectM(cell.rect)));
   const codes = placeCodes.filter(code => builtIds.has(code));
   const startable = codes;
 
   return {
     downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, surface, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
-    terrainClip, piers, placeCodes, lattice, seaArea, seaCodes, seaRects, gridIdAt, deckInPlace, isSea, keepOffOf, rectM, gridCells, builtIds,
+    elsewhere, wholeLand, outline, terrainClip, piers, placeCodes, lattice, seaArea, seaCodes, seaRects, gridIdAt, deckInPlace, isSea, keepOffOf, rectM, gridCells, builtIds,
     inBuilt, inPlace, codes, startable,
   };
 }

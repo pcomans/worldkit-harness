@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { readDecks, scanTree, writeDecksFiles } from "../pipeline/lib/world-tree.mjs";
 import { temporaryDir } from "./helpers.mjs";
 import {
-  CLEARANCE_M, DECKS_FORMAT, DECK_GRADE, DECK_METHOD_VERSION, SMOOTH_M, END_JOIN_M, JOINT_STEP_M, ON_GROUND_MIN_STATIONS, ON_GROUND_SHARE, SEEN_MARGIN_M, UNDER_GROUND_M, DECK_THICKNESS_M, END_ABOVE_M, END_BLEND_M, JOIN_MAX_M, MIN_DECK_DENSITY, MIN_GROUND_DENSITY, SMEAR_M, STACKED_M, STATION_M, TRANSITION_MARGIN, UNSUPPORTED_M,
+  CLEARANCE_M, DECKS_FORMAT, DECK_GRADE, DECK_METHOD_VERSION, SMOOTH_M, END_JOIN_M, FADE_M, JOINT_STEP_M, ON_GROUND_MIN_STATIONS, ON_GROUND_SHARE, SEEN_MARGIN_M, UNDER_GROUND_M, DECK_THICKNESS_M, END_ABOVE_M, END_BLEND_M, JOIN_MAX_M, MIN_DECK_DENSITY, MIN_GROUND_DENSITY, SMEAR_M, STACKED_M, STATION_M, TRANSITION_MARGIN, UNSUPPORTED_M,
   clearanceOf, corridorCells, createDeckAccumulator, deckMesh, deckText, decksOnGround, findSmears, groundSeenIndex, judgeStations, lineDigest, planDecks, smearAt, stationsOf, validateDecks,
 } from "../pipeline/lib/decks.mjs";
 import { deckSuspects, joinSuspects } from "../pipeline/lib/suspects.mjs";
@@ -117,6 +117,42 @@ const feature = (key, line, tags) => ({ source_key: key, line, tags });
 const deckWay = (key, line, tags = { highway: "residential", bridge: "yes" }, width = 6) => ({ feature: feature(key, line, tags), key, reason: "bridge", width_m: width, drawn: true, road_class: "vehicle" });
 const flatGround = () => 10;
 const plan = (decks, over = {}) => planDecks({ decks, groundAt: flatGround, surveyAt: flatGround, inPlace: () => true, ...over });
+
+test("a long guessed deck is the same past an end's reach, whatever its road was moved by there; a short one is straight between its roads", () => {
+  // Two ways of one bridge. A block holds the road at one end only: at the
+  // other it has the survey, not what the fit makes of the road.
+  const heights = (length, moved) => {
+    const lines = [[[0, 0], [length / 2, 0]], [[length / 2, 0], [length, 0]]];
+    const roadAt = new Map([["0,0", ["w8"]], [`${length},0`, ["w9"]]]);
+    const surveyAt = ([x]) => 10 + x / 100;
+    const { decks } = plan(lines.map((line, k) => deckWay(`w${k + 1}`, line)), { roadAt, surveyAt, groundAt: (p) => surveyAt(p) + (p[0] === 0 ? moved[0] : p[0] === length ? moved[1] : 0) });
+    return new Map(decks.flatMap((d) => d.stations.map((st) => [st.p[0], st.z])));
+  };
+  const [west, east] = [heights(1000, [0.4, 0]), heights(1000, [0, -0.6])];
+  for (const [x, z] of west) if (x >= FADE_M + STATION_M && x <= 1000 - FADE_M - STATION_M) near(z, east.get(x), 1e-6, `at ${x} m`);
+  near(west.get(0), 10.4);
+  near(west.get(1000), 20);
+  near(east.get(1000), 19.4);
+  const short = heights(FADE_M - 10, [0.4, -0.6]);
+  const last = short.get(FADE_M - 10);
+  for (const [x, z] of short) near(z, 10.4 + ((last - 10.4) * x) / (FADE_M - 10), 1e-6, `at ${x} m of the short one`);
+});
+test("where a road's move ends, no other moves it on: a viaduct with a ramp every 50 m, and a network elsewhere", () => {
+  // Through the ramps' joints one end's move would run on from ramp to ramp.
+  const viaduct = (x0, id) => {
+    const at = (k) => [x0 + 50 * k, 0];
+    const ways = Array.from({ length: 12 }, (_, k) => [`w${id + k}`, [at(k), at(k + 1)]]).concat(Array.from({ length: 11 }, (_, k) => [`w${id + 20 + k}`, [at(k + 1), [at(k + 1)[0], 40]]]));
+    return { ways, ends: [at(0), at(12), ...Array.from({ length: 11 }, (_, k) => [at(k + 1)[0], 40])] };
+  };
+  const [here, there] = [viaduct(0, 100), viaduct(5000, 200)];
+  const heights = (moved) => {
+    const roadAt = new Map([...here.ends, ...there.ends].map((p, k) => [`${p[0]},${p[1]}`, [`w${k + 1}`]]));
+    const { decks } = plan([...here.ways, ...there.ways].map(([key, line]) => deckWay(key, line)), { roadAt, surveyAt: ([x]) => 10 + x / 300, groundAt: (p) => 10 + p[0] / 300 + moved(p) });
+    return decks.flatMap((d) => d.stations.filter((st) => st.p[0] <= 100).map((st) => [d.key, st.p, st.z]));
+  };
+  const own = ([x]) => 0.3 + (x % 70) / 100;
+  assert.deepEqual(heights((p) => (p[0] < 300 ? own(p) : 0)), heights((p) => (p[0] < 300 ? own(p) : 1)));
+});
 const ROADS = new Map([["0,0", ["w10"]], ["100,0", ["w12"]]]);
 const W11 = [[0, 0], [100, 0]];
 

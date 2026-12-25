@@ -280,22 +280,38 @@ shipped: its owner, grid cell …, is not built here").
 
 ## Building in blocks
 
-A block is a T4 tile, 4 × 4 cells. Blocks can be built on separate
-machines, each with `--cells` naming its own cells and every cell round
-them, and put together with
+A block is a T4 tile, 4 × 4 cells. Each can be built on its own machine,
+and the finished builds put together:
 
 ```sh
-node pipeline/join-blocks.mjs <output-dir> 14/<x>/<y>=<build-dir> ...
+node tools/cloud-block.mjs "${WK_CLOUD_ARGS[@]}" --block=14/<x>/<y> --budget-min=<minutes> --to=<folder>
+node pipeline/join-blocks.mjs <output-dir> <folder>/<key> ...
 ```
 
-The cells round a block are there so that its edge is drawn as its
-neighbour draws it. They are left out of the joined world: each cell comes
-from its own block's build. Nothing is moved to make blocks fit.
-[The join](../pipeline/lib/join-blocks.mjs) refuses blocks built with
-different settings, a block built without a neighbouring cell the world
-has, and any two tiles whose shared side differs, open water included.
-It names neighbouring blocks that were not given: the world ends there. It
-cannot tell whether two builds read the same map or ran the same code.
+[The first command](../tools/cloud-block.mjs) rents a cloud machine and runs
+[the main build](../tools/main-build.mjs) there with `--block`. What the
+build saves is on a drive of the block's own, which outlives the machine: a
+lost machine costs the step it was in, and the next one goes on by itself.
+The drive also makes the next build of the block short, as only what changed
+is worked out again. `--base` makes the drive the blocks' drives are copied
+from, once per project. Drives cost money until someone deletes them.
+
+A block's build also holds the cells round it. Of the rest of the place it
+solves only the roads that run into those cells, each whole, so a block costs
+about the same in a town or on a continent. The ring is there so that the
+block's edge is drawn as its neighbour draws it. It is left out of the joined
+world: each cell comes from its own block's build. Nothing is moved to make
+blocks fit. What a block draws may depend on what lies past its ring only
+through the map and the survey, never through a road solved there: a long
+bridge follows its roads for a short way from each end (`FADE_M`,
+[decks.mjs](../pipeline/lib/decks.mjs)). Water the map does not hold, joined
+to the sea only past the ring, is drawn as dry ground. [The
+join](../pipeline/lib/join-blocks.mjs) refuses builds of different code,
+places, data or tools, by the record each build keeps (`complete.json`), a
+block built without a neighbouring cell the world has, any two tiles whose
+shared side differs, open water included, and any tile at a block's side that
+the two blocks' builds draw differently. It names neighbouring blocks that
+were not given: the world ends there.
 
 The blocks need one origin, and a car start in at least one block's own
 cells. The joined world holds `tiles/` and `world.json`. The lists each

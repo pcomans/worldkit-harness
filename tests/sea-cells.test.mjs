@@ -29,7 +29,7 @@ import { contentUri, tileAt } from "../pipeline/lib/quad-grid.mjs";
 import { clipGeoJson } from "../tools/lib/fetch-plan.mjs";
 import { ClipType, combine, difference } from "../pipeline/lib/booleans.mjs";
 import { area } from "../pipeline/lib/geometry.mjs";
-import { CELLS, SPAN_AREAS, WATER, lonLat, writeSeaPlace } from "./fixtures/sea-place.mjs";
+import { CELLS, LINE_LON, SPAN_AREAS, WATER, lonLat, writeSeaPlace } from "./fixtures/sea-place.mjs";
 import { checkBuiltPlace } from "./built-place-check.mjs";
 import { planBox, treeTiles } from "./reader.mjs";
 import { ORIGIN } from "./fixtures/sea-place.mjs";
@@ -133,6 +133,17 @@ test("a sea area's grid cells (T2, 16/<x>/<y>) are built as the water at the wat
       }
     }
   }
+});
+
+test("land that ends on the line between two grid cells meets the water of the next: its face comes down to it", { timeout: 600_000 }, async () => {
+  const [south, north] = [[0, 15], [0, 260]].map((p) => lonLat(p)[1]);
+  const west = lonLat([15, 15])[0];
+  const dir = temporaryDir();
+  const place = writeSeaPlace(dir, { layout: "wharf", fields: { clip_polygon: [[west, south], [LINE_LON, south], [LINE_LON, north], [west, north]] } });
+  const { code, output } = await build(place, join(dir, "out"), [`--start=${CELLS.SW}`]);
+  assert.equal(code, 0, output.slice(-3000));
+  const world = JSON.parse(readFileSync(join(dir, "out", "world.json"), "utf8"));
+  assert.deepEqual(world.grid_cells.map((cell) => cellOfId(cell)[0]), [CELLS.SW, CELLS.E].map((cell) => cellOfId(cell)[0]));
 });
 
 // The decks' T0 triangles' corners, in plan: { x, y, h, tile }.

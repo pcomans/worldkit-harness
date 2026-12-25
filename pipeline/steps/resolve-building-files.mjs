@@ -12,7 +12,7 @@ import { squareOfPoints } from "../lib/world-tree.mjs";
 /** Refuse incompatible building definitions before solving terrain. */
 export function resolveBuildingFiles({
   readRecord = (path) => JSON.parse(readFileSync(path, "utf8")),
-  site: { projection, mapFeatures, piers },
+  site: { projection, mapFeatures, piers, elsewhere },
   world: { tree },
   layers: { partsNotDrawn, overlaps, ruledBuildings, replaced, allBuildings, openingsPlanned },
 }) {
@@ -85,6 +85,7 @@ export function resolveBuildingFiles({
       const b = mapped.get(key);
       if (!b) {
         const inMap = mapFeatures.find((f) => f.source_key === key && f.area && classify(f)?.kind === "building");
+        if (inMap && elsewhere(inMap)) continue;
         failures.push(inMap
           ? `${key} (${folder}): ${key} is in the map, but not this place's: its outline's centroid lies outside the place's land (place.json clip_polygon and its piers), so the build draws nothing of it: move the file to the place that holds it, or remove it`
           : `${key} (${folder}): the map has no building ${key} in the place now: ${isLook ? "the look" : isMember ? "the member file" : "the building file"} is stale (the building is gone, or its key changed)`);

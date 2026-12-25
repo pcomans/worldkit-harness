@@ -113,6 +113,12 @@ export const END_BLEND_M = 10;
 // the bridge, is off there (on the first test place the let-go heights were
 // 0.004 to 0.39 m apart, and one end 4.8 m).
 export const END_JOIN_M = 1;
+/** How far along a guessed deck an end's road moves it, where the fit moved
+ * the road off the survey. Past it the deck's heights come from the survey
+ * alone, so a build that does not hold the road at a far end (a block,
+ * docs/WORLD.md) draws the same deck. Less than a grid cell is wide: an end
+ * that moves a block's own deck must lie in the ring of cells the block holds. */
+export const FADE_M = 150;
 // A gap between measured stations up to this long is joined straight
 // ("joined"); a longer one is straight too, but a guess.
 export const JOIN_MAX_M = 20;
@@ -1462,7 +1468,7 @@ export function planDecks({ decks, piers = [], water = null, entries = new Map()
         continue;
       }
       const measuredHere = measuredKind(st) || st.profile != null ? st.z : null;
-      Object.assign(st, { z: h, kind: "road_end", fixed: true, roads, measured_m: measuredHere, near_m: near ? near.z : null });
+      Object.assign(st, { z: h, kind: "road_end", fixed: true, roads, measured_m: measuredHere, near_m: near ? near.z : null, survey_m: surveyAt(st.p) ?? h });
       for (const other of plan.stations) {
         if (other !== st && anchor(other) && Math.abs(other.s - st.s) < END_BLEND_M) {
           other.let_go_m = other.z;
@@ -1879,40 +1885,130 @@ function carryEnds(network, { entries, roads: carryNetwork, roadAt, inPlace, gro
 // on the reduced graph of fixed stations, shared nodes and ends; the
 // stations between take the straight line by along distance. A network
 // part with nothing fixed reads the survey at its free ends (ends with one
-// link: a guess) and, without it, stays undrawn.
-function solveHeights(plans, surveyAt) {
-  const points = new Map(); // id -> { z, fixed, links: [[id, length]], heights }
-  const pointOf = (plan, k) => {
-    const st = plan.stations[k];
-    return st.node && st.joint ? `node:${st.node}` : `${plan.key}:${k}`;
-  };
-  const keyStations = (plan) => plan.stations.map((st, k) => k).filter((k) => {
-    const st = plan.stations[k];
-    return st.fixed || st.joint || k === 0 || k === plan.stations.length - 1;
-  });
+// link: a guess) and, without it, stays undrawn. A road's end carries the
+// survey's height there (survey_m) along the whole deck, and what the fit
+// moved the road by FADE_M along it (fadedMoves). Each part of the network,
+// and each end's move, is solved on its own: to the last bit, what is drawn
+// here depends on nothing elsewhere.
+const pointOf = (plan, k) => {
+  const st = plan.stations[k];
+  return st.node && st.joint ? `node:${st.node}` : `${plan.key}:${k}`;
+};
+
+// The network's points: Map id -> { z, fixed, links: [[id, length]], spans:
+// [{ plan, from, to }] (its links' stations), heights }.
+function heightNetwork(plans) {
+  const points = new Map();
+  const keysOf = new Map(plans.map((plan) => [plan, plan.stations.map((_, k) => k).filter((k) => plan.stations[k].fixed || plan.stations[k].joint || k === 0 || k === plan.stations.length - 1)]));
   for (const plan of plans) {
-    const keys = keyStations(plan);
+    const keys = keysOf.get(plan);
     for (const k of keys) {
       const id = pointOf(plan, k);
       const st = plan.stations[k];
-      if (!points.has(id)) points.set(id, { z: null, fixed: false, links: [], heights: [] });
-      const point = points.get(id);
-      if (st.fixed) point.heights.push({ key: plan.key, z: st.z, kind: st.kind });
+      if (!points.has(id)) points.set(id, { z: null, fixed: false, links: [], spans: [], heights: [] });
+      if (st.fixed) points.get(id).heights.push({ key: plan.key, z: st.z, kind: st.kind, base: st.survey_m ?? st.z });
     }
     for (let m = 1; m < keys.length; m += 1) {
       const [a, b] = [pointOf(plan, keys[m - 1]), pointOf(plan, keys[m])];
       const length = Math.max(1e-3, plan.stations[keys[m]].s - plan.stations[keys[m - 1]].s);
       points.get(a).links.push([b, length]);
       points.get(b).links.push([a, length]);
+      const span = { plan, from: keys[m - 1], to: keys[m] };
+      for (const id of new Set([a, b])) points.get(id).spans.push(span);
     }
   }
+  for (const point of points.values()) {
+    if (point.heights.length) [point.z, point.fixed] = [point.heights.reduce((sum, h) => sum + h.base, 0) / point.heights.length, true];
+  }
+  return { points, keysOf };
+}
+
+function settle(points, ids) {
+  for (let round = 0; round < 20000; round += 1) {
+    let change = 0;
+    for (const id of ids) {
+      const point = points.get(id);
+      if (point.fixed) continue;
+      let [sum, weight] = [0, 0];
+      for (const [w, length] of point.links) {
+        const z = points.get(w).z;
+        if (z == null) continue;
+        sum += z / length;
+        weight += 1 / length;
+      }
+      if (weight === 0) continue;
+      const z = sum / weight;
+      change = Math.max(change, point.z == null ? Infinity : Math.abs(z - point.z));
+      point.z = z;
+    }
+    if (change < 1e-7) break;
+  }
+}
+
+// What the roads' moves at their ends add to each station: Map plan ->
+// heights. One end at a time: its move there, nothing at the network's other
+// fixed points and nothing FADE_M along the decks from it, straight between.
+function fadedMoves(plans, points) {
+  const added = new Map(plans.map((plan) => [plan, plan.stations.map(() => 0)]));
+  for (const [end, { heights }] of points) {
+    const move = heights.reduce((sum, h) => sum + (h.z - h.base), 0) / Math.max(1, heights.length);
+    if (move === 0) continue;
+    // The points it reaches, nearest first.
+    const reach = new Map([[end, 0]]);
+    const open = new Set([end]);
+    while (open.size) {
+      const id = [...open].reduce((a, b) => (reach.get(b) < reach.get(a) ? b : a));
+      open.delete(id);
+      for (const [w, length] of points.get(id).links) {
+        const d = reach.get(id) + length;
+        if (points.get(w).fixed || d >= Math.min(FADE_M, reach.get(w) ?? Infinity)) continue;
+        reach.set(w, d);
+        open.add(w);
+      }
+    }
+    // How far from a point its height runs: on to the next point where they
+    // meet, else down to nothing by FADE_M from the end.
+    const left = (id) => (reach.has(id) ? FADE_M - reach.get(id) : 0);
+    const meet = (a, b, length) => reach.has(a) && reach.has(b) && left(a) + left(b) > length;
+    const near = new Map([...reach.keys()].map((id) => [id, { z: id === end ? move : 0, fixed: id === end, links: [] }]));
+    near.set("nothing", { z: 0, fixed: true, links: [] });
+    for (const id of reach.keys()) near.get(id).links = points.get(id).links.map(([w, length]) => (meet(id, w, length) ? [w, length] : ["nothing", Math.min(left(id), length)]));
+    settle(near, [...reach.keys()]);
+    for (const { plan, from, to } of new Set([...reach.keys()].flatMap((id) => points.get(id).spans))) {
+      const [a, b] = [pointOf(plan, from), pointOf(plan, to)];
+      const [sa, sb] = [plan.stations[from].s, plan.stations[to].s];
+      const height = (id, d) => (reach.has(id) ? near.get(id).z * Math.max(0, 1 - d / Math.min(left(id), sb - sa)) : 0);
+      // (The key stations' moves are their points', added below.)
+      for (let k = from + 1; k < to; k += 1) {
+        const s = plan.stations[k].s;
+        added.get(plan)[k] += meet(a, b, sb - sa) ? near.get(a).z + ((near.get(b).z - near.get(a).z) * (s - sa)) / (sb - sa) : height(a, s - sa) + height(b, sb - s);
+      }
+    }
+    for (const id of reach.keys()) points.get(id).move = (points.get(id).move ?? 0) + near.get(id).z;
+  }
+  return added;
+}
+
+// Every station's height, straight between the key stations' (null where one has none).
+function alongKeys(plan, keys, heightAt) {
+  const heights = plan.stations.map(() => null);
+  for (const k of keys) heights[k] = heightAt(k);
+  for (let m = 1; m < keys.length; m += 1) {
+    const [a, b] = [keys[m - 1], keys[m]];
+    if (heights[a] == null || heights[b] == null) continue;
+    const [sa, sb] = [plan.stations[a].s, plan.stations[b].s];
+    for (let k = a + 1; k < b; k += 1) heights[k] = heights[a] + ((heights[b] - heights[a]) * (plan.stations[k].s - sa)) / (sb - sa);
+  }
+  return heights;
+}
+
+function solveHeights(plans, surveyAt) {
+  const { points, keysOf } = heightNetwork(plans);
   const steps = [];
-  for (const [id, point] of points) {
-    if (point.heights.length === 0) continue;
-    const zs = point.heights.map((h) => h.z);
-    [point.z, point.fixed] = [zs.reduce((sum, z) => sum + z, 0) / zs.length, true];
-    const step = Math.max(...zs) - Math.min(...zs);
-    if (round3(step) > JOINT_STEP_M) steps.push({ id, step_m: round3(step), heights: point.heights.map((h) => ({ ...h, z: round3(h.z) })) });
+  for (const [id, { heights }] of points) {
+    if (heights.length === 0) continue;
+    const step = Math.max(...heights.map((h) => h.z)) - Math.min(...heights.map((h) => h.z));
+    if (round3(step) > JOINT_STEP_M) steps.push({ id, step_m: round3(step), heights: heights.map(({ base: _, ...h }) => ({ ...h, z: round3(h.z) })) });
   }
   // Network parts with nothing fixed: their free ends (one link) read the survey.
   const part = new Map();
@@ -1929,48 +2025,29 @@ function solveHeights(plans, surveyAt) {
         stack.push(w);
       }
     }
-    if (members.some((v) => points.get(v).fixed)) continue;
     const inPart = new Set(members);
-    for (const plan of plans) for (const k of [0, plan.stations.length - 1]) {
+    if (!members.some((v) => points.get(v).fixed)) for (const plan of plans) for (const k of [0, plan.stations.length - 1]) {
       const v = pointOf(plan, k);
       if (!inPart.has(v) || points.get(v).links.length > 1) continue;
       const h = surveyAt(plan.stations[k].p);
       if (h == null) continue;
       Object.assign(points.get(v), { z: h, fixed: true, free_end: true });
     }
+    settle(points, members);
   }
-  for (let round = 0; round < 20000; round += 1) {
-    let change = 0;
-    for (const point of points.values()) {
-      if (point.fixed) continue;
-      let [sum, weight] = [0, 0];
-      for (const [w, length] of point.links) {
-        const z = points.get(w).z;
-        if (z == null) continue;
-        sum += z / length;
-        weight += 1 / length;
-      }
-      if (weight === 0) continue;
-      const z = sum / weight;
-      change = Math.max(change, point.z == null ? Infinity : Math.abs(z - point.z));
-      point.z = z;
-    }
-    if (change < 1e-7) break;
-  }
+  const moves = fadedMoves(plans, points);
   for (const plan of plans) {
     plan.lists.joint_steps = steps.filter((x) => x.heights.some((h) => h.key === plan.key)).map(({ id: _, ...x }) => x);
-    const keys = keyStations(plan);
-    for (const k of keys) {
-      const st = plan.stations[k];
-      const point = points.get(pointOf(plan, k));
-      if (point.free_end) Object.assign(st, { z: point.z, kind: "guess", free_end: true });
-      else if (!st.fixed || st.joint) [st.z, st.kind] = [point.z, st.fixed ? st.kind : point.z == null ? null : "guess"];
-    }
-    for (let m = 1; m < keys.length; m += 1) {
-      const [a, b] = [plan.stations[keys[m - 1]], plan.stations[keys[m]]];
-      if (a.z == null || b.z == null) continue;
-      for (let k = keys[m - 1] + 1; k < keys[m]; k += 1) plan.stations[k].z = a.z + ((b.z - a.z) * (plan.stations[k].s - a.s)) / (b.s - a.s);
-    }
+    const keys = new Set(keysOf.get(plan));
+    const heights = alongKeys(plan, keysOf.get(plan), (k) => points.get(pointOf(plan, k)).z);
+    plan.stations.forEach((st, k) => {
+      const move = keys.has(k) ? points.get(pointOf(plan, k)).move ?? 0 : moves.get(plan)[k];
+      const z = heights[k] == null ? null : heights[k] + move;
+      if (!keys.has(k)) {
+        if (z != null) st.z = z;
+      } else if (points.get(pointOf(plan, k)).free_end) Object.assign(st, { z, kind: "guess", free_end: true });
+      else if (!st.fixed || st.joint) [st.z, st.kind] = [z, st.fixed ? st.kind : z == null ? null : "guess"];
+    });
   }
 }
 

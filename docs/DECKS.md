@@ -449,7 +449,11 @@ class 17 at all. Each stays a weak point until other places are measured.
   `JOIN_MAX_M` (20 m) apart is "joined"; every other is a "guess". A deck
   with no measured station is a guess all along, however short.
 - **The guess rule** (no measurement, or none read): each end at the
-  ground road it meets, straight between; an end meeting nothing (a deck
+  ground road it meets, straight between. What the fit moved that road off
+  the survey by fades out within `FADE_M` (150 m) of the end: past it the
+  deck runs between the survey's heights at its ends, so that a block which
+  does not hold a far end's road draws the same deck (WORLD.md, Building in
+  blocks). An end meeting nothing (a deck
   leaving the place, a footbridge in mid air) keeps the height beyond it,
   and a deck with nothing held anywhere reads the survey at its free ends
   (ends with one link; a joint never reads the survey). Then, where a

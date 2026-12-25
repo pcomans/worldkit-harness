@@ -11,7 +11,7 @@ export async function placeMappedWalls({ workers, fit, site, layers, plans, wall
   const { scene, root, recorder } = fit;
   recorder.finish({
     origin: site.place.origin, clip: site.builtLand, barrierLines: walls.barrierLines,
-    ...(site.builtLand !== site.clip && { placeClip: site.clip }),
+    ...(site.builtLand !== site.wholeLand && { placeClip: site.wholeLand }),
     tubeOpenings: plans.tubeOpenings.map(o => o.polygon),
     openings: layers.openings, materials: writer.materials,
   }, { tiles: writer.worldTiles, metadata: null });

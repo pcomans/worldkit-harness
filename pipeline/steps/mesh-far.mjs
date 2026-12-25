@@ -8,7 +8,7 @@ import { round3 } from "../lib/util.mjs";
 
 /** Mesh the coarser levels on their own partitions and simplify the shared borders. */
 export async function meshFar({
-  site: { place, water, surface, terrainClip: clip, lattice, keepOffOf, gridCells },
+  site: { place, water, surface, terrainClip: clip, outline, lattice, keepOffOf, gridCells },
   world: { x2Blocks, x4Blocks, near },
   layers: { structures, areas, all, roads },
   terrain: { farSurface, allSea },
@@ -36,7 +36,7 @@ export async function meshFar({
     // Dry pits below the water are ground at every level (lib/open-sea.mjs).
     // What level 1 found to be sea is water here too: a coarse level closes
     // a narrow channel, and the harbour behind it is no pit for that.
-    const levelSeaPolygons = openSea(wet, clip, [...mappedWater(all.areas), ...allSea.map((polygon) => [polygon])]).sea.filter((polygon) => boundsOverlap(bounds([polygon]), near));
+    const levelSeaPolygons = openSea(wet, outline, [...mappedWater(all.areas), ...allSea.map((polygon) => [polygon])]).sea.filter((polygon) => boundsOverlap(bounds([polygon]), near));
     const layers = levelLayers(levelSettings, { sea: null, roads: drawnRoads, areas, turning: structures.turning, beyond: all.roads.filter((road) => !drawnNear.has(road.feature.source_key)) }).map((layer) => ({ id: layer.id, polygons: layer.parts.flat() }));
     if (water != null) layers.unshift({ id: "sea", polygons: intersect(levelSeaPolygons, clip) });
     // The level's tiles (T3: grid level 15, T4: 14), each a group of its

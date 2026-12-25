@@ -2,7 +2,7 @@
 // [Build the world] Builds a place's tiles at every tile level (npm run build).
 //
 // Builds a tile tree on the global halving grid (docs/TILES3D_FORMAT.md).
-// node pipeline/build-slice.mjs <place.json> <output-dir> [--cells=16/<x>/<y>,...] [--start=<code>,...]
+// node pipeline/build-slice.mjs <place.json> <output-dir> [--cells=16/<x>/<y>,... | --block=14/<x>/<y>] [--start=<code>,...]
 //   [--grade[=<tolerance m>]]
 //
 // --grade: the ground is the graded field (ground-field.mjs, docs/GRADING.md
@@ -26,6 +26,8 @@
 // --cells=16/<x>/<y>,...: a cut-down build of the halving grid's cells
 // named (T2, grid level 16; the "grid cells" line names a build's), its
 // units. Without it, build every land cell and accepted sea cell.
+// --block=14/<x>/<y>: one block, a T4 tile's cells and those round it, for
+// join-blocks.mjs (docs/WORLD.md, Building in blocks).
 // --start selects a T2 land cell with a vehicle road. See docs/WORLD.md for how the
 // selection determines which authored lists are updated.
 // Writes:

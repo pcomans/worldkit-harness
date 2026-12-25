@@ -77,7 +77,7 @@ export async function meshWallTerrain({ workers, fit, placement, walls, site, wo
     console.warn(`Wall fit changed ground inside ${r.id} at level ${r.level} after the field checks. ${r.changed} changed, ${r.inserted} inserted. See walls.json.`);
   const purposes = reportPurposes({
     place: site.place, coverage: ways, runs: placement.runs, decisions: world.wallPurposes,
-    partial: site.builtLand !== site.clip,
+    partial: site.builtLand !== site.wholeLand,
   });
   if (purposes.stale.length)
     console.warn(`Ignored ${purposes.stale.length} stale wall labels. Review purposes.stale in walls.json.`);
