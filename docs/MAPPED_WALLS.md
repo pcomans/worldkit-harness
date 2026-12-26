@@ -51,8 +51,11 @@ outlive its measurement files. Any additional fetch fields or a
 
 1. [Fit](../pipeline/steps/fit-mapped-walls.mjs) the connected traces
    before road grading. Invalid survey inputs and unsupported map cuts
-   fail before the whole-place road solve. The map and elevation raster supply the initial
-   wall profile. Classified first returns inform the neighbouring
+   fail before the whole-place road solve. A wall's height comes from the map
+   and the ground at its two sides. That ground is the survey's own ground
+   returns within two metres of the wall, because the elevation raster smears
+   a step. Where there are none, the raster serves from 1.5 metres out.
+   Classified first returns inform the neighbouring
    terrain. The ordinary road grade and any authored geometry are still
    assembled by the place builder.
 2. [Place](../pipeline/steps/place-mapped-walls.mjs) the fit against
@@ -69,10 +72,14 @@ outlive its measurement files. Any additional fetch fields or a
 The fit changes ground samples within eight metres of a placed wall.
 Vehicle pavement keeps its graded triangles and heights. A bank vertex
 within half a metre of the pavement or a tunnel cut also keeps its
-height. The fit gains weight up to two metres from that edge. The
+height. The fit gains weight up to two metres from that edge. A road
+does this on its own side of a wall alone: a road that ends on top of a
+wall leaves the ground at the wall's foot to the fit, unless its
+pavement reaches past the wall. The
 triangles between vertices can still slope. Neighbouring tiles in the
 same build share these limits. A separate clearance check lets banks
-change beneath a high bridge.
+change beneath a high bridge. The ground at a wall's foot may also drop away
+from a deck it touches.
 
 The original tile records, placement and ground edits share one
 private workspace for the lifetime of the build. The numerical

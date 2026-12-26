@@ -1,7 +1,7 @@
 """Fit a surveyed place in the ordinary builder's private working directory.
 
-The map policy fixes wall heights from the raster and the map. The terrain
-fit still uses survey returns. There is no development split or reference
+The map policy fixes wall heights from the map and the ground at both sides
+of the wall. The terrain fit still uses survey returns. There is no development split or reference
 geometry in a normal build.
 """
 

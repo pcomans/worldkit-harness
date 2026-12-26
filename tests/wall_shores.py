@@ -8,7 +8,7 @@ import numpy as np
 import shapely as sh
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pipeline/walls/transfer"))
-from patch import Surface
+from patch import DeckClearance, Surface
 
 BANK, SEA, FITTED = 3.0, 1.0, 5.0
 
@@ -42,10 +42,11 @@ SOUTH = [quad(0, "water", "sea:outside", (0, 4), (-1, 0), SEA),
          quad(1, "ground", "bank", (4, 8), (-1, 0), BANK)]
 
 
-def fitted(tile, rect, neighbours):
+def fitted(tile, rect, neighbours, walls=(((0, 0.5), (8, 0.5)),), thick=(0.4,)):
     """The tile's heights by part once a wall beside it lifts the bank."""
     surface = Surface.__new__(Surface)
-    surface.lines = sh.STRtree(sh.linestrings([[[0, 0.5], [8, 0.5]]]))
+    surface.half = np.array(thick) / 2
+    surface.lines = sh.STRtree(sh.linestrings(walls))
     surface.openings = sh.STRtree([])
     surface.stats = dict.fromkeys(
         ("tiles", "vertices", "changed", "added", "noSupport", "waterPinned",
@@ -92,6 +93,92 @@ class WallShores(unittest.TestCase):
         held = fitted(bank, [0, 0, 8, 1], [bank, lake])
         self.assertEqual(height(held[0], 0, 0), [BANK])
         self.assertEqual(height(held[0], 0, 1), [FITTED])
+
+
+class RoadAtAWall(unittest.TestCase):
+    """A road ends on the bank a wall holds up, 0.4 m from it. The ground at the
+    wall's foot is 1 m from the road in plan, but not beside it."""
+
+    ROAD = quad(0, "ground", "road:vehicle", (0, 8), (0, 1), BANK)
+    TOP = quad(1, "ground", "bank", (0, 8), (-0.3, 0), BANK)
+    FOOT = quad(2, "ground", "bank", (0, 8), (-1, -0.5), BANK)
+
+    def heights(self, *walls, thick=None, x=8):
+        tile = [self.ROAD, self.TOP, self.FOOT]
+        held = fitted(tile, [0, -1, 8, 1], [tile], walls, thick or [0.4] * len(walls))
+        return [height(held[k], x, y)[0] for k, y in ((0, 0), (1, -0.3), (2, -1))]
+
+    def test_the_road_holds_the_ground_on_its_own_side_alone(self):
+        self.assertEqual(self.heights(((-1, -0.4), (9, -0.4))), [BANK, BANK, FITTED])
+
+    def test_a_road_that_pokes_into_the_wall_is_still_on_its_far_side(self):
+        # The wall is 0.4 m thick. The road stops 0.1 m past its middle.
+        self.assertEqual(self.heights(((-1, 0.1), (9, 0.1)))[2], FITTED)
+
+    def test_the_bank_that_shares_the_road_s_edge_stays_with_it(self):
+        self.assertEqual(height(fitted([self.ROAD, self.TOP], [0, -1, 8, 1], [[self.ROAD, self.TOP]],
+                                       [((-1, 0.1), (9, 0.1))])[1], 8, 0), [BANK])
+
+    def test_a_wall_far_away_changes_nothing(self):
+        # Of this wall the road covers 0.05 m beyond its body.
+        wall = ((-1, 0.25), (9, 0.25))
+        far = ((500, 0), (510, 0))
+        self.assertEqual(self.heights(wall, far, thick=[0.4, 2]), self.heights(wall))
+
+    def test_two_walls_that_meet_are_one(self):
+        whole = self.heights(((-1, -0.4), (9, -0.4)), x=0)
+        self.assertEqual(self.heights(((-1, -0.4), (0, -0.4)), ((0, -0.4), (9, -0.4)), x=0), whole)
+
+    def test_a_bend_in_the_wall_lets_no_road_through(self):
+        for bend in (0.08, 0.4):  # The road's edge is inside the wall on both sides.
+            foot = ((-1, 0.1 + bend / 8), (0, 0.1), (9, 0.1 + bend))
+            walls = [foot[:2], foot[1:]]
+            self.assertEqual(self.heights(*walls, x=0)[2], FITTED)
+
+    def test_past_the_end_of_the_wall_the_road_holds_both_sides(self):
+        road, top, foot = self.heights(((-1, -0.4), (5, -0.4)))
+        self.assertEqual([road, top], [BANK, BANK])
+        self.assertLess(foot, FITTED - 1)
+
+
+class DeckAtAWall(unittest.TestCase):
+    """A deck at 30 m reaches over a wall from the bank it stands on."""
+
+    def left(self, foot):
+        deck = np.array([[[-9, -9, 30], [9, -9, 30], [0, 9, 30]]], float)
+        xy, old, new = np.zeros((1, 2)), np.array([30.0]), np.array([22.0])
+        return DeckClearance(deck).strength(xy, old, new, np.array([foot]))[0]
+
+    def test_the_ground_at_the_wall_s_foot_leaves_the_deck(self):
+        self.assertEqual(self.left(True), 1)
+
+    def test_a_landing_stays_at_the_deck(self):
+        self.assertEqual(self.left(False), 0)
+
+    def test_the_low_side_of_a_wall_is_its_foot(self):
+        surface = Surface.__new__(Surface)
+        surface.lines = sh.STRtree(sh.linestrings([[[0, 0], [8, 0]]]))
+        sides = np.array([[4, 1], [4, -1], [4, 9]], float)
+        surface.drop = np.array([5.0])  # The left of the line is higher.
+        self.assertEqual(surface.at_foot(sides).tolist(), [False, True, False])
+        surface.drop = np.array([-5.0])
+        self.assertEqual(surface.at_foot(sides).tolist(), [True, False, False])
+        surface.drop = np.array([0.2])
+        self.assertEqual(surface.at_foot(sides).tolist(), [False, False, False])
+
+    def test_a_wall_has_no_foot_past_its_end(self):
+        surface = Surface.__new__(Surface)
+        surface.lines = sh.STRtree(sh.linestrings([[[0, 0], [8, 0]]]))
+        for drop in (5.0, -5.0):
+            surface.drop = np.array([drop])
+            past = np.array([[9, 0], [9, -1], [9, 1], [-1, -1]], float)
+            self.assertFalse(surface.at_foot(past).any())
+
+    def test_a_wall_keeps_its_foot_around_a_bend(self):
+        surface = Surface.__new__(Surface)
+        surface.lines = sh.STRtree(sh.linestrings([[[0, 4], [4, 0]], [[4, 0], [8, 4]]]))
+        surface.drop = np.array([5.0, 5.0])
+        self.assertEqual(surface.at_foot(np.array([[4.0, -1.0]])).tolist(), [True])
 
 
 if __name__ == "__main__":

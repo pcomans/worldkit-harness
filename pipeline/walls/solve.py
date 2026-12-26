@@ -188,6 +188,8 @@ def conversion(source, dest, train_count, names):
 
 def compile_library(source, target):
     args = [os.environ.get("CXX", "g++"), "-std=c++20", "-O3", "-fPIC", "-shared"]
+    # Every processor must round alike, or two machines build different walls.
+    args.append("-ffp-contract=off")
     if source.stem in OPENMP:
         args.append("-fopenmp")
     # A Mach-O install name otherwise embeds the per-build temporary path.

@@ -249,18 +249,18 @@ def prepare(key, config):
     blind = config["evidence"].get("map", False)
     label = key + "base"
     opts = {k: config[k] for k in ("crest", "plan", "evidence")}
-    # Commit the map-arm wall geometry before the rest of the world sees
-    # any profiles. The map observations in survey.npz come from mapbase.
-    if blind and not (root / "model" / (label + ".json")).exists():
-        from field import ledger
-        from map_wall import predict
-
-        s = dict(np.load(root / "graphs/survey.npz"))
-        f = predict(p, s, ledger("walls"))
-        crest.record(label, p, f, opts)
     for t in tiles0:
         if not swaths.run(p, t):
             raise ValueError("missing raw data " + t)
+    if blind and not (root / "model" / (label + ".json")).exists():
+        from field import ledger
+        from map_wall import predict
+        from side_grade import ground_returns
+
+        s = dict(np.load(root / "graphs/survey.npz"))
+        f = predict(p, s, ledger("walls"), ground_returns(swaths.profiles(p, tiles0)))
+        crest.record(label, p, f, opts)
+    for t in tiles0:
         skin.region(t)
         ridges.region(p, t)
         upper_return.produce(t)

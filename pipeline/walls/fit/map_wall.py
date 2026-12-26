@@ -1,13 +1,13 @@
-"""Measure the value of wall observations by withholding them from the fit.
+"""Walls from the map, standing on the ground at their two sides.
 
-The 2D recipe has no absolute vertical datum. Installation on both sides
-uses only the supplied bare-earth raster. This makes no claim to recover
-a bridge deck or a roof from a footprint, or to remove the need for a
-terrain model. The rest of the world retains its usual survey.
+The map gives a wall's line, kind and height. The survey gives the ground at
+each side (side_grade.py) and says nothing here of the wall's own top. This
+makes no claim to recover a bridge deck or a roof from a footprint.
 """
 
 import numpy as np
 from estimator import fit
+from side_grade import side_grade
 
 
 def dimensions(p, ledger):
@@ -45,17 +45,15 @@ def dimensions(p, ledger):
     }
 
 
-def predict(p, s, ledger):
-    """Produce every wall without crest estimates, point profiles or host fits."""
+def predict(p, s, ledger, returns):
+    """Produce every wall without crest estimates or host fits.
+
+    `returns`: the ground returns across each station (side_grade.py)."""
     recipe = dimensions(p, ledger)
     n = len(p["way"])
     off = s["offset"]
-    # Sample beyond the center pixels, on each shoulder independently.
-    # Keep physical left/right in the same order as the signed map transect.
-    bands = [(off * side >= 0.5) & (off * side <= 1.25) for side in (-1.0, 1.0)]
-    if not all(band.any() for band in bands):
-        raise ValueError("Missing terrain sample offsets")
-    sides = np.column_stack([np.median(s["dem"][:, band], axis=1) for band in bands])
+    # Physical left and right, in the order of the signed map transect.
+    sides, seen = side_grade(s["dem"], off, *returns)
     if not np.isfinite(sides).all():
         raise ValueError(
             f"No terrain grade for station {np.flatnonzero(~np.isfinite(sides).all(1))[0]}"
@@ -68,7 +66,7 @@ def predict(p, s, ledger):
     x = {
         "ground": sides,
         "slope": np.zeros_like(sides),
-        "support": np.zeros_like(sides),
+        "support": seen.astype(float),
         "ready": yes,
         "usable": no,
         "active": yes,
@@ -79,7 +77,7 @@ def predict(p, s, ledger):
     }
     ret = recipe["kind"]
     # Same connected grade solver and wedge ownership as the surveyed fit.
-    # Its provisional crest is discarded. No point evidence ever enters.
+    # Its provisional crest is discarded.
     f = fit(p, {"retaining": ret}, x)
     high = f["ground"].max(2)
     low = f["ground"].min(2)

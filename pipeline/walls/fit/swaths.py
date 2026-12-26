@@ -130,6 +130,17 @@ def run(plan, tile):
     return True
 
 
+def profiles(plan, tiles):
+    """The profiles of every station, in the plan's order."""
+    out = np.zeros((len(plan["way"]), 91, 9), "i")
+    for tile in tiles:
+        file = home / "graphs" / ("raw-" + tile + ".npz")
+        if file.exists():
+            with np.load(file) as part:
+                out[part["i"]] = part["profiles"]
+    return out
+
+
 if __name__ == "__main__":
     plan = dict(np.load(home / "graphs/plan.npz"))
     for t in sys.argv[1:] or order:

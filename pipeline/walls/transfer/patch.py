@@ -147,8 +147,10 @@ def refine(xy, h, indices, points, crease=None):
 class DeckClearance:
     """Preserve the built road grade where it meets the terrain.
 
-    Test the entire vertical displacement, not just its destination.
     In open space beneath a high viaduct the wall fit keeps full weight.
+    Elsewhere no part of the way from the old height to the new may touch
+    the deck. At the foot of a wall only the new height counts: graded
+    without the wall that ground reached the deck, and it must leave it.
     """
 
     def __init__(self, caps):
@@ -159,13 +161,15 @@ class DeckClearance:
             raise ValueError("Invalid pavement face")
         self.grade = -g[:, :2] / g[:, 2:]
 
-    def strength(self, xy, old, new):
+    def strength(self, xy, old, new, foot):
+        """`foot`: which points lie at the low side of a wall."""
         points = sh.points(xy)
         i, j = self.tree.query(points, predicate="dwithin", distance=2.0)
         horizontal = sh.distance(points[i], self.tree.geometries[j])
         a = self.caps[j, 0]
         z = a[:, 2] + ((xy[i] - a[:, :2]) * self.grade[j]).sum(1)
         lo, hi = np.minimum(old, new)[i], np.maximum(old, new)[i]
+        hi = np.where(foot[i] & (new[i] < z), new[i], hi)
         vertical = np.maximum(z - hi, lo - z)
         # A half-metre collar keeps coarse triangles from climbing back
         # across the edge. Fade to the ordinary fit over the next 1.5 m.
@@ -178,7 +182,6 @@ class DeckClearance:
 
 class Surface:
     clearance = None
-    grade = None
     blend = 2.0
 
     def __init__(self, run, label, rule, bodies, track, scope, raised, caps):
@@ -203,6 +206,9 @@ class Surface:
         self.rule = rule
         active = self.model["active"] & ~self.model["elevated"]
         self.guides(self.model["xy"], active, track, scope)
+        self.half = self.model["width"][self.stations] / 2
+        left, right = self.model["ground"][self.stations].mean(1).T
+        self.drop = left - right
         self.blocks = [
             (k, sh.box(*lo, *hi)) for tile in tiles for k, lo, hi in blocks(tile)
         ]
@@ -231,7 +237,7 @@ class Surface:
             i = int(station)
             if active[i]:
                 retained[i].append((lo, hi))
-        visible, missing = [], []
+        visible, missing, stations = [], [], []
         for i, (a, b) in zip(*scope, strict=True):
             if not active[i]:
                 continue
@@ -245,10 +251,12 @@ class Surface:
                 if start - cursor > 1e-8:
                     missing.append([origin + cursor * axis, origin + start * axis])
                 visible.append([origin + start * axis, origin + stop * axis])
+                stations.append(i)
                 cursor = stop
             if b - cursor > 1e-8:
                 missing.append([origin + cursor * axis, origin + b * axis])
         self.lines = sh.STRtree(sh.linestrings(visible) if visible else [])
+        self.stations = np.array(stations, int)  # Of each line.
         self.openings = sh.STRtree(sh.linestrings(missing) if missing else [])
 
     def protect_edges(self, neighbours, portals):
@@ -260,7 +268,8 @@ class Surface:
         ("skirt") where the land meets the sea outside: these have two
         heights at one plan point, and the sea may have no tile here.
         """
-        fixed = [sh.Polygon(ring, holes) for ring, *holes in portals]
+        cuts = [sh.Polygon(ring, holes) for ring, *holes in portals]
+        roads = []
         self.shore = set()
         for land in neighbours:
             for part in land:
@@ -273,22 +282,56 @@ class Surface:
                     continue
                 xy = np.reshape(part["positions"], (-1, 3))[:, [0, 2]] * [1, -1]
                 faces = np.reshape(part["indices"], (-1, 3))
-                fixed.extend(sh.polygons(xy[faces]))
-        self.grade = sh.STRtree(fixed)
+                roads.extend(sh.polygons(xy[faces]))
+        self.roads = sh.STRtree(roads)
+        self.grade = sh.STRtree(self.outside_walls(roads)), sh.STRtree(cuts)
+
+    def outside_walls(self, roads):
+        """The pavement without what lies inside a wall's body: a road that
+        ends on top of a wall reaches past the wall's middle line."""
+        body = sh.buffer(self.lines.geometries, self.half)  # Round ends close a bend.
+        roads = np.array(roads, object)
+        i, j = sh.STRtree(body).query(roads, predicate="intersects")
+        for k in np.unique(i):
+            roads[k] = sh.difference(roads[k], sh.union_all(body[j[i == k]]))
+        return roads[~sh.is_empty(roads)] if len(roads) else roads
+
+    def at_foot(self, xy):
+        """Which points lie at the low side of the wall nearest to them.
+
+        A wall has no sides past its end. At a bend it goes on, and the
+        point there is as near to both of its lines.
+        """
+        foot = np.zeros(len(xy), bool)
+        i, j = self.lines.query_nearest(sh.points(xy), max_distance=8.0)
+        ends = sh.get_coordinates(self.lines.geometries[j]).reshape(-1, 2, 2)
+        way, out = ends[:, 1] - ends[:, 0], xy[i] - ends[:, 0]
+        side = np.sign(cross(way, out))
+        along = (way * out).sum(1) / (way * way).sum(1)
+        beside = ((along >= 0) & (along <= 1)) | (np.bincount(i, minlength=len(xy))[i] > 1)
+        np.logical_or.at(foot, i, beside & (-side * self.drop[j] > 1.0))
+        return foot
 
     def grade_weight(self, xy):
+        """The fit's weight beside the pavement and the portal cuts.
+
+        A road holds the ground on its own side of a wall alone. Past the
+        wall the ground is at another level, however near it is in plan.
+        The pavement's own points stay with it at every wall.
+        """
         # Same half-metre collar and fade as a bank meeting a bridge.
-        weight = np.ones(len(xy))
-        if self.grade is not None and len(self.grade):
-            (i, _), gap = self.grade.query_nearest(
-                sh.points(xy),
-                max_distance=self.blend,
-                return_distance=True,
-                all_matches=False,
-            )
-            t = np.clip((gap - 0.5) / (self.blend - 0.5), 0, 1)
-            weight[i] = t * t * (3 - 2 * t)
-        return weight
+        gap = np.full(len(xy), self.blend)
+        points = sh.points(xy)
+        for faces, walled in zip(self.grade, (True, False), strict=True):
+            i, j = faces.query(points, predicate="dwithin", distance=self.blend)
+            way = sh.shortest_line(points[i], faces.geometries[j])
+            if walled:
+                apart = np.unique(self.lines.query(way, predicate="intersects")[0])
+                i, way = np.delete(i, apart), np.delete(way, apart)
+            np.minimum.at(gap, i, sh.length(way))
+        gap[self.roads.query(points, predicate="dwithin", distance=1e-6)[0]] = 0
+        t = np.clip((gap - 0.5) / (self.blend - 0.5), 0, 1)
+        return t * t * (3 - 2 * t)
 
     def strength(self, xy):
         """Ease back to the underlying grade inside gates and crossings.
@@ -389,11 +432,10 @@ class Surface:
             ):
                 xy, h, indices = refine(xy, h, indices, boost, crease)
             weight = self.strength(xy)
-            if self.grade is not None:
-                nearby = np.flatnonzero(weight > 0)
-                factor = self.grade_weight(xy[nearby])
-                weight[nearby] *= factor
-                self.stats["gradePinned"] += int((factor == 0).sum())
+            nearby = np.flatnonzero(weight > 0)
+            factor = self.grade_weight(xy[nearby])
+            weight[nearby] *= factor
+            self.stats["gradePinned"] += int((factor == 0).sum())
             if self.shore:
                 shore = np.array([(x, -y) in self.shore for x, y in xy])
                 self.stats["waterPinned"] += int((shore & (weight > 0)).sum())
@@ -413,7 +455,9 @@ class Surface:
             new = h.copy()
             delta = weight[take] * (z[valid] - h[take])
             if self.clearance is not None:
-                factor = self.clearance.strength(xy[take], h[take], h[take] + delta)
+                factor = self.clearance.strength(
+                    xy[take], h[take], h[take] + delta, self.at_foot(xy[take])
+                )
                 delta *= factor
             new[take] = np.round(h[take] + delta, 4)
             delta = np.abs(new - h)
