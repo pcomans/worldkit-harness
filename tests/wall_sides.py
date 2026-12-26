@@ -11,7 +11,7 @@ import numpy as np
 
 WALLS = Path(__file__).resolve().parents[1] / "pipeline/walls"
 sys.path[:0] = [str(WALLS / "fit"), str(WALLS)]
-from side_grade import CARRY_M, carry, lay, side_grade
+from side_grade import CARRY_M, COVER_M, carry, lay, lowest_returns, side_grade
 from solve import compile_library
 
 FOOT, BANK = 2.0, 7.0
@@ -69,15 +69,17 @@ class SideGrade(unittest.TestCase):
 class HiddenGround(unittest.TestCase):
     """A wall of stations one metre long. Left of it the bank, right the foot."""
 
-    def carried(self, seen, foot, hidden=True, **parts):
+    def carried(self, seen, foot, hidden=True, lowest=np.nan, **parts):
         n = len(seen)
         sides = np.column_stack((np.full(n, BANK), foot)).astype(float)
         saw = np.column_stack((np.ones(n, bool), np.array(seen, bool)))
         plan = {k: np.array(parts.get(k, [0] * n)) for k in ("way", "segment")}
         plan["length"] = np.array(parts.get("length", [1.0] * n))
-        over = np.column_stack((np.broadcast_to(hidden, n),) * 2)
-        sides, which, laid = carry(plan, sides, saw, over)
-        self.assertFalse(which[:, 0].any() or laid[:, 0].any())
+        over = np.column_stack((np.broadcast_to(hidden, n).astype(bool),) * 2)
+        low = np.column_stack((np.full(n, np.nan), np.broadcast_to(lowest, n)))
+        sides, which, laid, rises = carry(plan, sides, saw, over, low)
+        self.assertFalse(which[:, 0].any() or laid[:, 0].any() or rises[:, 0].any())
+        self.rises = rises[:, 1].tolist()
         return sides[:, 1].tolist(), which[:, 1].tolist(), laid[:, 1].tolist()
 
     def test_the_foot_runs_straight_through_under_a_bridge(self):
@@ -86,6 +88,44 @@ class HiddenGround(unittest.TestCase):
         self.assertEqual(which, [False, False, True, True, True, False])
         self.assertEqual(laid[1:], [1] * 5)
         self.assertTrue(0 < laid[0] < 1)
+        self.assertFalse(any(self.rises))
+
+    def test_behind_a_hedge_the_ground_runs_straight_through(self):
+        """Round a corner too, with no bridge anywhere, and past a stray low return."""
+        feet, which, laid = self.carried(
+            [1, 0, 0, 0, 1, 1, 1, 1, 1], [6, 2, 2, 2, 6.4, 6, 6, 6, 6], hidden=False,
+            lowest=[1, 6.3, 5.8, 6.5, 1, 1, 1, 1, 1], segment=[0, 0, 1, 1, 1, 1, 1, 1, 1],
+        )
+        np.testing.assert_allclose(feet[:5], [6, 6.1, 6.2, 6.3, 6.4])
+        self.assertEqual(which, [False] + [True] * 3 + [False] * 5)
+        self.assertEqual(laid[:5] + laid[7:], [1] * 5 + [0, 0])
+        self.assertEqual(self.rises, [True] * 7 + [False] * 2)
+
+    def test_under_a_bridge_nothing_rises(self):
+        self.carried([1, 0, 0, 1], [6, 2, 2, 6], hidden=[0, 0, 1, 0], lowest=6.1)
+        self.assertEqual(self.rises, [True, True, False, True])
+
+    def test_returns_that_are_not_along_the_grade_say_nothing_of_the_ground(self):
+        for name, lowest, end, n in (
+            ("a roof or a tree", 9.0, 6, 3),
+            ("the other level", 4.9, 6, 3),
+            ("none", np.nan, 6, 3),
+            ("a step between the ends", 6.2, 7.1, 3),
+            ("too far apart", 6.1, 6, int(COVER_M) + 2),
+        ):
+            with self.subTest(name):
+                foot = [6] + [2] * (n - 2) + [end]
+                got = self.carried([1] + [0] * (n - 2) + [1], foot, hidden=False, lowest=lowest)
+                self.assertEqual((got[0], any(got[1]), any(got[2])), (foot, False, False))
+
+    def test_the_lowest_return_is_read_at_each_side_of_the_wall(self):
+        profiles = np.zeros((2, 91, 9), int)
+        profiles[0, :, 0] = 5
+        profiles[0, :, 2] = np.where(BINS < 0, 700, 200) - 3000
+        profiles[0, np.isclose(BINS, -1), 2] = 650 - 3000
+        profiles[0, np.isclose(BINS, 3), 2] = -3000  # Too far out to count.
+        profiles[1, np.isclose(BINS, 1), 0] = 5  # One bin can be a stray.
+        np.testing.assert_allclose(lowest_returns(profiles), [[6.5, 2], [np.nan] * 2])
 
     def test_what_is_not_known_stays_as_it_was(self):
         far = [6] * int(CARRY_M)
@@ -114,15 +154,16 @@ class HiddenGround(unittest.TestCase):
             )
             self.assertEqual([part[1:] for part in both], list(alone))
 
-    def laid(self, xy, z, **change):
+    def laid(self, spots, z, **change):
         f = {
             "xy": np.array([[[0.0, 0], [0, 4]]]),
             "laid": np.array([[0.0, 1.0]]),
+            "rises": np.array([[False, False]]),
             "ground": np.array([[[BANK, FOOT], [BANK, FOOT]]]),
             "active": np.array([True]),
             "elevated": np.array([False]),
         }
-        xy = np.array(xy, float)
+        xy = np.array(spots, float)
         away = np.hypot(xy[:, 0], np.maximum(xy[:, 1] - 4, 0))
         z = np.full(len(xy), z)
         return lay(xy, z, np.zeros(len(xy), int), away, f | change).tolist()
@@ -131,6 +172,23 @@ class HiddenGround(unittest.TestCase):
         z = self.laid([[-0.5, 2], [0.5, 2], [1, 2], [2, 2], [3.5, 2], [0.5, 4.5]], 6.0)
         self.assertEqual(z[:3] + z[4:], [6, FOOT, FOOT, 6, 6])
         self.assertTrue(FOOT < z[3] < 6)
+
+    def test_behind_a_hedge_the_ground_comes_up_to_the_grade(self):
+        spots = [[-0.5, 2], [0.5, 2], [2, 2], [3.5, 2], [5, 2]]
+        z = self.laid(spots, 1.0, rises=np.array([[False, True]]))
+        self.assertEqual(z[:3] + z[4:], [1, FOOT, FOOT, 1])
+        self.assertTrue(1 < z[3] < FOOT)
+
+    def test_round_the_outside_of_a_bend_the_wall_goes_on(self):
+        """The point lies past the end of both parts, and nearest to the first."""
+        corner = np.array([[[0.0, 0], [0, 4]], [[0, 4], [-4, 4]]])
+        parts = {k: np.repeat(v, 2, 0) for k, v in {
+            "laid": np.array([[0.0, 1]]), "rises": np.array([[False, True]]),
+            "ground": np.array([[[BANK, FOOT]] * 2]), "active": np.array([True]),
+            "elevated": np.array([False])}.items()}
+        self.assertEqual(self.laid([[0.5, 4.5]], 1.0, xy=corner, **parts), [FOOT])
+        apart = corner + [[[0, 0]], [[0, 1]]]
+        self.assertEqual(self.laid([[0.5, 4.5]], 1.0, xy=apart, **parts), [1])
 
     def test_ground_is_not_raised_and_a_wall_out_of_use_lays_none(self):
         self.assertEqual(self.laid([[0.5, 2]], 1.0), [1])

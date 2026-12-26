@@ -45,10 +45,11 @@ def dimensions(p, ledger):
     }
 
 
-def predict(p, s, ledger, returns):
+def predict(p, s, ledger, returns, lowest):
     """Produce every wall without crest estimates or host fits.
 
-    `returns`: the ground returns across each station (side_grade.py)."""
+    `returns` and `lowest`: the ground returns across each station, and the
+    lowest of all returns at its sides (side_grade.py)."""
     recipe = dimensions(p, ledger)
     n = len(p["way"])
     off = s["offset"]
@@ -56,7 +57,7 @@ def predict(p, s, ledger, returns):
     sides, seen = side_grade(s["dem"], off, *returns)
     under = [(off * side >= 0.5) & (off * side <= 2) for side in (-1, 1)]
     hidden = np.column_stack([s["span"][:, near].any(1) for near in under])
-    sides, carried, laid = carry(p, sides, seen, hidden)
+    sides, carried, laid, rises = carry(p, sides, seen, hidden, lowest)
     if not np.isfinite(sides).all():
         raise ValueError(
             f"No terrain grade for station {np.flatnonzero(~np.isfinite(sides).all(1))[0]}"
@@ -114,5 +115,6 @@ def predict(p, s, ledger, returns):
         extended=no,
         carried=carried,
         laid=laid,
+        rises=rises,
     )
     return f

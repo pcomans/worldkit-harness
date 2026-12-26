@@ -255,10 +255,11 @@ def prepare(key, config):
     if blind and not (root / "model" / (label + ".json")).exists():
         from field import ledger
         from map_wall import predict
-        from side_grade import ground_returns
+        from side_grade import ground_returns, lowest_returns
 
         s = dict(np.load(root / "graphs/survey.npz"))
-        f = predict(p, s, ledger("walls"), ground_returns(swaths.profiles(p, tiles0)))
+        seen = swaths.profiles(p, tiles0)
+        f = predict(p, s, ledger("walls"), ground_returns(seen), lowest_returns(seen))
         crest.record(label, p, f, opts)
     for t in tiles0:
         skin.region(t)

@@ -58,8 +58,12 @@ outlive its measurement files. Any additional fetch fields or a
    Under a bridge the ground may be hidden altogether. Where the survey saw
    it at both ends of such a gap, on a straight stretch, at one grade and at
    most nine metres apart, the ground runs straight between them and a mound
-   the raster has against the wall there is lowered to it. `inferredGround` records
-   those metres.
+   the raster has against the wall there is lowered to it. Behind a hedge or a
+   planter the survey has returns but none of the ground, and the raster falls
+   towards the foot of the wall. Where the lowest of those returns lie along
+   the line between the seen ground at both ends, at most twelve metres apart,
+   the ground runs along that line and is raised to it. `inferredGround`
+   records the metres of both.
    Classified first returns inform the neighbouring
    terrain. The ordinary road grade and any authored geometry are still
    assembled by the place builder.

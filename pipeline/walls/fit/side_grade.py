@@ -10,6 +10,9 @@ STEP_M = 1.0  # More than this within one strip is the wall's own step.
 CARRY_M = 9.0  # Seen ground hidden on trial for this far came back within 6 cm, 19 in 20.
 CARRY_GRADE = 0.1  # The steepest line along a wall that counts as one grade.
 LAY_M = 3.0  # How far from the wall a grade is laid under a bridge.
+COVER_M = 12.0  # The same trial where other returns support the grade: 43 cm.
+COVER_HIGH_M = 0.5  # How near above the grade half of the lowest returns have to be.
+BANK_M = 4.5  # How far from the wall the terrain grid may still smear a step.
 
 
 def ground_returns(profiles):
@@ -17,6 +20,15 @@ def ground_returns(profiles):
     count, height = profiles[:, :, 1], profiles[:, :, 8]
     seen = (count > 0) & (height > -100000)
     return np.where(seen, height * 0.01 + 30, np.nan), np.where(seen, count, 0)
+
+
+def lowest_returns(profiles):
+    """The lowest return of any kind beside each station, left and right."""
+    z = np.where(profiles[:, :, 0] >= ENOUGH, profiles[:, :, 2] * 0.01 + 30, np.inf)
+    beside = [z[:, (BINS * side > 0.45) & (BINS * side < 2.05)] for side in (-1.0, 1.0)]
+    low = np.column_stack([strip.min(1) for strip in beside])
+    enough = np.column_stack([np.isfinite(strip).sum(1) >= ENOUGH for strip in beside])
+    return np.where(enough, low, np.nan)
 
 
 def one_level(z):
@@ -55,67 +67,97 @@ def ease(t):
     return t * t * (3.0 - 2.0 * t)
 
 
-def carry(plan, sides, seen, hidden):
-    """(sides, which were carried, how firmly to lay each): the ground a bridge
-    hides from the survey.
+def supported(line, lowest):
+    """Whether the lowest returns along a gap lie where the line says the
+    ground is: none a step below it, and half of them close above."""
+    over = lowest[np.isfinite(lowest)] - line[np.isfinite(lowest)]
+    return (
+        2 * len(over) > len(line)
+        and over.min() > -STEP_M
+        and np.median(over) < COVER_HIGH_M
+    )
 
-    Along a straight stretch of one wall, where a mapped span lies over most of
-    a gap in the survey, the grade runs straight from the last station seen
-    before to the first seen after. The two have to be near and at one grade:
-    this is inferred ground. It is laid through the gap, and less and less over
-    the seen ground beyond, which the span may still overlap.
+
+def carry(plan, sides, seen, hidden, lowest):
+    """(sides, which were carried, how firmly to lay each, which may rise): the
+    ground the survey did not see beside a wall.
+
+    The grade runs straight from the last station seen before a gap to the
+    first seen after. The two have to be near: this is inferred ground. It
+    takes one of two things to infer it.
+
+    A mapped span lies over most of the gap, on a straight stretch at one
+    grade.
+
+    Or the survey's returns there are a hedge or a planter: none is ground, but
+    the lowest lie along the grade, less than a step off it. The terrain grid
+    knows nothing of them and falls towards the foot of the wall. One low return
+    can be a stray, so together they bear the grade out and none of them sets it.
+
+    The grade is laid through the gap, and less and less over the seen ground
+    beyond, where the span or the grid's fall may still reach.
     """
     sides, carried, laid = sides.copy(), np.zeros_like(seen), np.zeros(seen.shape)
+    rises = np.zeros_like(seen)
     # Twice the middles in whole micrometres: a sum of fractions would depend on
     # the walls listed before, and those differ from block to block.
     length = np.rint(plan["length"] * 1.0e6).astype(np.int64)
     twice = 2 * np.cumsum(length) - length
-    part = np.column_stack((plan["way"], plan["segment"]))
-    for piece in np.unique(part, axis=0):
-        k = np.flatnonzero((part == piece).all(1))
+    for way in np.unique(plan["way"]):
+        k = np.flatnonzero(plan["way"] == way)
         for side in (0, 1):
             known = k[seen[k, side]]
             for a, b in zip(known[:-1], known[1:]):
                 gap = np.arange(a + 1, b)
-                at = (twice[k] - twice[a]) / 2.0e6
-                run = at[k == b][0]
+                run = (twice[b] - twice[a]) / 2.0e6
                 rise = sides[b, side] - sides[a, side]
-                if (
-                    not len(gap)
-                    or run > CARRY_M
-                    or abs(rise) > CARRY_GRADE * run
-                    or hidden[gap, side].mean() <= 0.5
-                ):
+                if not len(gap) or run > COVER_M:
                     continue
-                inside = np.isin(k, gap)
-                sides[gap, side] = sides[a, side] + rise * at[inside] / run
+                line = sides[a, side] + rise * ((twice[gap] - twice[a]) / 2.0e6) / run
+                piece = k[plan["segment"][k] == plan["segment"][a]]
+                straight = b in piece and abs(rise) <= CARRY_GRADE * run
+                under = straight and run <= CARRY_M and hidden[gap, side].mean() > 0.5
+                if not under and (abs(rise) >= STEP_M or not supported(line, lowest[gap, side])):
+                    continue
+                part = piece if under else k
+                sides[gap, side] = line
                 carried[gap, side] = True
+                at = (twice[part] - twice[a]) / 2.0e6
                 beyond = np.maximum(-at, at - run)
-                firm = ease(1 - beyond / LAY_M) * (seen[k, side] | inside)
-                laid[k, side] = np.maximum(laid[k, side], firm)
-    return sides, carried, laid
+                firm = ease(1 - beyond / LAY_M) * (seen[part, side] | np.isin(part, gap))
+                laid[part, side] = np.maximum(laid[part, side], firm)
+                rises[part, side] |= (firm > 0) & ~hidden[part, side] & (not under)
+    return sides, carried, laid, rises
 
 
 def lay(xy, z, station, distance, f):
-    """The heights `z` lowered to the grade at the face of a wall, where it is
+    """The heights `z` brought to the grade at the face of a wall, where it is
     to be laid.
 
     `station` and `distance`: the nearest part of a wall to each point. The
     ground solve keeps what lies under a span as it is given, so the mound the
     terrain grid has against the wall has to go before it. Past the end of a
     wall there is no side, and ground under a deck is never raised to it.
+
+    Behind a wall that a hedge hides, the terrain grid falls towards the foot
+    instead, further out than that mound, and the ground has to rise.
     """
-    near = f["active"][station] & ~f["elevated"][station] & (distance < LAY_M)
+    near = f["active"][station] & ~f["elevated"][station] & (distance < BANK_M)
     use = np.flatnonzero(near & f["laid"][station].any(1) & np.isfinite(z))
     k = station[use]
-    start, end = f["xy"][k, 0], f["xy"][k, 1]
-    way, out = end - start, xy[use] - start
+    start = f["xy"][k, 0]
+    way, out = f["xy"][k, 1] - start, xy[use] - start
     along = (way * out).sum(1) / (way * way).sum(1)
     side = (out[:, 0] * way[:, 1] - out[:, 1] * way[:, 0] >= 0).astype(int)
+    # Round the outside of a bend a point lies past both its parts.
+    joined = np.r_[False, (abs(f["xy"][1:, 0] - f["xy"][:-1, 1]) < 1.0e-6).all(1), False]
+    beside = (joined[k] | (along > -1.0e-6)) & (joined[k + 1] | (along < 1 + 1.0e-6))
+    along = np.clip(along, 0, 1)
     ground = f["ground"][k, :, side]
     grade = ground[:, 0] * (1 - along) + ground[:, 1] * along
-    beside = (along > -1.0e-6) & (along < 1 + 1.0e-6)
-    firm = f["laid"][k, side] * ease((LAY_M - distance[use]) / (LAY_M - 1)) * beside
+    away, off = distance[use], grade - z[use]
+    down = np.minimum(off, 0) * ease((LAY_M - away) / (LAY_M - 1))
+    up = np.maximum(off, 0) * ease((BANK_M - away) / (BANK_M - 2)) * f["rises"][k, side]
     z = z.copy()
-    z[use] += np.minimum(grade - z[use], 0) * firm
+    z[use] += (down + up) * f["laid"][k, side] * beside
     return z
