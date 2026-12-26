@@ -42,7 +42,7 @@ export function reviewIssues({
     ...climbItems,
     ...stairItems,
     ...(graded?.field.waters ?? []).filter((w) => !w.flattened).map((w) => ({ id: `odd_water:${w.source_key}`, kind: "odd_water", at: w.at, line: all.areas.find((a) => a.feature.source_key === w.source_key).shape[0][0],
-      did: "kept the ground (not flattened): its outline's ground varies too much for a water's level", size_m: w.edge_range_m, size: "the ground's range along its outline" })),
+      did: "kept the ground (not flattened): its outline's ground varies too much for a water's level, and the survey shows no still water inside", size_m: w.edge_range_m, size: "the ground's range along its outline" })),
     ...all.areas.filter((a) => a.material === "area_basin" && inPlace(centroid(a.shape))).map((a) => ({ id: `odd_water:${a.feature.source_key}`, kind: "odd_water", at: centroid(a.shape), line: a.shape[0][0],
       did: "a stormwater basin by its tags: drawn as basin ground on the ground, not as water", size_m: outlineRange(a.shape), size: "the ground's range along its outline" })),
   ];

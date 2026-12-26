@@ -1776,10 +1776,14 @@ than 10 m between its lowest and highest edge). Now:
 - **Stormwater basins** (`water=basin`, `landuse=basin`) are ground, mostly
   dry: their own class, `area_basin`, drawn like any area on the ground.
 - **A check, not a guess.** An outline whose ground varies by more than
-  `WATER_EDGE_M` = 1 m along it (a pond's mapped edge on the 1 m survey
-  reads within a few decimetres of its level) is not flattened: it keeps the
-  ground and is named (`fit.json` `waters`: way, level, how much its edge
-  varies, where, whether flattened), informational.
+  `WATER_EDGE_M` = 1 m along it is flattened only when the survey shows
+  still water there: more than half of the survey inside lies within 0.3 m
+  of the outline's lowest ground. Its outline is then mapped up on the bank,
+  and the bank is cut back to it. That is asked only of a water at most 150 m
+  across, which every block that draws it sees whole (reach.mjs). Any other
+  (a covered tank, a fountain on a plinth, a mapped shape off the water)
+  keeps the ground and is named (`fit.json` `waters`: way, level, how much
+  its edge varies, where, whether flattened), informational.
 
 A water area tagged a basin that is something else (an open pit with
 concrete walls, say) is drawn as basin ground on the surveyed ground, not

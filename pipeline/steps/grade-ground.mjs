@@ -248,7 +248,7 @@ export function gradeGround({
       console.log(`piece ${p.id}: inside its footprint the ground moves at most ${p.inside.largest_move_m} m off the survey (at world ${p.inside.largest_move_at?.join(", ")}; it declares ${p.inside.max_move_m} m); its steepest step between neighbouring field vertices a slope of ${p.inside.steepest_slope} (at world ${p.inside.steepest_at?.join(", ")}); ${p.inside.steps_over} steps of its own past ${STEP_SLOPE}, hidden by none of its solids${p.inside.worst_step ? ` (the worst ${p.inside.worst_step.step_m} m, a slope of ${p.inside.worst_step.slope}, at world ${p.inside.worst_step.at.join(", ")})` : ""}`);
       for (const why of p.failing ?? []) console.log(`piece ${p.id}: FAILS, ${why}`);
     }
-    for (const w of field.waters) console.log(`inland water ${w.source_key}: ${w.flattened ? `flat at ${round3(w.level_m)} m` : `not flattened, its outline's ground varies ${round3(w.edge_range_m)} m`} (world ${round3(w.at[0])}, ${round3(-w.at[1])})`);
+    for (const w of field.waters) console.log(`inland water ${w.source_key}: ${w.flattened ? `flat at ${round3(w.level_m)} m` : `not flattened, its outline's ground varies ${round3(w.edge_range_m)} m, and it is not seen to be still water`} (world ${round3(w.at[0])}, ${round3(-w.at[1])})`);
     // The field as the automatic method makes it with no pieces (and every
     // mapped building), for each spot's size without them (docs/PIECES.md,
     // What a footprint touches): solved again whole, so it is exact.

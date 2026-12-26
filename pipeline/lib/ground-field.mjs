@@ -71,6 +71,8 @@
 import { outerSections } from "./way-check.mjs";
 import { GRID_REACH, settleRoadGrid } from "./road-grid.mjs";
 import { pointInRing } from "./geometry.mjs";
+import { REACH_M } from "./reach.mjs";
+import { boxOf } from "./way-geometry.mjs";
 import { JOIN_SLOPE, MOVE_TOLERANCE_M, SOLID_ABOVE_M, SOLID_BELOW_M, STEP_SLOPE, hides, patchHeight } from "./pieces.mjs";
 
 const ANCHOR = 1;
@@ -90,11 +92,13 @@ const BLOCK = 64;
 // How far back into the fit its slope is read, to carry it past its side:
 // half a metre, a field cell, well inside its outermost strip.
 const CARRY_BASE_M = 0.5;
-// An inland water's outline whose ground varies more than this along it
-// is not flattened but named (docs/GRADING.md, Inland water): a pond's
-// mapped edge on the 1 m survey reads within a few decimetres of its
-// level; a metre is a mapped shape off the water, or a bank in it.
+// An inland water is flattened when its outline's ground varies no more
+// than this, or when most of the survey inside lies this close to the
+// outline's lowest ground: still water, its outline mapped up on the bank.
+// Every block that draws it has to see the whole of it for that (reach.mjs).
+// Any other is named (docs/GRADING.md, Inland water).
 export const WATER_EDGE_M = 1;
+const STILL_M = 0.3;
 
 export const FIELD_DEFAULTS = Object.freeze({
   // The field's grid: the survey's halved.
@@ -641,8 +645,9 @@ function solveField(grid, { fit, lines, roads, clip, sea, buildings, water, piec
     // ground there, every half metre: the survey, or a road's fit), every
     // vertex inside and every corner of a cell the outline crosses held
     // there, so the water is flat to its mapped edge and the bank is
-    // brushed in outside it. One whose edge varies more than WATER_EDGE_M
-    // keeps the ground as it is and is named.
+    // brushed in outside it. One whose edge varies more than WATER_EDGE_M,
+    // and whose survey inside is not still water at that height, keeps the
+    // ground as it is and is named.
     for (const { source_key: key, shape } of water) {
       const heights = [];
       let lowest = null;
@@ -659,7 +664,16 @@ function solveField(grid, { fit, lines, roads, clip, sea, buildings, water, piec
       }
       if (heights.length === 0) continue;
       const range = Math.max(...heights) - lowest.h;
-      const entry = { source_key: key, level_m: lowest.h, edge_range_m: range, at: lowest.at, flattened: range <= WATER_EDGE_M };
+      let [inside, still] = [0, 0];
+      for (const polygon of shape) fill(polygon, (i, j) => {
+        const s = surveyAt(i, j);
+        if (s == null) return;
+        inside += 1;
+        if (Math.abs(s - lowest.h) <= STILL_M) still += 1;
+      });
+      const [west, south, east, north] = boxOf(shape.flat(2));
+      const seenWhole = Math.hypot(east - west, north - south) <= REACH_M;
+      const entry = { source_key: key, level_m: lowest.h, edge_range_m: range, at: lowest.at, flattened: range <= WATER_EDGE_M || (seenWhole && 2 * still > inside) };
       waters.push(entry);
       if (!entry.flattened) continue;
       const hold = (i, j) => {

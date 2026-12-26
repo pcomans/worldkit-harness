@@ -892,6 +892,26 @@ test("inland water: a pond flat at its outline's lowest height to its mapped edg
   for (const p of [[6, 0], [10, 0], [14, 3]]) assert.equal(across.field.moveAt(p), 0);
 });
 
+// The survey reads a pond's water as a flat sheet. Its outline is often
+// mapped a few metres up the bank, where the ground stands higher.
+test("inland water: still water whose outline runs up its bank lies flat; a tank standing above its outline does not", () => {
+  const strip = [[[-5, -33, 10], [40, -33, 10], [40, -27, 10]], [[-5, -33, 10], [40, -27, 10], [-5, -27, 10]]];
+  const run = (height) => gradedField({ surface: { vertexElevation: height }, gridM: 1, fit: fitOf({ r: strip }, { r: 6 }), lines: { r: [[-5, -30], [40, -30]] }, roads: [rect(-5, -33, 40, -27)], clip: square,
+    water: [{ source_key: "w7", shape: canonicalMultiPolygon([[[[4, -6], [16, -6], [16, 6], [4, 6]]]], { round: true }) }] });
+  // Water at 10 m, and a bank from x = 13 up to 2.1 m above it at the outline's east side.
+  const pond = run((i) => 10 + 0.7 * Math.max(0, i - 13));
+  assert.ok(pond.waters[0].flattened && pond.waters[0].edge_range_m > 2, JSON.stringify(pond.waters));
+  assert.equal(pond.waters[0].level_m, 10);
+  for (const x of [5, 10, 15, 16]) assert.ok(Math.abs(pond.vertexElevation(x / pond.gridM, 0) - 10) < 1e-6, `${x}`);
+  // Longer than what every block sees of it: each could find another level.
+  const long = gradedField({ surface: { vertexElevation: (i) => 10 + 0.7 * Math.max(0, i - 13) }, gridM: 1, fit: fitOf({ r: strip }, { r: 6 }), lines: { r: [[-5, -30], [40, -30]] }, roads: [rect(-5, -33, 40, -27)], clip: square,
+    water: [{ source_key: "w7", shape: canonicalMultiPolygon([[[[-150, -6], [16, -6], [16, 6], [-150, 6]]]], { round: true }) }] });
+  assert.ok(!long.waters[0].flattened, JSON.stringify(long.waters));
+  // A covered tank: as flat inside, 2 m above the ground at its outline.
+  const tank = run((i, j) => (i > 5 && i < 15 && Math.abs(j) < 5 ? 12 : i > 14 ? 11.5 : 10));
+  assert.ok(!tank.waters[0].flattened, JSON.stringify(tank.waters));
+});
+
 test("stormwater basins are ground of their own class; ponds, lakes and reservoirs are water", () => {
   const area = (tags) => classify({ tags, point: null, line: null, area: [[[[0, 0], [1, 0], [1, 1]]]] })?.material;
   assert.equal(area({ natural: "water", water: "basin" }), "area_basin");
