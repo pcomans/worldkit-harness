@@ -129,7 +129,7 @@ test("`status` names each slot's holder", () => scratch(async (dir) => {
 
 /** runUnderLock in a process of its own: quick clocks, quiet CPU, outside any holder. */
 function runUnderLockProcess(dir, file, name, cmd) {
-  const driver = join(dir, "driver.mjs");
+  const driver = join(dir, `driver-${name}.mjs`); // One file each: a process reads its own while the next is written.
   writeFileSync(driver, `import { runUnderLock } from ${JSON.stringify(LOCK)};
 const [file, name, ...cmd] = process.argv.slice(2);
 ${fakeCpu}
