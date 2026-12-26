@@ -162,10 +162,12 @@ Only what you cannot decide or cannot undo:
 - **Direction and taste:** a change of goal, or whether the world looks
   right.
 - **A second way to do something** (Core tenets, 1).
-- **Money and accounts:** a paid service, or anything in the user's name.
-  Routine use of configured services for [family discovery](.claude/skills/family-discovery/SKILL.md)
-  is already authorized.
+- **Accounts:** opening an account, changing a plan or making a commitment
+  in the user's name.
 - Deleting data that cannot be rebuilt.
+
+Use configured APIs as needed for the task. The user sets spending limits
+with the providers.
 
 Publishing is not on this list. A checked world, player, website change or
 update of the public repository goes live, and the user hears about it

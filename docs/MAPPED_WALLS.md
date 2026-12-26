@@ -220,7 +220,7 @@ The tool checks supplied evidence. Photo collection is a separate task.
 
 The first command checks the packet and prints the request hash. With
 an existing receipt it prints the answers and cost. Only `--send` can
-make a paid request. It requires spending approval and a funded
+make a paid request. It requires a funded
 `AI_GATEWAY_API_KEY`. Review the answers against the pictures before
 accepting any. For example, for a batch with codes `a1` and `a2` where
 only the first has a convincing explanation, run
