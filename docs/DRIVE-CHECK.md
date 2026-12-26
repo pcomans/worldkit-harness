@@ -258,6 +258,8 @@ its sides are reached another way.
 - **tilts**: a road leaning more than 15 % to one side.
 - **not reached**: roads the car cannot come to from its start. Those that
   leave what was built may be reached from there.
+- **not judged**: roads in a tunnel. Whether a tunnel is open, and what is in
+  it, needs a look in the game.
 
 It does not see a crack shorter than half a metre along the road, a step under
 0.3 m without a face, or a fault on a deck much narrower than its mapped road

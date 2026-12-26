@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { floodRoads, obstacleIndex } from "../pipeline/lib/road-flood.mjs";
+import { roadsToDrive } from "../pipeline/lib/drive-run.mjs";
 
 // A made-up place: flat ground at height 0 from (0, 0) to (100, 100), a road
 // 8 m wide along north = 50, another crossing it at east = 50.
@@ -357,4 +358,18 @@ test("what cuts a junction apart beside a road's line is told where it stands", 
   const r = flood(roads, [...flat(-150, -150, 100, 100), ...wall([p[0] - 90 * d[0], p[1] - 90 * d[1]], [p[0] + 90 * d[0], p[1] + 90 * d[1]], 0, 1)], { start: [-10, -6.2, 0] });
   assert.ok(r.stops.length > 0);
   for (const s of r.stops) assert.deepEqual([s.why, Math.abs((s.at[0] - p[0]) * d[1] - (s.at[1] - p[1]) * d[0]) <= 2], ["wall", true], `${s.key} at ${s.at}`);
+});
+
+test("a road in a tunnel is named as not judged, where it lies in the place", () => {
+  const way = (key, tags, line = [[0, 0], [50, 0]]) => ({ source_key: key, tags, line });
+  const { roads, tunnels } = roadsToDrive([
+    way("w1", { highway: "tertiary" }),
+    way("w2", { highway: "tertiary", tunnel: "yes" }, [[-20, 0], [50, 0]]),
+    way("w3", { highway: "tertiary", tunnel: "yes" }, [[-90, 0], [-50, 0]]),
+    way("w6", { highway: "tertiary", tunnel: "yes" }, [[-40, 0], [140, 0]]),
+    way("w4", { highway: "footway", tunnel: "yes" }),
+    way("w5", { highway: "service", tunnel: "yes", access: "no" }),
+  ], ([x]) => x >= 0 && x <= 60);
+  assert.deepEqual(roads.map((r) => r.key), ["w1"]);
+  assert.deepEqual(tunnels.map((t) => t.key), ["w2", "w6"]);
 });

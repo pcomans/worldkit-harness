@@ -22,6 +22,7 @@ import { correctSurvey } from "./ground-at-buildings.mjs";
 import { loadPlaceTerrain } from "./terrain-raster.mjs";
 import { cellOfPlan } from "./world-tree.mjs";
 import { refuseStagedBuild } from "./staged-build.mjs";
+import { samplesAlong } from "./suspects.mjs";
 
 const round2 = (v) => Math.round(v * 100) / 100;
 
@@ -166,26 +167,47 @@ export function driveCheck(placePath, out) {
 export function roadReport(placePath, out) {
   refuseStagedBuild(out, "the road flood");
   const { projection, clip, features } = loadedMap(placePath);
-  const roads = features.filter((f) => f.line?.length >= 2 && classify(f)?.road_class === "vehicle" && carMayUse(f.tags))
-    .map((f) => ({ key: f.source_key, line: f.line, width_m: classify(f).width_m ?? structureWidth(f.tags) }));
   const inPlace = placeTest({ projection, clip, built: builtCells(out) });
+  const { roads, tunnels } = roadsToDrive(features, inPlace);
   const { car_start: car } = JSON.parse(readFileSync(join(out, "world.json"), "utf8"));
   const start = car ? { p: [car.position[0], -car.position[2]], z: car.position[1] } : null;
   const found = floodRoads({ roads, index: obstacleIndex(readBuildCollision(out, projection)), start, inPlace });
   const placed = (list) => list.map((x) => ({ ...x, at: projection.toLonLat(x.at) }));
-  return { ...found, ...Object.fromEntries(["stops", "ends", "edges", "tilts", "islands"].map((k) => [k, placed(found[k])])) };
+  return { ...found, tunnels: placed(tunnels), ...Object.fromEntries(["stops", "ends", "edges", "tilts", "islands"].map((k) => [k, placed(found[k])])) };
+}
+
+/**
+ * The roads a car may use: those the flood follows, and those in a tunnel
+ * with a part in the place, which it cannot (the ground over a tunnel is not
+ * its road): { roads: [{ key, line, width_m }], tunnels: [{ key, at }] }.
+ */
+export function roadsToDrive(features, inPlace) {
+  const roads = [], tunnels = [];
+  for (const f of features) {
+    if (!(f.line?.length >= 2) || !carMayUse(f.tags)) continue;
+    const { tunnel, ...open } = f.tags;
+    if (classify({ ...f, tags: open })?.road_class !== "vehicle") continue;
+    const drawn = classify(f);
+    if (drawn) roads.push({ key: f.source_key, line: f.line, width_m: drawn.width_m ?? structureWidth(f.tags) });
+    else {
+      const inside = samplesAlong(f.line, 1).find(({ p }) => inPlace(p));
+      if (inside) tunnels.push({ key: f.source_key, at: inside.p });
+    }
+  }
+  return { roads, tunnels };
 }
 
 /** The flood's lines for the console. */
-export function roadReportLines({ stops, ends, edges, tilts, islands, reached_m, driven_m, roads_m }) {
+export function roadReportLines({ stops, ends, edges, tilts, islands, tunnels, reached_m, driven_m, roads_m }) {
   const at = (x) => `${x.at[1].toFixed(6)},${x.at[0].toFixed(6)}`;
   return [
     ...stops.map((x) => `  STOP ${x.why} on ${x.key} at ${at(x)}, height ${x.z === null ? "unknown" : x.z.toFixed(1)}: no way on for ${x.dry_m} m`),
     ...islands.map((x) => `  not reached${x.open ? " (leaves the build)" : ""}: ${x.length_m} m of ${x.ways.join(" ")} from ${at(x)}`),
     ...edges.map((x) => `  edge on ${x.key} at ${at(x)}, height ${x.z.toFixed(1)}`),
     ...tilts.map((x) => `  leans ${Math.round(x.slope * 100)} % to one side: ${x.key} at ${at(x)}`),
+    ...tunnels.map((x) => `  not judged, in a tunnel: ${x.key} from ${at(x)}`),
     ...ends.map((x) => `  ends at a ${x.why}: ${x.key} at ${at(x)}`),
-    `roads: ${reached_m} of ${roads_m} m reached from the car's start, ${driven_m} m driven at all; ${stops.length} stops, ${islands.length} not reached, ${edges.length} edges, ${tilts.length} leaning`,
+    `roads: ${reached_m} of ${roads_m} m reached from the car's start, ${driven_m} m driven at all; ${stops.length} stops, ${islands.length} not reached, ${edges.length} edges, ${tilts.length} leaning; ${tunnels.length} in a tunnel, not judged`,
   ];
 }
 
