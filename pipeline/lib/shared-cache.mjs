@@ -292,13 +292,16 @@ export function ensureDownloads(place) {
   const pin = JSON.parse(readFileSync(path));
   if (pin.sources !== fileDigest(join(dir,"sources.json"))) throw Error(path + ": sources.json changed");
   const id = materialize(place,pin);
-  const lock = join(dir,".promoting-downloads");
-  mkdirSync(lock);
-  try {
-    if (digest(JSON.stringify(JSON.parse(readFileSync(path)))) !== id ||
-        fileDigest(join(dir,"sources.json")) !== pin.sources) throw Error(path + " changed during restore");
-    switchLink(dir,snapshotData(id));
-  } finally { rmdirSync(lock); }
+  // Several commands may start on one checkout at once: only a link that has to change is taken for one of them.
+  if (checkLink(dir) !== snapshotData(id)) {
+    const lock = join(dir,".promoting-downloads");
+    mkdirSync(lock);
+    try {
+      if (digest(JSON.stringify(JSON.parse(readFileSync(path)))) !== id ||
+          fileDigest(join(dir,"sources.json")) !== pin.sources) throw Error(path + " changed during restore");
+      switchLink(dir,snapshotData(id));
+    } finally { rmdirSync(lock); }
+  }
   publishDownloads(pin,id);
   return id;
 }

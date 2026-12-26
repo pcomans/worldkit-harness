@@ -67,6 +67,10 @@ test("a pinned snapshot restores missing objects only, refusing a same-size repl
   rmSync(join(local,"objects",digest("31")));
   rmSync(join(remote,"objects",digest("same")));
   assert.equal(ensureDownloads(recipe),id);
+  // Linked already: another command at work on the same checkout is not in its way.
+  mkdirSync(join(dir,".promoting-downloads"));
+  assert.equal(ensureDownloads(recipe),id);
+  rmSync(join(dir,".promoting-downloads"),{recursive:true});
   assert.equal(readFileSync(file,"utf8"),"31");
   rmSync(file);
   writeFileSync(file,"37");
