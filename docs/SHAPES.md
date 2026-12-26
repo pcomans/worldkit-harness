@@ -889,7 +889,7 @@ This can happen when the outline extends down a slope or across a seawall.
   Market Street, and the 16 fences of its concourse, drawn as 1.5 m fences
   across the street once the box was gone.
 
-A footprint a rule changed is drawn one polygon a box (a tile's building
+A footprint is drawn one polygon a box (a tile's building
 is one polygon with its holes); a raised box, a band and a roof's slab are
 ordinary building records whose base stands above their ground
 (CHUNK_FORMAT.md, Tiles). A building with no part that is not a roof is

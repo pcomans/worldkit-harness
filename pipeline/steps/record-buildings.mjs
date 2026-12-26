@@ -33,15 +33,14 @@ export function recordBuildings({
         const canopy = !file && drawn === footprint && canopyOf(feature, footprint, banded);
         if (!file && !canopy) roofOf(feature, footprint, { parts: true });
         const shapes = openingsOf.get(feature.source_key);
-        return { pier, source_key: feature.source_key, footprint: drawn, base_elevation_m: banded.foot_m, height_m: banded.bands.at(-1).hi_m, polys: polysOf({ footprint, drawn }, banded), bands: banded.bands,
+        return { pier, source_key: feature.source_key, footprint: drawn, base_elevation_m: banded.foot_m, height_m: banded.bands.at(-1).hi_m, polys: polysOf({ drawn }, banded), bands: banded.bands,
           ...(shapes ? { near: shapes } : {}), ...(canopy ? { canopy } : {}), ...painted };
       }
-      // A footprint a rule changed is drawn one polygon a box (a tile's
-      // building is one polygon with its holes: `polys`); an unchanged one as before.
+      // One polygon a box (a tile's building is one polygon with its holes: `polys`).
       const changed = drawn !== footprint;
       const shapes = openingsOf.get(feature.source_key);
       const roof = file ? file.gable : roofOf(feature, footprint, { changed, openings: !!shapes, box });
-      return { pier, source_key: feature.source_key, footprint: drawn, base_elevation_m: box.base_elevation_m, height_m: box.height_m, polys: polysOf({ footprint, drawn }), ...(box.raised ? { raised: true } : {}),
+      return { pier, source_key: feature.source_key, footprint: drawn, base_elevation_m: box.base_elevation_m, height_m: box.height_m, polys: polysOf({ drawn }), ...(box.raised ? { raised: true } : {}),
         ...(shapes ? { near: shapes } : {}), ...(roof ? { roof } : {}), ...painted };
     };
     const quarter = ownerAt(x, y);

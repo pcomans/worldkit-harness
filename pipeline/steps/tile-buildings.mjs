@@ -23,10 +23,10 @@ export function tileBuildings({
   const filePolys = [...fileBuildings.values()].filter((f) => !f.look).flatMap((f) => f.drawn.map((polygon) => [f.key, [polygon]]));
   // Every building of the map near enough to touch, in the cells built or not: a shell is no matter of which cells are built.
   const records = [...quarterRecords.values()].flat(), recorded = new Set(records.map((record) => record.source_key));
-  const beyond = allBuildings.flatMap(({ feature: { source_key: key }, footprint, drawn }) => {
+  const beyond = allBuildings.flatMap(({ feature: { source_key: key }, drawn }) => {
     const banded = bandsOf.get(key) ?? lookBandsOf.get(key), file = fileBuildings.get(key);
     if (recorded.has(key) || (file && !file.look) || (!banded && raisedOf.get(key)?.drawable === false)) return [];
-    return polysOf({ footprint, drawn }, banded).map((polygon) => [key, polygon]);
+    return polysOf({ drawn }, banded).map((polygon) => [key, polygon]);
   });
   for (const [key, footprint] of [...records.flatMap((record) => record.polys.map((polygon) => [record.source_key, polygon])), ...beyond, ...filePolys]) {
     const box = bounds(footprint);

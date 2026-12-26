@@ -435,11 +435,10 @@ export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, b
 
 /**
  * The polygons a building is drawn as, each a box of its own: every band's
- * (rule e), a changed footprint's one by one, or the unchanged footprint whole.
+ * (rule e), or its outline's as drawn.
  */
-export function polysOf({ footprint, drawn }, banded = null) {
-  if (banded) return banded.bands.flatMap((b) => b.plan.map((polygon) => [polygon]));
-  return drawn !== footprint ? drawn.map((polygon) => [polygon]) : [drawn];
+export function polysOf({ drawn }, banded = null) {
+  return (banded ? banded.bands.flatMap((b) => b.plan) : drawn).map((polygon) => [polygon]);
 }
 
 /**

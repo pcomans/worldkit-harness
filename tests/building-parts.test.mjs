@@ -10,9 +10,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { ROOF_POST_M, ROOF_POST_SPACING_M, ROOF_SLAB_M, SLIVER_M, bandBoxes, buildingsInParts, heightState, outlineRest, partSpan, roofPosts, roofSpan, stackBands } from "../pipeline/lib/building-parts.mjs";
+import { ROOF_POST_M, ROOF_POST_SPACING_M, ROOF_SLAB_M, SLIVER_M, bandBoxes, buildingsInParts, heightState, outlineRest, partSpan, polysOf, roofPosts, roofSpan, stackBands } from "../pipeline/lib/building-parts.mjs";
 import { intersect } from "../pipeline/lib/booleans.mjs";
 import { area, pointInMultiPolygon } from "../pipeline/lib/geometry.mjs";
+import { farBuilding } from "../pipeline/lib/far-levels.mjs";
+import { LEVELS } from "../pipeline/lib/slice.mjs";
+import { tileStage } from "../pipeline/lib/tile-meshes.mjs";
+import { unpaintedNearBoxes } from "../pipeline/steps/near-boxes.mjs";
 import { treeTiles } from "./reader.mjs";
 import { EAST_CELL, PART_WAYS, PROJECTION, writeWorldPlace } from "./fixtures/world-place.mjs";
 import { temporaryDir } from "./helpers.mjs";
@@ -388,4 +392,14 @@ test("a part exposes lower ground at an interior return without shifting the roo
   assert.equal(bottom.base_elevation_m + bottom.height_m, upper.base_elevation_m);
   assert.equal(upper.base_elevation_m, 7);
   assert.equal(upper.height_m, 3);
+});
+
+test("a building of two outlines is drawn as two boxes, near and far", () => {
+  const footprint = [...box(0, 0, 40, 40), ...box(60, 0, 80, 20)];
+  const record = { source_key: "r1", footprint, base_elevation_m: 5, height_m: 12, polys: polysOf({ footprint, drawn: footprint }) };
+  for (const [level, settings] of LEVELS.entries()) {
+    const boxes = level < 2 ? unpaintedNearBoxes(record, settings.vertical_tolerance_m) : record.polys.map((polygon) => farBuilding({ ...record, footprint: polygon }, settings));
+    const tile = tileStage({ vertices: [], triangles: [], palette: [], buildings: boxes, barriers: [], pieces: [], decks: [], objects: [] }, { level, rect: [0, 0, 100_000, 100_000], skirt_m: 1, name: "made up" });
+    assert.equal(tile.parts.filter((p) => p.node === "buildings").length, 2);
+  }
 });
