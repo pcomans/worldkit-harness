@@ -41,6 +41,15 @@ test("a consent wall stops the capture and is not clicked", async () => {
   assert.equal(s.opens().length, 1);
 });
 
+test("the first page of a session, which shows no date, is loaded again from the same place", async () => {
+  const s = setup("late-date", plan(1));
+  const r = await run(s);
+  assert.deepEqual(r.failed_views, []);
+  assert.equal(s.opens().length, 2);
+  assert.equal(new Set(s.opens().map((line) => line.split(" ")[1])).size, 1);
+  assert.equal(JSON.parse(readFileSync(join(s.batch, "captures/t1/t1-s1.json"), "utf8")).try, 1);
+});
+
 test("a STOP file left from an earlier run refuses to start and loads nothing", async () => {
   const s = setup("ok", plan(2));
   writeFileSync(join(s.batch, "STOP"), "{}");

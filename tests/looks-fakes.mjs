@@ -2,7 +2,7 @@
 // Modes come from the environment: FAKE_BB_MODE, FAKE_BB_LOG; FAKE_FX_MODE, FAKE_FX_LOG.
 
 export const FAKE_BB = `#!/usr/bin/env node
-// A fake browse wrapper. FAKE_BB_MODE: ok | captcha | consent | open-fails. FAKE_BB_LOG: appended one line per open.
+// A fake browse wrapper. FAKE_BB_MODE: ok | late-date | captcha | consent | open-fails. FAKE_BB_LOG: appended one line per open.
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 const a = process.argv.slice(2), mode = process.env.FAKE_BB_MODE ?? "ok";
@@ -20,7 +20,7 @@ if (a[0] === "open") {
     const at = q ? q[1] + "," + q[2] + ",3a," + q[5] + "y," + q[3] + "h," + (90 + Number(q[4])) + "t" : /@([-\\d.]+,[-\\d.]+,3a,[\\d.]+y,[\\d.]+h,[\\d.]+t)/.exec(last)?.[1] ?? "1.0010,2.0020,3a,75y,90h,90t";
     out({ result: mode === "captcha" ? "https://www.google.com/sorry/index?continue=x" : mode === "consent" ? "https://consent.google.com/m?x" : "https://www.google.com/maps/@" + at + "/data=!3m6!1e1!3m4!1sFAKEPANO!2e" + (mode === "contributed" ? "2" : "0") + "!7i16384" });
   }
-  else out({ result: mode === "captcha" ? "Our systems have detected unusual traffic" : mode === "consent" ? "Before you continue" : mode === "no-date" ? "Imagery © 2024 Fake" : "Image capture: May 2024. Imagery © 2024 Fake" });
+  else out({ result: mode === "captcha" ? "Our systems have detected unusual traffic" : mode === "consent" ? "Before you continue" : mode === "no-date" || (mode === "late-date" && readFileSync(process.env.FAKE_BB_LOG, "utf8").trim().split("\\n").length === 1) ? "Imagery © 2024 Fake" : "Image capture: May 2024. Imagery © 2024 Fake" });
 } else if (a[0] === "screenshot") {
   // A real JPEG of the clip's size (the marks read and draw on it), noisy so it is not taken for a blank one.
   const file = a[a.indexOf("-p") + 1], clip = a[a.indexOf("--clip") + 1]?.split(",") ?? ["0", "0", "1200", "860"];

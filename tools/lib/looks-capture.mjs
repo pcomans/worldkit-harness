@@ -102,7 +102,9 @@ async function worker(wi) {
         const cam = tries[t];
         const heading = (rel({ lat: cam[0], lon: cam[1] }, target).bearing + 360) % 360;
         const url = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${cam[0]},${cam[1]}&heading=${heading.toFixed(1)}&pitch=${v.pitch}&fov=${v.fov}`;
-        const r = await load(tag, url);
+        let r = await load(tag, url);
+        // The first page of a new session never shows the date: load it again before looking from somewhere else.
+        if (r.pano?.official && !r.capture_date && !r.stop && !r.error) r = await load(tag, url);
         if (r.stop_seen) break outer;
         const rec = { bid: b.id, key: b.key, view: v.id, file: null, try: t + 1, planned_cam: cam, target: v.target, faces: v.face_edges, facing: v.facing, street_group: v.street_group, requested: { heading: +heading.toFixed(1), pitch: v.pitch, fov: v.fov }, ...r };
         if (r.stop) { stopped = stop(w, r.stop, { view: tag, url: r.url }); if (/consent/.test(r.stop)) st.consent_walls += 0; else if (/CAPTCHA|unusual|sorry/i.test(r.stop)) st.captchas += 1; else st.blocks += 1; appendFileSync(path.join(OUT, "captures.jsonl"), JSON.stringify(rec) + "\n"); break outer; }
