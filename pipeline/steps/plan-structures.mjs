@@ -4,6 +4,7 @@ import { STEPS_WIDTH_M, belowGround, classify } from "../lib/classify.mjs";
 import { planStairs } from "../lib/stairs.mjs";
 import { inTheWay, mappedWalls, planBankWalls } from "../lib/bank-walls.mjs";
 import { cuttingRoads, planRailRamps } from "./plan-rail-ramps.mjs";
+import { planRoadMouths } from "./plan-road-mouths.mjs";
 import { lineCrossings } from "../lib/geometry.mjs";
 import { compareSourceKeys, round3 } from "../lib/util.mjs";
 import { project } from "../lib/ground-moves.mjs";
@@ -142,6 +143,13 @@ export function planStructures({
   });
   for (const mouth of railRamps.mouths) console.log("rail tunnel mouth", mouth.report);
   for (const joint of railRamps.refused) console.log("rail tunnel mouth not built", joint);
+  const roadMouths = planRoadMouths({
+    features, structures, inPlace, height: groundHeight, roads: all.roads, buildings: allBuildings,
+    taken: [...pieces.map((p) => ({ what: `the piece ${p.piece.id}`, shape: p.ground.footprint })), ...tubeOpenings.map((o) => ({ what: "another opening", shape: [o.polygon] })),
+      ...[...vehicleEntrances, ...railRamps.mouths].map((e) => ({ what: "another entrance", shape: [e.footprint] }))],
+  });
+  for (const front of roadMouths.fronts) console.log("road tunnel front", front.report);
+  for (const end of roadMouths.refused) console.log("road tunnel front not built", end);
   // Banks beside the graded roads that no earth could hold (bank-walls.mjs).
   // A wall ends under a deck, the strip to its street's (build-decks.mjs) with it.
   const tagsOf = new Map(deckPlanned.map((d) => [d.key, d.feature.tags]));
@@ -153,7 +161,7 @@ export function planStructures({
     height: groundHeight, survey: (x, y) => raster.sampleLonLat(...projection.toLonLat([x, y])), inPlace,
     doors: vehicleEntrances.map((e) => ({ way: e.report.way, at: e.middle })), deckOver: (p) => deckTop(p) ?? stripTop(p),
     ...inTheWay({ features, buildings: allBuildings.map((b) => b.drawn), water: all.areas.filter((a) => a.material === "area_water").map((a) => a.shape),
-      pieces: pieces.map((p) => p.ground.footprint), openings: [...tubeOpenings.map((o) => o.polygon), ...[...entrances, ...railRamps.mouths].map((e) => e.footprint), ...vehicleEntrances.map((e) => e.footprint)] }),
+      pieces: pieces.map((p) => p.ground.footprint), openings: [...tubeOpenings.map((o) => o.polygon), ...[...entrances, ...railRamps.mouths, ...roadMouths.fronts].map((e) => e.footprint), ...vehicleEntrances.map((e) => e.footprint)] }),
   });
   if (bankWalls.length) console.log(`walls beside roads (todo.json bank_walls): ${bankWalls.length}, ${round3(bankWalls.reduce((sum, w) => sum + w.report.length_m, 0))} m, the highest ${Math.max(...bankWalls.map((w) => w.report.height_m))} m`);
   // The map's open flights on the ground (stairs.mjs).
@@ -166,7 +174,7 @@ export function planStructures({
       ...pieces.map((p) => ({ what: `the piece ${p.piece.id}`, shape: p.ground.footprint })),
       ...all.roads.filter((r) => r.road_class === "vehicle" && !structures.ways.has(r.feature.source_key)).flatMap((r) => r.parts.map((shape) => ({ what: `the road ${r.feature.source_key}`, shape }))),
       ...tubeOpenings.map((o) => ({ what: "a tunnel or subway opening", shape: [o.polygon] })),
-      ...railRamps.mouths.map((m) => ({ what: `the tunnel mouth of ${m.report.ways[0]}`, shape: [m.footprint] })),
+      ...[...railRamps.mouths, ...roadMouths.fronts].map((m) => ({ what: `the tunnel mouth of ${m.report.ways[0]}`, shape: [m.footprint] })),
       ...[...entrances, ...vehicleEntrances].map((e) => ({ what: `the entrance ${e.report.entrance}`, shape: [e.footprint] })),
     ],
   });
@@ -188,6 +196,6 @@ export function planStructures({
 
   return {
     viewOf, materialOf, nearGridM, groundHeight, deckLandmarks, deckPlan, structuresPlanned, structuresOutside, tubesPlanned,
-    tubeOpenings, entrances, vehicleEntrances, railRamps, bankWalls, stairs, stairsLeft, facesReplaced,
+    tubeOpenings, entrances, vehicleEntrances, railRamps, roadMouths, bankWalls, stairs, stairsLeft, facesReplaced,
   };
 }

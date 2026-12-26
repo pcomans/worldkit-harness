@@ -1,4 +1,5 @@
 import { railSpots } from "./plan-rail-ramps.mjs";
+import { noteRoadMouths } from "./plan-road-mouths.mjs";
 import { clipLine, lineCrossings, pointInMultiPolygon } from "../lib/geometry.mjs";
 import { round3 } from "../lib/util.mjs";
 import { MAX_MOVE_M } from "../lib/way-check.mjs";
@@ -41,7 +42,7 @@ export function findIssues({
   world: { decksMeasured, pieces },
   layers: { all, allBuildings, surveyHeight, features, structures, replaced },
   terrain: { walls, nearSurface, graded },
-  plans: { nearGridM, groundHeight, railRamps },
+  plans: { nearGridM, groundHeight, railRamps, roadMouths },
   walls: { omittedBarriers, coverage },
   decks: { drawnDecks },
   stairsBuried,
@@ -64,8 +65,10 @@ export function findIssues({
     return near.length ? `; likely cause: it runs under or beside ${near.join(", ")} (a structure), where the bare-earth survey is interpolated or carries the deck` : "";
   };
   const maxMove = graded?.moveLimit ?? place.grading?.max_move_m ?? MAX_MOVE_M;
+  const onPiece = (p) => pieces.some(({ ground }) => pointInMultiPolygon(p, ground.footprint));
   const structureItems = [...structureSpots(features, structures, inPlace, graded?.covered, new Map(drawnDecks.map((plan) => [plan.key, plan.status])),
-    new Map(drawnDecks.flatMap((plan) => (plan.lists.joins ?? []).map((j) => [`${j.at[0]},${-j.at[1]}`, j.status])))), ...railSpots(railRamps, features, (p) => pieces.some(({ ground }) => pointInMultiPolygon(p, ground.footprint)))];
+    new Map(drawnDecks.flatMap((plan) => (plan.lists.joins ?? []).map((j) => [`${j.at[0]},${-j.at[1]}`, j.status])))), ...railSpots(railRamps, features, onPiece)];
+  noteRoadMouths(structureItems, roadMouths, onPiece);
   // One item per wall (ways joined at their ends are one wall).
   const omittedKeys = new Set(omittedBarriers.map((span) => span.source_key));
   const wallItems = wallGroups(walls, wallLines).map(({ ways: keys, walls: parts }) => {

@@ -575,6 +575,19 @@ the mouths and the joints without one, with why. Each joint without one is
 also a `tunnel_mouth` spot that fails the build until it is decided. The cutting's sides get the
 walls of the next section. Tracks are not drawn, and there is no tunnel inside.
 
+## A road tunnel's front
+
+A mapped road tunnel is not drawn. Where a road on the ground goes into one,
+the build closes its end with a concrete front with a dark face for each road
+(`pipeline/steps/plan-road-mouths.mjs`). Tunnels side by side share a front, and
+a path beside a road gets its own opening where there is room. The front stands
+where a building, or ground 2.5 m above the road, starts to cover the road,
+within 12 m of the mapped end. A building open beneath covers nothing.
+`todo.json` `road_tunnels` lists the fronts and the ends without one, with why.
+A road's end without a front fails the build at its `tunnel_mouth` spot, unless
+a hand-made piece stands there. A tunnel for paths alone is only listed. There
+is no tunnel inside, and no way through.
+
 ## A wall beside a road
 
 A graded road joins the survey in one sheet of ground, so a drop that a real

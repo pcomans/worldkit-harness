@@ -1,7 +1,7 @@
 import { intersect } from "../lib/booleans.mjs";
 import { belowGround } from "../lib/classify.mjs";
 import { ribbonParts } from "../lib/geometry.mjs";
-import { pieceMesh } from "../lib/pieces.mjs";
+import { boxAt, FRONT_M, tunnelFront } from "../lib/tunnel-front.mjs";
 import { round3 } from "../lib/util.mjs";
 
 // Where a railway in an open cutting goes underground (docs/STRUCTURES.md,
@@ -117,7 +117,6 @@ function mouthOf(line, { height, inPlace, roadAt }) {
     return u;
   });
   if (Math.min(right, left) < TRACK_M / 2) return { why: "the ground does not close across the track" };
-  const FRONT_M = 0.6;
   // The cover goes in short lengths, back to where the ground closes or a
   // road runs over the tunnel.
   const strip = (from, to) => [at(from, -right), at(to, -right), at(to, left), at(from, left)];
@@ -127,7 +126,7 @@ function mouthOf(line, { height, inPlace, roadAt }) {
   while (covered < lengths && !roadAt(strip(s - (covered + 1) * step, s - covered * step))) covered += 1;
   const footprint = [strip(s - covered * step, s + FRONT_M)];
   const solids = [];
-  const box = (from, to, low, high, bottom, lid, colour) => solids.push({ ...pieceMesh({ solids: [{ prism: { ring: [at(from, low), at(to, low), at(to, high), at(from, high)].map(([i, j]) => [i, -j]), bottom, top: lid }, colour }] }), support: true, through: 2 });
+  const box = (...args) => solids.push(boxAt(at, ...args));
   const foot = floor - 0.5, lintel = Math.min(floor + 4.6, street - 0.4), jamb = 0.6;
   // It follows the street, over all the ground below it.
   for (let k = covered; k > 0; k -= 1) {
@@ -137,11 +136,6 @@ function mouthOf(line, { height, inPlace, roadAt }) {
     for (let a = from; a <= to; a += STEP_M) for (let u = -right; u <= left; u += STEP_M) top = Math.max(top, Math.min(here + 0.5, ground(a, u) ?? here));
     box(from, to, -right, left, foot, top + 0.03, "#66635d");
   }
-  // The dark is a face, not a hole: there is no tunnel behind it.
-  box(s, s + 0.1, -right + jamb, left - jamb, foot, lintel, "#17191c");
-  box(s, s + FRONT_M, -right, -right + jamb, foot, lintel, "#afa99e");
-  box(s, s + FRONT_M, left - jamb, left, foot, lintel, "#afa99e");
-  box(s, s + FRONT_M, -right, left, lintel, street + 0.9, "#b3afa6");
-  box(s + FRONT_M, s + FRONT_M + 0.05, -right + jamb, left - jamb, lintel, lintel + 0.1, "#ff8000");
+  solids.push(...tunnelFront((d, u) => at(s + d, u), { low: -right, high: left, foot, top: street + 0.9, openings: [{ low: -right + jamb, high: left - jamb, lintel }] }));
   return { footprint, solids, depth: street - floor, width: left + right };
 }

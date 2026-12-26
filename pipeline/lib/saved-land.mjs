@@ -39,7 +39,7 @@ const HANDED = {
     "mappedBuildings", "buildingsOverWater", "overWater", "allBuildings", "piersListed", "buildings", "passageLines", "openingsPlanned",
   ],
   plans: [
-    "nearGridM", "deckPlan", "structuresPlanned", "structuresOutside", "tubesPlanned", "entrances", "vehicleEntrances", "railRamps", "bankWalls", "stairs", "tubeOpenings",
+    "nearGridM", "deckPlan", "structuresPlanned", "structuresOutside", "tubesPlanned", "entrances", "vehicleEntrances", "railRamps", "roadMouths", "bankWalls", "stairs", "tubeOpenings",
     "stairsLeft",
   ],
   walls: ["barrierLines", "omittedBarriers", "flaggedBarriers"],

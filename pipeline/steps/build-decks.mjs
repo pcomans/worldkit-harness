@@ -24,7 +24,7 @@ export function buildDecks({
     all, passagePlan, features, structureFiles, carried, decksOverPassages, stretches, betweenDecks, structures, deckPlanned,
     aboveGroundAt, clipBox, roads, allBuildings,
   },
-  plans: { groundHeight, deckLandmarks, deckPlan, structuresPlanned, structuresOutside, entrances, vehicleEntrances, railRamps, bankWalls, stairs, tubeOpenings, tubesPlanned },
+  plans: { groundHeight, deckLandmarks, deckPlan, structuresPlanned, structuresOutside, entrances, vehicleEntrances, railRamps, roadMouths, bankWalls, stairs, tubeOpenings, tubesPlanned },
 }) {
   // A deck across a drawn road or passage with less room under its slab
   // than the way's clearance (its maxheight, else the decks' guess rule's;
@@ -104,6 +104,7 @@ export function buildDecks({
   for (const gate of vehicleEntrances) addShell(`garage:${gate.report.way}`, gate.solids);
   for (const stair of stairs) addShell(`stairs:${stair.id}`, [stair.solid, ...stair.walls].map((solid) => ({ ...solid, support: true, through: 2 })));
   for (const mouth of railRamps.mouths) addShell(`rail:${mouth.report.ways[0]}`, mouth.solids);
+  for (const front of roadMouths.fronts) addShell(`road:${front.report.ways[0]}`, front.solids);
   for (const wall of bankWalls) addShell(`bank:${wall.report.way}`, [{ ...wall.solid, support: true, through: 2 }]);
   // Where a deck is carried on along its road (docs/DECKS.md, Where a deck
   // meets its road), that stretch of the road is drawn as deck, never as
@@ -148,7 +149,7 @@ export function buildDecks({
   // Keep later sidewalk and corner extensions out of that space too.
   const edgeObstacles = [
     ...fixed,
-    ...[...entrances, ...vehicleEntrances, ...railRamps.mouths].map(e => ({ shape: [e.footprint] })),
+    ...[...entrances, ...vehicleEntrances, ...railRamps.mouths, ...roadMouths.fronts].map(e => ({ shape: [e.footprint] })),
     ...tubeOpenings.map(o => ({ shape: [o.polygon] })),
   ];
   const { solids: borders, reports: roadEdges, cornerParts } = groundEdges({ roads: drawnRoads, ground, obstacles: edgeObstacles, decks: deckSurfaces });
