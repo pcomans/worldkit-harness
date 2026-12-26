@@ -3,11 +3,11 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { buildBlock } from "../tools/cloud-block.mjs";
+import { buildBlock, fetchData } from "../tools/cloud-block.mjs";
 import { temporaryDir } from "./helpers.mjs";
 
 const KEY = "a".repeat(64);
@@ -17,8 +17,9 @@ const DONE = `BUILT /drive/store/${KEY} in 9 s: passed; 1 MB\nexit 0\n`;
 const ARGS = "--places=/tmp/places --place=made-up --data=/tmp/places/made-up/data --store=/drive/store --block=14/6/2";
 
 /** lives: per machine, what it says each time it is looked at, then it is gone;
- * null for one lost while it is set up. asked: what a machine already there builds. */
-function made(lives, asked = ARGS) {
+ * null for one lost while it is set up. asked: what a machine already there builds.
+ * left: what a lost machine left on the drive, { by, told }. */
+function made(lives, { asked = ARGS, left } = {}) {
   const drives = new Map([["base", {}]]);
   const did = [];
   let machines = 0;
@@ -36,6 +37,7 @@ function made(lives, asked = ARGS) {
     run: () => {},
     async ask(name, script) {
       if (script === "cat /tmp/asked") return lives[name.slice(1)]?.length ? `${asked}\n` : null;
+      if (script.includes("/drive/machine")) return left ? `${left.by}\n${left.told}` : "";
       return lives[name.slice(1)].shift() ?? null;
     },
     copy(from, to) {
@@ -56,6 +58,82 @@ test("a lost machine's block goes on on the next one, on the same drive, and com
   await buildBlock(box, o, 0);
   assert.deepEqual(did, [`fork base ${DRIVE}`, "start m0", "stop m0", "start m1", "stop m1"]);
   assert.ok(existsSync(join(o.to, KEY, "complete.json")));
+});
+
+test("every attempt leaves what it said, the last of a lost machine too", async () => {
+  const lives = [["first look\nsaved 1\n", "second look\nsaved 1\n"], ["Error: made up\n    at somewhere\nsaved 1\nexit 1\n"]];
+  const { box } = made(lives, { left: { by: "m-before", told: "its last line\n" } });
+  const o = order();
+  const of = (name) => readFileSync(join(o.to, "traces", `${name}.log`), "utf8");
+  await assert.rejects(buildBlock(box, o, 0), (e) => e.message.includes(join(o.to, "traces", "m1.log")));
+  assert.equal(of("m-before.left"), "its last line\n");
+  assert.match(of("m0"), /^second look/);
+  assert.match(of("m1"), /made up\n {4}at somewhere[^]*exit 1/);
+});
+
+/** A base drive, and a machine that says each of `told` in turn, then no longer answers. running: what a machine already
+ * there fetches; "" for nothing, null when it does not answer. */
+function fetching(told, running) {
+  const did = [], ran = [], base = running !== undefined ? { currentSandboxName: "m0" } : {};
+  const places = temporaryDir();
+  mkdirSync(join(places, "made-up"));
+  const box = {
+    drive: () => base,
+    async machine() { did.push("start m0"); base.currentSandboxName = "m0"; return "m0"; },
+    stop(name) { did.push(`stop ${name}`); delete base.currentSandboxName; },
+    run: (machine, what, script) => ran.push(script),
+    ask: async (machine, script) => (script.startsWith("cat /tmp/asked") ? running : told.shift() ?? null),
+    copy(from, to) {
+      const dir = temporaryDir();
+      mkdirSync(join(dir, "made-up"));
+      writeFileSync(join(dir, "made-up", "downloads.lock.json"), "new pins");
+      execFileSync("tar", ["-cf", to, "-C", dir, "made-up"]);
+    },
+  };
+  const o = { drive: "base", places, place: "made-up", commit: "c1", fetching: ["--max-bytes", "5", "--ept", "https://made.up/it's?a=1&b=2"] };
+  return { box, did, ran, o, pins: () => existsSync(join(places, "made-up", "downloads.lock.json")) && readFileSync(join(places, "made-up", "downloads.lock.json"), "utf8") };
+}
+
+test("a fetch brings back what it changed in the place's folder, and hands its arguments over as they are", async () => {
+  const { box, did, ran, o, pins } = fetching(["piece 1\n", "piece 1\ndownloaded 5 bytes\nexit 0\n"]);
+  await fetchData(box, o, 0);
+  assert.equal(pins(), "new pins");
+  assert.deepEqual(did, ["start m0", "stop m0"]);
+  // The script as the machine's shell reads it, in folders of this one, with a fetch that prints its arguments and changes a pin.
+  const dir = temporaryDir(), git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=m", "-c", "user.email=m@made.up", ...args]);
+  writeFileSync(join(dir, "node"), `#!/bin/bash\n[ "$1" = tools/fetch_place.mjs ] && printf '%s\\n' "\${@:3}" && echo new > ${dir}/pins\nexit 0\n`, { mode: 0o755 });
+  writeFileSync(join(dir, "pins"), "old\n");
+  git("init", "-q");
+  git("add", "pins");
+  git("commit", "-qm", "made up");
+  const work = /setsid (bash -c .*) > \/drive\/fetched/s.exec(ran[0])[1].replaceAll("/tmp/places", dir).replaceAll("/drive", dir);
+  assert.deepEqual(execFileSync("bash", ["-c", work], { encoding: "utf8", env: { PATH: `${dir}:/usr/bin:/bin` } }).trim().split("\n"), [...o.fetching, "exit 0"]);
+  assert.equal(execFileSync("tar", ["-xOf", join(dir, "fetched.tar"), "pins"], { encoding: "utf8" }), "new\n");
+});
+
+test("a fetch goes on when the command ends, and the same command follows it", async () => {
+  const first = fetching(["piece 1\n"]);
+  await assert.rejects(fetchData(first.box, first.o, 0), /m0 does not answer: give the same command again/);
+  assert.deepEqual(first.did, ["start m0"]);
+  const { box, did, o, pins } = fetching(["piece 2\nexit 0\n"], JSON.stringify(["c1", "made-up", ...first.o.fetching]));
+  await fetchData(box, o, 0);
+  assert.equal(pins(), "new pins");
+  assert.deepEqual(did, ["stop m0"]);
+});
+
+test("a fetch that fails says all it said, and one for something else is left alone", async () => {
+  const failed = fetching(["piece 1\na made-up reason\nexit 1\n"]);
+  await assert.rejects(fetchData(failed.box, failed.o, 0), /failed on m0:\npiece 1\na made-up reason$/);
+  assert.deepEqual([failed.did, failed.pins()], [["start m0", "stop m0"], false]);
+  const other = fetching(["exit 0\n"], '["c2","made-up"]');
+  await assert.rejects(fetchData(other.box, other.o, 0), /m0 is fetching \["c2","made-up"\]/);
+  assert.deepEqual(other.did, []);
+  const silent = fetching(["exit 0\n"], null);
+  await assert.rejects(fetchData(silent.box, silent.o, 0), /m0 has the drive and does not answer/);
+  assert.deepEqual(silent.did, []);
+  const idle = fetching(["exit 0\n"], "");
+  await fetchData(idle.box, idle.o, 0);
+  assert.deepEqual(idle.did, ["stop m0", "start m0", "stop m0"]);
 });
 
 test("a build that still runs is followed, not started again", async () => {
@@ -85,7 +163,7 @@ test("a machine lost while it is set up is followed by another", async () => {
 });
 
 test("a machine that builds the block another way is neither followed nor stopped", async () => {
-  const { box, did, drives } = made([[`saved 1\n${DONE}`]], ARGS.replace("--block=", "--made-up --block="));
+  const { box, did, drives } = made([[`saved 1\n${DONE}`]], { asked: ARGS.replace("--block=", "--made-up --block=") });
   drives.set(DRIVE, { currentSandboxName: "m0" });
   await assert.rejects(buildBlock(box, order(), 0), /m0 is building this block with .*--made-up .*, not /);
   assert.deepEqual(did, []);

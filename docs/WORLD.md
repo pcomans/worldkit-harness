@@ -301,6 +301,17 @@ The drive also makes the next build of the block short, as only what changed
 is worked out again. `--base` makes the drive the blocks' drives are copied
 from, once per project. Drives cost money until someone deletes them.
 
+Every attempt leaves its trace in `<folder>/traces/<machine>.log`: all the
+build wrote, its errors with their stacks, the machine's memory and disk, and
+how it ended. What a lost machine still left on the drive is saved by the next
+one, as `<machine>.left.log`.
+
+`--fetch` gets a place's data for all blocks at once: it runs
+[the fetch](FETCH.md) on a machine with the base drive, so the data never
+passes through your computer. The changed pins and sources come back to your
+checkout. Land them on the places' main before you build blocks: that is what
+blocks are built from.
+
 A block's build also holds the cells round it: one each way, and more where
 cells are narrow, far north and south (`ringCells`). Of the rest of the place it
 solves only the roads that run into those cells, each whole, and the

@@ -2,6 +2,7 @@
 //
 //   node tools/cloud-block.mjs "${WK_CLOUD_ARGS[@]}" --block=14/<x>/<y> --budget-min=<minutes> --to=<folder>
 //   node tools/cloud-block.mjs "${WK_CLOUD_ARGS[@]}" --base
+//   node tools/cloud-block.mjs "${WK_CLOUD_ARGS[@]}" --fetch -- --geofabrik <region id> --download --max-bytes <n> ...
 //
 // WK_CLOUD_ARGS (paths.local.sh): --scope=<Vercel team> --project=<Vercel
 // project> --drive=<name of the base drive> --places=<checkout>
@@ -13,6 +14,13 @@
 // main-build.mjs, which this runs there). Each block's drive begins as a copy
 // of the base drive, which --base fills with the tools and the pinned data.
 //
+// --fetch runs tools/fetch_place.mjs, with the arguments after --, on a machine
+// with the base drive, for the place as it is committed in <checkout>: the data
+// goes from its source to the drive and never through this computer. What the
+// fetch changed in the place's folder, its pins and sources, comes back to
+// <checkout>. Blocks are built with it once it is on the places' main. Copies
+// of the base drive made before lack it.
+//
 // The build is of origin/main of the harness and of the places, as they are
 // when the command is given, on every machine it takes. --harness=<commit>
 // names another commit of the harness: after an edit to a building, the one
@@ -23,6 +31,12 @@
 // on. The same command given again follows a build that was started. The
 // finished build is copied to <folder>/<key>, for pipeline/join-blocks.mjs,
 // and its machine is stopped. Drives are never deleted here.
+//
+// Every attempt leaves its trace in <folder>/traces/<machine>.log, also when
+// its machine was lost: all the build wrote, its errors with their stacks, the
+// machine's memory and disk every 10 s, and how it ended. That file is what was
+// last seen from here; <machine>.left.log is what a lost machine left on the
+// drive, read by the next one.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
@@ -83,7 +97,7 @@ function cloud({ scope, project }) {
     },
     run(name, what, script) {
       const r = onMachine(name, script);
-      if (r.status !== 0) throw new Error(`${what} failed on ${name}: ${(r.stderr || r.stdout).trim().slice(-2000)}`);
+      if (r.status !== 0) throw new Error(`${what} failed on ${name}: ${(r.stderr || r.stdout).trim()}`);
     },
     copy: (from, to) => must(`${from} could not be copied to ${to}`, ["sandbox", "copy", from, to]),
   };
@@ -130,6 +144,8 @@ async function prepare(box, machine, commits, place) {
   const objects = `${DRIVE}/cache/objects`;
   const there = new Set((await box.ask(machine, `mkdir -p ${objects} && ls ${objects}`)).split("\n"));
   const lacking = [...new Set(Object.values(JSON.parse(pinned(`${place}/downloads.lock.json`)).files))].filter((hash) => !there.has(hash));
+  const nowhere = lacking.filter((hash) => !existsSync(join(cacheRoot(), "objects", hash)));
+  if (nowhere.length) throw new Error(`${nowhere.length} of the place's pinned files are neither on the drive nor here (${nowhere[0]}): fetch them with --fetch, and build on a copy of the base drive made after that`);
   for (let i = 0, part = [], bytes = 0; i < lacking.length; i += 1) {
     part.push(lacking[i]);
     bytes += statSync(join(cacheRoot(), "objects", lacking[i])).size;
@@ -142,9 +158,63 @@ async function prepare(box, machine, commits, place) {
 }
 
 const ENV = `export HOME=${DRIVE} PATH=${DRIVE}/node/bin:${DRIVE}/env/bin:$PATH WK_CACHE_ROOT=${DRIVE}/cache WK_ASSETS=${DRIVE}/assets WK_MACHINE_LOCK=/tmp/machine.lock WK_SCRATCH=/tmp`;
-const [SAID, ASKED] = ["/tmp/said", "/tmp/asked"];
+const [SAID, WATCH, WHO, ASKED] = [`${DRIVE}/said`, `${DRIVE}/watch`, `${DRIVE}/machine`, "/tmp/asked"];
+/** Prints what is known of the build on the drive. It is all on the drive, so that the next machine can still tell why the last one was lost. */
+const TELL = [
+  // The run's folder, <key>.<pid>, and once it is finished the build's, <key>.
+  `run=$(ls -d ${DRIVE}/store/*.* 2>/dev/null || sed -n 's/^BUILT \\([^ ]*\\) .*/\\1/p' ${SAID})`,
+  `echo "== errors"; cat $run/build.err.log 2>/dev/null`,
+  `echo; echo "== output"; cat $run/build.out.log 2>/dev/null`,
+  `echo; echo "== machine"; cat ${WATCH} 2>/dev/null`,
+  // A log may end in the middle of a line.
+  `echo; echo "saved $(ls -d ${DRIVE}/cache/solutions/* ${DRIVE}/store/checkpoints/*/* 2>/dev/null | wc -l)"; cat ${SAID} 2>/dev/null || true`,
+].join("; ");
+/** Writes a line about the machine every 10 s, and what was written so far to the drive. The kernel counts the processes it killed for want of memory. */
+const WATCHING = `while true; do echo "$(date -u +%T) memory free $(awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo) MB, killed for memory $(awk '/^oom_kill / { print $2 }' /proc/vmstat), drive free $(df -m --output=avail ${DRIVE} | tail -1 | tr -d ' ') MB, load $(cut -d' ' -f1 /proc/loadavg)"; sync; sleep 10; done`;
 /** The lines that tell how far a build is. */
 const PROGRESS = /^(step|checkpoint): |^(BUILT|REUSED|NOT COMPLETE|GOING ON|OVER BUDGET|REFUSED)/;
+
+const quoted = (word) => `'${word.replaceAll("'", "'\\''")}'`;
+
+/** Fetches the data of the place at o.commit onto the base drive, looking in every `every` seconds, and brings what
+ * changed in its folder back to o.places. The machine works by itself: when this command ends, given again it follows. */
+export async function fetchData(box, o, every = 20) {
+  const place = `/tmp/places/${o.place}/place.json`;
+  const args = JSON.stringify([o.commit, o.place, ...o.fetching]);
+  let machine = box.drive(o.drive).currentSandboxName;
+  const asked = machine && (await box.ask(machine, `cat ${ASKED} 2>/dev/null || true`));
+  if (asked === null) throw new Error(`${machine} has the drive and does not answer: give the same command again, or stop it if it is lost`);
+  if (asked) {
+    if (asked.trim() !== args) throw new Error(`${machine} is fetching ${asked.trim()}, not ${args}: let it finish, or stop it`);
+    say(`${machine} is fetching this: following it`);
+  } else {
+    if (machine) box.stop(machine);
+    machine = await box.machine(o.drive, 120, (name) => prepare(box, name, o.commits, o.place));
+    if (!machine) throw new Error("the machine was lost while it was set up: give the same command again");
+    // The data pinned so far is linked first: a fetch takes over what has not changed.
+    const fetching = `node --input-type=module -e 'import { ensureDownloads } from "./pipeline/lib/shared-cache.mjs"; ensureDownloads(process.argv[1])' ${place} && node tools/fetch_place.mjs ${place} ${o.fetching.map(quoted).join(" ")} && (cd /tmp/places && git diff --name-only | tar -cf ${DRIVE}/fetched.tar -T -) && sync; echo "exit $?"`;
+    box.run(machine, "starting the fetch", `${ENV}; cd /tmp/harness; rm -rf ${DRIVE}/cache/.fetch-* ${DRIVE}/fetched*; echo ${quoted(args)} > ${ASKED}; nohup setsid bash -c ${quoted(fetching)} > ${DRIVE}/fetched 2>&1 < /dev/null &`);
+  }
+  for (let last;;) {
+    await wait(every);
+    const text = await box.ask(machine, `cat ${DRIVE}/fetched`);
+    if (text === null) throw new Error(`${machine} does not answer: give the same command again, which follows it if it is still there`);
+    const lines = text.trimEnd().split("\n"), code = /^exit (\d+)$/.exec(lines.at(-1))?.[1];
+    if (code) lines.pop();
+    if (lines.at(-1) !== last) say(last = lines.at(-1));
+    if (!code) continue;
+    if (code !== "0") {
+      box.stop(machine);
+      throw new Error(`the fetch failed on ${machine}:\n${lines.join("\n")}`);
+    }
+    using work = mkdtempDisposableSync(join(tmpdir(), "cloud-fetch-"));
+    box.copy(`${machine}:${DRIVE}/fetched.tar`, join(work.path, "fetched.tar"));
+    execFileSync("tar", ["-xf", join(work.path, "fetched.tar"), "-C", o.places]);
+    // Stopping the machine is what saves the drive for the copies to come.
+    box.stop(machine);
+    return;
+  }
+}
 
 /** Builds block o.block with the machines of `box` (cloud), looking in every `every` seconds. */
 export async function buildBlock(box, o, every = 20) {
@@ -157,6 +227,9 @@ export async function buildBlock(box, o, every = 20) {
   }
   const minutes = Number(o["budget-min"]);
   const seen = new Set();
+  const traces = join(o.to, "traces");
+  mkdirSync(traces, { recursive: true });
+  const trace = (name) => join(traces, `${name}.log`);
   let saved = 0; // what the build has on the drive to go on from
   const args = [`--places=/tmp/places`, `--place=${o.place}`, `--data=/tmp/places/${o.place}/data`, `--store=${DRIVE}/store`, `--block=${o.block}`].join(" ");
   for (let lost = 0; lost < TRIES;) {
@@ -174,14 +247,24 @@ export async function buildBlock(box, o, every = 20) {
         continue;
       }
       // The drive is this machine's alone: a run folder there (<key>.<pid>) is a lost machine's. What it saved is in cache/ and checkpoints/.
-      box.run(machine, "starting the build", `${ENV}; cd /tmp/harness; rm -rf ${DRIVE}/store/*.*; echo '${args}' > ${ASKED}; nohup setsid bash -c 'node tools/main-build.mjs "$@"; echo "exit $?"' build ${args} --budget-min=${minutes} > ${SAID} 2>&1 < /dev/null &`);
+      // Its last lines reached the drive and not us.
+      const left = await box.ask(machine, `if ls -d ${DRIVE}/store/*.* > /dev/null 2>&1; then cat ${WHO}; ${TELL}; fi`);
+      if (left === null) {
+        lost += 1;
+        say(`${machine} was lost before it started`);
+        if (box.drive(drive).currentSandboxName === machine) box.stop(machine);
+        continue;
+      }
+      const [last, ...told] = left.split("\n");
+      if (last) writeFileSync(trace(`${last}.left`), told.join("\n"));
+      box.run(machine, "starting the build", `${ENV}; cd /tmp/harness; rm -rf ${DRIVE}/store/*.*; echo ${machine} > ${WHO}; nohup setsid bash -c '${WATCHING.replaceAll("'", `'\\''`)}' > ${WATCH} 2>&1 < /dev/null & cd /tmp/harness; echo '${args}' > ${ASKED}; nohup setsid bash -c 'node tools/main-build.mjs "$@"; echo "exit $?"' build ${args} --budget-min=${minutes} > ${SAID} 2>&1 < /dev/null &`);
     }
     let now = saved;
     for (;;) {
       await wait(every);
-      // The log may end in the middle of a line.
-      const text = await box.ask(machine, `cat ${DRIVE}/store/*.*/build.out.log 2>/dev/null; echo; echo "saved $(ls -d ${DRIVE}/cache/solutions/* ${DRIVE}/store/checkpoints/*/* 2>/dev/null | wc -l)"; cat ${SAID}`);
+      const text = await box.ask(machine, TELL);
       if (text === null) break;
+      writeFileSync(trace(machine), text);
       now = Number(/^saved (\d+)$/m.exec(text)[1]);
       for (const line of text.split("\n").filter((l) => PROGRESS.test(l) && !seen.has(l))) {
         seen.add(line);
@@ -204,7 +287,7 @@ export async function buildBlock(box, o, every = 20) {
         if (reasons) say(reasons[0].trimEnd());
       }
       box.stop(machine);
-      if (!key) throw new Error(`block ${o.block} was not built (its logs are on drive ${drive}, in /store):\n${text.slice(text.search(/^saved \d+$/m)).trim()}`);
+      if (!key) throw new Error(`block ${o.block} was not built (all it said: ${trace(machine)}):\n${text.slice(text.search(/^saved \d+$/m)).trim()}`);
       say(`block ${o.block}: ${join(o.to, key)}`);
       return;
     }
@@ -217,28 +300,41 @@ export async function buildBlock(box, o, every = 20) {
 }
 
 function usage(why) {
-  console.error(`usage: node tools/cloud-block.mjs --scope=<team> --project=<project> --drive=<base drive> --places=<checkout> --place=<folder> [--harness=<commit>] (--base | --block=14/<x>/<y> --budget-min=<minutes> --to=<folder>) (${why})`);
+  console.error(`usage: node tools/cloud-block.mjs --scope=<team> --project=<project> --drive=<base drive> --places=<checkout> --place=<folder> [--harness=<commit>] (--base | --fetch -- <arguments of fetch_place.mjs> | --block=14/<x>/<y> --budget-min=<minutes> --to=<folder>) (${why})`);
   process.exit(2);
 }
 
 async function main() {
   const o = {};
-  for (const arg of process.argv.slice(2)) {
-    const [, name, value] = /^--(base|(?:scope|project|drive|places|place|harness|block|budget-min|to)(?==))(?:=(.+))?$/.exec(arg) ?? usage(`unknown or empty argument ${arg}`);
+  const given = process.argv.slice(2), end = given.indexOf("--");
+  if (end >= 0) o.fetching = given.splice(end).slice(1);
+  for (const arg of given) {
+    const [, name, value] = /^--(base|fetch|(?:scope|project|drive|places|place|harness|block|budget-min|to)(?==))(?:=(.+))?$/.exec(arg) ?? usage(`unknown or empty argument ${arg}`);
     o[name] = value ?? true;
   }
-  for (const name of ["scope", "project", "drive", "places", "place", ...(o.base ? [] : ["block", "budget-min", "to"])]) if (!o[name]) usage(`no --${name}`);
-  if (!o.base && !(Number(o["budget-min"]) > 0)) usage("--budget-min is how long the build should take, in minutes");
+  for (const name of ["scope", "project", "drive", "places", "place", ...(o.base || o.fetch ? [] : ["block", "budget-min", "to"])]) if (!o[name]) usage(`no --${name}`);
+  if (Boolean(o.fetch) !== Boolean(o.fetching?.length)) usage("--fetch takes the arguments of fetch_place.mjs after --, and nothing else does");
+  if (!o.base && !o.fetch && !(Number(o["budget-min"]) > 0)) usage("--budget-min is how long the build should take, in minutes");
   o.places = resolve(o.places);
   const box = cloud(o);
   try {
-    if (o.base) {
+    if (o.fetch) {
+      // What comes back is for the checkout, so what is fetched for is its commit.
+      const edits = git("-C", o.places, "status", "--porcelain", "--", o.place);
+      if (edits) throw new Error(`${o.places} has edits that are not committed, and the fetch is for its commit:\n${edits}`);
+      o.commits = mains(o);
+      o.commit = o.commits[1][2] = git("-C", o.places, "rev-parse", "HEAD");
+      say(`fetching for ${o.place} at ${o.commit}`);
+      box.makeDrive(o.drive);
+      await fetchData(box, o);
+      say(`base drive ${o.drive} is ready`);
+    } else if (o.base) {
       box.makeDrive(o.drive);
       const left = box.drive(o.drive).currentSandboxName;
       if (left) box.stop(left);
-      // Stopping the machine is what saves the drive for the copies to come.
       const machine = await box.machine(o.drive, 60, (name) => prepare(box, name, mains(o), o.place));
       if (!machine) throw new Error("the machine was lost: give the same command again, and it goes on");
+      // Stopping the machine is what saves the drive for the copies to come.
       box.stop(machine);
       say(`base drive ${o.drive} is ready`);
     } else {
