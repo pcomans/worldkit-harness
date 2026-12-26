@@ -161,7 +161,7 @@ export function planStructures({
     flights: features.filter((f) => f.tags.highway === "steps" && f.line?.length >= 2 && f.line.some(inPlace)).map((feature) => ({ feature, width_m: classify(feature)?.width_m ?? STEPS_WIDTH_M })),
     height: groundHeight, inPlace,
     obstacles: [
-      ...allBuildings.map((b) => ({ what: `the building ${b.feature.source_key}`, shape: b.drawn })),
+      ...allBuildings.map((b) => ({ what: `the building ${b.feature.source_key}`, shape: b.drawn, building: true })),
       ...all.areas.filter((a) => a.material === "area_water").map((a) => ({ what: `the water ${a.feature.source_key}`, shape: a.shape })),
       ...pieces.map((p) => ({ what: `the piece ${p.piece.id}`, shape: p.ground.footprint })),
       ...all.roads.filter((r) => r.road_class === "vehicle" && !structures.ways.has(r.feature.source_key)).flatMap((r) => r.parts.map((shape) => ({ what: `the road ${r.feature.source_key}`, shape }))),

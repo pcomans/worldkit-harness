@@ -258,3 +258,54 @@ function topOver({ positions, groups }, [x, y]) {
   }
   return top;
 }
+
+test("a flight of no mapped width makes room for a building beside it, and one of a mapped width or through a building is left out", () => {
+  // The building's front lies `gap` from the line, on its left or its right, past a bend too.
+  const beside = (gap, side, tags = {}, line = [[0, 0], [12, 0]]) => planStairs({ flights: [flight(line, tags)], height: hill, inPlace: () => true,
+    obstacles: [{ what: "the building b", building: true, shape: [[side > 0 ? [[-5, gap], [20, gap], [20, 9], [-5, 9]] : [[-5, -9], [20, -9], [20, -gap], [-5, -gap]]]] }] });
+  for (const side of [1, -1]) for (const gap of [0.1, 0.5, 0.95]) {
+    const { stairs: [stair], left } = beside(gap, side);
+    assert.deepEqual(left, []);
+    const { min_y, max_y } = bounds([stair.footprint]), [near, far] = side > 0 ? [max_y, min_y] : [-min_y, -max_y];
+    assert.ok(near <= gap && near > gap - 0.11 && Math.abs(far + 1) < 0.01, `${side} ${gap}: ${near} ${far}`);
+    assert.deepEqual(closed(stair.solid), []);
+  }
+  assert.equal(beside(3, 1).stairs[0].report.width_m, 2);
+  assert.match(beside(0.5, 1, { width: "2" }).left[0].why, /the building b is in its way/u);
+  assert.match(beside(-1, 1).left[0].why, /the building b is in its way/u);
+  const bent = beside(0.5, 1, {}, [[0, 0], [6, 0], [12, -4]]);
+  assert.deepEqual([bent.left, closed(bent.stairs[0].solid)], [[], []]);
+  // Nearly all of it in a building: left out, by name.
+  const short = planStairs({ flights: [flight([[0, 0], [1, 0]])], height: (x) => x, inPlace: () => true, obstacles: [{ what: "the building b", building: true, shape: [[[[-2, -4], [0.75, -4], [0.75, 0.25], [-2, 0.25]]]] }] });
+  assert.match(short.left[0].why, /the building b is in its way/u);
+  // Into a building up to just before a point of its line, and beside another from there on.
+  const from = planStairs({ flights: [flight([[0, 0], [4, 0], [12, 0]])], height: hill, inPlace: () => true, obstacles: [[[-5, -9], [3.9, -9], [3.9, 9], [-5, 9]], [[3.9, 0.5], [20, 0.5], [20, 9], [3.9, 9]]].map((ring) => ({ what: "the building b", building: true, shape: [[ring]] })) });
+  assert.deepEqual([from.left, closed(from.stairs[0].solid)], [[], []]);
+  assert.ok(Math.abs(from.stairs[0].report.width_m - 1.45) < 0.06, `${from.stairs[0].report.width_m}`);
+});
+
+test("a flight makes room for buildings on both sides down to 0.9 m, and for nothing but a building", () => {
+  const between = (right, left, building = true) => planStairs({ flights: [flight([[0, 0], [12, 0]])], height: hill, inPlace: () => true,
+    obstacles: [[-9, -right], [left, 9]].map(([low, high]) => ({ what: "the thing b", building, shape: [[[[-5, low], [20, low], [20, high], [-5, high]]]] })) });
+  for (const [right, left] of [[0.32, 0.62], [0.47, 0.52]]) {
+    const { stairs: [stair] } = between(right, left), { min_y, max_y } = bounds([stair.footprint]);
+    assert.ok(Math.abs(stair.report.width_m - 0.9) < 0.051 && min_y >= -right && max_y <= left, `${min_y} ${max_y}`);
+  }
+  assert.match(between(0.4, 0.42).left[0].why, /the thing b is in its way/u);
+  assert.match(between(0.8, 0.8, false).left[0].why, /the thing b is in its way/u);
+});
+
+test("a flight that made room for a building is as far off its mapped line on both sides of a bend", () => {
+  for (const turn of [-6, 6]) {
+    const line = [[0, 0], [6, 0], [6, turn]], { stairs: [stair] } = planStairs({ flights: [flight(line)], height: (x, y) => 0.4 * (x + Math.abs(y)), inPlace: () => true,
+      obstacles: [{ what: "the building b", building: true, shape: [[[[0.5, 0.5], [4, 0.5], [4, 3], [0.5, 3]]]] }] });
+    // One side 0.45 m off, the other its full metre, and more only round the outer corner.
+    for (const p of stair.footprint[0]) { const off = distanceToLine(p, line); assert.ok([0.45, 0.45 * Math.SQRT2].some((d) => Math.abs(off - d) < 0.01) || off > 0.99, `${turn}: ${p} is ${off} off`); }
+  }
+});
+
+test("a second try beside a building builds no stub of a flight that something else cuts", () => {
+  const { stairs, left } = planStairs({ flights: [flight([[0, 0], [10, 0]])], height: hill, inPlace: () => true, obstacles: [
+    { what: "the building b", building: true, shape: [[[[-5, -9], [4, -9], [4, 9], [-5, 9]]]] }, { what: "the road r", shape: [[[[4, -9], [6, -9], [6, 9], [4, 9]]]] }] });
+  assert.deepEqual([stairs, left.map((x) => x.why)], [[], ["the road r is in its way"]]);
+});

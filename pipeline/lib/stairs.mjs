@@ -17,6 +17,9 @@ const STEEPEST = 0.9;
 // Ground this far under the way up is a crest crossed or a pit, not a landing.
 const DIP_M = 1;
 const LEAST_RISE_M = 0.3, SAMPLE_M = 0.25, FOOT_M = 0.4, OVER_M = 0.02;
+// A flight with no width in the map gives way to a building beside it, down
+// to this. The room is measured in steps.
+const NARROWEST_M = 0.9, ROOM_STEP_M = 0.05;
 // Less of an obstacle than this is a shared corner, not something in the way.
 const SLIVER_M2 = 0.05;
 // How much of the inside corner a turning flight's treads share.
@@ -60,7 +63,7 @@ function trimmed(line, width, obstacles) {
         const across = [-0.5, 0, 0.5].map((side) => [p[0] - d[1] * side * width, p[1] + d[0] * side * width]);
         const hit = obstacles.find(({ shape }) => across.some((q) => pointInMultiPolygon(q, shape)));
         by = hit ?? by;
-        if (!hit) return { by, gone: gone + s, rest: [{ a: p, b, length: length - s }, ...parts.slice(k + 1)] };
+        if (!hit) return { by, gone: gone + s, rest: [{ a: p, b, length: length - s }, ...parts.slice(k + 1)].filter((part) => part.length > 1e-3) };
       }
       gone += length;
     }
@@ -73,10 +76,37 @@ function trimmed(line, width, obstacles) {
   return { line: [rest[0].a, ...rest.map((part) => part.b)] };
 }
 
+// The flight in the room beside the buildings: its whole line, moved to the
+// middle of what they leave of its width, and that width. The tightest spot
+// decides, but for the ends that lie in a building. Null with too little room.
+function besideBuildings(line, width, buildings) {
+  const free = trimmed(line, 0, buildings).line;
+  if (!free) return null;
+  const normalsOf = (points) => points.slice(1).map((b, k) => { const [x, y] = [b[0] - points[k][0], b[1] - points[k][1]], length = Math.hypot(x, y); return [-y / length, x / length]; });
+  const across = normalsOf(free);
+  const [right, left] = [-1, 1].map((side) => {
+    let room = width / 2;
+    across.forEach((n, k) => {
+      const [a, b] = [free[k], free[k + 1]], count = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / SAMPLE_M);
+      for (let m = 0; m <= count; m += 1) for (let d = ROOM_STEP_M; d <= room + 1e-9; d += ROOM_STEP_M) {
+        const p = [0, 1].map((i) => a[i] + (m / count) * (b[i] - a[i]) + side * d * n[i]);
+        if (buildings.some(({ shape }) => pointInMultiPolygon(p, shape))) room = d - ROOM_STEP_M;
+      }
+    });
+    return room;
+  });
+  if (left + right < NARROWEST_M - 1e-9) return null;
+  const moved = (left - right) / 2, whole = line.filter((p, k) => k === 0 || Math.hypot(p[0] - line[k - 1][0], p[1] - line[k - 1][1]) > 1e-3), normals = normalsOf(whole);
+  return { width: left + right, line: whole.map((p, k) => {
+    const [n, m] = [normals[Math.max(0, k - 1)], normals[Math.min(k, normals.length - 1)]], scale = moved / Math.max(1 + n[0] * m[0] + n[1] * m[1], 0.5);
+    return [p[0] + (n[0] + m[0]) * scale, p[1] + (n[1] + m[1]) * scale];
+  }) };
+}
+
 /**
  * flights: [{ feature, width_m }]; height(x, y): the drawn ground, null
- * without any; obstacles: [{ what, shape (a multipolygon) }] no flight is
- * built through.
+ * without any; obstacles: [{ what, shape (a multipolygon), building }] no flight is
+ * built through; one with no width tag makes room for a building.
  * Returns { stairs: [{ id, report, footprint, solid, walls, opening }], left:
  * [{ way, why }] } (opening: the ground cut out for a flight dug in):
  * every flight, or leg of one split at a sharp turn (report.leg), is in one of
@@ -85,10 +115,13 @@ function trimmed(line, width, obstacles) {
 export function planStairs({ flights, height, inPlace, obstacles }) {
   const stairs = [], left = [];
   const boxed = obstacles.filter(({ shape }) => shape.length).map((o) => ({ ...o, box: bounds(o.shape) }));
+  const grown = (line, by) => {
+    const { min_x, min_y, max_x, max_y } = bounds([[line]]);
+    return { min_x: min_x - by, min_y: min_y - by, max_x: max_x + by, max_y: max_y + by };
+  };
   // The flight along a line, or why there is none.
   const along = (feature, line, width) => {
-    const { min_x, min_y, max_x, max_y } = bounds([[line]]);
-    const reach = { min_x: min_x - width, min_y: min_y - width, max_x: max_x + width, max_y: max_y + width };
+    const reach = grown(line, width);
     const free = trimmed(line, width, boxed.filter((o) => boundsOverlap(o.box, reach)));
     const stair = notOutdoors(feature.tags) ?? (free.line ? flightOf({ ...feature, line: free.line }, width, height, inPlace) : `${free.by.what} is in its way`);
     if (typeof stair === "string") return stair;
@@ -96,18 +129,26 @@ export function planStairs({ flights, height, inPlace, obstacles }) {
     const hit = boxed.find((o) => boundsOverlap(o.box, box) && stair.bays.some((ring) => area(intersect([[ring]], o.shape)) > SLIVER_M2));
     return hit ? `${hit.what} is in its way` : stair;
   };
-  for (const { feature, width_m: width } of flights) {
-    const way = feature.source_key, { legs, short } = legsOf(feature.line, width);
-    const built = legs.map((line) => along(feature, line, width));
+  // A flight, or its legs, along a line: { built, short }, or why there is none.
+  const standing = (feature, line, width) => {
+    const { legs, short } = legsOf(line, width), built = legs.map((leg) => along(feature, leg, width));
     // Split only where every leg stands as a flight of its own.
-    if (legs.length && legs.length + short.length > 1 && built.every((leg) => typeof leg !== "string")) {
-      stairs.push(...built.map((leg, k) => ({ id: k ? `${way}:${k + 1}` : way, ...leg, report: { ...leg.report, ...(legs.length > 1 && { leg: k + 1 }) } })));
-      left.push(...short.map((length) => ({ way, why: `a leg of ${round3(length)} m lies within half the flight's width, at a turn too sharp for its treads` })));
-      continue;
+    if (legs.length && legs.length + short.length > 1 && built.every((leg) => typeof leg !== "string")) return { built, short };
+    const whole = along(feature, line, width);
+    return typeof whole === "string" ? whole : { built: [whole], short: [] };
+  };
+  for (const { feature, width_m } of flights) {
+    const way = feature.source_key;
+    let stand = standing(feature, feature.line, width_m);
+    if (typeof stand === "string" && feature.tags.width == null) {
+      const buildings = boxed.filter((o) => o.building && boundsOverlap(o.box, grown(feature.line, width_m)));
+      const room = buildings.length ? besideBuildings(feature.line, width_m, buildings) : null;
+      if (room) stand = standing(feature, room.line, room.width);
     }
-    const whole = along(feature, feature.line, width);
-    if (typeof whole === "string") left.push({ way, why: whole });
-    else stairs.push({ id: way, ...whole });
+    if (typeof stand === "string") { left.push({ way, why: stand }); continue; }
+    const { built, short } = stand;
+    stairs.push(...built.map((leg, k) => ({ id: k ? `${way}:${k + 1}` : way, ...leg, report: { ...leg.report, ...(built.length > 1 && { leg: k + 1 }) } })));
+    left.push(...short.map((length) => ({ way, why: `a leg of ${round3(length)} m lies within half the flight's width, at a turn too sharp for its treads` })));
   }
   // Dug in once every flight is known: where two meet, the cuts join and no wall stands on the other's treads.
   const dug = stairs.map((stair) => stair.dig());
@@ -261,7 +302,7 @@ function flightOf(feature, width, height, inPlace) {
     heights: cuts.map((c) => c.h),
     dig: (anyway) => dugIn({ anyway, treads, corners: S, total, width, sidesAt, lowAt, height }),
     footprint: [[...rows.map((row) => row.sides[0]), ...rows.map((row) => row.sides[1]).toReversed()]],
-    report: { way: feature.source_key, steps, riser_m: round3(riser), rise_m: round3(rise), length_m: round3(total), longest_tread_m: round3(longest), invented: "its treads: the map gives the flight's line, the ground its height" },
+    report: { way: feature.source_key, steps, riser_m: round3(riser), rise_m: round3(rise), length_m: round3(total), width_m: round3(width), longest_tread_m: round3(longest), invented: "its treads: the map gives the flight's line, the ground its height" },
     solid: { positions, groups: [{ colour: COLOURS[feature.tags.surface] ?? CONCRETE, triangles }] },
   };
 }

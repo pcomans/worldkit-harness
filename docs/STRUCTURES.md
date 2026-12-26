@@ -526,7 +526,10 @@ one closed solid (`pipeline/lib/stairs.mjs`). The map gives its line, its
 width where tagged and its surface; the ground at its ends and along it gives
 the heights. The risers are even, about 0.18 m, and each tread starts where
 the ground reaches the one below, so level ground along a flight becomes a
-landing. The flight covers the ground. Where a hillside beside it stands more
+landing. A flight with no `width` tag is 2 m wide. Where that finds no place
+beside a building, its line moves to the middle of the room the buildings
+leave, and the flight is as wide as that room at its tightest, down to about
+0.9 m (`width_m`). The flight covers the ground. Where a hillside beside it stands more
 than 0.15 m over a tread, the flight is dug in (`dug_in`): the ground is
 opened along it, and a low wall at each side, inside its width, holds the
 bank. Where two dug flights meet, their cuts join: a wall passes under the
