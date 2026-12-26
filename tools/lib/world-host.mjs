@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { digest, member } from "../../pipeline/lib/file-inventory.mjs";
+import { FORMAT_VERSION } from "../../pipeline/lib/tiles3d-write.mjs";
 import { gridX } from "../../pipeline/lib/quad-grid.mjs";
 
 const channel = "channels/v1.json";
@@ -125,6 +126,30 @@ export function hostedPlan(root,textures,validate) {
   // What stands on the streets. A world whose streets nobody painted has no lists.
   const streets = Object.fromEntries(["objects","rocks"].filter(list => packed.files.assets[`streets/${list}.json`])
     .map(list => [list,file("assets",`streets/${list}.json`)]));
+  // A parked car, a blade of grass and a post can use a swatch without its
+  // name appearing on a tile primitive. Include those shared maps by digest.
+  for (const path of Object.keys(packed.files.assets)) {
+    const finish = /^textures\/swatches\/(finish\.[a-z0-9_]+)\/texture\.json$/u.exec(path);
+    if (finish) used.add(finish[1]);
+  }
+  const models = {};
+  for (const path of Object.keys(packed.files.assets).sort()) {
+    const car = /^models\/cars\/(car-[a-z0-9-]+-hero)(-wheel)?\.glb$/u.exec(path);
+    if (!car) continue;
+    const sibling = `models/cars/${car[1]}${car[2] ? "" : "-wheel"}.glb`;
+    if (!packed.files.assets[sibling]) throw Error("Missing car model " + sibling);
+    models[path.slice("models/cars/".length)] = file("assets",path);
+  }
+  // The player can supply a hatchback even in a world with no parked cars.
+  const kinds = new Set(["car-hatchback"]);
+  if (streets.objects) {
+    for (const {kind} of JSON.parse(objects.get(streets.objects)())) if (kind.startsWith("car-")) kinds.add(kind);
+  }
+  for (const kind of kinds) for (const suffix of ["hero", "hero-wheel"]) {
+    const name = `${kind}-${suffix}.glb`;
+    if (!models[name]) throw Error("Missing car model models/cars/"+name);
+  }
+  streets.models = models;
   const assets = {trees,streets,swatches:swatches([...used].sort(),join(root,"assets"),textures,packed.files.assets,objects)};
   return planWorld(objects,pages,{
     tileset:file("tiles","tileset.json"),library:file("tiles","library.json"),assets:add(objects,encode(assets)),
@@ -178,12 +203,15 @@ export async function rollback(store,id,expected) {
     objects.set(sha,null);
   }
   const document = async sha => JSON.parse(await verified("objects/"+sha,sha));
-  requireObject(manifest.tileset);
+  const format = (await document(manifest.tileset)).metadata?.properties?.format_version;
+  if (format !== FORMAT_VERSION) throw Error(`Release ${id} has tile format ${format}, expected ${FORMAT_VERSION}`);
   requireObject(manifest.library);
   const assets = await document(manifest.assets);
   if (!assets.streets) throw Error("Release "+id+" is from before worlds brought their streets. Players refuse it.");
   Object.values(assets.trees).forEach(requireObject);
-  Object.values(assets.streets).forEach(requireObject);
+  const {models = {}, ...lists} = assets.streets;
+  Object.values(lists).forEach(requireObject);
+  Object.values(models).forEach(requireObject);
   for (const [name,set] of Object.entries(assets.swatches)) {
     if (!set.small) throw Error(`Release ${id} has no small maps of ${name}, which phones need`);
     for (const kind of MAPS) for (const maps of [set,set.small]) requireObject(maps[kind]);

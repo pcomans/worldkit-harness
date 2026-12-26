@@ -24,7 +24,7 @@ export function buildDecks({
     all, passagePlan, features, structureFiles, carried, decksOverPassages, stretches, betweenDecks, structures, deckPlanned,
     aboveGroundAt, clipBox, roads, allBuildings,
   },
-  plans: { groundHeight, deckLandmarks, deckPlan, structuresPlanned, structuresOutside, entrances, vehicleEntrances, railRamps, roadMouths, bankWalls, stairs, tubeOpenings, tubesPlanned },
+  plans: { groundHeight, deckLandmarks, deckPlan, structuresPlanned, structuresOutside, footUnderpasses, entrances, vehicleEntrances, railRamps, roadMouths, bankWalls, stairs, tubeOpenings, tubesPlanned },
 }) {
   // A deck across a drawn road or passage with less room under its slab
   // than the way's clearance (its maxheight, else the decks' guess rule's;
@@ -100,6 +100,7 @@ export function buildDecks({
     quarterDecks.get("").push(...solids.map((solid) => ({ key, tube: true, ...solid })));
   }
   for (const t of tubesPlanned.tubes) addShell(`tube:${t.file.id}:${t.part.id}`, tubeSolids(t));
+  for (const u of footUnderpasses.underpasses) addShell(`underpass:${u.way}`, u.solids);
   for (const well of entrances) addShell(`subway:${well.report.way}`, well.solids);
   for (const gate of vehicleEntrances) addShell(`garage:${gate.report.way}`, gate.solids);
   for (const stair of stairs) addShell(`stairs:${stair.id}`, [stair.solid, ...stair.walls].map((solid) => ({ ...solid, support: true, through: 2 })));
@@ -149,7 +150,7 @@ export function buildDecks({
   // Keep later sidewalk and corner extensions out of that space too.
   const edgeObstacles = [
     ...fixed,
-    ...[...entrances, ...vehicleEntrances, ...railRamps.mouths, ...roadMouths.fronts].map(e => ({ shape: [e.footprint] })),
+    ...[...footUnderpasses.underpasses.flatMap((u) => u.aprons.map((a) => ({ footprint: a.pavement.polygon }))), ...entrances, ...vehicleEntrances, ...railRamps.mouths, ...roadMouths.fronts].map(e => ({ shape: [e.footprint] })),
     ...tubeOpenings.map(o => ({ shape: [o.polygon] })),
   ];
   const { solids: borders, reports: roadEdges, cornerParts } = groundEdges({ roads: drawnRoads, ground, obstacles: edgeObstacles, decks: deckSurfaces });

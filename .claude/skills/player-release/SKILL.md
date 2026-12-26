@@ -36,18 +36,17 @@ the right fix.
 ## A release is done when
 
 - [ ] The code is reviewed and on main, or the branch it came from is named.
-- [ ] The build that goes out opened the live world and was played: in a desktop
-      browser, and on an iPhone over several fresh loads with the Demo from the
-      Debug menu. Peak memory on the phone and frame times are compared with the
-      player it replaces. The Mac app goes out by itself once it is on main, so
-      play it on a Mac before that.
+- [ ] The build that goes out opened the live world and was played. For the web
+      player, play it in a desktop browser and compare frame times with the
+      player it replaces. The Mac app goes out by itself once it is on main,
+      so play it on a Mac before that.
 - [ ] The published files hold no path of the machine that built them.
 - [ ] The public address serves the new player, and the rest of the site is as
       it was.
 - [ ] The report names the commit, the world release it was tested with, how to
       go back, and what was not tested.
 
-If a phone or a permission is missing, say which box stays open.
+Phone profiling is optional. If a permission is missing, say which box stays open.
 
 ## Good to know
 

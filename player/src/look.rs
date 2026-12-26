@@ -31,7 +31,7 @@ use std::sync::{
 use crate::{
     release::{Release, object},
     stream::REACH,
-    tile::Surface,
+    tile::{Surface, fence},
     water::Water,
 };
 
@@ -155,6 +155,7 @@ struct Palette {
 #[derive(SystemParam)]
 pub struct Surfaces<'w> {
     palette: ResMut<'w, Palette>,
+    finishes: Res<'w, crate::finish::Finishes>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
     pub meshes: ResMut<'w, Assets<Mesh>>,
 }
@@ -176,7 +177,9 @@ impl Surfaces<'_> {
             .get(surface)
             .and_then(|id| self.materials.get_strong_handle(*id));
         let material = kept.unwrap_or_else(|| {
-            let mut paint = material(surface, release, server, commands);
+            let mut paint = self
+                .finishes
+                .surface(&surface.name, material(surface, release, server, commands));
             if self.palette.deferred && architecture(surface) {
                 paint.opaque_render_method = OpaqueRendererMethod::Deferred;
             }
@@ -184,13 +187,17 @@ impl Surfaces<'_> {
             self.palette.known.insert(surface.clone(), made.id());
             made
         });
-        commands.spawn((
+        let mut entity = commands.spawn((
             Mesh3d(mesh.clone()),
             MeshMaterial3d(material),
             bounds,
             NoAutoAabb,
             ChildOf(visual),
         ));
+        if surface.name == fence::WIRE {
+            // The opaque frame casts shadows. The sheet would cast a solid wall.
+            entity.insert(bevy::light::NotShadowCaster);
+        }
     }
 
     /// A flat sheet over the whole tile. Its neighbours are level with it, so it needs no skirts.

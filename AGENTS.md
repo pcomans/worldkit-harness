@@ -98,6 +98,13 @@ show each real location’s captured public images beside its in-game
 screenshots. Include a map pin and separate Google Street View and Google
 Earth links for further exploration. The review must work without them.
 
+Pictures and films that present the world, on the website or in a post,
+need a much longer view distance than play does. The player's defaults
+trade distance for speed: far buildings lose their windows and facades,
+and far trees disappear. [Level of detail](player/README.md#level-of-detail)
+raises both, at a price in loading time and memory: a view that has not
+loaded in time saves an incomplete picture and reports an error.
+
 A new test must be able to fail: see it red once before the change. Fix
 what produces a wrong output, not the output.
 
@@ -132,7 +139,8 @@ change.
   - No third-party text or images. No machine paths, secrets, account names
     or personal details.
   - No force pushes.
-- **Build and test scope.** Run the [tests your change can break](docs/PRACTICES.md#running-the-tests), not all there are: a player change needs no world build. Reuse compatible results from main and rebuild only what changed. If a building edit would recompute unchanged terrain, resolve the reuse failure first.
+- **Build and test scope.** Run the [tests your change can break](docs/PRACTICES.md#running-the-tests), not all there are: a player change needs no world build.
+  A complete release can reuse verified outputs. If a small change forces unrelated work, fix what prevents reuse.
 - **User time.** Never keep the user waiting unless a technical constraint makes the delay unavoidable. Interactive launches bypass the machine lock.
 - **The machine.** Heavy steps run under the machine lock, five at once at
   most. Never `pkill` or `killall`: stop only processes you started, by

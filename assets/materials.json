@@ -19,6 +19,7 @@
     "skirt": {"colour":[0.58,0.56,0.52],"roughness":0.92,"metallic":0},
     "building": {"colour":[0.8,0.77,0.71],"roughness":0.92,"metallic":0,"swatch":"massing.default"},
     "fence": {"colour":[0.35,0.33,0.3],"roughness":0.92,"metallic":0},
+    "fence_chain_link": {"colour":[0.255,0.275,0.285],"roughness":0.59,"metallic":0.64},
     "wall": {"colour":[0.62,0.42,0.33],"roughness":0.92,"metallic":0},
     "retaining_wall": {"colour":[0.55,0.53,0.5],"roughness":0.92,"metallic":0},
     "hedge": {"colour":[0.2,0.36,0.18],"roughness":0.92,"metallic":0},

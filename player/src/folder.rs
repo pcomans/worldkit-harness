@@ -126,6 +126,17 @@ impl FolderReader {
             trees.insert(file.into(), json!(format!("assets/trees/{name}")));
         }
         let mut streets = Map::new();
+        let cars = self.assets.join("models/cars");
+        if cars.try_exists()? {
+            let mut models = Map::new();
+            for entry in std::fs::read_dir(cars)? {
+                let file = entry?.file_name().into_string().map_err(|_| "invalid car filename")?;
+                if let Some(stem) = file.strip_suffix(".glb") {
+                    models.insert(file.clone(), format!("assets/models/cars/{stem}").into());
+                }
+            }
+            streets.insert("models".into(), models.into());
+        }
         for list in ["objects", "rocks"] {
             if self.streets.join(format!("{list}.json")).exists() {
                 streets.insert(list.into(), format!("streets/{list}").into());

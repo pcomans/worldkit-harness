@@ -1,5 +1,7 @@
 //! Decodes a world tile (docs/TILES3D_FORMAT.md) into meshes and colliders, off the main thread.
 
+pub(crate) mod fence;
+
 use std::sync::Arc;
 
 use bevy::{
@@ -565,7 +567,7 @@ impl Packed {
 }
 
 /// Texture coordinates in metres and their tangent: along a wall, or over the plan of a level surface.
-fn mapping(p: Vec3, n: Vec3) -> (Vec2, Vec4) {
+pub(crate) fn mapping(p: Vec3, n: Vec3) -> (Vec2, Vec4) {
     if n.y.abs() < std::f32::consts::FRAC_1_SQRT_2 {
         let flat = Vec2::new(n.x, n.z).normalize_or_zero();
         let right = Vec3::new(flat.y, 0.0, -flat.x);
@@ -699,9 +701,16 @@ impl<'a> Glb<'a> {
                 unit(&pbr["metallicFactor"]),
             ],
         };
+        let positions = self.positions(node, primitive)?;
+        let indices = self.indices(&primitive["indices"])?;
+        if surface.name == "fence_chain_link" {
+            if node["name"] != "barriers_fence_0" {
+                return Err("chain-link outside a fence node".into());
+            }
+            return fence::draw(&positions, &indices, surface, parts);
+        }
         let part = parts.entry(surface).or_default();
         let first = part.positions.len() as u32;
-        let positions = self.positions(node, primitive)?;
         let scale = vec3(&node["scale"])?;
         for (p, n) in positions
             .iter()
@@ -719,8 +728,7 @@ impl<'a> Glb<'a> {
             part.colours
                 .extend(self.read::<_, 4>(colours, 5123, |b| u16_of(b) as f32 / 65535.0)?);
         }
-        part.indices
-            .extend(self.indices(&primitive["indices"])?.into_iter().map(|i| first + i));
+        part.indices.extend(indices.into_iter().map(|i| first + i));
         Ok(())
     }
 
@@ -766,6 +774,54 @@ fn u16_of(b: &[u8]) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chain_link_has_one_sheet_between_upright_posts_on_a_slope() {
+        // Two vertical ends, 5 m apart and 1 m higher at the far end.
+        let mut bytes = Vec::new();
+        for x in [0u16, 500] {
+            for (y, z) in [(0, 0), (0, 10), (160, 10), (160, 0)] {
+                for v in [x, y + x / 5, z] {
+                    bytes.extend(v.to_le_bytes());
+                }
+            }
+        }
+        bytes.extend([0, 0, 127].repeat(8));
+        for i in [
+            0u16, 1, 2, 2, 3, 0, 4, 6, 5, 7, 6, 4, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 3, 4, 3, 7, 4, 1, 5, 6, 1, 6,
+            2,
+        ] {
+            bytes.extend(i.to_le_bytes());
+        }
+        let glb = Glb {
+            bin: &bytes,
+            json: serde_json::json!({
+                "materials":[{"name":"fence_chain_link"}],
+                "bufferViews":[{"byteOffset":0,"byteLength":48},{"byteOffset":48,"byteLength":24},{"byteOffset":72,"byteLength":72}],
+                "accessors":[{"bufferView":0,"componentType":5123,"count":8},{"bufferView":1,"componentType":5120,"count":8},{"bufferView":2,"componentType":5123,"count":36}]
+            }),
+        };
+        let node = serde_json::json!({"name":"barriers_fence_0","translation":[0,0,0],"scale":[0.01,0.01,0.01]});
+        let primitive = serde_json::json!({"attributes":{"POSITION":0,"NORMAL":1},"indices":2,"material":0});
+        let mut parts = HashMap::default();
+        glb.draw(&node, &primitive, &mut parts).unwrap();
+        assert_eq!(parts.len(), 2, "an opaque frame and transparent wire");
+        let sheet = parts.values().find(|part| part.indices.len() == 6).unwrap();
+        assert_eq!(sheet.positions.len(), 4);
+        assert!(sheet.positions.iter().all(|p| (p.z - 0.05).abs() < 0.001));
+        let top = sheet.positions.iter().map(|p| p.y).fold(0.0, f32::max);
+        assert!((top - 2.6).abs() < 0.05);
+        let frame = parts.values().find(|part| part.indices.len() > 6).unwrap();
+        assert!(frame.positions.iter().any(|p| (p.x - 2.5).abs() < 0.04 && p.y < 0.6));
+        for part in parts.values() {
+            assert_eq!(part.positions.len(), part.uvs.len());
+            assert_eq!(part.positions.len(), part.tangents.len());
+            for tri in part.indices.as_chunks::<3>().0 {
+                let [a, b, c] = tri.map(|i| part.positions[i as usize]);
+                assert!((b - a).cross(c - a).dot(part.normals[tri[0] as usize]) > 0.0);
+            }
+        }
+    }
 
     #[test]
     fn ground_with_one_steep_corner_keeps_its_texture_whole() {

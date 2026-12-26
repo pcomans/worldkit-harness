@@ -277,6 +277,7 @@ export function readTile(bytes, { L, x, y }) {
         for (let t = 0; t < I.length; t += 3) triangles.push([0, 1, 2].map((k) => [p[3 * I[t + k]], p[3 * I[t + k] + 1], p[3 * I[t + k] + 2]]));
         const F = prim.attributes._FEATURE_ID_0 === undefined ? null : accessor(prim.attributes._FEATURE_ID_0);
         const material = materialOf(prim.material);
+        if (material.name === "fence_chain_link" && (m.kind !== "barriers_fence" || I.length % 36)) throw new Error(`${where}: chain-link requires complete fence boxes`);
         const coloured = isVertexColoured(material.name);
         if (isGlass(material.name) && m.kind !== "pieces") throw new Error(`${where}: a ${m.kind} primitive in material ${material.name}: only pieces can use glass`);
         if (coloured && !COLOURED_KINDS.has(m.kind)) throw new Error(`${where}: a ${m.kind} primitive in material ${material.name}: only pieces, decks and buildings are coloured per vertex`);

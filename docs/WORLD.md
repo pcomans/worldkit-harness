@@ -156,6 +156,7 @@ rules change:
 | `sidewalk_in_hole` | The sidewalk way's whole mapped line. |
 | `ground_on_wall` | The building's mapped outline. |
 | `ground_on_stairs` | The flight's mapped line. |
+| `stairs_too_low` | The mapped line of the flight in its id. |
 
 What a spot's id or square can depend on besides the map snapshot (each
 a rule of the build, so a change of that rule can give a spot another id

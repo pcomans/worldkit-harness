@@ -50,7 +50,7 @@ function checkObjects(objects, where) {
   });
 }
 
-export const FORMAT_VERSION = 8;
+export const FORMAT_VERSION = 9;
 const Q_MAX = 65535;
 const FLAT_STEP = 2 ** -16;
 const DEG = Math.PI / 180;
@@ -409,7 +409,11 @@ export function tileGlb(stageTile, { L, x, y, rectMm, projection, materials }) {
           indices[3 * j + c] = at;
         }
       });
-      const [remap, unique] = MeshoptEncoder.reorderMesh(indices, true, true);
+      // The player reads the two end faces of each chain-link span. Remap
+      // vertices as usual, but leave its twelve triangles in box order.
+      const chainLink = materialKeys.get(mkey).name === "fence_chain_link";
+      if (chainLink && (kind !== "barriers_fence" || indices.length % 36)) throw new Error(`${where}: chain-link requires complete fence boxes`);
+      const [remap, unique] = MeshoptEncoder.reorderMesh(indices, !chainLink, true);
       const order = new Array(unique);
       const keys = new Array(unique);
       for (let i = 0; i < verts.length; i += 1) {

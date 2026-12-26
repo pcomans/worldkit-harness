@@ -27,7 +27,7 @@ use crate::{
     tile::Tile,
 };
 
-/// Full bark is tens of thousands of triangles; a plain trunk stands in beyond this.
+/// Full bark is tens of thousands of triangles; a textured cylinder stands in beyond this.
 const BARK_REACH: f32 = 25.0;
 /// Every leaf up close. Beyond, one in so many, each as much larger, drawn as far as given.
 const LEAF_REACH: f32 = 30.0;
@@ -51,6 +51,7 @@ struct Kind {
 #[derive(Deserialize)]
 struct Variant {
     index: usize,
+    name: String,
     solid: Option<Solid>,
     collision: Option<Shape>,
     #[serde(default)]
@@ -135,7 +136,7 @@ enum Source {
         bark: Handle<Mesh>,
         crowns: [Handle<Mesh>; 3],
         /// A tree of unknown kind has plain colours, which claim no species.
-        /// Those of the bark, the leaves, and the plain trunk farther off.
+        /// Those of the bark, the leaves, and the simplified trunk farther off.
         colours: [Handle<StandardMaterial>; 3],
         known: bool,
         height_m: f32,
@@ -219,8 +220,15 @@ pub fn arrive(
                         material.diffuse_transmission = 0.25;
                     }
                     if i == 2 {
-                        let bark = material.base_color_texture.take().ok_or("its bark has no texture")?;
-                        material.base_color = mean_colour(images.get(&bark).ok_or("its bark is gone")?)?;
+                        // The cylinder covers the whole UV square, including the gaps in the
+                        // trunk atlas. Keep the species colour on a repeating bark texture.
+                        let atlas = material.base_color_texture.as_ref().ok_or("its bark has no texture")?;
+                        let tint = mean_colour(images.get(atlas).ok_or("its bark is gone")?)?.to_linear();
+                        let mut trunk = materials.get_mut(colour).ok_or("missing far bark material")?;
+                        let c = trunk.base_color.to_linear();
+                        trunk.base_color =
+                            Color::linear_rgb(c.red * tint.red, c.green * tint.green, c.blue * tint.blue);
+                        continue;
                     }
                     materials.insert(colour, material)?;
                 }
@@ -376,16 +384,21 @@ impl Props {
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
         show_unknown: bool,
+        finishes: &crate::finish::Finishes,
     ) -> Result<Self, Error> {
         let library: Library = serde_json::from_value(release.library.clone())?;
-        let mut plain = |r, g, b| {
-            materials.add(StandardMaterial {
-                base_color: Color::srgb(r, g, b),
-                perceptual_roughness: 0.95,
-                ..default()
-            })
+        let mut plain = |kind, r, g, b| {
+            materials.add(finishes.tint(
+                kind,
+                StandardMaterial {
+                    base_color: Color::srgb(r, g, b),
+                    perceptual_roughness: 0.95,
+                    ..default()
+                },
+            ))
         };
-        let (plain_bark, plain_green) = (plain(0.32, 0.27, 0.22), plain(0.27, 0.38, 0.17));
+        let (plain_bark, plain_green) = (plain("bark", 0.32, 0.27, 0.22), plain("grass", 0.27, 0.38, 0.17));
+        let far_bark = finishes.tint("bark", StandardMaterial::default());
         let mut out = HashMap::default();
         let mut generic = Vec::new();
         let mut any_unknown = false;
@@ -399,14 +412,25 @@ impl Props {
                         .groups
                         .iter()
                         .map(|g| {
+                            // On wood benches the uncoated slats share a model with painted supports.
+                            let finish = match (g.metallic, g.roughness) {
+                                (Some(m), _) if m > 0.3 => "zinc",
+                                (_, Some(r)) if r <= 0.2 => "lens",
+                                (_, None) if variant.name.ends_with("_wood") => "wood",
+                                (_, None) => "mineral",
+                                _ => "paint",
+                            };
                             Ok((
                                 meshes.add(solid_mesh(&solid.positions, g)),
-                                materials.add(StandardMaterial {
-                                    base_color: Srgba::hex(&g.colour)?.into(),
-                                    perceptual_roughness: g.roughness.unwrap_or(1.0),
-                                    metallic: g.metallic.unwrap_or(0.0),
-                                    ..default()
-                                }),
+                                materials.add(finishes.tint(
+                                    finish,
+                                    StandardMaterial {
+                                        base_color: Srgba::hex(&g.colour)?.into(),
+                                        perceptual_roughness: g.roughness.unwrap_or(1.0),
+                                        metallic: g.metallic.unwrap_or(0.0),
+                                        ..default()
+                                    },
+                                )),
                             ))
                         })
                         .collect::<Result<_, Error>>()?;
@@ -438,7 +462,11 @@ impl Props {
                             bark: meshes.reserve_handle(),
                             crowns: std::array::from_fn(|_| meshes.reserve_handle()),
                             colours: if known {
-                                std::array::from_fn(|_| materials.reserve_handle())
+                                [
+                                    materials.reserve_handle(),
+                                    materials.reserve_handle(),
+                                    materials.add(far_bark.clone()),
+                                ]
                             } else {
                                 [plain_bark.clone(), plain_green.clone(), plain_bark.clone()]
                             },
@@ -598,15 +626,16 @@ impl Props {
 fn solid_mesh(positions: &[[f32; 3]], group: &Group) -> Mesh {
     let corners: Vec<_> = group.triangles.iter().flatten().map(|i| positions[*i]).collect();
     let indices = (0..corners.len() as u32).collect();
-    Mesh::new(
+    let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::RENDER_WORLD | RenderAssetUsages::MAIN_WORLD,
     )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32; 2]; corners.len()])
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, corners)
     .with_inserted_indices(Indices::U32(indices))
     .with_duplicated_vertices()
-    .with_computed_flat_normals()
+    .with_computed_flat_normals();
+    crate::finish::project(&mut mesh);
+    mesh
 }
 
 #[cfg(test)]
@@ -752,8 +781,16 @@ mod tests {
             meshes.reserve_handle(),
             std::array::from_fn(|_| meshes.reserve_handle()),
         );
-        let materials = app.world().resource::<Assets<StandardMaterial>>();
-        let colours: [Handle<StandardMaterial>; 3] = std::array::from_fn(|_| materials.reserve_handle());
+        let bark_map = app.world().resource::<Assets<Image>>().reserve_handle();
+        let mut materials = app.world_mut().resource_mut::<Assets<StandardMaterial>>();
+        let colours = [
+            materials.reserve_handle(),
+            materials.reserve_handle(),
+            materials.add(StandardMaterial {
+                base_color_texture: Some(bark_map.clone()),
+                ..default()
+            }),
+        ];
         let tree = Source::Tree {
             file: "tree.glb".into(),
             asked: true,
@@ -802,6 +839,13 @@ mod tests {
             .resource::<Assets<StandardMaterial>>()
             .get(&colours[2])
             .unwrap();
+        let detailed = app
+            .world()
+            .resource::<Assets<StandardMaterial>>()
+            .get(&colours[0])
+            .unwrap();
+        assert_eq!(trunk.base_color_texture, Some(bark_map));
+        assert_ne!(trunk.base_color_texture, detailed.base_color_texture);
         assert_eq!(trunk.base_color.to_srgba().to_u8_array(), [40, 80, 20, 255]);
         let meshes = app.world().resource::<Assets<Mesh>>();
         let squares = |h| meshes.get(h).unwrap().indices().unwrap().len() / 6;

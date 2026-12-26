@@ -135,6 +135,7 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, options: Res<Options>, mut debug: ResMu
 fn unknown(
     mut commands: Commands,
     mut debug: ResMut<Debug>,
+    finishes: Option<Res<crate::finish::Finishes>>,
     props: Option<Res<Props>>,
     world: Option<Res<World_>>,
     releases: Res<Assets<Release>>,
@@ -148,7 +149,8 @@ fn unknown(
     if props.4 == debug.unknown {
         return;
     }
-    match Props::read(release, &mut meshes, &mut materials, debug.unknown) {
+    let Some(finishes) = finishes else { return };
+    match Props::read(release, &mut meshes, &mut materials, debug.unknown, &finishes) {
         Ok(props) => {
             commands.insert_resource(props);
             streaming.start_over(&mut commands);

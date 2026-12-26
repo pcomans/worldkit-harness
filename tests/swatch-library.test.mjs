@@ -114,9 +114,22 @@ test("navy brick uses a brick texture dialled to the navy seed", () => {
   assert.deepEqual(sums.map((sum) => Math.round(sum / (data.length / channels))), [...Buffer.from(swatch.colour.slice(1), "hex")]);
 });
 
+test("shared surface finishes are pinned, including a translucent wire swatch", () => {
+  const library = readSwatchLibrary(PALETTE);
+  for (const id of ["finish.hedge", "finish.concrete", "finish.paint", "finish.wire", "finish.skin", "finish.cloth"]) {
+    assert.ok(library.has(id), id);
+  }
+  const wire = readPng(readFileSync(join(DIR, "finish.wire/basecolor.png")), "wire");
+  assert.equal(wire.channels, 4);
+  const alpha = wire.data.filter((_, i) => i % 4 === 3);
+  assert.ok(alpha.includes(0) && alpha.includes(255));
+  const coverage = alpha.reduce((a,b) => a+b, 0) / (255 * alpha.length);
+  assert.ok(coverage > 0.09 && coverage < 0.13, coverage);
+});
+
 test("the game's library: every palette swatch but glass and frame has a set, read whole (three 1024² maps, its tile size the recipe's, its roughness map's mean the palette's within 0.01, measured)", () => {
   const library = readSwatchLibrary(PALETTE, SWATCH_DIR, { pixels: true });
-  const want = PALETTE.swatches.filter((s) => !FLAT_SWATCH_MATERIALS.includes(s.material)).map((s) => s.id).sort();
+  const want = [...PALETTE.swatches, ...PALETTE.finishes].filter((s) => !FLAT_SWATCH_MATERIALS.includes(s.material)).map((s) => s.id).sort();
   assert.deepEqual([...library.keys()].sort(), want);
   for (const s of PALETTE.swatches) {
     if (!library.has(s.id)) continue;
@@ -157,7 +170,7 @@ test("tileMaterials: a textured swatch is the material swatch_<id> in the palett
 const madeUp = () => {
   const dir = scratch();
   for (const id of ["brick.0", "roof.0"]) cpSync(join(DIR, id), join(dir, id), { recursive: true });
-  const palette = { ...PALETTE, swatches: PALETTE.swatches.filter((s) => ["brick.0", "roof.0", "glass.0"].includes(s.id)) };
+  const palette = { ...PALETTE, finishes: [], swatches: PALETTE.swatches.filter((s) => ["brick.0", "roof.0", "glass.0"].includes(s.id)) };
   return { dir, palette };
 };
 

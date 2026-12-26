@@ -31,7 +31,9 @@
 //   away from it (climbing-ground.mjs), where the survey's guess under it
 //   reaches farther out than the build corrects;
 // - ground_on_stairs: a flight with finished ground left on its treads
-//   (stairs.mjs groundOnStairs). It always fails until accepted.
+//   (stairs.mjs groundOnStairs). It always fails until accepted;
+// - stairs_too_low: a flight whose ground climbs far too little for the steps the map counts
+//   (stairs.mjs stairsTooLow). It always fails until accepted.
 //
 // Each item: { id (kind and map object: stable between builds while the
 // map's ways are unchanged), kind, at (plan), did (what the build did
@@ -42,7 +44,9 @@
 // makes within its reach (ground-moves.mjs; for a road_moved_too_far at
 // least its centre line's move); for a ground_moved_too_far, its patch's;
 // for a sidewalk_in_hole, the hole's depth in the ground as drawn; for a
-// ground_on_wall, how far the ground at the wall lies off the open ground's line.
+// ground_on_wall, how far the ground at the wall lies off the open ground's line; for a
+// ground_on_stairs, how far it stands over a tread; for a stairs_too_low, how
+// much more its steps would climb.
 //
 // An item fails the build until a decision accepts it when: it is a
 // road_moved_too_far or a ground_moved_too_far; it is a tunnel_mouth,
@@ -55,7 +59,7 @@
 // (`missing_wall_m`; its accept states that step as `step_m`); or the build found a problem with
 // it (`problem`: a rail ramp left without its tunnel mouth
 // (plan-rail-ramps.mjs), a covered stretch longer than COVER_LIMIT_M, or one with
-// an end on no open ground).
+// an end on no open ground); or it is a ground_on_stairs or a stairs_too_low.
 //
 // An item's patches (`patches`: each patch of the ground past the move
 // limit put to it, ground-moves.mjs: { at (its largest move's point),
@@ -103,7 +107,7 @@
 // decision whose item the build no longer finds (`stale`) fails the build
 // too, to be removed.
 
-export const KINDS = Object.freeze(["tunnel_mouth", "bridge_end", "road_moved_too_far", "ground_moved_too_far", "road_under_structure", "retaining_wall", "odd_water", "sidewalk_in_hole", "ground_on_wall", "ground_on_stairs"]);
+export const KINDS = Object.freeze(["tunnel_mouth", "bridge_end", "road_moved_too_far", "ground_moved_too_far", "road_under_structure", "retaining_wall", "odd_water", "sidewalk_in_hole", "ground_on_wall", "ground_on_stairs", "stairs_too_low"]);
 // The kinds that fail the build for their move until accepted.
 export const FAILING = Object.freeze(["road_moved_too_far", "ground_moved_too_far"]);
 // The kinds that fail the build until accepted when their size (the ground
@@ -349,6 +353,7 @@ export function failReason(item, maxMove) {
   if (FAILING.includes(item.kind) && !(item.kind === "ground_moved_too_far" && !(item.size_m > maxMove))) return `${item.kind.replaceAll("_", " ")}: ${item.size_m} m past the move limit of ${maxMove} m${causeOf(item)}`;
   if (item.problem) return item.problem;
   if (item.kind === "ground_on_stairs") return `ground stands up to ${item.size_m} m over the flight's treads`;
+  if (item.kind === "stairs_too_low") return `the ground climbs ${item.rise_m} m at most along the flight, but the map counts ${item.step_count} steps`;
   if (item.kind === "ground_on_wall" && item.size_m > maxMove) return `the ground at the building's wall lies ${item.size_m} m off the ground a few metres out, past the limit of ${maxMove} m`;
   if (item.kind === "sidewalk_in_hole" && item.size_m > maxMove) return `the sidewalk runs through a hole ${item.size_m} m deep, past the limit of ${maxMove} m: a street's sidewalk is rarely so far below its street, so look at a photo newer than the survey`;
   return [

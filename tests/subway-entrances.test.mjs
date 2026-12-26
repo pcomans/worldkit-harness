@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildQuarters, groundUnder, LEVELS } from "../pipeline/lib/slice.mjs";
-import { planEntrances, blendEntrances } from "../pipeline/steps/plan-entrances.mjs";
+import { planEntrances, blendAprons } from "../pipeline/steps/plan-entrances.mjs";
 import { closedSolidFaults } from "../pipeline/lib/solid-checks.mjs";
 
 const node = { source_key: "n1", point: [0, 0], tags: { railway: "subway_entrance", level: "0" } };
@@ -85,7 +85,7 @@ test("sidewalk meets the landing, tapers to the outer edge and leaves nearby gro
   const wells = plan([node, straight]);
   const vertices = [[0, 0], [5000, 1020], [-300, 0], [-600, 0], [5000, 1300], [5000, 1600]]
     .map(point => ({ point, height: 3 }));
-  blendEntrances({ vertices, triangles: [] }, wells);
+  blendAprons({ vertices, triangles: [] }, wells);
   assert.deepEqual(vertices.map(v => v.height), [4, 4, 3.5, 3, 3, 3]);
   assert.deepEqual(wells[0].pavement.polygon, wells[0].footprint);
 });
@@ -103,7 +103,7 @@ test("a wider mapped footway keeps its grade beyond the apron", () => {
     areas: [], openings: [well.opening, well.pavement], levels: LEVELS,
     onQuarter: (_, meshes) => {
       for (const mesh of meshes) {
-        blendEntrances(mesh, wells);
+        blendAprons(mesh, wells);
         assert.ok(Math.abs(groundUnder(mesh, [18, 18]).height - height(18)) < 0.001);
         assert.ok(Math.abs(groundUnder(mesh, [18, 17.02]).height - height(10)) < 0.001);
         assert.equal(groundUnder(mesh, [18, 17.15]).key, "road:pedestrian");

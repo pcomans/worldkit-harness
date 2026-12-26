@@ -1,4 +1,5 @@
 import { railSpots } from "./plan-rail-ramps.mjs";
+import { noteFootUnderpasses } from "./plan-foot-underpasses.mjs";
 import { noteRoadMouths } from "./plan-road-mouths.mjs";
 import { clipLine, lineCrossings, pointInMultiPolygon } from "../lib/geometry.mjs";
 import { round3 } from "../lib/util.mjs";
@@ -9,6 +10,7 @@ import { fittedDescription } from "../walls/diagnostics.mjs";
 import { wallGroups } from "../lib/wall-steps.mjs";
 import { openBeneath } from "../lib/building-parts.mjs";
 import { climbingGround } from "../lib/climbing-ground.mjs";
+import { stairsTooLow } from "../lib/stairs.mjs";
 import { BoxIndex, boxOf } from "../lib/way-geometry.mjs";
 import { holeAlong, sidewalkHoles } from "../lib/sidewalk-holes.mjs";
 import { onlyBefore } from "../lib/piece-spots.mjs";
@@ -42,7 +44,7 @@ export function findIssues({
   world: { decksMeasured, pieces },
   layers: { all, allBuildings, surveyHeight, features, structures, replaced },
   terrain: { walls, nearSurface, graded },
-  plans: { nearGridM, groundHeight, railRamps, roadMouths },
+  plans: { nearGridM, groundHeight, railRamps, roadMouths, footUnderpasses, stairs, stairsLeft },
   walls: { omittedBarriers, coverage },
   decks: { drawnDecks },
   stairsBuried,
@@ -69,6 +71,7 @@ export function findIssues({
   const structureItems = [...structureSpots(features, structures, inPlace, graded?.covered, new Map(drawnDecks.map((plan) => [plan.key, plan.status])),
     new Map(drawnDecks.flatMap((plan) => (plan.lists.joins ?? []).map((j) => [`${j.at[0]},${-j.at[1]}`, j.status])))), ...railSpots(railRamps, features, onPiece)];
   noteRoadMouths(structureItems, roadMouths, onPiece);
+  noteFootUnderpasses(structureItems, footUnderpasses);
   // One item per wall (ways joined at their ends are one wall).
   const omittedKeys = new Set(omittedBarriers.map((span) => span.source_key));
   const wallItems = wallGroups(walls, wallLines).map(({ ways: keys, walls: parts }) => {
@@ -131,6 +134,8 @@ export function findIssues({
   const wayLines = new Map(features.filter((f) => f.line).map((f) => [f.source_key, f.line]));
   const stairItems = stairsBuried.map(({ way, at, over_m, area_m2 }) => ({ id: `ground_on_stairs:${way}`, kind: "ground_on_stairs", at, line: wayLines.get(way), way,
     did: `built the flight, and left ground on ${area_m2} m² of its treads`, size_m: over_m, size: "the most the finished ground stands over a tread", area_m2 }));
+  stairItems.push(...stairsTooLow(features.filter((f) => f.line && f.tags.highway === "steps"), stairs, stairsLeft).map(({ ways, at, steps, rise_m, short_m }) => ({ id: `stairs_too_low:${ways[0]}`, kind: "stairs_too_low", at, line: wayLines.get(ways[0]), way: ways[0],
+    did: `laid ${ways.length > 1 ? `the joined flights ${ways.join(", ")}` : "the flight"} on the ground at its ends, which climbs ${rise_m} m at most (under 0.3 m, it is left out: stairs_left_out), where the map counts ${steps} steps`, size_m: short_m, size: "how much lower the flight is than its mapped steps would climb", rise_m, step_count: steps })));
   const lineOfKey = (key) => wayLines.get(key) ?? null;
   // The covered stretches under a structure, each its own item; a mouth's is the tunnel_mouth's.
   const coveredItems = [];

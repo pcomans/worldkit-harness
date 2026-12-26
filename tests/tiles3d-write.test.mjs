@@ -1,4 +1,4 @@
-// The build's tile writer, version 8 (docs/TILES3D_FORMAT.md): a tile's GLB
+// The build's tile writer, version 9 (docs/TILES3D_FORMAT.md): a tile's GLB
 // from its stage tile, the world tree's tileset.json and subtrees, and the
 // shared-side check. Read back with the build's own reader
 // (pipeline/lib/glb-read.mjs). Made-up tiles only: no real place.
@@ -99,6 +99,43 @@ function assertNear(mesh, sources, rect, l = L, y = Y) {
   }
 }
 const write = (tile, at = { L, x: X, y: Y, rectMm: RECT }) => tileGlb(tile, { ...at, projection, materials: MATERIALS });
+
+test("only mapped chain-link changes finish, keeping the barrier boxes and their collision at a cut", async () => {
+  const { classify } = await import("../pipeline/lib/classify.mjs");
+  const { quarterBarriers } = await import("../pipeline/lib/slice.mjs");
+  const { FAR_LEVELS, farBarrier } = await import("../pipeline/lib/far-levels.mjs");
+  const { tileStage } = await import("../pipeline/lib/tile-meshes.mjs");
+  const line = [[-80, 0, 4], [0, 0, 5], [9, 3, 5]];
+  function build(fence_type, level) {
+    const fences = [fence_type, "wood", "screened_chainlink", undefined].map((type, i) => ({
+      ...classify({ tags: { barrier: "fence", fence_type: type }, line }),
+      source_key: "w" + i,
+      runs: [{ height_m: 1.6, line: line.map(([x, y, h]) => [x, y + 4 * i, h]) }],
+    }));
+    const near = quarterBarriers(fences, { bounds: RECT });
+    const barriers = level === 2 ? near.map(b => farBarrier(b, FAR_LEVELS[1])) : near;
+    return tileStage({ vertices: [], triangles: [], palette: [], buildings: [], pieces: [], decks: [], barriers },
+      { level, rect: RECT, skirt_m: 0.55, name: "cut" });
+  }
+  for (const level of [0, 1, 2]) {
+    const stage = build("chain_link", level);
+    assert.deepEqual(stage.parts.map(p => p.feature), ["fence_chain_link", "fence_chain_link", ...Array(6).fill("fence")]);
+    assert.deepEqual(stage.collision, build(undefined, level).collision);
+  }
+  const read = type => readTile(write(build(type, 0)), { L, x: X, y: Y });
+  const tile = read("chain_link");
+  const hulls = t => t.collision().map(h => h.points.sort());
+  assert.deepEqual(hulls(tile), hulls(read(undefined)));
+  const [mesh] = tile.meshes();
+  assert.equal(mesh.kind, "barriers_fence");
+  const wire = mesh.primitives.find(p => p.material.name === "fence_chain_link");
+  assert.equal(wire.indices.length, 72);
+  // Each span begins with its two end faces, including after compression.
+  for (const [first, x] of [[6, 0], [36, 0], [42, 9]]) {
+    const xs = Array.from(wire.indices.slice(first, first + 6), i => wire.p[3 * i]);
+    assert.ok(xs.every(v => Math.abs(v - expected([x, 0, 0], RECT, L, Y)[0]) < 0.08));
+  }
+});
 
 test("a tile's GLB: the version-4 node tree, its address, the placement and 16-bit positions", () => {
   const glb = write(T0_TILE());
@@ -365,7 +402,7 @@ test("the world tree: tileset.json with two roots, subtrees at L0, L7, L14, cont
   writeWorld({ out, tiles, metadata: META });
   const ts = JSON.parse(readFileSync(join(out, "tileset.json"), "utf8"));
   assert.equal(ts.asset.version, "1.1");
-  assert.equal(ts.metadata.properties.format_version, 8);
+  assert.equal(ts.metadata.properties.format_version, 9);
   assert.deepEqual(ts.metadata.properties.starts_name, ["a"]);
   assert.equal(ts.root.children.length, 2);
   assert.equal(ts.root.children[1].content.uri, "e/t/{level}/{x}/{y}.glb");
@@ -838,7 +875,9 @@ test("pack a build with its models, check every byte, and refuse what is damaged
   save();
   // Built before its pin's streets were staged: published, its streets would be bare.
   writeFileSync(assetFile,JSON.stringify({...assetPin,files:{...assetPin.files,"streets/18_5_6.webp":digest("map")}}));
-  assert.throws(() => pack(joined,store),/does not hold the pinned asset streets\/18_5_6\.webp/);
+  assert.throws(() => pack(joined,store),/Missing pinned asset out\/assets\/streets\/18_5_6\.webp/);
+  writeFileSync(assetFile,JSON.stringify({...assetPin,files:{[model]:digest("B")}}));
+  assert.throws(() => pack(joined,store),{message:`out/assets/${model}: expected ${digest("B")} from places/assets.lock.json, got ${digest("A")}`});
   writeFileSync(assetFile,JSON.stringify(assetPin));
   const packed = pack(joined,store);
   assert.equal(JSON.parse(readFileSync(join(packed,"release.json"))).downloads,meta.downloads);
@@ -861,6 +900,13 @@ test("pack a build with its models, check every byte, and refuse what is damaged
   writeFileSync(join(joined,"build.out.log"),verdict+"\n");
   assert.throws(()=>pack(joined,store),/successful/);
   const proof = previewId(joined);
+  for (const [flags, reason] of [[[], /--grade/], [["--grade","--cells=16/1/1"], /--cells/]]) {
+    const key = inputKey({...receipt,flags});
+    const other = join(SCRATCH,key);
+    cpSync(joined,other,{recursive:true});
+    writeFileSync(join(other,"complete.json"),JSON.stringify({...receipt,flags,key}));
+    assert.throws(()=>previewId(other),reason);
+  }
   writeFileSync(assetFile,JSON.stringify({commit:meta.assets,files:{[model]:digest("A")}}));
   assert.throws(()=>pack(joined,store,"--preview="+proof),/preview/i);
   writeFileSync(assetFile,JSON.stringify(assetPin));
@@ -870,7 +916,7 @@ test("pack a build with its models, check every byte, and refuse what is damaged
   assert.throws(()=>pack(joined,store,"--preview="+proof),/preview/i);
   writeFileSync(join(joined,"out/assets/materials.json"),"{}");
   writeFileSync(join(joined,"build.out.log"),"crash");
-  assert.throws(()=>previewId(joined),/verdict/);
+  assert.throws(()=>previewId(joined),/verdict.*build\.out\.log/);
   receipt.verdict = "";
   rmSync(join(joined,"out/assets/textures"),{recursive:true});
   receipt.release = originalReceipt;

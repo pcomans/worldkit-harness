@@ -4,6 +4,7 @@ import { STEPS_WIDTH_M, belowGround, classify } from "../lib/classify.mjs";
 import { planStairs } from "../lib/stairs.mjs";
 import { inTheWay, mappedWalls, planBankWalls } from "../lib/bank-walls.mjs";
 import { cuttingRoads, planRailRamps } from "./plan-rail-ramps.mjs";
+import { planFootUnderpasses } from "./plan-foot-underpasses.mjs";
 import { planRoadMouths } from "./plan-road-mouths.mjs";
 import { lineCrossings } from "../lib/geometry.mjs";
 import { compareSourceKeys, round3 } from "../lib/util.mjs";
@@ -129,6 +130,16 @@ export function planStructures({
   if (piecesInTubes.length) throw new Error(`pieces stand inside a structure file's tube (docs/STRUCTURES.md, A tube); nothing is drawn:\n  ${piecesInTubes.join("\n  ")}`);
   // Each portal's room (tube.mjs portalRoom; docs/STRUCTURES.md, A portal's room) opened with its portals: one layer of openings.
   const tubeOpenings = tubesPlanned.tubes.flatMap((t) => [...t.openings, ...t.rooms.map((r) => r.opening)]);
+  const footUnderpasses = planFootUnderpasses({
+    features, structures, inPlace, height: groundHeight, roads: all.roads,
+    taken: [...pieces.map((p) => ({ what: `the piece ${p.piece.id}`, shape: p.ground.footprint })), ...tubeOpenings.map((o) => ({ what: "another opening", shape: [o.polygon] })),
+      ...allBuildings.map((b) => ({ what: `the building ${b.feature.source_key}`, shape: b.drawn })), ...all.areas.filter((a) => a.material === "area_water").map((a) => ({ what: `the water ${a.feature.source_key}`, shape: a.shape }))],
+  });
+  for (const u of footUnderpasses.underpasses) {
+    tubeOpenings.push(...u.openings);
+    console.log("foot underpass", u.report);
+  }
+  const passed = new Set(footUnderpasses.underpasses.map((u) => u.way));
   const entrances = planEntrances({ features, inPlace, height: groundHeight, roads: all.roads, buildings: allBuildings, openings: tubeOpenings });
   for (const well of entrances) {
     tubeOpenings.push(well.opening);
@@ -144,7 +155,7 @@ export function planStructures({
   for (const mouth of railRamps.mouths) console.log("rail tunnel mouth", mouth.report);
   for (const joint of railRamps.refused) console.log("rail tunnel mouth not built", joint);
   const roadMouths = planRoadMouths({
-    features, structures, inPlace, height: groundHeight, roads: all.roads, buildings: allBuildings,
+    features: features.filter((f) => !passed.has(f.source_key)), structures, inPlace, height: groundHeight, roads: all.roads, buildings: allBuildings,
     taken: [...pieces.map((p) => ({ what: `the piece ${p.piece.id}`, shape: p.ground.footprint })), ...tubeOpenings.map((o) => ({ what: "another opening", shape: [o.polygon] })),
       ...[...vehicleEntrances, ...railRamps.mouths].map((e) => ({ what: "another entrance", shape: [e.footprint] }))],
   });
@@ -196,6 +207,6 @@ export function planStructures({
 
   return {
     viewOf, materialOf, nearGridM, groundHeight, deckLandmarks, deckPlan, structuresPlanned, structuresOutside, tubesPlanned,
-    tubeOpenings, entrances, vehicleEntrances, railRamps, roadMouths, bankWalls, stairs, stairsLeft, facesReplaced,
+    tubeOpenings, footUnderpasses, entrances, vehicleEntrances, railRamps, roadMouths, bankWalls, stairs, stairsLeft, facesReplaced,
   };
 }

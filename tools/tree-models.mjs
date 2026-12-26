@@ -41,6 +41,7 @@ const DBH = {
   brisbane_box: ["dbh_m", 100],
   indian_laurel_fig: ["dbh_in", 2.54],
   london_plane: ["dbh_in", 2.54],
+  monterey_cypress: ["dbh_cm", 1],
   monterey_pine: ["dbh", 100],
   new_zealand_christmas_tree: ["dbh_cm", 1],
   red_flowering_gum: ["dbh", 100],
@@ -137,6 +138,7 @@ for (const variant of variants) {
     continue;
   }
   rmSync(join(TREE_MODELS_DIR, variant), { recursive: true, force: true });
+  const shared = asset.study === "studies/street-trees";
   seeds.forEach((seed, i) => jobs.push(async () => {
     const run = join(scratch, variant, `seed-${seed}`);
     const done = reuse && ["model.glb", "model.json", "tree.json"].every((f) => existsSync(join(run, f)));
@@ -144,12 +146,12 @@ for (const variant of variants) {
     if (!grown) {
       rmSync(run, { recursive: true, force: true });
       mkdirSync(dirname(run), { recursive: true });
-      await locked("tree-models", python, ["-B", "-u", "render.py", String(seed), run], join(ROOT, asset.study));
+      await locked("tree-models", python, ["-B", "-u", "render.py", String(seed), run, ...(shared ? [variant] : [])], join(ROOT, asset.study));
     }
     const blends = readdirSync(run).filter((f) => f.endsWith(".blend"));
     if (blends.length !== 1) throw new Error(`${asset.study} seed ${seed}: ${blends.length} scenes in ${run}, not one`);
     const spec = JSON.parse(readFileSync(join(run, "tree.json"), "utf8"));
-    const [key, toCm] = DBH[variant];
+    const [key, toCm] = shared ? ["dbh_m", 100] : DBH[variant];
     if (!(spec[key] > 0)) throw new Error(`${asset.study} seed ${seed}: tree.json has no ${key} (tree-models.mjs DBH; it has ${Object.keys(spec).join(", ")})`);
     const dbh = Math.round(spec[key] * toCm * 10) / 10;
     if (!done) await locked("tree-models", python, ["-B", EXPORT, join(run, blends[0]), join(run, "tree.json"), join(run, "model.glb"), join(run, "model.json")], ROOT);

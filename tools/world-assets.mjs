@@ -4,7 +4,7 @@
 //   node tools/world-assets.mjs pin <asset-checkout> <assets.lock.json>             write the pin of the checkout's commit
 //
 // A pin (assets.lock.json) is { commit, files }: the asset repository's full
-// commit and the SHA-256 of every file it holds under trees/, textures/ and
+// commit and the SHA-256 of every file it holds under trees/, textures/, models/ and
 // streets/. Under streets/, what is drawn from a place's map ships with the
 // world that pins it; what every world's streets share is the player's.
 // The files are read from the repository's history at that commit, so one
@@ -21,11 +21,11 @@ import { fileDigest, inventory, member, verify } from "../pipeline/lib/file-inve
 const ROOT = resolve(import.meta.dirname, "..");
 export const PIN = "assets.lock.json";
 /** The folders of a world's assets that hold nothing but pinned ones. */
-export const ASSET_DIRS = Object.freeze(["trees", "textures/swatches"]);
+export const ASSET_DIRS = Object.freeze(["trees", "textures/swatches", "models/cars"]);
 const STREETS = "streets";
 /** The folders of a checkout that hold nothing but its installed assets. */
 export const INSTALL_DIRS = Object.freeze([...ASSET_DIRS.map(dir => "assets/" + dir), "player/" + STREETS]);
-const HELD = ["trees", "textures", STREETS];
+const HELD = ["trees", "textures", "models", STREETS];
 
 const streets = name => name.startsWith(STREETS + "/");
 /** Drawn from one place's map: the painted tiles, and the lists of what stands on them. */
@@ -38,7 +38,7 @@ const installed = name => (streets(name) ? "player/" : "assets/") + name;
 const pinnable = name => [...ASSET_DIRS, STREETS].some(dir => name.startsWith(dir + "/")) && !/(^|\/)\.git/u.test(name);
 const git = (repo, ...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 64 << 20 });
 
-/** The files `commit` holds under trees/, textures/ and streets/: regular files only. */
+/** The files `commit` holds under trees/, textures/, models/ and streets/: regular files only. */
 function committed(repo, commit) {
   return git(repo, "ls-tree", "-r", "-z", commit, "--", ...HELD).split("\0").filter(Boolean).map(line => {
     const [meta, name] = line.split("\t");
@@ -164,7 +164,7 @@ function installedWrong(root, pin) {
   return "";
 }
 
-/** The pin of the commit `repo` is at: every file it holds under trees/, textures/ and streets/. */
+/** The pin of the commit `repo` is at: every file it holds under trees/, textures/, models/ and streets/. */
 export function pinOf(repo) {
   const commit = git(repo, "rev-parse", "HEAD").trim();
   const edited = git(repo, "status", "--porcelain", "--", ...HELD).trim();

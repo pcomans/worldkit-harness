@@ -8,6 +8,13 @@ export const boxAt = (at, from, to, low, high, bottom, top, colour) => ({
   ...pieceMesh({ solids: [{ prism: { ring: [at(from, low), at(to, low), at(to, high), at(from, high)].map(([x, y]) => [x, -y]), bottom, top }, colour }] }), support: true, through: 2,
 });
 
+/** A closed solid from `lo` to `hi` across, its side seen from there `outline`: [[s along, height], ...]. */
+export function alongFace(at, lo, hi, outline, colour) {
+  // A face's depth runs to the right in world [east, south] coordinates.
+  const world = (s) => { const [east, north] = at(s, hi); return [east, -north]; };
+  return pieceMesh({ solids: [{ face: { from: world(0), to: world(1), outline, depth: hi - lo }, colour }] });
+}
+
 /**
  * A closed concrete tunnel front from `low` to `high` across, its back at
  * s = 0 and its face at FRONT_M. openings, from low to high: [{ low, high, lintel }].

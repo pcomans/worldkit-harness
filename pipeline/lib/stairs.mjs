@@ -22,6 +22,7 @@ const EVENLY = 0.7;
 const ON_M = 2.5, WALK = 0.3;
 // Ground this far under the way up is a crest crossed or a pit, not a landing.
 const DIP_M = 1;
+const TOO_FLAT = "the ground climbs less than two steps along it";
 const LEAST_RISE_M = 0.3, SAMPLE_M = 0.25, FOOT_M = 0.4, OVER_M = 0.02;
 // A flight with no width in the map gives way to a building or a mapped wall
 // beside it, down to this. The room is measured in steps.
@@ -249,7 +250,7 @@ function flightOf(feature, width, height, inPlace, even, deckOver) {
   const ends = [feature.line[0], feature.line.at(-1)].map((p) => (inPlace(p) ? height(...p) : null));
   if (ends.some((h) => !Number.isFinite(h))) return "an end lies outside the place or on no ground";
   const line = (ends[0] <= ends[1] ? feature.line : feature.line.toReversed()).filter((p, k, all) => k === 0 || Math.hypot(p[0] - all[k - 1][0], p[1] - all[k - 1][1]) > 1e-3);
-  if (Math.abs(ends[1] - ends[0]) < LEAST_RISE_M) return "the ground climbs less than two steps along it";
+  if (Math.abs(ends[1] - ends[0]) < LEAST_RISE_M) return TOO_FLAT;
   const S = [0];
   for (let k = 1; k < line.length; k += 1) S.push(S[k - 1] + Math.hypot(line[k][0] - line[k - 1][0], line[k][1] - line[k - 1][1]));
   const total = S.at(-1);
@@ -486,4 +487,34 @@ function prism(sections) {
     return sum + a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
   }, 0);
   return { positions, groups: [{ colour: CONCRETE, triangles: volume > 0 ? triangles : triangles.map(([a, b, c]) => [a, c, b]) }] };
+}
+
+// A flight that climbs less than this for each step the map counts is not the mapped one: about half the lowest riser people build.
+const LOWEST_RISER_M = 0.06;
+
+/**
+ * The flights whose ground climbs far too little for the number of steps the
+ * map gives them (`step_count`), built or left out as too flat: one of their
+ * ends is not on the ground the survey shows. Mapped flights joined end to
+ * end with the same count share it, so it is read against what they climb
+ * together, and not at all where one of them was left out for another
+ * reason. flights: the mapped ones; stairs, left: planStairs'.
+ */
+export function stairsTooLow(flights, stairs, left) {
+  // One too flat to build climbs this at most.
+  const climbs = new Map(left.filter((l) => l.why === TOO_FLAT).map((l) => [l.way, LEAST_RISE_M]));
+  for (const { report } of stairs) climbs.set(report.way, (climbs.get(report.way) ?? 0) + report.rise_m);
+  const counted = flights.filter((f) => /^[1-9]\d*$/u.test(f.tags.step_count ?? "")), seen = new Set(), low = [];
+  const ends = (f) => [f.line[0], f.line.at(-1)];
+  const joined = (f, g) => f.tags.step_count === g.tags.step_count && ends(f).some((a) => ends(g).some((b) => a[0] === b[0] && a[1] === b[1]));
+  for (const first of counted) {
+    if (seen.has(first)) continue;
+    const run = [first];
+    seen.add(first);
+    for (const f of run) for (const g of counted) if (!seen.has(g) && joined(f, g)) { seen.add(g); run.push(g); }
+    if (!run.every((f) => climbs.has(f.source_key))) continue;
+    const steps = Number(first.tags.step_count), rise_m = round3(run.reduce((sum, f) => sum + climbs.get(f.source_key), 0));
+    if (rise_m < steps * LOWEST_RISER_M) low.push({ ways: run.map((f) => f.source_key), at: first.line[0], steps, rise_m, short_m: round3(steps * RISER_M - rise_m) });
+  }
+  return low;
 }

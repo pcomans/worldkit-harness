@@ -472,6 +472,8 @@ struct Assets {
 /// What stands on the world's streets: the files that list it, where there are any.
 #[derive(Clone, Default, Deserialize)]
 pub struct StreetLists {
+    #[serde(default)]
+    pub models: HashMap<String, String>,
     pub objects: Option<String>,
     pub rocks: Option<String>,
 }
@@ -538,9 +540,9 @@ impl AssetLoader for ReleaseLoader {
         }
         let library = serde_json::from_slice(&ctx.read_asset_bytes(object(&manifest.library, "json")).await?)?;
         let world: World = serde_json::from_value(tileset["metadata"]["properties"].clone())?;
-        if world.format_version != 8 {
+        if world.format_version != 9 {
             return Err(format!(
-                "the world is format {}: this player reads format 8",
+                "the world is format {}: this player reads format 9",
                 world.format_version
             )
             .into());

@@ -1,5 +1,5 @@
 import { buildTerrain } from "../lib/mesh-window.mjs";
-import { blendEntrances } from "./plan-entrances.mjs";
+import { blendAprons } from "./plan-entrances.mjs";
 import { seatCrossings } from "./road-edges.mjs";
 import { acceptGround } from "../walls/ground.mjs";
 import { farBarrier } from "../lib/far-levels.mjs";
@@ -75,7 +75,7 @@ export async function meshNear({
   starts,
   layers: { areas },
   terrain: { sea, nearSurface, tolerances, graded },
-  plans: { tubeOpenings, entrances },
+  plans: { tubeOpenings, entrances, footUnderpasses: { underpasses } },
   walls: { barrierLines },
   decks: { quarterDecks, drawnRoads, cornerParts },
   workers,
@@ -83,6 +83,7 @@ export async function meshNear({
   massing,
   pieces: { quarterPieces },
 }) {
+  const aprons = [...entrances, ...underpasses.flatMap((u) => u.aprons)];
   // Levels 0, 1 and 2: one exact partition of the full cells' quarters, each
   // quarter at levels 0 and 1, each cell at level 2, on the same borders.
   const startQuarters = new Map([...starts.keys()].map((code) => [code, []]));
@@ -115,7 +116,7 @@ export async function meshNear({
     quarters, clip: terrainClip, gridM: place.terrain_grid_m, surface: nearSurface, water, sea, roads: [...drawnRoads, { road_class: "vehicle", parts: cornerParts }], areas, tolerances,
     // Partition the apron after the cut and before the draped surfaces.
     // Only the opening: layers are removed by openGround.
-    openings: [...tubeOpenings, ...entrances.map(e => e.pavement)],
+    openings: [...tubeOpenings, ...aprons.map((a) => a.pavement)],
     levels: [LEVELS[0]],
     groups: groupTiles.map((t) => ({
       name: tileId(t.L, t.x, t.y), rect: lattice.rect(t.L, t.x, t.y), keepOff: keepOffOf(t.L, t.x, t.y), levels: [t.settings],
@@ -127,7 +128,7 @@ export async function meshNear({
       judgeBound(mesh);
       // A wall fit changes the partition and the shipped triangles. In
       // that case check them once, after the last terrain edit.
-      blendEntrances(mesh, entrances);
+      blendAprons(mesh, aprons);
       if (!fitting) acceptGround(checks[0], mesh, graded);
       openGround(mesh);
       // The basic massing, for the wall fit (a roof over a deck); the land
@@ -152,7 +153,7 @@ export async function meshNear({
       const mesh = { ...built.parts.full, bounds: rect, worst: built.worst };
       worst[level] = Math.max(worst[level], built.worst);
       judgeBound(built);
-      blendEntrances(mesh, entrances);
+      blendAprons(mesh, aprons);
       if (!fitting) checks[level].add({ ...mesh, name: `${id} l${level}` });
       openGround(mesh);
       mesh.buildings = [];

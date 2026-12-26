@@ -42,10 +42,12 @@ SOUTH = [quad(0, "water", "sea:outside", (0, 4), (-1, 0), SEA),
          quad(1, "ground", "bank", (4, 8), (-1, 0), BANK)]
 
 
-def fitted(tile, rect, neighbours, walls=(((0, 0.5), (8, 0.5)),), thick=(0.4,)):
+def fitted(tile, rect, neighbours, walls=(((0, 0.5), (8, 0.5)),), thick=(0.4,), beside=0.0):
     """The tile's heights by part once a wall beside it lifts the bank."""
     surface = Surface.__new__(Surface)
     surface.half = np.array(thick) / 2
+    surface.beside = np.full(len(walls), beside)
+    surface.drop = np.full(len(walls), -5.0)  # The bank is on the right.
     surface.lines = sh.STRtree(sh.linestrings(walls))
     surface.openings = sh.STRtree([])
     surface.stats = dict.fromkeys(
@@ -103,9 +105,9 @@ class RoadAtAWall(unittest.TestCase):
     TOP = quad(1, "ground", "bank", (0, 8), (-0.3, 0), BANK)
     FOOT = quad(2, "ground", "bank", (0, 8), (-1, -0.5), BANK)
 
-    def heights(self, *walls, thick=None, x=8):
+    def heights(self, *walls, thick=None, x=8, **more):
         tile = [self.ROAD, self.TOP, self.FOOT]
-        held = fitted(tile, [0, -1, 8, 1], [tile], walls, thick or [0.4] * len(walls))
+        held = fitted(tile, [0, -1, 8, 1], [tile], walls, thick or [0.4] * len(walls), **more)
         return [height(held[k], x, y)[0] for k, y in ((0, 0), (1, -0.3), (2, -1))]
 
     def test_the_road_holds_the_ground_on_its_own_side_alone(self):
@@ -115,9 +117,27 @@ class RoadAtAWall(unittest.TestCase):
         # The wall is 0.4 m thick. The road stops 0.1 m past its middle.
         self.assertEqual(self.heights(((-1, 0.1), (9, 0.1)))[2], FITTED)
 
+    def test_a_road_past_the_line_of_a_wall_that_stands_back_is_at_its_foot(self):
+        """The road reaches 0.35 m past the line, the wall stands 1.5 m past it."""
+        wall = ((-1, 0.35), (9, 0.35))
+        self.assertEqual(self.heights(wall, beside=1.5)[2], FITTED)
+        for beside in (0.0, -1.5):  # On its line, or on the road's own side.
+            self.assertLess(self.heights(wall, beside=beside)[2], FITTED)
+
+    def test_a_wall_that_stands_out_from_its_line_leaves_the_road_its_ground(self):
+        wall = ((-1, -0.4), (9, -0.4))
+        self.assertEqual(self.heights(wall, beside=-2.0), self.heights(wall))
+
     def test_the_bank_that_shares_the_road_s_edge_stays_with_it(self):
         self.assertEqual(height(fitted([self.ROAD, self.TOP], [0, -1, 8, 1], [[self.ROAD, self.TOP]],
                                        [((-1, 0.1), (9, 0.1))])[1], 8, 0), [BANK])
+
+    def test_the_bank_a_hair_off_the_road_s_edge_stays_with_it_too(self):
+        """A corner of the bank 3 mm out: lifted, it is a sliver as steep as the wall in the road's edge."""
+        near = quad(1, "ground", "bank", (0, 8), (-0.3, -0.003), BANK)
+        held = fitted([self.ROAD, near], [0, -1, 8, 1], [[self.ROAD, near]], [((-1, 0.1), (9, 0.1))])
+        self.assertEqual(height(held[1], 8, -0.003), [BANK])
+        self.assertEqual(height(held[1], 8, -0.3), [FITTED])
 
     def test_a_wall_far_away_changes_nothing(self):
         # Of this wall the road covers 0.05 m beyond its body.

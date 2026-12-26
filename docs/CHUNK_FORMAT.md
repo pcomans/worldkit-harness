@@ -287,7 +287,7 @@ the harness's own models came first, the tree (Trees, below) last.
 | `street_lamp` | `highway=street_lamp` | 0.25 m | T0, T1 | 320 m | `L1` galvanised bent mast (`lamp_mount=bent_mast`; the default), `L2` slate-blue pole with two lanterns (the palette only) |
 | `bench` | `amenity=bench` | 0.9 m | T0 | 100 m | `back_metal` (the default), `back_wood`, `backless_metal`, `backless_wood` (`backrest`, `material`), `concrete` (`material=concrete`) |
 | `fire_hydrant` | `emergency=fire_hydrant` | 0.25 m | T0 | 70 m | `white` (`colour=white`; the default), `ochre` (the palette only) |
-| `tree` | `natural=tree`, from the place's tree list only | 0.3 m | T0, T1 | 400 m | one per species study (its species), `unknown` (no species, or one with no study; the default) |
+| `tree` | `natural=tree`, from the place's tree list only | 0.3 m | T0, T1 | 400 m | one per modelled species or named hybrid, `unknown` (no species, or one with no study; the default) |
 
 Listed by kind and count, no model yet: `waste_basket`,
 `bicycle_parking`, `bollard`, `drinking_water`, `picnic_table`,
@@ -388,7 +388,8 @@ inventory's is flagged `species_differs`.
 Each tree in the list: `source_key` (the map key, or `inventory:<id>`),
 `at` (lon, lat, 7 decimals), `species` as written, `taxon` (genus and
 epithet, lower case: `pipeline/lib/tree-species.mjs`, the one rule every
-species name is read by, a cultivar or a common name dropped), `variant`
+species name is read by, dropping common names and cultivars except for
+a registered cultivar in place of the epithet), `variant`
 (the species study's, or null), `dbh_cm` (the trunk's diameter at breast
 height), `position_from` (`map` or `inventory`), `species_from`
 (`inventory`, `map:<tag>` or null), `map_key`, `inventory_id`, `apart_m`
@@ -401,9 +402,10 @@ naming each with the command that derives it again, and a list edited by
 hand. Without a list every map tree in a quarter built is listed
 `no_tree_list`.
 
-A tree's variant is its species' study (`studies/<species>`, a seeded
-Blender generator made outside the harness; `TREE_ASSETS` in
-`tree-species.mjs`); a tree with no species, or one with no study, is drawn
+The build looks up the original species name again in `TREE_ASSETS` in
+`tree-species.mjs`, so a new model can serve a tree in an older list. Each
+variant names a seeded Blender study. Several variants can share a study.
+A tree with no species, or one with no study, is drawn
 as `unknown`, its form a guess, the species listed in `tags_not_read`: the
 stand-in for what the harness does not know, a magenta trunk and crown,
 drawn to stand out. A tree faces no way: it is turned by a hash of its id,

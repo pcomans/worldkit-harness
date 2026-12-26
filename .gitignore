@@ -13,6 +13,7 @@ paths.local.sh
 /.claude/skills/browser
 
 # Installed from worldkit-assets at assets.lock.json (node tools/world-assets.mjs install)
+/assets/models/cars/
 /assets/trees/
 /assets/textures/swatches/
 /player/streets/

@@ -123,17 +123,20 @@ test("install puts the checkout's own pin in its assets, again without a change,
 test("a world ships the streets drawn from its map, and the player what all streets share", () => {
   const root = temporaryDir(), repo = join(root, "assets"), checkout = join(root, "checkout"), world = join(root, "world");
   const place = ["18_5_6.dir.png", "18_5_6.webp", "index.json", "objects.json", "rocks.json"], shared = ["ground_0_color.webp", "models/car-test.glb", "waves.webp"];
-  const pin = assetRepo(repo, { [TREE]: "tree", ...Object.fromEntries([...place, ...shared].map(name => ["streets/" + name, name])) });
+  const hero = "models/cars/car-example-hero.glb";
+  const pin = assetRepo(repo, { [hero]: "chassis", [TREE]: "tree", ...Object.fromEntries([...place, ...shared].map(name => ["streets/" + name, name])) });
   stageAssets(repo, world, pin);
   stageAssets(repo, world, pin);
+  assert.equal(readFileSync(join(world, hero), "utf8"), "chassis");
   assert.deepEqual(Object.keys(inventory(join(world, "streets"))).sort(), place);
   put(world, "streets/18_9_9.webp", "stale");
   assert.throws(() => stageAssets(repo, world, pin), /Unpinned asset: streets\/18_9_9\.webp/);
   put(checkout, "assets.lock.json", JSON.stringify(pin));
   installAssets(checkout, repo);
   assert.equal(installProblem(checkout), "");
+  assert.equal(readFileSync(join(checkout, "assets", hero), "utf8"), "chassis");
   assert.deepEqual(Object.keys(inventory(join(checkout, "player/streets"))).sort(), shared);
-  assert.deepEqual(readdirSync(join(checkout, "assets")), ["trees"]);
+  assert.deepEqual(readdirSync(join(checkout, "assets")).sort(), ["models","trees"]);
   // Left over from when the player carried them: they would be packed into the app.
   put(checkout, "player/streets/18_5_6.webp", "18_5_6.webp");
   assert.match(installProblem(checkout), /player\/streets\/18_5_6\.webp is not installed from assets\.lock\.json/);

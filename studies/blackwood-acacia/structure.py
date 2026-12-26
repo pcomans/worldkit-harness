@@ -188,6 +188,12 @@ class Envelope:
                         rng.uniform(.6, 1.6)) for m in rng.integers(1, 3, 2)]
         # A broad crown is flat-topped: a superellipse in height.
         self.flat = rng.uniform(2.2, 3.4) if t['habit'] in ('broad', 'spreading') else 0.
+        if t.get('form') == 'vase':
+            self.peak = .72
+            self.flat = 2.3
+        elif t.get('form') == 'column':
+            self.flat = 3.7
+            self.peak = .46
         # A young tree is a cone: widest low down, tapering to its leader.
         self.cone = bool(t.get('young'))
         if self.cone:
@@ -385,7 +391,8 @@ def scaffold(rng, t, g, env):
                 continue
             elev = rng.uniform(.35, .85) - .25 * tz * (leaders == 1) + .2 * (leaders > 1)
             d0 = unit(radial(az) + UP * elev)
-            path = limb(k, d0, reach, .25 + .25 * (1 - tz), SCAFFOLD)
+            droop = -.045 if t.get('form') == 'weeping' else 0.
+            path = limb(k, d0, reach, .25 + .25 * (1 - tz), SCAFFOLD, bend=droop)
             lobe(g.pos[path[-1]] + UP * .3, env.R * rng.uniform(.25, .42))
             seeds.extend(path)
         seeds.extend(k for k in stem if g.pos[k][2] > base - .3)
@@ -725,10 +732,10 @@ def fit_radii(pos, parent, kind, stubs, stub_r, trunk, t):
     return r
 
 
-def grow(seed):
+def grow(seed, plan=traits, dress=None):
     ss = np.random.SeedSequence(seed)
     r_traits, r_scaf, r_att, r_col, r_site = [np.random.default_rng(s) for s in ss.spawn(5)]
-    t = traits(r_traits, seed)
+    t = plan(r_traits, seed)
     t['seed'] = seed
     env = Envelope(r_traits, t)
     g = Graph()
@@ -744,6 +751,8 @@ def grow(seed):
     stub_r = np.minimum(r_scaf.uniform(.012, .025, len(stubs)) * t['dbh_m'] / .33, .04)
     r = fit_radii(pos, parent, kind, stubs, stub_r, trunk, t)
     sites, dirs, sizes, node = foliage(r_site, pos, r, kind, parent, env, scale, t['young'])
+    if dress is not None:
+        sites, dirs, sizes, node = dress(r_site, sites, dirs, sizes, node, kind)
     # Live wood ends in foliage: crown wood and limbs that lead to no
     # shoot are cut away, so no bare pole or twig runs past the leaves.
     live = np.isin(kind, (TRUNK, STUB, SPROUT, ROOT))

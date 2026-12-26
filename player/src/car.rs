@@ -39,30 +39,61 @@ struct Shape {
     rear: f32,
     /// Wide, high and long.
     size: Vec3,
+    /// Driver hip position in the model, measured from the road.
+    hips: Vec3,
 }
 
-const RED: Shape = shape(0.34, 0.78, -1.35, 1.35, [1.78, 1.48, 4.4]);
+pub const DEFAULT_KIND: &str = "car-hatchback";
+const RED: Shape = shape(0.34, 0.78, -1.35, 1.35, [1.78, 1.48, 4.4], [-0.35, 0.67, 0.21]);
 
 /// The kinds that park in the street.
 const KINDS: [(&str, Shape); 9] = [
-    ("car-crossover", shape(0.36, 0.78, -1.41, 1.35, [1.87, 1.715, 4.62])),
-    ("car-suv", shape(0.375, 0.815, -1.51, 1.39, [1.95, 1.813, 4.98])),
-    ("car-sedan", shape(0.335, 0.767, -1.46, 1.36, [1.83, 1.46, 4.82])),
-    ("car-fastback", shape(0.34, 0.772, -1.51, 1.37, [1.85, 1.455, 4.72])),
-    ("car-hatchback", shape(0.32, 0.752, -1.29, 1.39, [1.79, 1.48, 4.38])),
-    ("car-wagon", shape(0.345, 0.772, -1.49, 1.26, [1.84, 1.635, 4.86])),
-    ("car-pickup", shape(0.40, 0.83, -1.95, 1.73, [2.00, 1.97, 5.86])),
-    ("car-utility", shape(0.40, 0.845, -2.12, 1.56, [2.03, 1.97, 6.20])),
-    ("car-van", shape(0.37, 0.857, -1.985, 1.675, [2.02, 2.65, 5.93])),
+    (
+        "car-crossover",
+        shape(0.36, 0.78, -1.41, 1.35, [1.87, 1.715, 4.62], [-0.374, 0.745, 0.115]),
+    ),
+    (
+        "car-suv",
+        shape(0.375, 0.815, -1.51, 1.39, [1.95, 1.813, 4.98], [-0.390, 0.805, 0.005]),
+    ),
+    (
+        "car-sedan",
+        shape(0.335, 0.767, -1.46, 1.36, [1.83, 1.46, 4.82], [-0.366, 0.635, 0.085]),
+    ),
+    (
+        "car-fastback",
+        shape(0.34, 0.772, -1.51, 1.37, [1.85, 1.455, 4.72], [-0.370, 0.62, -0.065]),
+    ),
+    (
+        "car-hatchback",
+        shape(0.32, 0.752, -1.29, 1.39, [1.79, 1.48, 4.38], [-0.358, 0.645, 0.245]),
+    ),
+    (
+        "car-wagon",
+        shape(0.345, 0.772, -1.49, 1.26, [1.84, 1.635, 4.86], [-0.368, 0.695, 0.145]),
+    ),
+    (
+        "car-pickup",
+        shape(0.40, 0.83, -1.95, 1.73, [2.00, 1.97, 5.86], [-0.400, 0.955, -0.105]),
+    ),
+    (
+        "car-utility",
+        shape(0.40, 0.845, -2.12, 1.56, [2.03, 1.97, 6.20], [-0.406, 0.955, -0.275]),
+    ),
+    (
+        "car-van",
+        shape(0.37, 0.857, -1.985, 1.675, [2.02, 2.65, 5.93], [-0.404, 0.995, -0.91]),
+    ),
 ];
 
-const fn shape(wheel: f32, side: f32, front: f32, rear: f32, size: [f32; 3]) -> Shape {
+const fn shape(wheel: f32, side: f32, front: f32, rear: f32, size: [f32; 3], hips: [f32; 3]) -> Shape {
     Shape {
         wheel,
         side,
         front,
         rear,
         size: Vec3::from_array(size),
+        hips: Vec3::from_array(hips),
     }
 }
 
@@ -96,11 +127,12 @@ pub fn plugin(app: &mut App) {
     app.init_resource::<Lean>()
         .add_systems(
             Update,
-            (get_in_or_out, drive)
+            (get_in_or_out.run_if(resource_exists::<crate::finish::Finishes>), drive)
                 .chain()
                 .run_if(in_state(Screen::Playing))
                 .before(StreamSet)
-                .after(crate::walker::walk),
+                .after(crate::walker::walk)
+                .before(crate::walker::animate),
         )
         .add_systems(
             PostUpdate,
@@ -163,6 +195,7 @@ fn get_in_or_out(
     parked: Query<(Entity, &Parked, &GlobalTransform, &InheritedVisibility)>,
     study: Option<Res<Study>>,
     mut taken: ResMut<Taken>,
+    finishes: Res<crate::finish::Finishes>,
 ) {
     if !keys.just_pressed(KeyCode::KeyF) {
         return;
@@ -225,15 +258,145 @@ fn get_in_or_out(
                 commands.entity(own).despawn();
             }
             taken.0.insert(parked.id);
-            drive_off(&mut commands, shape, place, parked, body, wheel);
+            drive_off(
+                &mut commands,
+                shape,
+                place,
+                &parked.kind,
+                parked.paint.clone(),
+                body,
+                wheel,
+            );
         }
         Choice::New => {
-            let Some(place) = here(&RED) else { return };
-            build(&mut commands, &mut meshes, &mut materials, place);
+            if study.is_some() {
+                let Some((shape, body, wheel)) = model(DEFAULT_KIND) else {
+                    return;
+                };
+                let Some(place) = here(&shape) else { return };
+                let paint = materials.add(finishes.tint(
+                    "paint",
+                    StandardMaterial {
+                        base_color: Color::linear_rgb(0.23, 0.012, 0.012),
+                        ..default()
+                    },
+                ));
+                drive_off(&mut commands, shape, place, DEFAULT_KIND, Some(paint), body, wheel);
+            } else {
+                let Some(place) = here(&RED) else { return };
+                build(&mut commands, &mut meshes, &mut materials, place, &finishes);
+            }
         }
     }
     walker.driving = true;
     commands.entity(person).insert(ColliderDisabled);
+}
+
+/// Road dust builds up along the sills. The finer spray and flakes are in the world's paint maps.
+pub fn road_spray(mesh: &mut Mesh) {
+    let Some(bevy::mesh::VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+        return;
+    };
+    let colours: Vec<_> = points
+        .iter()
+        .map(|[_, height, z]| {
+            let dirt = ((0.72 - height) / 0.55).clamp(0., 1.) * (0.72 + 0.28 * (z * 3.5).cos());
+            [1. - 0.20 * dirt, 1. - 0.28 * dirt, 1. - 0.37 * dirt, 1.]
+        })
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+}
+
+#[derive(Component)]
+pub struct Near;
+
+/// Keep one switch for the chassis and all four wheels. Their individual origins
+/// differ enough for a distance range per part to show a car missing a wheel.
+#[derive(Component)]
+pub struct Detail {
+    kind: String,
+    paint: Option<Handle<StandardMaterial>>,
+    shown: Option<Entity>,
+}
+
+impl Detail {
+    pub fn new(kind: &str, paint: Option<Handle<StandardMaterial>>) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            paint,
+            shown: None,
+        }
+    }
+}
+
+pub(crate) fn detail(
+    mut commands: Commands,
+    mut study: ResMut<Study>,
+    server: Res<AssetServer>,
+    viewer: Res<crate::stream::Viewer>,
+    cars: Query<(Entity, &GlobalTransform, &Children, Has<Car>, &mut Detail)>,
+    near: Query<(), With<Near>>,
+) {
+    for (entity, at, children, driven, mut detail) in cars {
+        let distance = at.translation().distance(viewer.position);
+        let show = driven || distance < if detail.shown.is_some() { 10.0 } else { 9.0 };
+        if show == detail.shown.is_some() {
+            if !show && distance < 25.0 {
+                study.request_car(&server, &detail.kind);
+            }
+            continue;
+        }
+        if show {
+            study.request_car(&server, &detail.kind);
+            let body = study.parts(&format!("{}-hero", detail.kind));
+            let wheel = study.parts(&format!("{}-hero-wheel", detail.kind));
+            if body.is_empty() || wheel.is_empty() {
+                continue;
+            }
+            let shape = KINDS
+                .iter()
+                .find(|(name, _)| *name == detail.kind)
+                .expect("known car")
+                .1;
+            let look = |(mesh, material, own): &(Handle<Mesh>, Handle<StandardMaterial>, bool)| {
+                let material = detail.paint.as_ref().filter(|_| *own).unwrap_or(material);
+                (Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), as_parked())
+            };
+            let root = commands
+                .spawn((Transform::default(), Visibility::default(), ChildOf(entity)))
+                .id();
+            for part in body {
+                let y = if driven { -RIDE } else { 0. };
+                commands.spawn((look(part), Transform::from_xyz(0., y, 0.), ChildOf(root)));
+            }
+            for (i, w) in shape.wheels().iter().enumerate() {
+                let mut pose = w.local_transform();
+                if !driven {
+                    pose.translation.y = shape.wheel;
+                }
+                let mut hub = commands.spawn((pose, Visibility::default(), ChildOf(root)));
+                if driven {
+                    hub.insert(WheelOf(i));
+                }
+                let turn = if i % 2 == 0 { std::f32::consts::PI } else { 0. };
+                hub.with_children(|hub| {
+                    for part in wheel {
+                        hub.spawn((look(part), Transform::from_rotation(Quat::from_rotation_y(turn))));
+                    }
+                });
+            }
+            detail.shown = Some(root);
+        } else if let Some(root) = detail.shown.take() {
+            commands.entity(root).despawn();
+        }
+        for child in children.iter().filter(|child| near.contains(*child)) {
+            commands.entity(child).insert(if show {
+                Visibility::Hidden
+            } else {
+                Visibility::Inherited
+            });
+        }
+    }
 }
 
 type Parts = [(Handle<Mesh>, Handle<StandardMaterial>, bool)];
@@ -245,24 +408,39 @@ fn as_parked() -> VisibilityRange {
 }
 
 /// The parked car again, now as one that drives.
-fn drive_off(commands: &mut Commands, shape: Shape, place: Transform, parked: &Parked, body: &Parts, wheel: &Parts) {
+fn drive_off(
+    commands: &mut Commands,
+    shape: Shape,
+    place: Transform,
+    kind: &str,
+    paint: Option<Handle<StandardMaterial>>,
+    body: &Parts,
+    wheel: &Parts,
+) {
     let look = |(mesh, material, own): &(Handle<Mesh>, Handle<StandardMaterial>, bool)| {
-        let material = parked.paint.as_ref().filter(|_| *own).unwrap_or(material);
+        let material = paint.as_ref().filter(|_| *own).unwrap_or(material);
         (Mesh3d(mesh.clone()), MeshMaterial3d(material.clone()), as_parked())
     };
     commands
-        .spawn((Car, Carried, place, Visibility::default(), chassis(shape)))
+        .spawn((
+            Car,
+            Carried,
+            place,
+            Visibility::default(),
+            chassis(shape),
+            Detail::new(kind, paint.clone()),
+        ))
         .with_children(|car| {
             for shell in shells(&shape) {
                 car.spawn(shell);
             }
             for part in body {
-                car.spawn((look(part), Transform::from_xyz(0.0, -RIDE, 0.0)));
+                car.spawn((Near, look(part), Transform::from_xyz(0.0, -RIDE, 0.0)));
             }
             for (i, w) in shape.wheels().iter().enumerate() {
                 // The model is a wheel of the right side.
                 let turn = if i % 2 == 0 { std::f32::consts::PI } else { 0.0 };
-                car.spawn((WheelOf(i), w.local_transform(), Visibility::default()))
+                car.spawn((Near, WheelOf(i), w.local_transform(), Visibility::default()))
                     .with_children(|hub| {
                         for part in wheel {
                             hub.spawn((look(part), Transform::from_rotation(Quat::from_rotation_y(turn))));
@@ -485,13 +663,17 @@ fn ride(
     mut look: ResMut<Look>,
     time: Res<Time>,
     options: Res<Options>,
-    car: Option<Single<(&Transform, &Velocity, &RayCastVehicleController), With<Car>>>,
-    mut wheels: Query<(&WheelOf, &mut Transform), (Without<Car>, Without<Walker>)>,
+    car: Option<Single<(&Transform, &Velocity, Option<&RayCastVehicleController>, &Shape), With<Car>>>,
+    mut body: Single<&mut Transform, (With<crate::walker::Body>, Without<Walker>, Without<Car>)>,
+    mut wheels: Query<(&WheelOf, &mut Transform), (Without<Car>, Without<Walker>, Without<crate::walker::Body>)>,
 ) {
     let Some(car) = car else { return };
-    let (at, velocity, vehicle) = car.into_inner();
-    for (wheel, mut place) in &mut wheels {
-        *place = vehicle.wheels[wheel.0].local_transform();
+    let (at, velocity, vehicle, shape) = car.into_inner();
+    // The driver is seated immediately, even before physics fits the wheels.
+    if let Some(vehicle) = vehicle {
+        for (wheel, mut place) in &mut wheels {
+            *place = vehicle.wheels[wheel.0].local_transform();
+        }
     }
     let (mut walker, mut person) = walker.into_inner();
     if !walker.driving {
@@ -499,6 +681,13 @@ fn ride(
     }
     person.translation = at.translation + Vec3::Y * 0.3;
     walker.velocity = velocity.linear;
+    // Keep the camera on the chassis centre. The avatar alone rides in the left seat,
+    // including suspension roll and pitch. Its origin is at its feet, facing +Z.
+    const SCALE: f32 = 0.82;
+    const PELVIS: f32 = 0.895;
+    body.scale = Vec3::splat(SCALE);
+    body.rotation = at.rotation * Quat::from_rotation_y(std::f32::consts::PI);
+    body.translation = at.rotation * (shape.hips - Vec3::Y * (RIDE + PELVIS * SCALE)) - Vec3::Y * 0.3;
     // The view swings round behind the car as it moves, unless the person is looking about.
     let ahead = at.rotation * Vec3::NEG_Z;
     let speed = velocity.linear.dot(ahead);
@@ -566,22 +755,30 @@ fn build(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     place: Transform,
+    finishes: &crate::finish::Finishes,
 ) {
     // No clear coat: its shader takes seconds to compile, on the spot.
-    let mut material = |r, g, b, roughness, metallic| {
-        materials.add(StandardMaterial {
-            base_color: Color::linear_rgb(r, g, b),
-            perceptual_roughness: roughness,
-            metallic,
-            ..default()
-        })
+    let mut material = |kind, r, g, b, roughness, metallic| {
+        materials.add(finishes.tint(
+            kind,
+            StandardMaterial {
+                base_color: Color::linear_rgb(r, g, b),
+                perceptual_roughness: roughness,
+                metallic,
+                ..default()
+            },
+        ))
     };
-    let paint = material(0.23, 0.012, 0.012, 0.5, 0.0);
-    let glass = material(0.01, 0.012, 0.014, 0.05, 0.0);
-    let black = material(0.012, 0.012, 0.013, 0.8, 0.0);
-    let metal = material(0.45, 0.46, 0.48, 0.3, 0.9);
-    let white = material(0.85, 0.87, 0.9, 0.15, 0.0);
-    let red = material(0.35, 0.01, 0.01, 0.2, 0.0);
+    let paint = material("paint", 0.23, 0.012, 0.012, 0.5, 0.0);
+    let glass = material("glass", 0.01, 0.012, 0.014, 0.05, 0.0);
+    let black = material("rubber", 0.012, 0.012, 0.013, 0.8, 0.0);
+    let metal = material("zinc", 0.45, 0.46, 0.48, 0.3, 0.9);
+    let white = material("lens", 0.85, 0.87, 0.9, 0.15, 0.0);
+    let red = material("lens", 0.35, 0.01, 0.01, 0.2, 0.0);
+    // The simple car in a world without street models also needs a clear cabin.
+    let mut window = materials.get_mut(&glass).expect("new cabin material");
+    window.alpha_mode = AlphaMode::Blend;
+    window.base_color.set_alpha(0.26);
     // Along the car from the front: how far, from and to what height, and half as wide below and above.
     let body = meshes.add(loft(&[
         [-2.22, -0.18, 0.02, 0.72, 0.68],
@@ -690,10 +887,11 @@ fn loft(sections: &[[f32; 5]]) -> Mesh {
     let (front, back) = (rings[0], rings[rings.len() - 1]);
     quad(front[3], front[2], front[1], front[0]);
     quad(back[0], back[1], back[2], back[3]);
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32; 2]; corners.len()])
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, corners)
-        .with_computed_flat_normals()
+        .with_computed_flat_normals();
+    crate::finish::project(&mut mesh);
+    mesh
 }
 
 #[cfg(test)]
@@ -703,6 +901,13 @@ mod tests {
     #[test]
     fn a_loft_faces_outwards() {
         let mesh = loft(&[[-1.0, -1.0, 1.0, 1.0, 0.8], [1.0, -1.0, 1.0, 1.0, 0.8]]);
+        let Some(bevy::mesh::VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else {
+            panic!("missing paint coordinates")
+        };
+        for triangle in uv.as_chunks::<3>().0 {
+            let [a, b, c] = triangle.map(Vec2::from);
+            assert!((b - a).perp_dot(c - a).abs() > 0.00001, "paint must cover the face");
+        }
         let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
         for t in points.as_chunks::<3>().0 {
             let [a, b, c] = t.map(Vec3::from);

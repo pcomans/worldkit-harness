@@ -24,9 +24,10 @@ about the other track is handed over with its evidence.
 GitHub Releases carries the player archive and checksum. Keep generated
 tiles, world models and world texture maps out of the download.
 The playable character ships with the executable: its rig, animations and
-shirt artwork are in `player/assets/`. So do the textures and models all
-streets share. Street paint, and the lists of parked cars, street furniture
-and boulders, are drawn from one place's map and ship with its world.
+shirt artwork are in `player/assets/`. The player carries the basic street
+kit. The world supplies detailed cars in `models/cars/` and shared surface
+finishes in `textures/swatches/finish.*/`, including fabric and road spray.
+It also supplies street paint and the lists of cars, furniture and boulders.
 Change the character through a player release. World asset pins cannot
 override the avatar. Source art stays
 in the asset repository at the revision selected by the world. Private B2 storage
@@ -56,11 +57,10 @@ Use the [joined build and local release requirements](WORLD_STORAGE.md#local-rel
 A normal publication requires a successful `complete.json`, pinned
 assets and an acquisition receipt. Keep the release store outside the build.
 
-Before publishing, play the packed world in the player that will open it, on
-an iPhone too, and compare the weight of its tiles with the live release. The
-coarse tiles count most: every session loads them, wherever it starts. Curbs
-drawn in them once made a world four times as heavy there, and iPhones ended
-the page. [SAFARI.md](SAFARI.md) has the limit and how to measure.
+Before publishing, play the packed world in the player that will open it
+and compare the weight of its tiles with the live release. Every session
+loads the coarse tiles, wherever it starts. Phone profiling is optional.
+See [SAFARI.md](SAFARI.md) for help diagnosing memory problems.
 
 ### Early previews
 
@@ -109,9 +109,10 @@ node tools/machine-lock.mjs run --name=world-publish --budget-min=<minutes> -- \
   node tools/world-release.mjs publish "$JOINED" "$STORE" "$EXPECTED"
 ```
 
-Publishing compresses the maps of every swatch the tiles use, with their
-smaller sizes, into KTX2 files: base colour as BC1 in sRGB, normals as BC5
-and roughness as BC1. A map whose sides are not multiples of 4 pixels stops
+Publishing compresses the shared finishes and every swatch the tiles use
+into KTX2 files with mipmaps. Base colour uses sRGB BC1 for opaque images
+and sRGB BC3 for images with transparency. Normals use BC5 and roughness
+uses BC1. A map whose sides are not multiples of 4 pixels stops
 the publication. Each is stored a second time without its largest level,
 which is three quarters of the file: phones fetch only that one. A phone's
 browser refuses a release without them, so publish the world before a player
@@ -220,9 +221,10 @@ change coarser meshes. Those changed bytes get new identities too.
 The asset index maps tree model files to GLB hashes, and swatches to the
 metres one repeat covers, the hashes of their three maps, and under `small`
 those of the maps for phones. Its `streets` names the lists of what stands on
-the streets. It is empty for a world whose streets nobody painted, and missing
-in releases from before worlds brought their streets: the player and the
-rollback command refuse those.
+the streets when they have been painted. `streets.models` maps each
+close car body and wheel filename to a GLB hash. The player requests
+these as the car comes into view and retains the basic model until both
+files arrive. The release check follows every model hash during rollback.
 The player fetches only the dependencies of requested tiles. Embedded
 tree textures and baked geometry stay inside their GLBs. Repeated uses
 share the same objects.

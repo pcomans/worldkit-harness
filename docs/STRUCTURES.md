@@ -557,7 +557,8 @@ an escalator, ground climbing under 0.3 m, too steep for stairs or falling
 more than 1 m again (a flight over a crest), bends too close together for
 its width, or a building, road, water,
 piece or opening in its way, by name. The treads are inferred:
-`step_count` is not read, and handrails are not drawn.
+`step_count` is only checked against
+the height built (`stairs_too_low`, docs/GRADING.md), and handrails are not drawn.
 
 ## A rail ramp
 
@@ -585,8 +586,23 @@ where a building, or ground 2.5 m above the road, starts to cover the road,
 within 12 m of the mapped end. A building open beneath covers nothing.
 `todo.json` `road_tunnels` lists the fronts and the ends without one, with why.
 A road's end without a front fails the build at its `tunnel_mouth` spot, unless
-a hand-made piece stands there. A tunnel for paths alone is only listed. There
-is no tunnel inside, and no way through.
+a hand-made piece stands there. There is no tunnel inside, and no way through.
+A tunnel for paths alone gets no front: it is built open (below) or only listed.
+
+## A foot underpass
+
+A mapped foot tunnel of 5 to 40 m, straight, with a path or stairs in the open
+at both ends, is built to be walked through where the ground shows a bank over it
+(`pipeline/steps/plan-foot-underpasses.mjs`). Each end stands at the foot of the
+bank, at most 6 m past the mapped one. The floor runs straight between the ground
+there, at most 1 in 12. The way through is as wide as its path, 3 m at least, and 2.4 m high. That
+section, the walls and the portals are invented, and marked at both ends. The ground
+over it, and a road on it, stay as they are: it must lie over the roof all
+the way, and is opened only from each end to where it does, 6 m at most.
+
+`todo.json` `foot_underpasses` lists those built, and those left as a gap with why:
+a bank too low or too gentle, a bend, a junction inside, or a road, building or water at an end.
+Everything it reads lies within 56 m, so two blocks decide alike.
 
 ## A wall beside a road
 

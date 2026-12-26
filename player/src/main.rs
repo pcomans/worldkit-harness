@@ -5,6 +5,7 @@ mod cliffs;
 mod debug;
 #[cfg(not(target_arch = "wasm32"))]
 mod film;
+mod finish;
 #[cfg(not(target_arch = "wasm32"))]
 mod folder;
 mod geo;
@@ -252,7 +253,12 @@ fn opened(
         return;
     };
     info!("release {}", release.id);
-    match props::Props::read(release, &mut meshes, &mut materials, options.debug.unknown) {
+    let library = finish::Finishes::new(release, &server).and_then(|finishes| {
+        let props = props::Props::read(release, &mut meshes, &mut materials, options.debug.unknown, &finishes)?;
+        commands.insert_resource(finishes);
+        Ok(props)
+    });
+    match library {
         Ok(props) => {
             commands.insert_resource(props);
             commands.insert_resource(World_(channel.0.clone()));

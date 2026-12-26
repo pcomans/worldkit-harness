@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { RISER_M, groundOnStairs, planStairs } from "../pipeline/lib/stairs.mjs";
+import { RISER_M, groundOnStairs, stairsTooLow, planStairs } from "../pipeline/lib/stairs.mjs";
 import { area, bounds, distanceToLine, pointInMultiPolygon } from "../pipeline/lib/geometry.mjs";
 import { closedSolidFaults } from "../pipeline/lib/solid-checks.mjs";
 
@@ -402,4 +402,22 @@ test("the walls of a flight dug in do not rise through a deck over them", () => 
   assert.deepEqual(walls(bank, ([x]) => (x > 5 && x < 7 ? 2 : null)), walls(bank, () => null));
   // One deep in the ground changes nothing.
   assert.deepEqual(tops(() => -9), [left, right]);
+});
+
+test("a flight far lower than the steps the map counts is found; so is one left out as too flat; joined flights share a count", () => {
+  const steps = (key, line, step_count) => ({ source_key: key, line, tags: { highway: "steps", step_count } }), built = (way, rise_m) => ({ report: { way, rise_m } });
+  const [a, b] = [steps("w1", [[0, 0], [5, 0]], "40"), steps("w2", [[5, 0], [9, 3]], "40")];
+  assert.deepEqual(stairsTooLow([a], [built("w1", 1.3)], []), [{ ways: ["w1"], at: [0, 0], steps: 40, rise_m: 1.3, short_m: 5.9 }]);
+  assert.deepEqual(stairsTooLow([a], [built("w1", 4)], []), []);
+  assert.deepEqual(stairsTooLow([a], [built("w1", 0.7), built("w1", 2)], []), [], "its legs climb together");
+  assert.deepEqual(stairsTooLow([a, b], [built("w1", 1.3), built("w2", 4.9)], []), []);
+  assert.deepEqual(stairsTooLow([a, b], [built("w1", 0.6), built("w2", 0.7)], []).map((f) => [f.ways, f.rise_m]), [[["w1", "w2"], 1.3]]);
+  assert.deepEqual(stairsTooLow([a, b], [built("w1", 1.3)], []), [], "the other's climb is unknown");
+  assert.deepEqual(stairsTooLow([a, steps("w3", [[5, 0], [9, 3]], "20")], [built("w1", 1.3), built("w3", 4)], []).map((f) => f.ways), [["w1"]]);
+  assert.deepEqual(stairsTooLow([steps("w1", [[0, 0], [5, 0]], "many"), steps("w2", [[0, 9], [5, 9]])], [built("w1", 1), built("w2", 1)], []), []);
+  const why = planStairs({ flights: [{ feature: a, width_m: 2 }], height: () => 5, inPlace: () => true, obstacles: [] }).left;
+  assert.deepEqual(stairsTooLow([a], [], why).map((f) => [f.ways, f.rise_m]), [[["w1"], 0.3]]);
+  assert.deepEqual(stairsTooLow([steps("w1", a.line, "4")], [], why), [], "four low steps may be 0.3 m");
+  assert.deepEqual(stairsTooLow([a, b], [built("w2", 4.9)], why), []);
+  assert.deepEqual(stairsTooLow([a], [], [{ way: "w1", why: "indoors" }]), []);
 });

@@ -11,7 +11,9 @@ import numpy as np
 
 WALLS = Path(__file__).resolve().parents[1] / "pipeline/walls"
 sys.path[:0] = [str(WALLS / "fit"), str(WALLS)]
-from side_grade import CARRY_M, COVER_M, carry, lay, lowest_returns, side_grade
+from side_grade import (
+    CARRY_M, COVER_M, carry, from_wall, lay, lowest_returns, side_grade, up_to_next, wall_position,
+)
 from solve import compile_library
 
 FOOT, BANK = 2.0, 7.0
@@ -162,6 +164,7 @@ class HiddenGround(unittest.TestCase):
             "ground": np.array([[[BANK, FOOT], [BANK, FOOT]]]),
             "active": np.array([True]),
             "elevated": np.array([False]),
+            "beside": np.array([0.0]),
         }
         xy = np.array(spots, float)
         away = np.hypot(xy[:, 0], np.maximum(xy[:, 1] - 4, 0))
@@ -185,8 +188,13 @@ class HiddenGround(unittest.TestCase):
         parts = {k: np.repeat(v, 2, 0) for k, v in {
             "laid": np.array([[0.0, 1]]), "rises": np.array([[False, True]]),
             "ground": np.array([[[BANK, FOOT]] * 2]), "active": np.array([True]),
-            "elevated": np.array([False])}.items()}
+            "elevated": np.array([False]), "beside": np.array([0.0])}.items()}
         self.assertEqual(self.laid([[0.5, 4.5]], 1.0, xy=corner, **parts), [FOOT])
+        # What else a block holds, and in what order, says nothing of the corner.
+        spur = np.array([[[0.0, -50], [4, -50]]])
+        parts3 = {k: np.repeat(v[:1], 3, 0) for k, v in parts.items()}
+        between = np.concatenate([corner[:1], spur, corner[1:]])
+        self.assertEqual(self.laid([[0.5, 4.5]], 1.0, xy=between, **parts3), [FOOT])
         apart = corner + [[[0, 0]], [[0, 1]]]
         self.assertEqual(self.laid([[0.5, 4.5]], 1.0, xy=apart, **parts), [1])
 
@@ -194,6 +202,135 @@ class HiddenGround(unittest.TestCase):
         self.assertEqual(self.laid([[0.5, 2]], 1.0), [1])
         self.assertEqual(self.laid([[0.5, 2]], 6.0, active=np.array([False])), [6])
         self.assertEqual(self.laid([[0.5, 2]], 6.0, elevated=np.array([True])), [6])
+
+    def test_up_to_where_the_wall_stands_the_ground_is_its_top(self):
+        """The wall stands 1.5 m up the bank from its line."""
+        spots = [[-0.5, 2], [-1.5, 2], [-6, 2], [0.5, 2], [-0.5, 9]]
+        none = {"laid": np.zeros((1, 2))}
+        z = self.laid(spots, 4.0, beside=np.array([-1.5]), **none)
+        self.assertEqual(z, [BANK, BANK, 4, 4, 4])
+        self.assertEqual(self.laid(spots, 4.0, **none), [4] * 5)
+
+    def test_past_where_the_wall_stands_what_is_laid_runs_on_evenly(self):
+        """The grade is laid 3 m out, and the strip beside it ends before."""
+        spots = [[-v, 2] for v in np.arange(0.5, 4, 0.1)]
+        firm = {"laid": np.ones((1, 2)), "rises": np.array([[True, True]])}
+        z = self.laid(spots, 4.0, beside=np.array([-0.5]), **firm)
+        self.assertLess(abs(np.diff(z)).max(), 0.3)
+
+    def test_where_the_wall_stands_under_a_bridge_nothing_rises(self):
+        under = {"laid": np.ones((1, 2)), "beside": np.array([-1.5])}
+        self.assertEqual(self.laid([[-0.5, 2]], 4.0, **under), [4])
+        self.assertEqual(self.laid([[-0.5, 2]], 9.0, **under), [BANK])
+
+
+class BesideItsLine(unittest.TestCase):
+    """A wall of stations one metre long, mapped along the north axis."""
+
+    def survey(self, steps, blind=0.0, tall=5.0):
+        """The ground returns where the wall stands `steps` metres off its line."""
+        height = np.where(BINS < np.reshape(steps, (-1, 1)), FOOT + tall, FOOT)
+        count = np.where(abs(BINS - np.reshape(steps, (-1, 1))) < blind, 0, 5)
+        return np.where(count > 0, height, np.nan), count
+
+    def found(self, height, count, way=None, retaining=None, length=None, next_wall=0, sides=None):
+        n = len(height)
+        north = np.arange(n)
+        raw = np.column_stack([0 * north, north, 0 * north, north + 1.0])
+        way = np.array(way or [0] * n)
+        if next_wall:  # A second wall, along the first one at that distance.
+            raw = np.vstack([raw, raw + [next_wall, 0, next_wall, 0]])
+            way, n = np.r_[way, way + 1], 2 * n
+            height, count = np.vstack([height] * 2), np.vstack([count] * 2)
+        plan = {"way": way, "length": np.array(length or [1.0] * n), "raw": raw}
+        kind = np.ones(n, bool) if retaining is None else np.array(retaining)
+        if sides is None:  # A step at the line, wherever the wall is.
+            sides = [[FOOT, BANK]] * n
+        return wall_position(plan, kind, np.array(sides, float), height, count) * 0.1
+
+    def test_a_wall_that_drifts_from_its_line_is_found(self):
+        """The survey sees nothing for 0.7 m on either side of the tall face."""
+        steps = np.linspace(0.5, 2.0, 40)
+        for tall in (2.0, 9.0):
+            for sign in (-1, 1):
+                got = self.found(*self.survey(sign * steps, 0.7, tall))
+                self.assertLess(abs(got - sign * steps).max(), 0.35)
+                self.assertLess(abs(np.diff(got)).max(), 0.25)
+
+    def test_a_wall_well_askew_to_its_line_is_found(self):
+        """Its step crosses 1.6 m in ten: no bin has it for more than 0.7 m."""
+        steps = np.linspace(-2.4, 2.4, 31)
+        got = self.found(*self.survey(steps))
+        self.assertTrue(got[[2, 6, 24, 28]].all())
+        self.assertLess(abs(got - steps)[4:-4].max(), 0.5)
+
+    def test_its_neighbours_outvote_a_station_that_reads_something_else(self):
+        steps = np.full(21, 1.5)
+        steps[10] = -2.0
+        height, count = self.survey(steps)
+        count[14] = 0  # A shrub hides all of this one.
+        np.testing.assert_allclose(self.found(height, count), 1.5, atol=0.11)
+
+    def test_where_nothing_steps_a_wall_stays_on_its_line(self):
+        self.assertFalse(self.found(*self.survey([1.5] * 20, tall=0.3)).any())
+        self.assertFalse(self.found(*self.survey([1.5] * 20), retaining=[False] * 20).any())
+
+    def test_a_step_that_is_barely_glimpsed_places_no_wall(self):
+        """Two bins of returns on either side: they fit one position alone."""
+        height, count = self.survey([1.0] * 20, tall=1.5)
+        self.assertTrue(self.found(height, count).all())
+        glimpsed = np.isin(BINS.round(1), (0.4, 0.5, 1.5, 1.6))
+        self.assertFalse(self.found(np.where(glimpsed, height, np.nan), count * glimpsed).any())
+
+    def test_what_lies_further_along_changes_nothing(self):
+        """So two blocks that see different parts of a wall agree on it."""
+        steps = 1.5 + 0.8 * np.sin(np.arange(60) / 4)
+        whole = self.found(*self.survey(steps))
+        part = self.found(*self.survey(steps[20:]))
+        np.testing.assert_array_equal(part[10:], whole[30:])
+        for before in (1 / 3, 77.7):
+            height, count = self.survey([-1.0, *steps])
+            both = self.found(height, count, way=[0] + [1] * 60, length=[before] + [1.0] * 60)
+            np.testing.assert_array_equal(both[1:], whole)
+
+    def test_the_ground_past_the_next_wall_is_not_this_one_s(self):
+        """Three walls side by side, with shelves of 1 and 2 m."""
+        raw = np.array([[0.0, 0, 0, 2], [1, 0, 1, 2], [-2, 0, -2, 2], [0, 2, 0, 4], [3, 2, 3, 4]])
+        clear = up_to_next({"raw": raw, "way": np.array([0, 1, 2, 0, 0])})
+        self.assertEqual(clear[0].tolist(), [2, 1])
+        self.assertEqual(clear[1, 0], 1)
+        self.assertTrue((clear[3] > 4.5).all())  # Its own line does not end it, bent back or not.
+
+    def test_a_wall_with_the_next_one_close_behind_it_stays_on_its_line(self):
+        """Past it there is no room to read a grade before the next wall."""
+        height, count = self.survey([1.0] * 20)
+        self.assertTrue(self.found(height, count, next_wall=4.0)[:20].all())
+        self.assertFalse(self.found(height, count, next_wall=3.0)[:20].any())
+        self.assertTrue(self.found(height, count, next_wall=-3.0)[:20].all())
+
+    def test_a_taller_wall_behind_it_does_not_hide_it(self):
+        height = np.tile(FOOT + 1.2 * (BINS > 1) + 5.0 * (BINS > 3.6), (20, 1))
+        at = self.found(height, np.full(height.shape, 5), next_wall=3.6)[:20]
+        self.assertTrue((abs(at - 1) <= 0.2).all(), at)
+
+    def test_a_low_wall_is_not_the_taller_bank_behind_it(self):
+        """Only where the ground at its line steps by a metre does it move."""
+        bank = self.survey([2.0] * 40)
+        sides = [[FOOT, FOOT + 0.8]] * 20 + [[FOOT, FOOT + 1.2]] * 20
+        got = self.found(*bank, sides=sides)
+        self.assertFalse(got[:18].any())
+        self.assertTrue(got[22:].all())
+        sides[30] = [FOOT, FOOT]  # One station alone does not decide it.
+        np.testing.assert_array_equal(self.found(*bank, sides=sides), got)
+
+    def test_a_wall_on_its_line_stays_there(self):
+        self.assertFalse(self.found(*self.survey([0.2] * 20)).any())
+
+    def test_the_samples_count_from_the_wall(self):
+        """On the side it stands on. The other side counts from the line."""
+        row, off = np.arange(7)[None], np.arange(-3, 4)
+        self.assertEqual(from_wall(row, off, np.array([2])).tolist(), [[0, 1, 2, 3, 6, 6, 6]])
+        self.assertEqual(from_wall(row, off, np.array([-1]), empty=-9).tolist(), [[-9, 0, 1, 3, 4, 5, 6]])
 
 
 if __name__ == "__main__":

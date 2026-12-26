@@ -49,6 +49,10 @@ test("a species name by one rule: genus and epithet, a hybrid's x, cultivars and
   assert.equal(variant("Corymbia ficifolia :: Red Flowering Gum"), "red_flowering_gum");
   assert.equal(variant("Eucalyptus ficifolia"), "red_flowering_gum");
   assert.equal(variant("Ficus nitida :: Laurel Fig"), "indian_laurel_fig");
+  for (const text of ["Cupressus macrocarpa", "Hesperocyparis macrocarpa"]) assert.equal(variant(text), "monterey_cypress");
+  assert.equal(variant("Arbutus ‘Marina’ :: Hybrid Strawberry Tree"), "marina_strawberry_tree");
+  assert.equal(variant("Arbutus unedo 'Compacta'"), "strawberry_tree");
+  for (const text of ["Arbutus", "Arbutus spp.", "Arbutus 'Other'", "Arbutus menziesii", "Prunus"]) assert.equal(variant(text), null, text);
   // A California sycamore is no London plane, a sycamore maple no plane at all, a genus alone no species.
   for (const text of ["Platanus racemosa :: California Sycamore", "Acer pseudoplatanus :: Sycamore Maple", "Platanus 'Colombia'", "Metrosideros spp ::"]) assert.equal(variant(text), null, text);
   // Every asset is a study in the repository, each name it answers to read back to it, no name twice.
@@ -128,7 +132,7 @@ test("the map's trees joined to the inventory's: each the other's nearest within
     position_from: "map", species_from: "inventory", map_key: "n1", inventory_id: "A", apart_m: 2, flags: [],
   });
   // n2 and B: 1 cm too far apart: two trees, each with its own species.
-  assert.deepEqual([by.get("n2").species_from, by.get("n2").variant, by.get("n2").inventory_id], ["map:species", null, null]);
+  assert.deepEqual([by.get("n2").species_from, by.get("n2").variant, by.get("n2").inventory_id], ["map:species", "coast_live_oak", null]);
   assert.deepEqual([by.get("inventory:B").position_from, by.get("inventory:B").variant], ["inventory", "victorian_box"]);
   // C is nearest n4, and n4 nearest C: n3 (whose nearest is C too) stays the map's alone.
   assert.equal(by.get("n4").inventory_id, "C");
@@ -139,7 +143,7 @@ test("the map's trees joined to the inventory's: each the other's nearest within
   assert.deepEqual([by.get("n6").flags, by.get("n6").variant], [["species_differs"], "southern_magnolia"]);
   // An inventory record without a species: the map's species stays, the inventory's trunk joins it.
   assert.deepEqual([by.get("n7").species_from, by.get("n7").variant, by.get("n7").dbh_cm, by.get("n7").inventory_id], ["map:species", "southern_magnolia", 12.7, "G"]);
-  assert.deepEqual(counts, { map: 7, inventory: 7, matched: 4, stacked: 2, with_variant: 7, with_species: 8, trees: 10 });
+  assert.deepEqual(counts, { map: 7, inventory: 7, matched: 4, stacked: 2, with_variant: 8, with_species: 8, trees: 10 });
   assert.deepEqual(trees.map((t) => t.source_key), ["inventory:B", "inventory:D", "inventory:E", "n1", "n2", "n3", "n4", "n5", "n6", "n7"]);
   // The same list from any order of either source.
   assert.deepEqual(mergeTrees([...MAP].reverse(), { reader: DATASF_STREET_TREES, records: [...RECORDS].reverse() }).trees, trees);
@@ -212,8 +216,9 @@ test("the tree kind: added at the end of the kind table, its variants the studie
   const pick = (tags) => chooseVariant(kind, tags, null);
   assert.deepEqual(pick({ natural: "tree", species: "Lophostemon confertus :: Brisbane Box" }), { variant: "brisbane_box", index: TREE_ASSETS.findIndex((a) => a.variant === "brisbane_box"), form: "tag", why: "species=Lophostemon confertus :: Brisbane Box", not_read: [] });
   assert.deepEqual([pick({ natural: "tree" }).variant, pick({ natural: "tree" }).form], ["unknown", "guess"]);
-  const plum = pick({ natural: "tree", species: "Prunus cerasifera :: Cherry Plum" });
-  assert.deepEqual([plum.variant, plum.form, plum.not_read], ["unknown", "guess", ["species=Prunus cerasifera :: Cherry Plum"]]);
+  assert.equal(pick({ natural: "tree", species: "Prunus cerasifera :: Cherry Plum" }).variant, "cherry_plum");
+  const plum = pick({ natural: "tree", species: "Prunus domestica" });
+  assert.deepEqual([plum.variant, plum.form, plum.not_read], ["unknown", "guess", ["species=Prunus domestica"]]);
   // An inventory's ids sort with the map's: before them, as text.
   assert.deepEqual(["n10", "inventory:2", "w1", "n9", "inventory:10"].sort(compareIds), ["inventory:10", "inventory:2", "n9", "n10", "w1"]);
 });

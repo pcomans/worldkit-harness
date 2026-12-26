@@ -540,6 +540,7 @@ export function classify(feature) {
     return {
       kind: "barrier",
       barrier_class: tags.barrier,
+      ...(tags.barrier === "fence" && tags.fence_type === "chain_link" && { chain_link: true }),
       height_m: tagged ?? defaults.height_m,
       height_rule: tagged ? "osm_height" : "default",
       thickness_m: defaults.thickness_m,

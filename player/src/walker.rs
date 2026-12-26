@@ -94,7 +94,7 @@ impl Look {
 }
 
 #[derive(Component)]
-struct Body;
+pub(crate) struct Body;
 
 /// Held for good: asking for a file nobody holds loads it again, and replaces what came from it.
 #[derive(Resource)]
@@ -363,7 +363,8 @@ pub fn follow(
 
 /// On the avatar's animation player.
 #[derive(Component)]
-struct Clips {
+pub(crate) struct Clips {
+    drive: AnimationNodeIndex,
     idle: AnimationNodeIndex,
     /// With the speed each was made for, m/s.
     walk: (AnimationNodeIndex, f32),
@@ -375,10 +376,12 @@ fn dress(
     mut commands: Commands,
     avatar: Res<Avatar>,
     gltfs: Res<Assets<Gltf>>,
+    finishes: Option<Res<crate::finish::Finishes>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     server: Res<AssetServer>,
     bare: Option<Single<Entity, (With<Body>, Without<WorldAssetRoot>)>>,
     player: Option<Single<Entity, (With<AnimationPlayer>, Without<Clips>)>>,
-    bones: Query<(&Name, &AnimationTargetId)>,
+    bones: Query<(&Name, &AnimationTargetId, &Transform)>,
     mut clips: ResMut<Assets<AnimationClip>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
 ) -> Result {
@@ -389,14 +392,28 @@ fn dress(
         return Ok(());
     };
     if let Some(body) = bare {
+        let Some(finishes) = finishes else { return Ok(()) };
+        // Keep the skin and clothing colours baked into the vertices and the shirt artwork.
+        for (part, finish) in [("m019_body", "cloth"), ("m019_head", "skin")] {
+            let mut material = gltf
+                .named_materials
+                .get(part)
+                .and_then(|m| m.path())
+                .and_then(|path| server.get_handle(format!("{path}/std")))
+                .and_then(|handle| materials.get_mut(&handle))
+                .ok_or_else(|| format!("the avatar lacks its {part} material"))?;
+            if material.base_color_texture.is_none() {
+                *material = finishes.tint(finish, material.clone());
+            }
+        }
         let scene = gltf.default_scene.clone().ok_or("the avatar has no scene")?;
         commands.entity(*body).insert(WorldAssetRoot(scene));
     }
     let Some(player) = player else { return Ok(()) };
     let hips = bones
         .iter()
-        .find(|(name, _)| name.as_str() == "Bip01 Pelvis")
-        .map(|(_, id)| *id)
+        .find(|(name, ..)| name.as_str() == "Bip01 Pelvis")
+        .map(|(_, id, _)| *id)
         .ok_or("the avatar has no hips")?;
     let clip = |name: &str| {
         gltf.named_animations
@@ -407,12 +424,35 @@ fn dress(
     };
     let [idle, mut walk, mut run] = [clip("Idle")?, clip("Walk")?, clip("Run")?];
     let paces = (in_place(&mut walk, hips), in_place(&mut run, hips));
-    let (graph, nodes) = AnimationGraph::from_clips([idle, walk, run].map(|c| clips.add(c)));
+    // Build a still pose from the same skeleton before its first animated frame.
+    let mut drive = AnimationClip::default();
+    for (name, id, rest) in &bones {
+        let Some(joint) = name.strip_prefix("Bip01 ") else {
+            continue;
+        };
+        let constant = Interval::new(0., 1.).unwrap();
+        drive.add_curve_to_target(
+            *id,
+            AnimatableCurve::new(
+                animated_field!(Transform::rotation),
+                ConstantCurve::new(constant, rest.rotation * seated(joint)),
+            ),
+        );
+        drive.add_curve_to_target(
+            *id,
+            AnimatableCurve::new(
+                animated_field!(Transform::translation),
+                ConstantCurve::new(constant, rest.translation),
+            ),
+        );
+    }
+    let (graph, nodes) = AnimationGraph::from_clips([idle, walk, run, drive].map(|c| clips.add(c)));
     commands.entity(*player).insert((
         AnimationGraphHandle(graphs.add(graph)),
         AnimationTransitions::new(),
         Clips {
             idle: nodes[0],
+            drive: nodes[3],
             walk: (nodes[1], paces.0),
             run: (nodes[2], paces.1),
         },
@@ -448,20 +488,65 @@ fn in_place(clip: &mut AnimationClip, hips: AnimationTargetId) -> f32 {
     travel.length() * 0.01 / length
 }
 
-fn animate(
+/// Bend the hips and knees toward the pedals and bring the hands to the rim.
+/// The left and right limbs have mirrored local axes on the avatar.
+fn seated(joint: &str) -> Quat {
+    let Some((side, limb)) = joint.split_once(' ') else {
+        return Quat::IDENTITY;
+    };
+    let sign = if side == "L" { 1.0 } else { -1.0 };
+    let z = |degrees: f32| Quat::from_rotation_z(degrees.to_radians());
+    let y = |degrees: f32| Quat::from_rotation_y((sign * degrees).to_radians());
+    match limb {
+        "Thigh" => z(94.) * y(-12.),
+        "Calf" => z(-66.),
+        "Foot" => z(-18.),
+        "UpperArm" => y(27.) * z(-46.),
+        "Forearm" => z(-37.),
+        finger if finger.starts_with("Finger") && !finger.starts_with("Finger0") => z(32.),
+        _ => Quat::IDENTITY,
+    }
+}
+
+pub(crate) fn animate(
     time: Res<Time>,
     look: Res<Look>,
     walker: Single<(&Walker, Option<&KinematicCharacterControllerOutput>, &mut Visibility)>,
     body: Single<(&mut Transform, &mut Flight), With<Body>>,
     avatar: Option<Single<(&mut AnimationPlayer, &mut AnimationTransitions, &Clips)>>,
+    mut pack: Query<&mut Visibility, (With<jetpack::Pack>, Without<Walker>)>,
     mut aloft_s: Local<f32>,
 ) {
     let (walker, output, mut visibility) = walker.into_inner();
-    visibility.set_if_neq(if look.fixed || look.close || walker.driving {
+    for mut gear in &mut pack {
+        gear.set_if_neq(if walker.driving {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
+    }
+    visibility.set_if_neq(if look.fixed || (look.close && !walker.driving) {
         Visibility::Hidden
     } else {
         Visibility::Inherited
     });
+    let (mut body, mut flight) = body.into_inner();
+    if walker.driving {
+        *aloft_s = 0.;
+        *flight = Flight::default();
+        if let Some(avatar) = avatar {
+            let (mut player, mut transitions, clips) = avatar.into_inner();
+            if transitions.get_main_animation() != Some(clips.drive) {
+                player.stop_all();
+                *transitions = AnimationTransitions::new();
+                transitions
+                    .play(&mut player, clips.drive, std::time::Duration::ZERO)
+                    .repeat();
+            }
+        }
+        return;
+    }
+    body.scale = Vec3::ONE;
     let across = Vec3::new(walker.velocity.x, 0.0, walker.velocity.z);
     let speed = across.length();
     // A step or a kerb leaves the ground for a frame or two: that is not flight.
@@ -473,7 +558,6 @@ fn animate(
     let aloft = *aloft_s > 0.12;
     let dt = time.delta_secs();
     let toward = |now: &mut f32, target: f32, rate: f32| *now += (target - *now) * (1.0 - (-rate * dt).exp());
-    let (mut body, mut flight) = body.into_inner();
     toward(&mut flight.aloft, aloft as u8 as f32, 8.0);
     if !aloft && flight.aloft < 0.01 {
         flight.aloft = 0.0;
@@ -515,6 +599,10 @@ fn animate(
         s if s > 0.3 => (clips.walk.0, s / clips.walk.1),
         _ => (clips.idle, 1.0),
     };
+    if transitions.get_main_animation() == Some(clips.drive) {
+        player.stop_all();
+        *transitions = AnimationTransitions::new();
+    }
     if transitions.get_main_animation() != Some(clip) {
         transitions
             .play(&mut player, clip, std::time::Duration::from_millis(180))
@@ -528,6 +616,44 @@ fn animate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_driver_stays_visible_and_returns_to_standing_on_exit() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<Look>()
+            .add_systems(Update, animate);
+        let person = app
+            .world_mut()
+            .spawn((
+                Walker {
+                    velocity: Vec3::ZERO,
+                    driving: true,
+                    flying: false,
+                    entered: true,
+                    held: None,
+                    landing: false,
+                },
+                Visibility::Hidden,
+            ))
+            .id();
+        let body = app
+            .world_mut()
+            .spawn((Body, Flight::default(), Transform::from_scale(Vec3::splat(0.82))))
+            .id();
+        let gear = app.world_mut().spawn((jetpack::Pack, Visibility::Inherited)).id();
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(person), Some(&Visibility::Inherited));
+        assert_eq!(app.world().get::<Visibility>(gear), Some(&Visibility::Hidden));
+        app.world_mut().get_mut::<Walker>(person).unwrap().driving = false;
+        app.update();
+        assert_eq!(app.world().get::<Visibility>(gear), Some(&Visibility::Inherited));
+        assert_eq!(app.world().get::<Transform>(body).unwrap().scale, Vec3::ONE);
+        assert_eq!(
+            app.world().get::<Transform>(body).unwrap().translation,
+            Vec3::NEG_Y * HALF_HEIGHT
+        );
+    }
 
     #[test]
     fn a_walk_in_place_ends_where_it_began_and_keeps_its_sway() {

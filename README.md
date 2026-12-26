@@ -14,12 +14,12 @@ its effort on the buildings and details that make a place recognizable.
 | ![Plain pale blocks line Market Street. The Ferry Building at the end is a bare block with a stepped tower](https://worldkit.build/gallery/market-street-1.jpg) | ![The same street with windows and brick on the building at the right. The Ferry Building and the tower at the left are still plain](https://worldkit.build/gallery/market-street-2.jpg) |
 | Plain shapes from map outlines and heights | A short record adds windows and materials. Some are estimates |
 | **With hero buildings** | **With lived-in streets** |
-| ![The same street with the clock and arches of the Ferry Building, the tan Southern Pacific Building at the right and the Hyatt Regency at the left](https://worldkit.build/gallery/market-street-3.jpg) | ![The same street with worn asphalt, lane markings, crosswalks and rows of street trees leading to the Ferry Building](https://worldkit.build/gallery/market-street-4.jpg) |
-| Landmarks get detailed models of their own | Trees, lane markings and worn pavement. Preview of what the player gets next |
+| ![The same street with the clock and arches of the Ferry Building, the tan Southern Pacific Building at the right and the Hyatt Regency at the left](https://worldkit.build/gallery/market-street-3.jpg) | ![The same street from farther along, with leafy street trees on both sides, subway entrances, lane markings and crosswalks leading to the Ferry Building and its clock tower](https://worldkit.build/gallery/market-street-4.jpg) |
+| Landmarks get detailed models of their own | Trees, lane markings and worn pavement |
 
-*Market Street to the Ferry Building, San Francisco, from the same spot in
-the game. The trees nearest the camera are left out of the last picture to
-keep the view open. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+*Market Street to the Ferry Building, San Francisco, in the game. The
+last picture was taken in the live game, about 30 meters farther along,
+because a street tree now blocks the first spot. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 Elevation: USGS 3D Elevation Program.*
 
 **[Build your hometown](docs/HOMETOWN.md)** ·

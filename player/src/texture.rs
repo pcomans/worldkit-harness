@@ -28,7 +28,7 @@ impl AssetLoader for Map {
         // A colour is stored bent to the eye, other maps are not.
         let colour = matches!(
             format,
-            Some(ktx2::Format::BC1_RGBA_SRGB_BLOCK | ktx2::Format::R8G8B8A8_SRGB)
+            Some(ktx2::Format::BC1_RGBA_SRGB_BLOCK | ktx2::Format::BC3_SRGB_BLOCK | ktx2::Format::R8G8B8A8_SRGB)
         );
         let mut image = ktx2_buffer_to_image(&bytes, CompressedImageFormats::BC, colour)?;
         image.asset_usage = RenderAssetUsages::RENDER_WORLD;

@@ -1009,7 +1009,7 @@ export function quarterBarriers(barriers, quarter, lower = 0) {
       const lines = clipToRect(plan, rect)
         .map((line) => withoutShortSteps(line.map(([x, y]) => [round3(x), round3(topAt(run.line, [x, y]) - run.height_m - lower), round3(-y)])))
         .filter((line) => line.length >= 2);
-      return lines.length > 0 ? [{ source_key: barrier.source_key, barrier_class: barrier.barrier_class, height_m: round3(run.height_m + lower), thickness_m: barrier.thickness_m, lines }] : [];
+      return lines.length > 0 ? [{ source_key: barrier.source_key, barrier_class: barrier.barrier_class, ...(barrier.chain_link && { chain_link: true }), height_m: round3(run.height_m + lower), thickness_m: barrier.thickness_m, lines }] : [];
     });
   });
 }

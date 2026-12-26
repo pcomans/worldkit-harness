@@ -1,7 +1,7 @@
 //! [Study] Worn, marked and furnished streets (tools/street-study).
 //!
-//! The player brings what all streets are made of: ground textures, waves and models. The world
-//! brings what is drawn from its own map: a small plan of paint and wear for each near tile, and
+//! The player brings ground textures, waves and the basic street kit. The world streams detail models and
+//! finishes alongside a small plan of paint and wear for each near tile, and
 //! the lists of what stands where. The build's meshes keep every edge and kerb: this gives their
 //! surfaces a material, and stands things on them.
 
@@ -120,7 +120,7 @@ fn made_of(name: &str) -> Option<(u32, [f32; 4], u32)> {
         "terrain" | SHORE => (3, [0.125, 0.119, 0.107, 0.93], 4),
         INFERRED_CLIFF => (3, [0.125, 0.119, 0.107, 0.93], 5),
         "area_grass" | "area_park" | "area_leisure" => (2, [0.055, 0.072, 0.024, 0.94], 3),
-        "area_landuse" => (2, [0.072, 0.068, 0.034, 0.95], 3),
+        "area_landuse" | "area_basin" => (2, [0.072, 0.068, 0.034, 0.95], 3),
         "area_wood" => (4, [0.060, 0.050, 0.036, 0.95], 4),
         "area_sand" => (3, [0.36, 0.30, 0.21, 0.95], 4),
         _ => return None,
@@ -138,7 +138,7 @@ pub fn cover(name: &str) -> Option<Cover> {
         "road_vehicle" => Cover::Road,
         "road_pedestrian" | "area_paved" | INFERRED_WALK => Cover::Paved,
         "area_grass" | "area_park" | "area_leisure" => Cover::Lawn,
-        "area_landuse" => Cover::Rough,
+        "area_landuse" | "area_basin" => Cover::Rough,
         "area_wood" | "area_sand" => Cover::Soil,
         "terrain" | SHORE | INFERRED_CLIFF => Cover::Unknown,
         _ => return None,
@@ -200,8 +200,26 @@ fn leave(mut commands: Commands, taken: Res<Taken>, parked: Query<(Entity, &Park
 
 struct Model {
     file: Handle<Gltf>,
+    retry_at: Option<f32>,
     /// Mesh, material and whether it is the car's own colour. None until the file is here, empty if it cannot be used.
     parts: Option<Vec<(Handle<Mesh>, Handle<StandardMaterial>, bool)>>,
+}
+
+impl Model {
+    fn load(server: &AssetServer, path: String) -> Self {
+        Self {
+            file: server
+                .load_builder()
+                .with_settings(|s: &mut GltfLoaderSettings| {
+                    // Add the world finish and its coordinates before sending the mesh to the GPU.
+                    s.load_meshes = RenderAssetUsages::MAIN_WORLD;
+                    s.load_materials = RenderAssetUsages::MAIN_WORLD;
+                })
+                .load(path),
+            retry_at: None,
+            parts: None,
+        }
+    }
 }
 
 /// The ground's materials, and the street maps on their way to them.
@@ -307,6 +325,7 @@ pub struct Study {
     maps: Maps,
     things: HashMap<TileId, Vec<Thing>>,
     models: HashMap<String, Model>,
+    detail: HashMap<String, String>,
     paints: Vec<Handle<StandardMaterial>>,
     wells: Wells,
     water: Handle<Water>,
@@ -325,6 +344,17 @@ impl Study {
     /// A model's meshes, their materials, and which of them are the car's own colour. None until it is here.
     pub fn parts(&self, name: &str) -> &[(Handle<Mesh>, Handle<StandardMaterial>, bool)] {
         self.models.get(name).and_then(|m| m.parts.as_deref()).unwrap_or(&[])
+    }
+
+    /// Only request the full geometry when a car of this kind comes close.
+    pub fn request_car(&mut self, server: &AssetServer, kind: &str) {
+        for suffix in ["hero", "hero-wheel"] {
+            let key = format!("{kind}-{suffix}");
+            self.models.entry(key).or_insert_with_key(|name| {
+                let digest = &self.detail[&format!("{name}.glb")];
+                Model::load(server, object(digest, "glb"))
+            });
+        }
     }
 
     /// Are street maps or models still on their way?
@@ -412,6 +442,13 @@ pub fn plugin(app: &mut App) {
                 .chain()
                 .run_if(resource_exists::<Study>),
         )
+        // Film cameras see parked cars too, even though they cannot drive one.
+        .add_systems(
+            Update,
+            crate::car::detail
+                .before(crate::stream::StreamSet)
+                .run_if(resource_exists::<Study>),
+        )
         .add_systems(Update, opened.run_if(resource_exists::<Opening>))
         // Gone before the physics runs: the car driven away stands in the same place.
         .add_systems(
@@ -434,6 +471,7 @@ pub struct Opening {
 struct Lists {
     things: Vec<Thing>,
     stones: Vec<Stone>,
+    detail: HashMap<String, String>,
 }
 
 /// What the player's own street files hold, but for the models, which come when they are needed.
@@ -472,8 +510,24 @@ async fn list<T: DeserializeOwned>(server: &AssetServer, name: Option<String>) -
 }
 
 async fn read_lists(server: AssetServer, streets: StreetLists) -> Result<Lists, Error> {
+    let things: Vec<Thing> = list(&server, streets.objects).await?;
+    let kinds: HashSet<_> = things
+        .iter()
+        .map(|thing| thing.kind.as_str())
+        .filter(|name| name.starts_with("car-"))
+        .chain([crate::car::DEFAULT_KIND])
+        .collect();
+    for kind in kinds {
+        for suffix in ["hero", "hero-wheel"] {
+            let name = format!("{kind}-{suffix}.glb");
+            if !streets.models.contains_key(&name) {
+                return Err(format!("world missing assets.streets.models[{name}]").into());
+            }
+        }
+    }
     Ok(Lists {
-        things: list(&server, streets.objects).await?,
+        things,
+        detail: streets.models,
         stones: list(&server, streets.rocks).await?,
     })
 }
@@ -549,6 +603,7 @@ async fn layers(pictures: Vec<Task<Result<Image, Error>>>, format: TextureFormat
 fn opened(
     mut commands: Commands,
     mut opening: ResMut<Opening>,
+    finishes: Option<Res<crate::finish::Finishes>>,
     world: Option<Res<World_>>,
     releases: Res<Assets<Release>>,
     server: Res<AssetServer>,
@@ -562,6 +617,7 @@ fn opened(
     let Some(release) = world.and_then(|w| releases.get(&w.0)) else {
         return;
     };
+    let Some(finishes) = finishes else { return };
     let Opening { files, lists } = &mut *opening;
     let lists = lists
         .get_or_insert_with(|| AsyncComputeTaskPool::get().spawn(read_lists(server.clone(), release.streets.clone())));
@@ -577,6 +633,7 @@ fn opened(
                 files,
                 lists,
                 sea.0.clone(),
+                &finishes,
                 &server,
                 &mut images,
                 &mut materials,
@@ -590,7 +647,9 @@ fn opened(
             );
             commands.insert_resource(sea);
             commands.insert_resource(study);
-            commands.insert_resource(Verge::new(&mut meshes, &mut materials));
+            commands.insert_resource(Verge::new(&mut meshes, |material| {
+                materials.add(finishes.tint("grass", material))
+            }));
         }
         Err(e) => {
             error!("the street files cannot be read: {e}. `--streets off` plays without them");
@@ -604,6 +663,7 @@ impl Study {
         files: Files,
         lists: Lists,
         water: Handle<Water>,
+        finishes: &crate::finish::Finishes,
         server: &AssetServer,
         images: &mut Assets<Image>,
         materials: &mut Assets<StandardMaterial>,
@@ -612,6 +672,13 @@ impl Study {
     ) -> Self {
         let mut things: HashMap<TileId, Vec<Thing>> = default();
         let mut models: HashMap<String, Model> = default();
+        for part in ["body", "wheel"] {
+            let name = format!("{}-{part}", crate::car::DEFAULT_KIND);
+            models.insert(
+                name.clone(),
+                Model::load(server, format!("streets://models/{name}.glb")),
+            );
+        }
         for (id, mut thing) in lists.things.into_iter().enumerate() {
             thing.id = id;
             let names = if thing.kind.starts_with("car-") {
@@ -622,17 +689,9 @@ impl Study {
                 vec![thing.kind.clone()]
             };
             for name in names {
-                models.entry(name).or_insert_with_key(|name| Model {
-                    // Drawn only: once it is with the graphics card, nothing here reads it again.
-                    file: server
-                        .load_builder()
-                        .with_settings(|s: &mut GltfLoaderSettings| {
-                            s.load_meshes = RenderAssetUsages::RENDER_WORLD;
-                            s.load_materials = RenderAssetUsages::RENDER_WORLD;
-                        })
-                        .load(format!("streets://models/{name}.glb")),
-                    parts: None,
-                });
+                models
+                    .entry(name)
+                    .or_insert_with_key(|name| Model::load(server, format!("streets://models/{name}.glb")));
             }
             for level in FURNISHED..=FINEST {
                 let id = TileId::containing(level, DVec2::new(thing.lon, thing.lat));
@@ -640,12 +699,15 @@ impl Study {
             }
         }
         let (colours, relief) = (images.add(files.colours), images.add(files.relief));
-        let mut plain = |r, g, b| {
-            materials.add(StandardMaterial {
-                base_color: Color::linear_rgb(r, g, b),
-                perceptual_roughness: 0.9,
-                ..default()
-            })
+        let mut plain = |kind, r, g, b| {
+            materials.add(finishes.tint(
+                kind,
+                StandardMaterial {
+                    base_color: Color::linear_rgb(r, g, b),
+                    perceptual_roughness: 0.9,
+                    ..default()
+                },
+            ))
         };
         let wells = Wells {
             soil: (0..4).map(|v| meshes.add(well_soil(v))).collect(),
@@ -668,8 +730,8 @@ impl Study {
                     direction: None,
                 },
             }),
-            edge: (meshes.add(well_edge()), plain(0.15, 0.145, 0.13)),
-            stakes: (meshes.add(stakes()), plain(0.17, 0.10, 0.055)),
+            edge: (meshes.add(well_edge()), plain("mineral", 0.15, 0.145, 0.13)),
+            stakes: (meshes.add(stakes()), plain("wood", 0.17, 0.10, 0.055)),
         };
         Self {
             rocks: (!lists.stones.is_empty()).then(|| Rocks::new(lists.stones, server, materials)),
@@ -682,16 +744,20 @@ impl Study {
                 coming: vec![],
             },
             things,
+            detail: lists.detail,
             models,
             paints: CAR_COLOURS
                 .iter()
                 .map(|(_, [r, g, b])| {
-                    materials.add(StandardMaterial {
-                        base_color: Color::linear_rgb(*r, *g, *b),
-                        perceptual_roughness: 0.42,
-                        reflectance: 0.35,
-                        ..default()
-                    })
+                    materials.add(finishes.tint(
+                        "paint",
+                        StandardMaterial {
+                            base_color: Color::linear_rgb(*r, *g, *b),
+                            perceptual_roughness: 0.42,
+                            reflectance: 0.35,
+                            ..default()
+                        },
+                    ))
                 })
                 .collect(),
         }
@@ -726,14 +792,35 @@ fn dress(
 fn arrive(
     mut commands: Commands,
     mut study: ResMut<Study>,
+    time: Res<Time<Real>>,
     files: Res<Assets<Gltf>>,
     meshes: Res<Assets<GltfMesh>>,
+    mut geometry: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    finishes: Res<crate::finish::Finishes>,
     server: Res<AssetServer>,
 ) {
     if study.models.values().all(|m| m.parts.is_some()) {
         return;
     }
-    for (name, model) in study.models.iter_mut().filter(|(_, m)| m.parts.is_none()) {
+    let Study { models, detail, .. } = &mut *study;
+    for (name, model) in models.iter_mut().filter(|(_, m)| m.parts.is_none()) {
+        // A transient failure fetching a world model leaves the near car in place.
+        if server.load_state(&model.file).is_failed()
+            && let Some(digest) = detail.get(&format!("{name}.glb"))
+        {
+            let now = time.elapsed_secs();
+            match model.retry_at {
+                None => {
+                    error!("the street model {name} could not be loaded; asking again in {RETRY_S} s");
+                    model.retry_at = Some(now + RETRY_S);
+                }
+                Some(at) if now >= at => *model = Model::load(&server, object(digest, "glb")),
+                _ => {}
+            }
+            continue;
+        }
         if server.recursive_dependency_load_state(&model.file).is_failed() {
             error!("the street model {name} cannot be read: it is left out");
             commands.trigger(crate::IncompleteScene);
@@ -756,16 +843,56 @@ fn arrive(
                 let material = p
                     .material
                     .as_ref()
-                    .and_then(|made| gltf.materials.iter().position(|m| m == made))
-                    .and_then(|index| server.get_handle(format!("streets://models/{name}.glb#Material{index}/std")));
-                let Some(material) = material else {
+                    .and_then(|made| made.path())
+                    .and_then(|path| server.get_handle(format!("{path}/std")))
+                    .and_then(|handle| materials.get(&handle))
+                    .cloned();
+                let group = gltf
+                    .named_materials
+                    .iter()
+                    .find(|(_, handle)| Some(*handle) == p.material.as_ref());
+                let (Some(material), Some((group, _)), Some(mut mesh)) = (material, group, geometry.remove(&p.mesh))
+                else {
                     error!(
                         "street model {name}, mesh {mesh_index}, primitive {primitive_index} has no usable material"
                     );
                     commands.trigger(crate::IncompleteScene);
                     continue;
                 };
-                parts.push((p.mesh.clone(), material, own == p.material.as_ref()));
+                mesh.asset_usage = RenderAssetUsages::RENDER_WORLD;
+                // Preserve artwork and its UVs, including the stop sign face.
+                if let Some(map) = &material.base_color_texture {
+                    let Some(mut image) = images.get_mut(map) else {
+                        error!("street model {name} has lost its {group} texture");
+                        commands.trigger(crate::IncompleteScene);
+                        continue;
+                    };
+                    image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+                    parts.push((geometry.add(mesh), materials.add(material), false));
+                    continue;
+                }
+                let finish = match group.as_ref() {
+                    "paint" | "paint_dark" | "frame" | "band" | "cabinet" | "green" => "paint",
+                    "glass" | "windshield" | "screen" => "glass",
+                    "black" | "rubber" => "rubber",
+                    "bright" | "alloy" | "steel" | "lock" | "back" => "zinc",
+                    "concrete" => "mineral",
+                    "amber" | "tail_lamp" | "lamp_red" | "lamp_green" | "lamp_amber" => "lens",
+                    "upholstery" => "cloth",
+                    "dark" | "head" | "panel" | "housing" | "liner" => "polymer",
+                    other => {
+                        error!("street model {name} has no finish for {other}");
+                        commands.trigger(crate::IncompleteScene);
+                        continue;
+                    }
+                };
+                let coloured = own == p.material.as_ref();
+                crate::finish::project(&mut mesh);
+                if coloured && name.starts_with("car-") {
+                    crate::car::road_spray(&mut mesh);
+                }
+                let material = materials.add(finishes.tint(finish, material));
+                parts.push((geometry.add(mesh), material, coloured));
             }
         }
         if parts.is_empty() {
@@ -816,6 +943,9 @@ fn stand(
             }
             let whole = whole.id();
             if car && *finest {
+                commands
+                    .entity(whole)
+                    .insert(crate::car::Detail::new(&thing.kind, paint.clone()));
                 commands.spawn((
                     Collider::cuboid(0.93, 0.72, 2.35),
                     Transform::from_xyz(0.0, 0.74, 0.0),
@@ -839,6 +969,9 @@ fn stand(
                         range.clone(),
                         ChildOf(whole),
                     ));
+                    if car && i == 0 {
+                        part.insert(crate::car::Near);
+                    }
                     if !finest {
                         part.insert(NotShadowCaster);
                     }
@@ -1155,6 +1288,14 @@ mod tests {
             .iter()
             .any(|i| i.as_ref().is_some_and(|i| !images.contains(i)));
         (waits, street.about.mapped == 1)
+    }
+
+    #[test]
+    fn stormwater_basins_follow_the_ground_while_ponds_do_not() {
+        assert!(matches!(cover("area_basin"), Some(Cover::Rough)));
+        assert_eq!(made_of("area_basin"), made_of("area_landuse"));
+        assert!(!is_ground("area_water"));
+        assert!(made_of("area_water").is_none());
     }
 
     #[test]

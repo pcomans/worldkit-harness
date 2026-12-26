@@ -203,12 +203,11 @@ blue (2026-12-19).
 
 ## Textures
 
-[Hosted players](PUBLISHING.md) fetch the imported base color and normal
-maps in the device format and the lossless roughness map on first use.
-The asset index supplies their digests, scale and roughness mean.
-
-Every swatch but glass and frame is drawn textured (PHP-318; the owner,
-2026-12-08: "All in on fal"; glass and frame "Yes, both flat"). The texture
+[Hosted players](PUBLISHING.md) fetch maps on first use. The world asset
+index supplies their digests and scale. Glass and frames retain vertex
+colours, modulated by shared surface detail. The palette lists these and
+the street, vehicle and character finishes separately under `finishes`.
+Each other building swatch has a dedicated texture set. The texture
 sets are installed at `assets/textures/swatches/<id>/`: `basecolor.png`,
 `normal.png` (OpenGL, green up) and `roughness.png` (white rough), each
 1024² and tileable, from fal PATINA, dialled to the swatch (its colour's
@@ -226,10 +225,10 @@ set without one, a missing map, a set for a flat or unknown swatch, a
 texture.json naming another swatch or no tile size, a roughness mean more
 than 0.01 off the palette's (and, read pixel by pixel in the tests, a
 roughness map whose mean is not texture.json's: an inverted map). Publishing
-compresses each used set with its smaller sizes: base colour as BC1 in sRGB,
+compresses each used set with its smaller sizes, using sRGB BC1 for opaque colour, BC3 for translucent colour,
 normal map as BC5, roughness as BC1 ([PUBLISHING.md](PUBLISHING.md)). A map's
 sides must be multiples of 4, or publishing stops. The player reads a build's
-own PNGs as they are. The library contains 180 sets.
+own PNGs as they are.
 `tools/swatch-textures.mjs` copies a dialled run in.
 
 - **In the tiles:** a building file's surface in a textured swatch is the
@@ -241,8 +240,7 @@ own PNGs as they are. The library contains 180 sets.
   Swatches `glass.0` through `glass.5` use tinted panes with dark backing
   (`glass`), including the catalogue's generated windows. No new
   `glass_look` value is needed. Rebuild tiles after changing the swatch.
-  SECOND-PATH(PHP-338): two ways a look part is drawn (glass and frame
-  flat).
+  Shared finishes keep glass transparent where the look calls for it.
 - **The plain boxes** (`building` in `assets/materials.json`, no look) are
   drawn in `massing.default`'s set (`"swatch": "massing.default"`; its
   colour and roughness checked equal to the palette's). Plain gables

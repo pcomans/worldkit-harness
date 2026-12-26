@@ -7,9 +7,12 @@ pins again, as described in [world storage](WORLD_STORAGE.md#assets).
 
 The game draws each tree the build places (docs/CHUNK_FORMAT.md, Street
 objects, Trees) with one of a few models of its species, exported from the
-species' study (`studies/<species>`, a seeded Blender generator). They live
-in the build's `assets/trees/`. The build chooses models by
-variant. The [player](../player/README.md) reads the chosen GLB on first use and
+study named in [the registry](../pipeline/lib/tree-species.mjs).
+A study can grow one species (e.g. [Monterey cypress](../studies/monterey-cypress))
+or take the variant as an argument after the seed and output directory
+([street trees](../studies/street-trees)). Both use the same Blender export.
+The build chooses models by variant. The world host publishes the required
+files by hash. The player package contains no tree models. The [player](../player/README.md) reads the chosen GLB on first use and
 checks its SHA-256.
 
 ## What is in `assets/trees/`

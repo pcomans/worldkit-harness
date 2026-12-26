@@ -529,5 +529,5 @@ export function farBarrier(record, level) {
     const { distance, t } = offSegment(plan(line[k]), plan(line[a]), plan(line[b]));
     return Math.max(distance / across, Math.abs(line[k][1] - (line[a][1] + t * (line[b][1] - line[a][1]))) / up);
   }).map(([x, y, z]) => [x, round3(y - 2 * up), z]));
-  return { source_key: record.source_key, barrier_class: record.barrier_class, height_m: round3(record.height_m + 2 * up), thickness_m: record.thickness_m, lines };
+  return { source_key: record.source_key, barrier_class: record.barrier_class, ...(record.chain_link && { chain_link: true }), height_m: round3(record.height_m + 2 * up), thickness_m: record.thickness_m, lines };
 }

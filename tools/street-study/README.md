@@ -1,10 +1,11 @@
 # Street files
 
-Lived-in streets have two halves, both kept in
-[worldkit-assets](https://github.com/pcomans/worldkit-assets/tree/main/streets):
+Street files live in
+[worldkit-assets](https://github.com/pcomans/worldkit-assets/tree/main):
 
-- **What every world shares:** ground textures, waves, and the models of cars
-  and street furniture. The player carries these, from `player/streets`.
+- **What every world shares:** ground textures, waves, near and far cars, and street furniture. The player carries these, from `player/streets`.
+- **World detail** includes the close car bodies and wheels in `models/cars/`
+  and shared finishes in `textures/swatches/finish.*` at the asset repository root.
 - **What is drawn from one place's map:** the painted tiles, `index.json`,
   `objects.json` and `rocks.json`. The world that pins them stages them in its
   build's `assets/streets`, publishes them and streams them, so painting
@@ -51,7 +52,7 @@ and need not get the same picture twice.
 ## Regenerating source assets
 
 Needs `osmium`, `cwebp`, Node, and Python with numpy, scipy, pillow and shapely.
-`OUT` is the folder, `ORIGINALS` holds the kept ones.
+`OUT` is the asset checkout’s `streets/` folder. `ORIGINALS` holds the kept files.
 
 ```sh
 osmium extract -b <west>,<south>,<east>,<north> -s smart <region>.osm.pbf -o area.osm.pbf
@@ -61,9 +62,11 @@ python tools/street-study/paint.py roads.json "$OUT" <west> <south> <east> <nort
 python tools/street-study/rocks.py area.geojsonl "$OUT"
 node tools/street-study/waves.mjs waves.png
 cwebp -exact -sharp_yuv -q 80 -alpha_q 80 waves.png -o "$OUT/waves.webp"
-node tools/street-study/cars.mjs <treasure-island>/tools/lib/street-car-kit.mjs "$OUT/models"
 python tools/street-study/ground.py "$ORIGINALS/ground" "$OUT"
+mkdir -p "$OUT/models" "$OUT/../models/cars"
 cp "$ORIGINALS"/models/*.glb "$OUT/models/"
+node tools/street-study/cars.mjs <treasure-island>/tools/lib/street-car-kit.mjs "$OUT/models"
+mv "$OUT"/models/car-*-hero.glb "$OUT"/models/car-*-hero-wheel.glb "$OUT/../models/cars/"
 cwebp -exact -sharp_yuv -q 80 -alpha_q 80 "$ORIGINALS/boulder.png" -o "$OUT/boulder.webp"
 ```
 

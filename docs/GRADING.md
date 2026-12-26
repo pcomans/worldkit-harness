@@ -1797,7 +1797,7 @@ Owner-agreed principle (2026-11-13): a spot goes on this list only where a
 general rule cannot solve it. It is a standing list any later work can add
 to, not a phase. Every build writes it, one file beside its other outputs
 (`todo.json`, unsolved.mjs), and prints a summary; it repeats no fact the
-build computes elsewhere. Ten kinds, for now:
+build computes elsewhere. Eleven kinds, for now:
 
 - `tunnel_mouth`: a tunnel's end in the place (tunnels are not drawn: a
   gap, the ground road ending square at the mouth), id
@@ -1866,6 +1866,12 @@ build computes elsewhere. Ten kinds, for now:
   `ground_on_stairs:<flight>`. Read after the mapped walls have reshaped the
   ground, on a graded build; earth against the flight's sides and ends does
   not count. It always fails.
+- `stairs_too_low`: a flight whose ground climbs less than 6 cm for each step
+  the map counts (`step_count`), id `stairs_too_low:<flight>`, built or left
+  out as too flat (read as the 0.3 m it may climb at most): an end of it
+  belongs on something the survey does not show, a terrace or a floor. Joined
+  flights with the same count share it, and are read together. Size, how much
+  more its steps would climb. It always fails.
 
 Ids are built from map ids alone, never from positions or lengths, so they
 stay the same from build to build while the map's ways do; a way split,
@@ -1886,7 +1892,7 @@ largest vertical step across one field cell in it).
 **What fails the build.** Until the place accepts it: every
 `road_moved_too_far` and `ground_moved_too_far`; a `tunnel_mouth`,
 `bridge_end`, `retaining_wall` or `road_under_structure` whose size is
-past `max_move_m`; a `sidewalk_in_hole` deeper than that, or a `ground_on_wall` past it; a `retaining_wall` whose `missing_wall_m` is
+past `max_move_m`; a `sidewalk_in_hole` deeper than that, or a `ground_on_wall` past it; every `ground_on_stairs` and `stairs_too_low`; a `retaining_wall` whose `missing_wall_m` is
 `max_move_m` or more (a drop with nothing built to hold it; its accept
 states that step as `step_m`, and fails again when the step grows past it
 by more than 0.1 m); and any item with a `problem` (a covered stretch longer

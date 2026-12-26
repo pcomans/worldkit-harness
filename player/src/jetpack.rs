@@ -24,6 +24,9 @@ pub fn plugin(app: &mut App) {
     );
 }
 
+#[derive(Component)]
+pub(crate) struct Pack;
+
 /// The joints that flight bends, each with its turn at rest.
 #[derive(Component)]
 struct Rig {
@@ -84,7 +87,9 @@ fn fit(
     bones: Query<(&Name, &Transform, &GlobalTransform)>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    finishes: Option<Res<crate::finish::Finishes>>,
 ) -> Result {
+    let Some(finishes) = finishes else { return Ok(()) };
     for avatar in &bare {
         let Some(wearer) = parents.iter_ancestors(avatar).find(|e| wearers.contains(*e)) else {
             continue;
@@ -104,12 +109,15 @@ fn fit(
         let place = bones.get(back)?.2.affine().inverse() * wearers.get(wearer)?.affine();
         let pack = commands
             .spawn((
+                Pack,
                 Transform::from_matrix(place.into()),
                 Visibility::default(),
                 ChildOf(back),
             ))
             .id();
-        for (mesh, material) in shape() {
+        for (mut mesh, material) in shape() {
+            crate::finish::project(&mut mesh);
+            let material = finishes.tint(if material.metallic > 0.25 { "zinc" } else { "polymer" }, material);
             commands.spawn((
                 Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(materials.add(material)),
@@ -119,13 +127,16 @@ fn fit(
         // A pale core within a wide blue flame. Light adds up, so neither hides what is behind it.
         for (radius, length, color) in [(0.052, 0.62, [0.10, 0.32, 1.0]), (0.03, 0.34, [0.9, 0.95, 1.0])] {
             let cone = meshes.add(Cone::new(radius, 1.0).mesh().resolution(20).anchor(ConeAnchor::Base));
-            let glow = materials.add(StandardMaterial {
-                base_color: LinearRgba::rgb(color[0], color[1], color[2]).into(),
-                unlit: true,
-                alpha_mode: AlphaMode::Add,
-                cull_mode: None,
-                ..default()
-            });
+            let glow = materials.add(finishes.tint(
+                "lens",
+                StandardMaterial {
+                    base_color: LinearRgba::rgb(color[0], color[1], color[2]).into(),
+                    unlit: true,
+                    alpha_mode: AlphaMode::Add,
+                    cull_mode: None,
+                    ..default()
+                },
+            ));
             for side in [-1.0, 1.0] {
                 commands.spawn((
                     Flame {

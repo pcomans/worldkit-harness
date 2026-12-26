@@ -8,6 +8,10 @@ import shapely as sh
 import triangle
 from scipy.spatial import cKDTree
 
+# A corner of the ground this close to the pavement is at its edge. The edge is
+# drawn some millimetres beside the fitted one, along which the road is read.
+EDGE_M = 0.02
+
 
 def weights(distance):
     t = np.clip((8.0 - distance) / 6.5, 0.0, 1.0)
@@ -218,6 +222,7 @@ class Surface:
         active = self.model["active"] & ~self.model["elevated"]
         self.guides(self.model["xy"], active, track, scope)
         self.half = self.model["width"][self.stations] / 2
+        self.beside = self.model["beside"][self.stations]
         left, right = self.model["ground"][self.stations].mean(1).T
         self.drop = left - right
         self.blocks = [
@@ -299,8 +304,12 @@ class Surface:
 
     def outside_walls(self, roads):
         """The pavement without what lies inside a wall's body: a road that
-        ends on top of a wall reaches past the wall's middle line."""
+        ends on top of a wall reaches past the wall's middle line. Where the
+        wall stands back from its line, up the bank, its body reaches there."""
         body = sh.buffer(self.lines.geometries, self.half)  # Round ends close a bend.
+        back = np.where(self.beside * self.drop < 0, self.beside, 0)
+        strip = sh.buffer(self.lines.geometries, -back, single_sided=True)
+        body = sh.union(body, strip)
         roads = np.array(roads, object)
         i, j = sh.STRtree(body).query(roads, predicate="intersects")
         for k in np.unique(i):
@@ -328,7 +337,8 @@ class Surface:
 
         A road holds the ground on its own side of a wall alone. Past the
         wall the ground is at another level, however near it is in plan.
-        The pavement's own points stay with it at every wall.
+        The pavement's own points stay with it at every wall, and so do those
+        that all but touch it (EDGE_M).
         """
         # Same half-metre collar and fade as a bank meeting a bridge.
         gap = np.full(len(xy), self.blend)
@@ -340,7 +350,7 @@ class Surface:
                 apart = np.unique(self.lines.query(way, predicate="intersects")[0])
                 i, way = np.delete(i, apart), np.delete(way, apart)
             np.minimum.at(gap, i, sh.length(way))
-        gap[self.roads.query(points, predicate="dwithin", distance=1e-6)[0]] = 0
+        gap[self.roads.query(points, predicate="dwithin", distance=EDGE_M)[0]] = 0
         t = np.clip((gap - 0.5) / (self.blend - 0.5), 0, 1)
         return t * t * (3 - 2 * t)
 

@@ -50,11 +50,14 @@ HTTPS address ending in `/channels/v1.json`. Either can be set as
 `WK_WORLD_CHANNEL` instead. Downloaded files are checked and kept in the
 system's cache folder, 4 GB at most.
 
-What all streets are made of (ground textures, models of cars and street
-furniture) comes with the player: `node tools/world-assets.mjs install` puts
-it in `player/streets/`. What is painted on them and stands on them comes with
-the world, from `assets/streets/` of a build. `--streets off` plays without
-either.
+The player carries ground textures and the basic car and street furniture
+models in `player/streets/`. The world supplies paint and object placement
+in `assets/streets/`, material maps in `assets/textures/swatches/`, and
+close car bodies and wheels in `assets/models/cars/`. The player requests
+a kind of car within 25 m, switches the whole car to full detail within
+9 m, and switches back beyond 10 m. The driven car keeps its full detail.
+The basic car stays visible while both files arrive. `--streets off` disables
+street dressing and uses the simple driveable car.
 
 | Option | What it does |
 | --- | --- |

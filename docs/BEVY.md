@@ -20,6 +20,15 @@ comment above each patch says what it is for.
 `wesl`, which Bevy uses to put shaders together, is patched there too,
 straight from its own repository.
 
+So is `wgpu`, through which Bevy draws, from branch `worldkit-30.0.2` of
+[pcomans/wgpu](https://github.com/pcomans/wgpu/tree/worldkit-30.0.2): the
+release with a fix that frees dropped buffers and textures in browsers at
+once. It is [gfx-rs/wgpu#11527](https://github.com/gfx-rs/wgpu/pull/11527)
+with our addition, [gfx-rs/wgpu#11576](https://github.com/gfx-rs/wgpu/pull/11576).
+The code is for browsers only. The patch goes with the first `wgpu` that has
+both and that Bevy asks for. As in the Bevy fork, the branch takes the other
+`wgpu` crates from crates.io.
+
 The fork has:
 
 - **`main`**: Bevy's `main`, exactly. Nothing of ours is on it, so it can
@@ -94,6 +103,8 @@ lacks. These are tied to the version of Bevy:
 
 - `bevy` itself, named twice in `player/Cargo.toml`, `bevy_rapier3d` with
   `rapier3d`, and `wgpu-types`;
+- the `wgpu` patch: Bevy's new version of `wgpu` either has both fixes, or
+  needs a branch of its own in the fork;
 - the `wesl` patch: it can go once Bevy asks for a `wesl` release that has the
   fix;
 - our shaders, `player/src/*.wesl`;
@@ -102,6 +113,6 @@ lacks. These are tied to the version of Bevy:
   [bevyengine/bevy#26780](https://github.com/bevyengine/bevy/pull/26780) is in
   the release.
 
-Both fixes in the fork are about memory in the browser, and no test here
+The fixes in both forks are about memory in the browser, and no test here
 notices when one is missing. [SAFARI.md](SAFARI.md) has the figures to
 compare with and how they were measured.

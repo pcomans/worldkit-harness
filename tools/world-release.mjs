@@ -106,8 +106,11 @@ function completed(directory) {
 /** The pin of the assets a joined build was made with. A build that lacks a file it ships is refused. */
 function shippedPin(directory, files) {
   const pin = json(member(directory,"places/assets.lock.json"));
-  const [wrong] = Object.entries(shipped(pin)).find(([name,sha]) => files.assets[name] !== sha) ?? [];
-  if (wrong) throw Error("The build does not hold the pinned asset "+wrong+". Build the world again");
+  for (const [name,expected] of Object.entries(shipped(pin))) {
+    const actual = files.assets[name];
+    if (actual === undefined) throw Error(`Missing pinned asset out/assets/${name} from places/assets.lock.json`);
+    if (actual !== expected) throw Error(`out/assets/${name}: expected ${expected} from places/assets.lock.json, got ${actual}`);
+  }
   return pin;
 }
 
@@ -116,9 +119,11 @@ function shippedPin(directory, files) {
 function previewCandidate(directory,receipt) {
   const {place,flags,verdict,data} = receipt;
   const log = readFileSync(member(directory,"build.out.log"),"utf8");
-  if (!verdict || buildResult(1,log).verdict !== verdict || verdict.includes("in the cells built") ||
-      !flags.includes("--grade") || flags.some(arg => arg.startsWith("--cells")))
-    throw Error("Expected a completed full graded build with its failure verdict");
+  if (!verdict || buildResult(1,log).verdict !== verdict)
+    throw Error("Expected the same failure verdict in complete.json and build.out.log");
+  if (verdict.includes("in the cells built") || flags.some(arg => arg.startsWith("--cells")))
+    throw Error("A preview must cover the whole place. A --cells selection covers only part of it");
+  if (!flags.includes("--grade")) throw Error("Preview requires --grade in complete.json");
   const source = member(directory,"places/"+place);
   const pin = json(member(source,"downloads.lock.json"));
   if (pin.sources !== fileDigest(member(source,"sources.json"))) throw Error("Changed sources.json");
@@ -129,7 +134,7 @@ function previewCandidate(directory,receipt) {
     throw Error("Changed preview acquisition");
   const files = {assets:inventory(member(directory,"out/assets")),tiles:inventory(member(directory,"out/tiles"))};
   const asset = shippedPin(directory,files);
-  const needsPin = name => /^((trees|textures)\/.+\.(glb|png)$|streets\/)/u.test(name);
+  const needsPin = name => /^((trees|textures|models)\/.+\.(glb|png)$|streets\/)/u.test(name);
   if (!Object.keys(asset.files).length || Object.keys(files.assets).some(name => needsPin(name) && !Object.hasOwn(asset.files,name)))
     throw Error("Changed preview asset");
   const release = {assets:asset.commit,downloads:digest(JSON.stringify(pin)),files};

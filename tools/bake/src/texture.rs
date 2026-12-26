@@ -65,7 +65,9 @@ fn compress(kind: Kind, picture: &Picture) -> Result<Vec<u8>, String> {
             "{width} by {height}: a compressed texture's sides are multiples of 4"
         ));
     }
+    let transparent = matches!(kind, Kind::Basecolor) && picture.texels.chunks_exact(4).any(|pixel| pixel[3] != 255);
     let (from, to, space) = match kind {
+        Kind::Basecolor if transparent => (Format::R8G8B8A8_SRGB, Format::BC3_SRGB_BLOCK, ColorSpace::Srgb),
         Kind::Basecolor => (Format::R8G8B8A8_SRGB, Format::BC1_RGBA_SRGB_BLOCK, ColorSpace::Srgb),
         Kind::Normal => (Format::R8G8B8A8_UNORM, Format::BC5_UNORM_BLOCK, ColorSpace::Linear),
         // Bevy reads roughness from green and metalness from blue.
@@ -94,7 +96,11 @@ fn compress(kind: Kind, picture: &Picture) -> Result<Vec<u8>, String> {
         desc: FormatDesc {
             format: from,
             color_space: space,
-            alpha: AlphaMode::Opaque,
+            alpha: if transparent {
+                AlphaMode::Straight
+            } else {
+                AlphaMode::Opaque
+            },
         },
     };
     let settings = ConvertSettings {
@@ -112,6 +118,25 @@ fn compress(kind: Kind, picture: &Picture) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wire_keeps_its_openings_and_filtered_coverage() {
+        let mut picture = Picture {
+            width: 16,
+            height: 16,
+            texels: [150, 150, 150, 0].repeat(256),
+        };
+        for pixel in picture.texels.chunks_exact_mut(8) {
+            pixel[3] = 255;
+        }
+        let made = compress(Kind::Basecolor, &picture).unwrap();
+        let word = |i| u32::from_le_bytes(made[i..i + 4].try_into().unwrap());
+        assert_eq!(word(12), 138); // BC3 sRGB
+        let last = word(80 + (word(40) as usize - 1) * 24) as usize;
+        // The last mip covers equal parts wire and air.
+        let [a, b] = [made[last], made[last + 1]];
+        assert!(a.abs_diff(128) <= 3 || b.abs_diff(128) <= 3);
+    }
 
     #[test]
     fn a_map_is_compressed_with_all_its_smaller_copies() {

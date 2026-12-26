@@ -10,7 +10,7 @@ import { canonicalMultiPolygon, ribbonParts } from "../pipeline/lib/geometry.mjs
 import { gradedField } from "../pipeline/lib/ground-field.mjs";
 import { DEFAULT_LIMITS } from "../pipeline/lib/pavement-ways.mjs";
 import { findStructures } from "../pipeline/lib/structures.mjs";
-import { ACCEPT_MARGIN_M, KINDS, structureSpots, unsolvedSpots } from "../pipeline/lib/unsolved.mjs";
+import { ACCEPT_MARGIN_M, KINDS, failReason, structureSpots, unsolvedSpots } from "../pipeline/lib/unsolved.mjs";
 import { movesOverLimit } from "../pipeline/lib/way-check.mjs";
 import { suspectedWalls } from "../pipeline/lib/wall-steps.mjs";
 import { fitWays } from "../pipeline/lib/way-fit.mjs";
@@ -84,17 +84,19 @@ test("every kind of unsolved spot is listed; a decision flips its status; a stal
     { id: "sidewalk_in_hole:w13", kind: "sidewalk_in_hole", at: [5, 5], size_m: 0.4 },
     { id: "ground_on_wall:w14", kind: "ground_on_wall", at: [5, 5], size_m: 0.4 },
     { id: "ground_on_stairs:w15", kind: "ground_on_stairs", at: [5, 5], size_m: 0.4 },
+    { id: "stairs_too_low:w16", kind: "stairs_too_low", at: [5, 5], size_m: 5.9, rise_m: 1.3, step_count: 40 },
   ];
   const open = unsolvedSpots(items, {}, 0.5);
   assert.deepEqual(KINDS.filter((kind) => open.counts[kind].open > 0), KINDS);
   assert.ok(open.items.every((i) => i.status === "open"));
   // Open, the road moved too far fails the build.
-  assert.deepEqual(open.failing.map((i) => i.id), ["road_moved_too_far:w1", "ground_moved_too_far:w12", "road_under_structure:w11:w3", "ground_on_stairs:w15"]);
+  assert.deepEqual(open.failing.map((i) => i.id), ["road_moved_too_far:w1", "ground_moved_too_far:w12", "road_under_structure:w11:w3", "ground_on_stairs:w15", "stairs_too_low:w16"]);
   assert.ok(open.failing.every((i) => typeof i.failing === "string" && i.failing.length > 0), JSON.stringify(open.failing));
   // Decisions: accepting the move lets it pass; a decision on the water flips its status; one for a spot gone is reported.
   const decisions = {
     "road_moved_too_far:w1": { decision: "accept", reason: "the road was rebuilt since the survey", date: "2026-11-13", size_m: Math.abs(over[0].largest_move_m) },
     "ground_on_stairs:w15": { decision: "accept", reason: "made up", date: "2026-11-13", size_m: 0.4 },
+    "stairs_too_low:w16": { decision: "accept", reason: "made up", date: "2026-11-13", size_m: 5.9 },
     "odd_water:w9": { decision: "leave as ground", reason: "test", date: "2026-11-13" },
     "odd_water:w404": { decision: "flatten", reason: "test", date: "2026-11-13" },
     "road_under_structure:w11:w3": { decision: "accept", size_m: 1.5 },
@@ -170,4 +172,9 @@ test("a sidewalk in a hole deeper than the move limit fails until decided; a sha
   const hole = (size_m) => unsolvedSpots([{ id: "sidewalk_in_hole:w1", kind: "sidewalk_in_hole", at: [0, 0], size_m }], {}, 2).failing.map((item) => item.id);
   assert.deepEqual(hole(4.9), ["sidewalk_in_hole:w1"]);
   assert.deepEqual(hole(1.9), []);
+});
+
+test("a flight too low for its mapped steps always fails, and says both", () => {
+  const item = { id: "stairs_too_low:w1", kind: "stairs_too_low", at: [0, 0], size_m: 5.9, rise_m: 1.3, step_count: 40 };
+  assert.match(failReason(item, 8), /1\.3 m.*40 steps/u);
 });

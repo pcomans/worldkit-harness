@@ -55,6 +55,15 @@ outlive its measurement files. Any additional fetch fields or a
    and the ground at its two sides. That ground is the survey's own ground
    returns within two metres of the wall, because the elevation raster smears
    a step. Where there are none, the raster serves from 1.5 metres out.
+   A mapped line can run beside its wall. Then, on the side the wall stands
+   on, the ground is read from the wall on, up to 2.7 metres from the line:
+   where the survey's ground steps, as the stations within five metres agree.
+   A wall within 0.3 metres of its line, or with less than 2.5 metres to the
+   next mapped wall behind it, stays on its line. So does one whose own line
+   shows no step of a metre: it can be a low wall at the foot of a taller
+   bank. Every wall is still drawn on
+   its line, and the ground between the line and the step is brought to the
+   grade of the side it lies on.
    Under a bridge the ground may be hidden altogether. Where the survey saw
    it at both ends of such a gap, on a straight stretch, at one grade and at
    most nine metres apart, the ground runs straight between them and a mound
@@ -84,7 +93,9 @@ within half a metre of the pavement or a tunnel cut also keeps its
 height. The fit gains weight up to two metres from that edge. A road
 does this on its own side of a wall alone: a road that ends on top of a
 wall leaves the ground at the wall's foot to the fit, unless its
-pavement reaches past the wall. The
+pavement reaches past the wall. Pavement between a wall's line and where the
+wall stands, up the bank, holds nothing there. A vertex within 2 cm of the
+pavement keeps its height at every wall: it is the pavement's edge. The
 triangles between vertices can still slope. Neighbouring tiles in the
 same build share these limits. A separate clearance check lets banks
 change beneath a high bridge. The ground at a wall's foot may also drop away

@@ -7,7 +7,15 @@ makes no claim to recover a bridge deck or a roof from a footprint.
 
 import numpy as np
 from estimator import fit
-from side_grade import carry, side_grade
+from side_grade import (
+    BINS,
+    carry,
+    from_wall,
+    ground_returns,
+    lowest_returns,
+    side_grade,
+    wall_position,
+)
 
 
 def dimensions(p, ledger):
@@ -45,18 +53,27 @@ def dimensions(p, ledger):
     }
 
 
-def predict(p, s, ledger, returns, lowest):
+def predict(p, s, ledger, profiles):
     """Produce every wall without crest estimates or host fits.
 
-    `returns` and `lowest`: the ground returns across each station, and the
-    lowest of all returns at its sides (side_grade.py)."""
+    `profiles`: the survey's returns across each station. A wall is drawn on
+    its mapped line, with the ground the survey shows at the two sides of the
+    wall itself (side_grade.py)."""
     recipe = dimensions(p, ledger)
     n = len(p["way"])
     off = s["offset"]
+    returns = ground_returns(profiles)
+    at_line, _ = side_grade(s["dem"], off, *returns)
+    bins = wall_position(p, recipe["kind"], at_line, *returns)
+    # The side the wall stands on is read past it, the other one at its line.
+    profiles = from_wall(profiles, BINS, bins, empty=-1000000)
+    coarse = np.rint(bins * 0.1 / (off[1] - off[0])).astype(int)
+    dem, span = (from_wall(s[k], off, coarse) for k in ("dem", "span"))
     # Physical left and right, in the order of the signed map transect.
-    sides, seen = side_grade(s["dem"], off, *returns)
+    sides, seen = side_grade(dem, off, *ground_returns(profiles))
     under = [(off * side >= 0.5) & (off * side <= 2) for side in (-1, 1)]
-    hidden = np.column_stack([s["span"][:, near].any(1) for near in under])
+    hidden = np.column_stack([span[:, near].any(1) for near in under])
+    lowest = lowest_returns(profiles)
     sides, carried, laid, rises = carry(p, sides, seen, hidden, lowest)
     if not np.isfinite(sides).all():
         raise ValueError(
@@ -116,5 +133,6 @@ def predict(p, s, ledger, returns, lowest):
         carried=carried,
         laid=laid,
         rises=rises,
+        beside=bins * 0.1,
     )
     return f

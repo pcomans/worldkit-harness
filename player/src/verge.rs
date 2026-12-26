@@ -149,9 +149,9 @@ pub struct Verge {
 }
 
 impl Verge {
-    pub fn new(meshes: &mut Assets<Mesh>, materials: &mut Assets<StandardMaterial>) -> Self {
+    pub fn new(meshes: &mut Assets<Mesh>, mut add: impl FnMut(StandardMaterial) -> Handle<StandardMaterial>) -> Self {
         let mut green = |r, g, b| {
-            materials.add(StandardMaterial {
+            add(StandardMaterial {
                 base_color: Color::linear_rgb(r, g, b),
                 perceptual_roughness: 0.85,
                 reflectance: 0.2,
@@ -236,6 +236,7 @@ pub fn grow(
 /// A square metre of tufts one unit tall. The colours vary about the material's own.
 fn blades(seed: u32, tufts: u32, each: u32, half_width: f32, bent: bool) -> Mesh {
     let (mut points, mut normals, mut colours, mut indices) = (vec![], vec![], vec![], vec![]);
+    let mut uv = Vec::new();
     let mut count = 0;
     let mut random = || {
         count += 1;
@@ -265,6 +266,7 @@ fn blades(seed: u32, tufts: u32, each: u32, half_width: f32, bent: bool) -> Mesh
                 for way in if wide > 0.0 { &[-1.0, 1.0][..] } else { &[0.0] } {
                     let at = middle + side * half_width * wide * *way;
                     points.push([at.x, t * size, at.y]);
+                    uv.push([root.x + way * half_width * wide, root.y - t * size * 0.12]);
                     normals.push(up.to_array());
                     let light = hue * shade * (0.75 + 0.35 * t);
                     colours.push([light.x, light.y, light.z, 1.0]);
@@ -285,6 +287,7 @@ fn blades(seed: u32, tufts: u32, each: u32, half_width: f32, bent: bool) -> Mesh
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colours)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
         .with_inserted_indices(Indices::U32(indices))
 }
 
@@ -370,7 +373,7 @@ mod tests {
     #[test]
     fn grass_is_pending_until_the_last_nearby_patch_has_grown() {
         let mut app = App::new();
-        let verge = Verge::new(&mut Assets::default(), &mut Assets::default());
+        let verge = Verge::new(&mut Assets::default(), |_| Handle::default());
         app.insert_resource(verge)
             .init_resource::<Viewer>()
             .add_systems(Update, grow);

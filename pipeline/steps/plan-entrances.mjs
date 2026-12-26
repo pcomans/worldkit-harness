@@ -1,6 +1,6 @@
 import { intersect } from "../lib/booleans.mjs";
 import { belowGround } from "../lib/classify.mjs";
-import { pieceMesh } from "../lib/pieces.mjs";
+import { alongFace } from "../lib/tunnel-front.mjs";
 import { round3 } from "../lib/util.mjs";
 
 // The same clear footprint bounds both the canopy and the pavement.
@@ -93,33 +93,33 @@ export function planEntrances({ features, inPlace, height, roads, buildings, ope
       invented: "closed escalator, landing, rails, canopy and pavement",
     };
     const pavement = { id: "road:apron:" + id, polygon: footprint };
-    const blend = { origin: a, n, d, top, runLength, rear: length + BACK };
+    const blend = { origin: a, n, d, top, s: [-FRONT, 0, runLength, length + BACK], u: [CUT_HALF_WIDTH, HALF_WIDTH] };
     wells.push({ opening, report, footprint, pavement, blend,
       solids: wellSolids({ at, length: runLength, top, depth, rise, bottom }) });
   }
   return wells;
 }
 
-// Work on the shared vertices before checking and writing the ground.
-// Distances in the flight frame give the same result on either side of
+// Work on the shared vertices before checking and writing the ground: level
+// at `top` from s[1] to s[2] along and u[0] across, eased to the ground at
+// s[0], s[3] and u[1]. Distances in the opening's frame give the same result on either side of
 // a tile boundary. Leave the outer edge at its original elevation.
-export function blendEntrances(mesh, entrances) {
-  if (!entrances.length) return;
+export function blendAprons(mesh, aprons) {
+  if (!aprons.length) return;
   // Keep an independent partition boundary until triangulation. Merging
   // into the pedestrian layer earlier would let a lip triangle extend
   // across an entire intersecting sidewalk.
   for (const triangle of mesh.triangles) {
     if (triangle.key.startsWith("road:apron:")) triangle.key = "road:pedestrian";
   }
-  for (const { blend: { origin, n, d, top, runLength, rear } } of entrances) {
+  for (const { blend: { origin, n, d, top, s: [front, from, to, rear], u: [inner, outer] } } of aprons) {
     for (const vertex of mesh.vertices) {
       const x = vertex.point[0] / 1000 - origin[0], y = vertex.point[1] / 1000 - origin[1];
       const s = x * n[0] + y * n[1], u = Math.abs(x * d[0] + y * d[1]);
-      if (s <= -FRONT + SNAP || s >= rear - SNAP || u >= HALF_WIDTH - SNAP) continue;
-      const t = Math.max(0, -s / FRONT, (s - runLength) / (rear - runLength),
-        (u - CUT_HALF_WIDTH) / (HALF_WIDTH - CUT_HALF_WIDTH));
+      if (s <= front + SNAP || s >= rear - SNAP || u >= outer - SNAP) continue;
+      const t = Math.max(0, (from - s) / (from - front), (s - to) / (rear - to), (u - inner) / (outer - inner));
       // Keep the millimetre-rounded lip flush, even on a steep survey dip.
-      if (s >= -SNAP && s <= runLength + SNAP && u <= CUT_HALF_WIDTH + SNAP) vertex.height = top;
+      if (s >= from - SNAP && s <= to + SNAP && u <= inner + SNAP) vertex.height = top;
       else vertex.height = top + (vertex.height - top) * t;
     }
   }
@@ -127,15 +127,7 @@ export function blendEntrances(mesh, entrances) {
 
 function wellSolids({ at, length: L, top, depth, rise, bottom }) {
   const solids = [];
-  function extrude(lo, hi, outline, colour) {
-    // Face depth runs to the right in world [east, south] coordinates.
-    const world = s => {
-      const [east, north] = at(s, hi);
-      return [east, -north];
-    };
-    const face = { from: world(0), to: world(L), outline: outline.map(([s, z]) => [s, top + z]), depth: hi - lo };
-    solids.push(pieceMesh({ solids: [{ face, colour }] }));
-  }
+  const extrude = (lo, hi, outline, colour) => solids.push(alongFace(at, lo, hi, outline.map(([s, z]) => [s, top + z]), colour));
   function box(a, b, lo, hi, bottom, cap, colour) {
     extrude(
       lo,

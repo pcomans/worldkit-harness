@@ -70,3 +70,7 @@ wesl = { git = "https://github.com/webgpu-tools/wesl-rs", rev = "7372b438f6ce674
 bevy_pbr = { git = "https://github.com/pcomans/bevy", rev = "154463f591bf8fe85213f036c1823645e98b54bb" }
 # Bevy keeps 4 MB of books for every block of meshes, however small. On a phone that was 100 MB.
 bevy_render = { git = "https://github.com/pcomans/bevy", rev = "154463f591bf8fe85213f036c1823645e98b54bb" }
+# A browser frees dropped buffers and textures only when it gets round to it: flying over the city, nearly half
+# of the buffers were such leftovers. The branch is 30.0.2 with gfx-rs/wgpu#11527 and a fix to it. Goes with
+# the first wgpu that has both.
+wgpu = { git = "https://github.com/pcomans/wgpu", rev = "ace432757140b2c36cbe59993ab8eff7948e9719" }

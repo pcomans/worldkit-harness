@@ -24,9 +24,8 @@ export const ROUGHNESS_TOLERANCE = 0.01;
 // How far the measured mean of roughness.png may lie from texture.json's
 // roughness_mean (its record, rounded to 0.001).
 const MEAN_RECORD = 0.002;
-// SECOND-PATH(PHP-338): glass and frame swatches stay flat (vertex colour,
-// `glass`, `glass_clear` or `piece`) while every other swatch is textured; the owner, 2026-12-08:
-// "Yes, both flat" (windows and mullions, not wall surfaces).
+// Glass and frames carry their colour on vertices. The player combines it
+// with a shared finish instead of a dedicated set for each colour.
 export const FLAT_SWATCH_MATERIALS = Object.freeze(["glass", "frame"]);
 
 /** The tiles' material name of a textured swatch. */
@@ -99,7 +98,9 @@ export function readPng(bytes, where) {
  */
 export function readSwatchLibrary(palette, dir = SWATCH_DIR, { pixels = false } = {}) {
   const root = dir instanceof URL ? fileURLToPath(dir) : dir;
-  const byId = new Map(palette.swatches.map((s) => [s.id, s]));
+  // Shared finishes use the same maps and validation without adding building colour choices.
+  const sets = [...palette.swatches, ...(palette.finishes ?? [])];
+  const byId = new Map(sets.map((s) => [s.id, s]));
   const library = new Map();
   if (!existsSync(root)) throw new Error(`${root}: no texture sets (node tools/world-assets.mjs install puts the pinned ones there; docs/LOOKS.md, Textures)`);
   for (const name of readdirSync(root, { withFileTypes: true })) {
@@ -108,7 +109,7 @@ export function readSwatchLibrary(palette, dir = SWATCH_DIR, { pixels = false } 
     if (!s) throw new Error(`${join(root, name.name)}: ${name.name}: a texture set for no swatch of the palette`);
     if (FLAT_SWATCH_MATERIALS.includes(s.material)) throw new Error(`${join(root, name.name)}: ${name.name}: a texture set for a swatch drawn flat (glass and frame)`);
   }
-  for (const s of palette.swatches) {
+  for (const s of sets) {
     if (FLAT_SWATCH_MATERIALS.includes(s.material)) continue;
     const setDir = join(root, s.id);
     const file = join(setDir, "texture.json");
