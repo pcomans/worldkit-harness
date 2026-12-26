@@ -10,21 +10,26 @@ For an existing index, compare the survey IDs with `map_id` in the export.
 Reference hashes identify exact images without storing paths. A building
 absent from the index needs a record before it can be a query.
 
-## Local architectural index
+## Architectural index
 
 From the repository root, use the [discovery tool](../../../../tools/family-discovery.mjs).
-It stores one current description per OSM way or relation in
-`~/.worldkit-cache/family-discovery-v2.sqlite` (or under `WK_CACHE_ROOT`).
-The database is local to the machine and shared across worktrees.
-Keep the input JSONL or an export in private durable storage outside Git
-so the cache can be rebuilt without paying again. The tool makes no network
-calls.
+It stores one current description per OSM way or relation in Postgres on
+Neon, connected to our Vercel project, so every machine and cloud sandbox
+searches the same index. `vercel env run` passes the connection to the tool
+without writing it to disk. `vercel integration list` names the project the
+database belongs to. A sandbox has no Vercel login: pass it `DATABASE_URL`
+when you start it and run the tool directly. Vectors are kept as 32-bit
+floats. Keep the input JSONL or an export in private durable storage outside Git
+so the index can be rebuilt without paying again.
 
 ```sh
-node tools/family-discovery.mjs import records.jsonl
-node tools/family-discovery.mjs neighbors w123 8 --members "$PLACES/world/world"
-node tools/family-discovery.mjs neighbors
-node tools/family-discovery.mjs export
+npm ci
+PROJECT=<project>
+discover() { vercel env run --project "$PROJECT" -- node tools/family-discovery.mjs "$@"; }
+discover import records.jsonl
+discover neighbors w123 8 --members "$PLACES/world/world"
+discover neighbors
+discover export
 ```
 
 Import before searching. With no ID, search returns five neighbors per
@@ -58,7 +63,7 @@ For new embeddings the profile is Vercel AI Gateway’s
 `https://ai-gateway.vercel.sh/v1/embeddings` endpoint with
 `model` as above, `input` containing the exact texts and `encoding_format`
 set to `float`. Use the default dimensions and no task prefix. Pair each
-response with its input by index. Only the text needs to leave the machine.
+response with its input by index. Only the text goes to the model.
 Embedding requests are separate paid operations.
 
 Identical imports are idempotent. For a deliberate revision, import the
