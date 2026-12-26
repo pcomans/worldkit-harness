@@ -16,3 +16,6 @@ paths.local.sh
 /assets/trees/
 /assets/textures/swatches/
 /player/streets/
+
+# Compiled Python: it holds the paths of the machine that ran it.
+__pycache__/

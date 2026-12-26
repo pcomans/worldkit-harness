@@ -11,7 +11,7 @@ import numpy as np
 
 WALLS = Path(__file__).resolve().parents[1] / "pipeline/walls"
 sys.path[:0] = [str(WALLS / "fit"), str(WALLS)]
-from side_grade import side_grade
+from side_grade import CARRY_M, carry, lay, side_grade
 from solve import compile_library
 
 FOOT, BANK = 2.0, 7.0
@@ -64,6 +64,78 @@ class SideGrade(unittest.TestCase):
                  station.ctypes.data_as(ctypes.c_void_p), 1, ctypes.c_double(0.5),
                  out.ctypes.data_as(ctypes.c_void_p))
         self.assertEqual(np.flatnonzero(out[0, :, 0]).tolist(), [45 + 13])
+
+
+class HiddenGround(unittest.TestCase):
+    """A wall of stations one metre long. Left of it the bank, right the foot."""
+
+    def carried(self, seen, foot, hidden=True, **parts):
+        n = len(seen)
+        sides = np.column_stack((np.full(n, BANK), foot)).astype(float)
+        saw = np.column_stack((np.ones(n, bool), np.array(seen, bool)))
+        plan = {k: np.array(parts.get(k, [0] * n)) for k in ("way", "segment")}
+        plan["length"] = np.array(parts.get("length", [1.0] * n))
+        over = np.column_stack((np.broadcast_to(hidden, n),) * 2)
+        sides, which, laid = carry(plan, sides, saw, over)
+        self.assertFalse(which[:, 0].any() or laid[:, 0].any())
+        return sides[:, 1].tolist(), which[:, 1].tolist(), laid[:, 1].tolist()
+
+    def test_the_foot_runs_straight_through_under_a_bridge(self):
+        feet, which, laid = self.carried([1, 1, 0, 0, 0, 1], [2, 2, 6, 6, 6, 2.4])
+        np.testing.assert_allclose(feet, [2, 2.0, 2.1, 2.2, 2.3, 2.4])
+        self.assertEqual(which, [False, False, True, True, True, False])
+        self.assertEqual(laid[1:], [1] * 5)
+        self.assertTrue(0 < laid[0] < 1)
+
+    def test_what_is_not_known_stays_as_it_was(self):
+        far = [6] * int(CARRY_M)
+        for name, (seen, foot, more) in {
+            "no bridge over it": ([1, 0, 1], [2, 6, 2], {"hidden": False}),
+            "a bridge over the end": ([1, 0, 0, 1], [2, 6, 6, 2], {"hidden": [1, 1, 0, 0]}),
+            "two grades": ([1, 0, 1], [2, 6, 5], {}),
+            "seen on one side only": ([1, 0, 0], [2, 6, 6], {}),
+            "too far apart": ([1] + [0] * len(far) + [1], [2, *far, 2], {}),
+            "another wall": ([1, 0, 1], [2, 6, 2], {"way": [0, 0, 1]}),
+            "round a corner": ([1, 0, 1], [2, 6, 2], {"segment": [0, 1, 1]}),
+        }.items():
+            with self.subTest(name):
+                feet, which, laid = self.carried(seen, foot, **more)
+                self.assertEqual((feet, any(which), any(laid)), (foot, False, False))
+
+    def test_a_wall_elsewhere_changes_nothing(self):
+        """Fifteen stations of 0.6 m: exactly as far as the ground is carried."""
+        n = 16
+        wall = ([1] + [0] * (n - 2) + [1], [2] + [6] * (n - 2) + [2.1])
+        alone = self.carried(*wall, length=[0.6] * n)
+        self.assertTrue(any(alone[1]))
+        for before in np.linspace(1 / 3, 500, 40):
+            both = self.carried(
+                [1, *wall[0]], [2, *wall[1]], way=[0] + [1] * n, length=[before] + [0.6] * n
+            )
+            self.assertEqual([part[1:] for part in both], list(alone))
+
+    def laid(self, xy, z, **change):
+        f = {
+            "xy": np.array([[[0.0, 0], [0, 4]]]),
+            "laid": np.array([[0.0, 1.0]]),
+            "ground": np.array([[[BANK, FOOT], [BANK, FOOT]]]),
+            "active": np.array([True]),
+            "elevated": np.array([False]),
+        }
+        xy = np.array(xy, float)
+        away = np.hypot(xy[:, 0], np.maximum(xy[:, 1] - 4, 0))
+        z = np.full(len(xy), z)
+        return lay(xy, z, np.zeros(len(xy), int), away, f | change).tolist()
+
+    def test_the_mound_goes_at_the_foot_alone(self):
+        z = self.laid([[-0.5, 2], [0.5, 2], [1, 2], [2, 2], [3.5, 2], [0.5, 4.5]], 6.0)
+        self.assertEqual(z[:3] + z[4:], [6, FOOT, FOOT, 6, 6])
+        self.assertTrue(FOOT < z[3] < 6)
+
+    def test_ground_is_not_raised_and_a_wall_out_of_use_lays_none(self):
+        self.assertEqual(self.laid([[0.5, 2]], 1.0), [1])
+        self.assertEqual(self.laid([[0.5, 2]], 6.0, active=np.array([False])), [6])
+        self.assertEqual(self.laid([[0.5, 2]], 6.0, elevated=np.array([True])), [6])
 
 
 if __name__ == "__main__":

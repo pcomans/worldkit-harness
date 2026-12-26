@@ -5,6 +5,7 @@ import functools
 import numpy as np
 from blocks import unpack
 from field import home, read
+from side_grade import lay
 from smooth import ease
 from surface import height, readz, worldmesh
 
@@ -97,7 +98,11 @@ def correct(a, f, method):
             raise ValueError(method)
         body = correct(a, f, "adaptive")
         flank = correct(a, f, "sameContrast")
-        return (flank + (body - flank) * mix).astype(z.dtype)
+        mixed = flank + (body - flank) * mix
+        if "laid" in f:  # Walls from the map alone.
+            near = a["near"]
+            mixed[near] = lay(a["xy"][near], mixed[near], a["index"], a["distance"], f)
+        return mixed.astype(z.dtype)
     # Fixed positions from original map. Normal evaluation uses the fitted axis, with the original owner invariant.
     active = (
         (a["distance"] < 4.5)

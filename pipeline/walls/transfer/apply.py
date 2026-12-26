@@ -413,6 +413,9 @@ def assemble(run, context, records, label, outlines=None):
             "openings": "controlPlan" if key in mapped else "explicitGates",
             "roadContact": contact_record(mounted, i, length),
         }
+        if "carried" in model and model["carried"][i].any():
+            carried = model["carried"][i].any(1)
+            summary[key]["inferredGround"] = float(length[carried].sum())
         if bridges:
             summary[key]["roadContact"].update(
                 bridgeOutlines=bridges,

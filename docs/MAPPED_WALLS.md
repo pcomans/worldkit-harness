@@ -55,6 +55,11 @@ outlive its measurement files. Any additional fetch fields or a
    and the ground at its two sides. That ground is the survey's own ground
    returns within two metres of the wall, because the elevation raster smears
    a step. Where there are none, the raster serves from 1.5 metres out.
+   Under a bridge the ground may be hidden altogether. Where the survey saw
+   it at both ends of such a gap, on a straight stretch, at one grade and at
+   most nine metres apart, the ground runs straight between them and a mound
+   the raster has against the wall there is lowered to it. `inferredGround` records
+   those metres.
    Classified first returns inform the neighbouring
    terrain. The ordinary road grade and any authored geometry are still
    assembled by the place builder.

@@ -86,6 +86,17 @@ def refine(xy, h, indices, points, crease=None):
         near = code(opposite[near_edge])
         all_edges = indices[:, [[1, 2], [2, 0], [0, 1]]]
         active |= np.isin(code(all_edges), near).any(1)
+    if crease is not None and len(crease):
+        # A face can hold no sample and still lie across a line of the fit.
+        # Left as it is, it leans over the break from the crest to the foot.
+        inside = np.zeros(len(points), bool)
+        inside[i] = True
+        lines = sh.linestrings(points[crease[inside[crease].all(1)]])
+        edge = sh.STRtree(sh.linestrings(xy[perimeter(indices)]))
+        past = edge.query(lines, predicate="dwithin", distance=0.003)[0]
+        lines = np.delete(lines, np.unique(past))
+        faces = sh.STRtree(sh.polygons(old))
+        active[faces.query(lines, predicate="crosses")[1]] = True
     boundary = perimeter(indices[active])
     # Leave a few quantization units at seams and existing vertices. This
     # applies to the actual perimeter only, never to a discarded diagonal.

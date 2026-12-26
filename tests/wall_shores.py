@@ -8,7 +8,7 @@ import numpy as np
 import shapely as sh
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pipeline/walls/transfer"))
-from patch import DeckClearance, Surface
+from patch import DeckClearance, Surface, refine
 
 BANK, SEA, FITTED = 3.0, 1.0, 5.0
 
@@ -179,6 +179,38 @@ class DeckAtAWall(unittest.TestCase):
         surface.lines = sh.STRtree(sh.linestrings([[[0, 4], [4, 0]], [[4, 0], [8, 4]]]))
         surface.drop = np.array([5.0, 5.0])
         self.assertEqual(surface.at_foot(np.array([[4.0, -1.0]])).tolist(), [True])
+
+
+class Lines(unittest.TestCase):
+    def test_a_line_of_the_fit_is_kept_across_a_face_without_samples(self):
+        """Three cells in a row. The wall's foot and crest run through all
+        three, with samples in the outer two."""
+        x, y = np.meshgrid([0.0, 2, 4, 6], [0.0, 2])
+        xy = np.column_stack((x.ravel(), y.ravel()))
+        faces = np.array([f for i in range(3) for f in ([i, i + 4, i + 1], [i + 1, i + 4, i + 5])])
+        ends = np.array([[1, 0.9], [5, 0.9], [1, 1.1], [5, 1.1]])
+        lines = np.array([[0, 1], [2, 3]])
+        out, _, mesh = refine(xy, np.zeros(8), faces, ends, lines)
+        edges = {
+            tuple(sorted(map(tuple, out[[t[k], t[k - 1]]].tolist())))
+            for t in mesh
+            for k in range(3)
+        }
+        for a, b in ends[lines].tolist():
+            self.assertIn((tuple(a), tuple(b)), edges)
+
+    def test_a_line_past_other_ground_leaves_that_ground_alone(self):
+        """Three islands of one part. A line from the first to the last runs
+        over gaps, so the one between is not cut anew: its long diagonal, which
+        a triangulation would turn, stays."""
+        square = np.array([[0.0, 0], [2, 0], [0, 2], [2, 2]])
+        kite = np.array([[4.0, 1], [8, 1], [6, 1.8], [6, 0.2]])
+        xy = np.concatenate((square, kite, square + [9, 0]))
+        faces = np.array([[0, 2, 1], [1, 2, 3], [4, 6, 5], [4, 5, 7], [8, 10, 9], [9, 10, 11]])
+        ends = np.array([[1, 0.9], [10, 1.1]])
+        _, _, mesh = refine(xy, np.zeros(12), faces, ends, np.array([[0, 1]]))
+        middle = sorted(sorted(t) for t in mesh.tolist() if set(t) <= {4, 5, 6, 7})
+        self.assertEqual(middle, [[4, 5, 6], [4, 5, 7]])
 
 
 if __name__ == "__main__":

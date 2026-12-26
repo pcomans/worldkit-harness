@@ -7,7 +7,7 @@ makes no claim to recover a bridge deck or a roof from a footprint.
 
 import numpy as np
 from estimator import fit
-from side_grade import side_grade
+from side_grade import carry, side_grade
 
 
 def dimensions(p, ledger):
@@ -54,6 +54,9 @@ def predict(p, s, ledger, returns):
     off = s["offset"]
     # Physical left and right, in the order of the signed map transect.
     sides, seen = side_grade(s["dem"], off, *returns)
+    under = [(off * side >= 0.5) & (off * side <= 2) for side in (-1, 1)]
+    hidden = np.column_stack([s["span"][:, near].any(1) for near in under])
+    sides, carried, laid = carry(p, sides, seen, hidden)
     if not np.isfinite(sides).all():
         raise ValueError(
             f"No terrain grade for station {np.flatnonzero(~np.isfinite(sides).all(1))[0]}"
@@ -109,5 +112,7 @@ def predict(p, s, ledger, returns):
         unverifiedLevel=unresolved,
         proposedFoot=f["foot"].copy(),
         extended=no,
+        carried=carried,
+        laid=laid,
     )
     return f
