@@ -6,8 +6,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { groundOverSlabs, judgeRoute, lineLength } from "./drive-check.mjs";
-import { bridgeRoutes, checkBridges, checkPassages, passageRoutes, readBuildSurfaces } from "./drive-routes.mjs";
-import { classify } from "./classify.mjs";
+import { bridgeRoutes, checkBridges, checkPassages, passageRoutes, readBuildCollision, readBuildSurfaces } from "./drive-routes.mjs";
+import { carMayUse, classify, structureWidth } from "./classify.mjs";
 import { pointInMultiPolygon } from "./geometry.mjs";
 import { readOsmFeatures } from "./osm.mjs";
 import { loadPlace, placeWater, surveyWater, validatePlace } from "./place.mjs";
@@ -15,6 +15,7 @@ import { placeLand } from "./piers.mjs";
 import { createProjection } from "./projection.mjs";
 import { tileAt, tileId } from "./quad-grid.mjs";
 import { readAsDrawn } from "./passages.mjs";
+import { floodRoads, obstacleIndex } from "./road-flood.mjs";
 import { findStructures } from "./structures.mjs";
 import { createTerrainSurface } from "./terrain-surface.mjs";
 import { correctSurvey } from "./ground-at-buildings.mjs";
@@ -24,7 +25,8 @@ import { refuseStagedBuild } from "./staged-build.mjs";
 
 const round2 = (v) => Math.round(v * 100) / 100;
 
-function loaded(placePath) {
+// The place and its map as the build reads them.
+function loadedMap(placePath) {
   const place = loadPlace(placePath);
   validatePlace(place, { path: placePath });
   const projection = createProjection(place.origin);
@@ -32,16 +34,26 @@ function loaded(placePath) {
   // The place's land: its outline and accepted pier coverage
   // (piers.mjs placeLand), as the build reads it.
   const { land: clip } = placeLand(place, projection, mapFeatures, placePath);
-  // The survey as the build reads it.
+  // A drawn building passage is a road on the ground, not a tunnel (passages.mjs readAsDrawn).
+  const asRead = readAsDrawn(mapFeatures, clip);
+  return { place, projection, mapFeatures, clip, features: asRead.features, asRead };
+}
+// And its survey.
+function loaded(placePath) {
+  const { place, projection, mapFeatures, clip, features, asRead } = loadedMap(placePath);
   const raster = loadPlaceTerrain(place, surveyWater(place));
   correctSurvey({ raster, projection, mapFeatures, water: placeWater(place) });
   const surface = createTerrainSurface({ raster, projection, gridM: place.terrain_grid_m });
-  // The map as the build reads it (passages.mjs readAsDrawn: a drawn
-  // building passage is a road on the ground, not a tunnel).
-  const asRead = readAsDrawn(mapFeatures, clip);
-  const features = asRead.features;
   return { place, projection, clip, surface, features, structures: findStructures(features), asRead };
 }
+// In the place, and (a cut-down build: built, else null) in the grid cells it
+// built (T2 ids, 16/<x>/<y>): the cell holding the point's longitude and latitude.
+const placeTest = ({ projection, clip, built }) => (p) => {
+  if (!pointInMultiPolygon(p, clip)) return false;
+  if (!built) return true;
+  const { x, y } = tileAt(16, ...projection.toLonLat(p));
+  return built.has(tileId(16, x, y));
+};
 // The drawn vehicle passages and their buildings' drawn outlines, for the drive check.
 const passagesOf = (asRead) => ({
   passages: asRead.plan.passages.filter((p) => p.status === "drawn" && p.vehicle).map((p) => ({ key: p.key, buildings: p.buildings.map((b) => b.key) })),
@@ -98,13 +110,7 @@ export function driveCheckWith({ out, features: mappedFeatures, structures: mapp
   // The widths the structure files draw their borne ways at (borneWidths):
   // given by both callers, never assumed absent.
   if (!(borne instanceof Map)) throw new Error("driveCheckWith: borne is the structure files' widths (borneWidths), a Map, not given");
-  // In the place, and (a cut-down build) in the grid cells it built (T2
-  // ids, 16/<x>/<y>): the cell holding the point's longitude and latitude.
-  const inBuilt = (p) => {
-    const { x, y } = tileAt(16, ...projection.toLonLat(p));
-    return built.has(tileId(16, x, y));
-  };
-  const inPlace = (p) => pointInMultiPolygon(p, clip) && (!built || inBuilt(p));
+  const inPlace = placeTest({ projection, clip, built });
   const passageKeys = new Set(passages.map((p) => p.key));
   // From the build's deck list (todo.json decks): which ways it draws as
   // decks (their missing stretches then holes), and its reason for each it
@@ -154,6 +160,33 @@ export function driveCheck(placePath, out) {
   const l = loaded(placePath);
   const todo = existsSync(join(out, "todo.json")) ? JSON.parse(readFileSync(join(out, "todo.json"), "utf8")) : {};
   return driveCheckWith({ out, ...l, overrides: l.place.road_limits ?? {}, decks: todo.decks?.decks ?? null, built: builtCells(out), ...passagesOf(l.asRead), seeThroughClass: null, borne: borneWidths(todo.structures ?? []) });
+}
+
+/** Every road of a build a car may use, flooded from the car's start (road-flood.mjs): what it returns, with places as [lon, lat]. */
+export function roadReport(placePath, out) {
+  refuseStagedBuild(out, "the road flood");
+  const { projection, clip, features } = loadedMap(placePath);
+  const roads = features.filter((f) => f.line?.length >= 2 && classify(f)?.road_class === "vehicle" && carMayUse(f.tags))
+    .map((f) => ({ key: f.source_key, line: f.line, width_m: classify(f).width_m ?? structureWidth(f.tags) }));
+  const inPlace = placeTest({ projection, clip, built: builtCells(out) });
+  const { car_start: car } = JSON.parse(readFileSync(join(out, "world.json"), "utf8"));
+  const start = car ? { p: [car.position[0], -car.position[2]], z: car.position[1] } : null;
+  const found = floodRoads({ roads, index: obstacleIndex(readBuildCollision(out, projection)), start, inPlace });
+  const placed = (list) => list.map((x) => ({ ...x, at: projection.toLonLat(x.at) }));
+  return { ...found, ...Object.fromEntries(["stops", "ends", "edges", "tilts", "islands"].map((k) => [k, placed(found[k])])) };
+}
+
+/** The flood's lines for the console. */
+export function roadReportLines({ stops, ends, edges, tilts, islands, reached_m, driven_m, roads_m }) {
+  const at = (x) => `${x.at[1].toFixed(6)},${x.at[0].toFixed(6)}`;
+  return [
+    ...stops.map((x) => `  STOP ${x.why} on ${x.key} at ${at(x)}, height ${x.z === null ? "unknown" : x.z.toFixed(1)}: no way on for ${x.dry_m} m`),
+    ...islands.map((x) => `  not reached${x.open ? " (leaves the build)" : ""}: ${x.length_m} m of ${x.ways.join(" ")} from ${at(x)}`),
+    ...edges.map((x) => `  edge on ${x.key} at ${at(x)}, height ${x.z.toFixed(1)}`),
+    ...tilts.map((x) => `  leans ${Math.round(x.slope * 100)} % to one side: ${x.key} at ${at(x)}`),
+    ...ends.map((x) => `  ends at a ${x.why}: ${x.key} at ${at(x)}`),
+    `roads: ${reached_m} of ${roads_m} m reached from the car's start, ${driven_m} m driven at all; ${stops.length} stops, ${islands.length} not reached, ${edges.length} edges, ${tilts.length} leaning`,
+  ];
 }
 
 // The grid cells a build built (world.json grid_cells, T2 ids): a

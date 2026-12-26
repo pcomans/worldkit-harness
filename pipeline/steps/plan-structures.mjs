@@ -2,7 +2,7 @@ import { planVehicleEntrances } from "./plan-vehicle-entrances.mjs";
 import { planEntrances } from "./plan-entrances.mjs";
 import { STEPS_WIDTH_M, belowGround, classify } from "../lib/classify.mjs";
 import { planStairs } from "../lib/stairs.mjs";
-import { inTheWay, planBankWalls } from "../lib/bank-walls.mjs";
+import { inTheWay, mappedWalls, planBankWalls } from "../lib/bank-walls.mjs";
 import { cuttingRoads, planRailRamps } from "./plan-rail-ramps.mjs";
 import { lineCrossings } from "../lib/geometry.mjs";
 import { compareSourceKeys, round3 } from "../lib/util.mjs";
@@ -159,7 +159,7 @@ export function planStructures({
   // The map's open flights on the ground (stairs.mjs).
   const { stairs, left: stairsLeft } = planStairs({
     flights: features.filter((f) => f.tags.highway === "steps" && f.line?.length >= 2 && f.line.some(inPlace)).map((feature) => ({ feature, width_m: classify(feature)?.width_m ?? STEPS_WIDTH_M })),
-    height: groundHeight, inPlace,
+    height: groundHeight, inPlace, walls: mappedWalls(features),
     obstacles: [
       ...allBuildings.map((b) => ({ what: `the building ${b.feature.source_key}`, shape: b.drawn, building: true })),
       ...all.areas.filter((a) => a.material === "area_water").map((a) => ({ what: `the water ${a.feature.source_key}`, shape: a.shape })),

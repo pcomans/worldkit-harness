@@ -37,17 +37,7 @@ export function readBuildSurfaces(out, { projection, near = null, reach = 60 } =
   const inside = (pts) => !keep || pts.some((q) => keep.has(`${Math.floor(q[0] / 8)},${Math.floor(-q[2] / 8)}`));
   const triangles = [];
   const boxes = [];
-  const tiles = [];
-  for (const root of ["w", "e"]) {
-    const dir = join(out, "tiles", root, "t", "18");
-    if (!existsSync(dir)) continue;
-    for (const ix of readdirSync(dir)) for (const file of readdirSync(join(dir, ix))) {
-      if (!/^\d+\.glb$/u.test(file) || !/^\d+$/u.test(ix)) throw new Error(`${join(dir, ix, file)}: not a T0 tile's file (<x>/<y>.glb)`);
-      tiles.push({ x: gridX(root, 18, Number(ix)), y: Number(file.slice(0, -4)), path: join(dir, ix, file) });
-    }
-  }
-  if (tiles.length === 0) throw new Error(`${join(out, "tiles")}: no T0 tile in the world tree: nothing drawn to read`);
-  for (const { x, y, path } of tiles) {
+  for (const { x, y, path } of nearTiles(out)) {
     const tile = readTile(readFileSync(path), { L: 18, x, y });
     const id = tileId(18, x, y);
     const lonLat = tileLonLat(18, x, y);
@@ -94,6 +84,39 @@ export function readBuildSurfaces(out, { projection, near = null, reach = 60 } =
   }
   return Object.assign(surfaceIndex(triangles), { buildingsAt: boxIndex(boxes) });
 }
+// A build's T0 tiles, by their files.
+function nearTiles(out) {
+  const tiles = [];
+  for (const root of ["w", "e"]) {
+    const dir = join(out, "tiles", root, "t", "18");
+    if (!existsSync(dir)) continue;
+    for (const ix of readdirSync(dir)) for (const file of readdirSync(join(dir, ix))) {
+      if (!/^\d+\.glb$/u.test(file) || !/^\d+$/u.test(ix)) throw new Error(`${join(dir, ix, file)}: not a T0 tile's file (<x>/<y>.glb)`);
+      tiles.push({ x: gridX(root, 18, Number(ix)), y: Number(file.slice(0, -4)), path: join(dir, ix, file) });
+    }
+  }
+  if (tiles.length === 0) throw new Error(`${join(out, "tiles")}: no T0 tile in the world tree: nothing drawn to read`);
+  return tiles;
+}
+
+/** All that the car collides with in a build, in plan (road-flood.mjs obstacleIndex). */
+export function readBuildCollision(out, projection) {
+  const [faces, solids] = [[], []];
+  for (const { x, y, path } of nearTiles(out)) {
+    const lonLat = tileLonLat(18, x, y);
+    const plan = (p) => [...projection.toPlan(lonLat(p[0], p[2])), p[1]];
+    for (const shape of readTile(readFileSync(path), { L: 18, x, y }).collision()) {
+      if (shape.layer !== "world") continue;
+      if (shape.shape === "convex") {
+        const points = shape.points.map(plan);
+        const heights = points.map((p) => p[2]);
+        solids.push({ rings: [hull2d(points.map(([e, n]) => [e, n]))], base_m: Math.min(...heights), top_m: Math.max(...heights) });
+      } else for (const face of shape.faces) faces.push(face.map(plan));
+    }
+  }
+  return { faces, solids };
+}
+
 // A convex piece's plan outline: the convex hull of its points (counter-clockwise).
 function hull2d(points) {
   const p = [...new Map(points.map((q) => [q.join(","), q])).values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);

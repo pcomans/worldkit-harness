@@ -309,3 +309,25 @@ test("a second try beside a building builds no stub of a flight that something e
     { what: "the building b", building: true, shape: [[[[-5, -9], [4, -9], [4, 9], [-5, 9]]]] }, { what: "the road r", shape: [[[[4, -9], [6, -9], [6, 9], [4, 9]]]] }] });
   assert.deepEqual([stairs, left.map((x) => x.why)], [[], ["the road r is in its way"]]);
 });
+
+test("a flight of no mapped width makes room for a mapped wall beside it, not for one across it", () => {
+  const by = (walls, { tags, obstacles = [], line = [[0, 0], [12, 0]] } = {}) => planStairs({ flights: [flight(line, tags)], height: hill, inPlace: () => true, obstacles, walls });
+  const across = ({ stairs: [stair], left }) => { assert.deepEqual([left, closed(stair.solid)], [[], []]); const { min_y, max_y } = bounds([stair.footprint]); return [min_y, max_y].map((v) => Math.round(v * 100) / 100); };
+  // Its face is 0.15 m off its line; along a part of the flight is enough.
+  assert.deepEqual(across(by([[[2, 0.5], [5, 0.5]]])), [-1, 0.3]);
+  assert.deepEqual(across(by([[[2, -0.5], [5, -0.5]]])), [-0.3, 1]);
+  const building = [{ what: "the building b", building: true, shape: [[[[-5, -9], [20, -9], [20, -0.72], [-5, -0.72]]]] }];
+  assert.deepEqual(across(by([[[2, 0.5], [5, 0.5]]], { obstacles: building })), [-0.7, 0.3]);
+  // Across it, too close to leave room, farther than its width, or beside one of a mapped width: as before.
+  for (const [walls, tags] of [[[[[6, -3], [6, 3]]], {}], [[[[2, 0.5], [5, 0.5]], [[2, -0.5], [5, -0.5]]], {}], [[[[2, 1.3], [5, 1.3]]], {}], [[[[2, 0.5], [5, 0.5]]], { width: "2" }]]) assert.deepEqual(across(by(walls, { tags })), [-1, 1]);
+  // One across it does not hide one beside it.
+  assert.deepEqual(across(by([[[8, -3], [8, 3]], [[2, 0.5], [5, 0.5]]])), [-1, 0.3]);
+  // A steep flight's treads are short: the wall counts along all of it.
+  const steep = planStairs({ flights: [flight([[0, 0], [12, 0]])], height: (x) => 0.8 * Math.max(0, Math.min(12, x)), inPlace: () => true, obstacles: [], walls: [[[0, 1], [12, 1]]] });
+  assert.ok(steep.stairs[0].report.width_m < 1.9, steep.stairs[0].report.width_m);
+  // Moved, it finds no place: it stays as it stood.
+  const kept = planStairs({ flights: [flight([[0, 0], [12, 0]])], height: hill, inPlace: (p) => p[1] > -0.2, obstacles: [], walls: [[[2, 0.5], [5, 0.5]]] });
+  assert.deepEqual(across(kept), [-1, 1]);
+  // Too little room for the wall and the building: the building's alone.
+  assert.deepEqual(across(by([[[2, 0.2], [5, 0.2]]], { obstacles: building })), [-0.7, 1]);
+});

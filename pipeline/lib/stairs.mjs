@@ -5,7 +5,7 @@
 // low wall at each side holds the bank.
 import { belowGround } from "./classify.mjs";
 import { intersect } from "./booleans.mjs";
-import { area, bounds, boundsOverlap, distanceToLine, pointInMultiPolygon, signedRingArea } from "./geometry.mjs";
+import { area, bounds, boundsOverlap, distanceToLine, lineCrossings, pointInMultiPolygon, ribbonParts, signedRingArea } from "./geometry.mjs";
 import { closedSolidFaults } from "./solid-checks.mjs";
 import { BoxIndex } from "./way-geometry.mjs";
 import { round3 } from "./util.mjs";
@@ -17,9 +17,9 @@ const STEEPEST = 0.9;
 // Ground this far under the way up is a crest crossed or a pit, not a landing.
 const DIP_M = 1;
 const LEAST_RISE_M = 0.3, SAMPLE_M = 0.25, FOOT_M = 0.4, OVER_M = 0.02;
-// A flight with no width in the map gives way to a building beside it, down
-// to this. The room is measured in steps.
-const NARROWEST_M = 0.9, ROOM_STEP_M = 0.05;
+// A flight with no width in the map gives way to a building or a mapped wall
+// beside it, down to this. The room is measured in steps.
+const NARROWEST_M = 0.9, ROOM_STEP_M = 0.05, BESIDE_WALL_M = 0.3;
 // Less of an obstacle than this is a shared corner, not something in the way.
 const SLIVER_M2 = 0.05;
 // How much of the inside corner a turning flight's treads share.
@@ -76,11 +76,11 @@ function trimmed(line, width, obstacles) {
   return { line: [rest[0].a, ...rest.map((part) => part.b)] };
 }
 
-// The flight in the room beside the buildings: its whole line, moved to the
+// The flight in the room beside the buildings and walls: its whole line, moved to the
 // middle of what they leave of its width, and that width. The tightest spot
 // decides, but for the ends that lie in a building. Null with too little room.
-function besideBuildings(line, width, buildings) {
-  const free = trimmed(line, 0, buildings).line;
+function roomBeside(line, width, beside) {
+  const free = trimmed(line, 0, beside).line;
   if (!free) return null;
   const normalsOf = (points) => points.slice(1).map((b, k) => { const [x, y] = [b[0] - points[k][0], b[1] - points[k][1]], length = Math.hypot(x, y); return [-y / length, x / length]; });
   const across = normalsOf(free);
@@ -90,7 +90,7 @@ function besideBuildings(line, width, buildings) {
       const [a, b] = [free[k], free[k + 1]], count = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / SAMPLE_M);
       for (let m = 0; m <= count; m += 1) for (let d = ROOM_STEP_M; d <= room + 1e-9; d += ROOM_STEP_M) {
         const p = [0, 1].map((i) => a[i] + (m / count) * (b[i] - a[i]) + side * d * n[i]);
-        if (buildings.some(({ shape }) => pointInMultiPolygon(p, shape))) room = d - ROOM_STEP_M;
+        if (beside.some(({ shape }) => pointInMultiPolygon(p, shape))) room = d - ROOM_STEP_M;
       }
     });
     return room;
@@ -107,13 +107,16 @@ function besideBuildings(line, width, buildings) {
  * flights: [{ feature, width_m }]; height(x, y): the drawn ground, null
  * without any; obstacles: [{ what, shape (a multipolygon), building }] no flight is
  * built through; one with no width tag makes room for a building.
+ * walls: the lines of the mapped walls on the ground, which such a flight
+ * makes room for too where they run beside it.
  * Returns { stairs: [{ id, report, footprint, solid, walls, opening }], left:
  * [{ way, why }] } (opening: the ground cut out for a flight dug in):
  * every flight, or leg of one split at a sharp turn (report.leg), is in one of
  * the two.
  */
-export function planStairs({ flights, height, inPlace, obstacles }) {
+export function planStairs({ flights, height, inPlace, obstacles, walls = [] }) {
   const stairs = [], left = [];
+  const walled = walls.map((line) => ({ line, box: bounds([[line]]), shape: ribbonParts(line, BESIDE_WALL_M).flat() }));
   const boxed = obstacles.filter(({ shape }) => shape.length).map((o) => ({ ...o, box: bounds(o.shape) }));
   const grown = (line, by) => {
     const { min_x, min_y, max_x, max_y } = bounds([[line]]);
@@ -140,10 +143,20 @@ export function planStairs({ flights, height, inPlace, obstacles }) {
   for (const { feature, width_m } of flights) {
     const way = feature.source_key;
     let stand = standing(feature, feature.line, width_m);
-    if (typeof stand === "string" && feature.tags.width == null) {
-      const buildings = boxed.filter((o) => o.building && boundsOverlap(o.box, grown(feature.line, width_m)));
-      const room = buildings.length ? besideBuildings(feature.line, width_m, buildings) : null;
-      if (room) stand = standing(feature, room.line, room.width);
+    if (feature.tags.width == null) {
+      const near = grown(feature.line, width_m);
+      // A wall across the flight is opened for it.
+      const along = walled.filter((w) => boundsOverlap(w.box, near) && !lineCrossings(feature.line, w.line).length);
+      const stoodOn = typeof stand !== "string" && along.some((w) => stand.built.flatMap((leg) => leg.bays).reduce((sum, ring) => sum + area(intersect([[ring]], w.shape)), 0) > SLIVER_M2);
+      if (typeof stand === "string" || stoodOn) {
+        const buildings = boxed.filter((o) => o.building && boundsOverlap(o.box, near));
+        for (const beside of stoodOn ? [along] : [[...buildings, ...along], buildings]) {
+          const room = beside.length ? roomBeside(feature.line, width_m, beside) : null;
+          const narrower = room ? standing(feature, room.line, room.width) : stand;
+          if (typeof narrower !== "string" || typeof stand === "string") stand = narrower;
+          if (typeof stand !== "string") break;
+        }
+      }
     }
     if (typeof stand === "string") { left.push({ way, why: stand }); continue; }
     const { built, short } = stand;

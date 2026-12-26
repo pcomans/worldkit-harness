@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { inTheWay, planBankWalls } from "../pipeline/lib/bank-walls.mjs";
+import { inTheWay, mappedWalls, planBankWalls } from "../pipeline/lib/bank-walls.mjs";
 import { intersect } from "../pipeline/lib/booleans.mjs";
 import { area, ribbonParts } from "../pipeline/lib/geometry.mjs";
 import { planVehicleEntrances } from "../pipeline/steps/plan-vehicle-entrances.mjs";
@@ -453,4 +453,9 @@ test("the next ramp, beyond a ridge its guessed width runs over, does not lower 
   const height = (x, y) => 4 * Math.max(0, Math.min(1, (y - 2.5) / 0.8, y < 4.7 ? 1 : (5.5 - y) / 0.8));
   const walls = plan(height, { roads: [ramp, roadOf([[0, 7], [20, 7]], 7.6, "w2")], doors }).filter((w) => w.report.way === "w1");
   for (const wall of walls) assert.ok(topAt(wall) > 3.9, `${topAt(wall)}`);
+});
+
+test("the mapped walls are those on the ground with a line, not a point", () => {
+  const wall = (line, tags) => ({ line, tags: { barrier: "retaining_wall", ...tags } }), line = [[0, 0], [5, 0]];
+  assert.deepEqual(mappedWalls([wall(line), wall([[9, 9]]), wall(line, { bridge: "yes" }), { line, tags: { barrier: "fence" } }, { area: [], tags: { barrier: "wall" } }]), [line]);
 });

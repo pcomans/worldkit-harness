@@ -209,6 +209,9 @@ const onGround = ({ line, tags }) => line && !belowGround(tags) && (!tags.bridge
 const flightsKept = (features) => features.filter((f) => onGround(f) && f.tags.highway === "steps")
   .flatMap((f) => ribbonParts(f.line, (classify(f)?.width_m ?? STEPS_WIDTH_M) + 1));
 
+/** The lines of the map's walls that stand on the ground. */
+export const mappedWalls = (features) => features.filter((f) => f.line?.length > 1 && onGround(f) && ["wall", "retaining_wall"].includes(f.tags.barrier)).map((f) => f.line);
+
 /**
  * What a wall keeps out of, from the build's own lists: the mapped features,
  * the drawn buildings, the water, the pieces' footprints, and the openings
@@ -218,7 +221,7 @@ export function inTheWay({ features, buildings, water, pieces, openings }) {
   const above = features.filter(onGround);
   return {
     buildings, obstacles: [...water, ...pieces, ...openings.map((polygon) => [polygon]), ...flightsKept(features)].filter((shape) => shape.length),
-    barriers: above.filter((f) => ["wall", "retaining_wall"].includes(f.tags.barrier)).map((f) => f.line),
+    barriers: mappedWalls(features),
     rails: above.filter((f) => ["rail", "light_rail", "tram"].includes(f.tags.railway)).map((f) => f.line),
   };
 }

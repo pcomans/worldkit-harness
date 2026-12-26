@@ -1,7 +1,7 @@
 # The drive check: can you drive it?
 
 `node pipeline/check-decks.mjs <place.json> <build dir> [--json=<file>]
-[--network]` judges every mapped bridge of a build the way a driver would
+[--network] [--roads]` judges every mapped bridge of a build the way a driver would
 meet it. It reads the build's tiles back from their bytes
 (the world tree's T0 tiles, `pipeline/lib/glb-read.mjs`): the decks' slabs and the ground with its
 road ribbons, the surfaces the game collides with. The build runs it too
@@ -239,6 +239,31 @@ place's bridges most fail (below), largely on what only better deck
 heights and connections can fix (docs/DECKS.md). Failing the build on it
 now would only add reasons to an already failing build. Once the bridges
 pass, failing the build on a new failure keeps them passing.
+
+## Every road
+
+`--roads` follows every road a car may use, from where the car starts, and
+writes `drive-roads.json` next to the result (`pipeline/lib/road-flood.mjs`).
+It reads what the player's car collides with from the tiles, and asks at each
+half metre along and across a road, at every height there is ground, whether
+the car fits: what stands on part of a road is driven round, what leaves no way
+past is a **stop**, and the command exits 1. Each road is also followed by
+itself, and at a junction the car must get from each road to every other
+without going further out than the junction, so a wall is named though both
+its sides are reached another way.
+
+- **ends**: a stop within 10 m of where the road ends anyway: a driveway at
+  its garage.
+- **edges**: the only way on goes over an upright edge of 4 to 15 cm.
+- **tilts**: a road leaning more than 15 % to one side.
+- **not reached**: roads the car cannot come to from its start. Those that
+  leave what was built may be reached from there.
+
+It does not see a crack shorter than half a metre along the road, a step under
+0.3 m without a face, or a fault on a deck much narrower than its mapped road
+with open ground beside it. Where a wall leaves only the last few metres of a
+road past it, beside a junction, it may name none. The heights it takes for a wall and an edge are the
+check's own, not measured with the player's physics.
 
 ## The network (a report only)
 

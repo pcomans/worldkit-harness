@@ -529,7 +529,9 @@ the ground reaches the one below, so level ground along a flight becomes a
 landing. A flight with no `width` tag is 2 m wide. Where that finds no place
 beside a building, its line moves to the middle of the room the buildings
 leave, and the flight is as wide as that room at its tightest, down to about
-0.9 m (`width_m`). The flight covers the ground. Where a hillside beside it stands more
+0.9 m (`width_m`). It makes room in the same way for a mapped wall that runs
+beside its line, inside those 2 m; where too little is left, it keeps its
+width. A wall that meets its line is opened for it instead. The flight covers the ground. Where a hillside beside it stands more
 than 0.15 m over a tread, the flight is dug in (`dug_in`): the ground is
 opened along it, and a low wall at each side, inside its width, holds the
 bank. Where two dug flights meet, their cuts join: a wall passes under the
