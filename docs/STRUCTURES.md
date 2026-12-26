@@ -526,7 +526,12 @@ one closed solid (`pipeline/lib/stairs.mjs`). The map gives its line, its
 width where tagged and its surface; the ground at its ends and along it gives
 the heights. The risers are even, about 0.18 m, and each tread starts where
 the ground reaches the one below, so level ground along a flight becomes a
-landing. A flight with no `width` tag is 2 m wide. Where that finds no place
+landing. Where the survey shows a bank too steep for that, but the flight
+climbs no more than 0.7 m a metre from end to end, its treads are even
+(`evenly`) and it is dug into the bank. Where that bank runs on past an end,
+the whole flight is carried straight on over it, up to 2.5 m
+(`carried_on_m`), but not onto another flight or a mapped wall. The bank can
+stand metres over such a flight's treads; its side walls are as high. A flight with no `width` tag is 2 m wide. Where that finds no place
 beside a building, its line moves to the middle of the room the buildings
 leave, and the flight is as wide as that room at its tightest, down to about
 0.9 m (`width_m`). It makes room in the same way for a mapped wall that runs

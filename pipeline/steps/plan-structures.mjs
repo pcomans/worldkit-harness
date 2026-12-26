@@ -159,7 +159,7 @@ export function planStructures({
   // The map's open flights on the ground (stairs.mjs).
   const { stairs, left: stairsLeft } = planStairs({
     flights: features.filter((f) => f.tags.highway === "steps" && f.line?.length >= 2 && f.line.some(inPlace)).map((feature) => ({ feature, width_m: classify(feature)?.width_m ?? STEPS_WIDTH_M })),
-    height: groundHeight, inPlace, walls: mappedWalls(features),
+    height: groundHeight, inPlace, walls: mappedWalls(features), deckOver: (p) => deckTop(p) ?? stripTop(p),
     obstacles: [
       ...allBuildings.map((b) => ({ what: `the building ${b.feature.source_key}`, shape: b.drawn, building: true })),
       ...all.areas.filter((a) => a.material === "area_water").map((a) => ({ what: `the water ${a.feature.source_key}`, shape: a.shape })),

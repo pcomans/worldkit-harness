@@ -331,3 +331,75 @@ test("a flight of no mapped width makes room for a mapped wall beside it, not fo
   // Too little room for the wall and the building: the building's alone.
   assert.deepEqual(across(by([[[2, 0.2], [5, 0.2]]], { obstacles: building })), [-0.7, 1]);
 });
+
+test("a flight up a bank too steep for its treads climbs it evenly, dug in, where its ends are far enough apart", () => {
+  // 6 m up in the first 3 m or 4 m of 12.
+  for (const from of [0, 1]) {
+    const bank = (x) => 6 * Math.min(1, Math.max(0, (x - from) / 3)), { stairs: [stair], left } = plan(bank);
+    assert.deepEqual([left, closed(stair.solid), stair.report.evenly], [[], [], true]);
+    assert.ok(stair.report.longest_tread_m < 0.6 && Math.abs(stair.report.rise_m - 6) < 0.2, JSON.stringify(stair.report));
+    assert.equal(stair.report.dug_in, true);
+  }
+  // It ends level with the ground at its head, not with a crest on the way.
+  assert.equal(plan((x) => Math.min(2 * x, 6, 6 - 0.8 * (x - 11))).stairs[0].report.rise_m, 5.2);
+  assert.equal(plan(hill).stairs[0].report.evenly, undefined);
+  assert.match(plan((x) => 9 * Math.min(1, x / 3)).left[0].why, /too steep/u);
+});
+
+test("a flight whose bank runs on past its foot is carried on down to the ground there", () => {
+  // Level at 6 m from x = 3 on, the foot of the bank at x = -1.5.
+  const bank = (x) => 6 * Math.min(1, Math.max(0, (x + 1.5) / 4.5)), line = [[0, 0], [12, 0]];
+  const at = (options = {}, l = line) => { const { stairs: [stair], left } = planStairs({ flights: [flight(l)], height: bank, inPlace: () => true, obstacles: [], ...options }); assert.deepEqual([left, closed(stair.solid)], [[], []]); const { min_x, max_x } = bounds([stair.footprint]); return [min_x, max_x, stair.report.rise_m, stair.report.carried_on_m]; };
+  for (const l of [line, line.toReversed()]) assert.deepEqual(at({}, l), [-1.5, 12, 6, 1.5]);
+  // Something there, or the end of the place: it ends where the map ends it.
+  const [start, end, rise] = at({ obstacles: [{ what: "the road r", shape: [[[[-3, -9], [-0.5, -9], [-0.5, 9], [-3, 9]]]] }] });
+  assert.ok(start >= -0.51 && end === 12 && rise < 5, `${start} ${end} ${rise}`);
+  assert.deepEqual(at({ inPlace: ([x]) => x >= -0.9 }).slice(0, 2), [-0.75, 12]);
+  assert.ok(at({ walls: [[[-3, 0.4], [-0.6, 0.4]]] })[0] > -0.6);
+  // On past the bank only while it is steeper than a walk.
+  for (const [slope, to] of [[0.2, 0], [0.45, -2.5]]) assert.equal(at({ height: (x) => (x < 0 ? slope * x : Math.min(6, 2 * x)) })[0], to, slope);
+  // Too steep all the way down: as mapped.
+  assert.equal(at({ height: (x) => 13 * Math.min(1, Math.max(0, (x + 2) / 4)) })[0], 0);
+  // No farther than 2.5 m.
+  assert.equal(at({ height: (x) => 9 * Math.min(1, Math.max(0, (x + 4) / 6)) })[0], -2.5);
+});
+
+test("a flight up a bank is not carried on over the next one in line", () => {
+  const { stairs, left } = planStairs({ flights: [flight([[-4, 0], [8, 0]]), { ...flight([[8, 0], [20, 0]]), feature: { ...flight([[8, 0], [20, 0]]).feature, source_key: "w9" } }], height: (x) => Math.min(8, Math.max(0, 2 * (x - 6))), inPlace: () => true, obstacles: [] });
+  assert.deepEqual(left, []);
+  assert.equal(stairs[1].report.evenly, true);
+  assert.ok(Math.abs(bounds([stairs[1].footprint]).min_x - 8) < 1e-6);
+});
+
+test("treads are even only where a flight stands in no other way", () => {
+  const height = (x, y) => 0.3 * Math.min(x, 12) + 6 * Math.min(1, Math.max(0, y / 2.5)), { stairs } = plan(height, [[0, 0], [12, 0], [12.5, -0.6], [12, 8]]);
+  assert.equal(stairs.length, 1);
+  assert.equal(stairs[0].report.evenly, undefined);
+});
+
+test("the walls of a flight dug in do not rise through a deck over them", () => {
+  const bank = (x) => 6 * Math.min(1, Math.max(0, x / 3));
+  const tops = (deckOver) => {
+    const { stairs: [stair] } = planStairs({ flights: [flight([[0, 0], [12, 0]])], height: bank, inPlace: () => true, obstacles: [], deckOver });
+    assert.deepEqual(stair.walls.flatMap(closed), []);
+    return [1, -1].map((side) => Math.max(...stair.walls.flatMap((w) => w.positions).filter(([x, , z]) => x > 5 && x < 11 && Math.sign(z) === side).map(([, y]) => y)));
+  };
+  const [left, right] = tops(() => null);
+  assert.ok(left > 6 && right > 6);
+  // A deck over one side, its top level with the bank.
+  const [far, near] = tops(([, y]) => (y > 0.3 ? 6.02 : null));
+  assert.ok(near < 6.02 && near > 5.8 && far === left, `${near} ${far}`);
+  // Its edge across the walls, between two rows of them: not over it there either.
+  const { stairs: [stair] } = planStairs({ flights: [flight([[0, 0], [12, 0]])], height: bank, inPlace: () => true, obstacles: [], deckOver: ([x]) => (x > 6.02 ? 5.8 : null) });
+  for (const { positions } of stair.walls) for (const [x, y, z] of positions) for (const [x2, y2, z2] of positions) {
+    const t = (6.03 - x) / (x2 - x);
+    if (x < 6.03 && x2 > 6.03 && x2 - x < 0.3 && z === z2) assert.ok(y + t * (y2 - y) < 5.8, `${x} ${y} ${x2} ${y2}`);
+  }
+  // One the flight stands on, or in the bank under its treads, leaves the bank its wall.
+  const walls = (height, deckOver) => planStairs({ flights: [flight([[0, 0], [10, 0]])], height, inPlace: () => true, obstacles: [], deckOver }).stairs[0].walls.map((w) => w.positions);
+  const beside = (x, y) => 0.4 * Math.max(0, x) + (y > 0.5 ? 1.2 : 0);
+  assert.deepEqual(walls(beside, ([x]) => (x < 1 ? 0 : null)), walls(beside, () => null));
+  assert.deepEqual(walls(bank, ([x]) => (x > 5 && x < 7 ? 2 : null)), walls(bank, () => null));
+  // One deep in the ground changes nothing.
+  assert.deepEqual(tops(() => -9), [left, right]);
+});
