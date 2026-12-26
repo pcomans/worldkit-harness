@@ -3,6 +3,7 @@
 //   node tools/cloud-block.mjs "${WK_CLOUD_ARGS[@]}" --block=14/<x>/<y> --budget-min=<minutes> --to=<folder>
 //   node tools/cloud-block.mjs "${WK_CLOUD_ARGS[@]}" --base
 //   node tools/cloud-block.mjs "${WK_CLOUD_ARGS[@]}" --fetch -- --geofabrik <region id> --download --max-bytes <n> ...
+//   node tools/cloud-block.mjs "${WK_CLOUD_ARGS[@]}" --measure [-- --inventory=<file> --reader=<name>]
 //
 // WK_CLOUD_ARGS (paths.local.sh): --scope=<Vercel team> --project=<Vercel
 // project> --drive=<name of the base drive> --places=<checkout>
@@ -20,6 +21,12 @@
 // fetch changed in the place's folder, its pins and sources, comes back to
 // <checkout>. Blocks are built with it once it is on the places' main. Copies
 // of the base drive made before lack it.
+//
+// --measure works the same way, on the data --fetch left there: it measures the
+// place's roofs, roof shapes and bridge decks from its point cloud, as
+// survey.json in its folder describes it, and lists its trees with the
+// arguments after -- (docs/REFINING.md, Terrain and structures). An inventory
+// is a file here, and is sent. Commit what a fetch changed before measuring.
 //
 // The build is of origin/main of the harness and of the places, as they are
 // when the command is given, on every machine it takes. --harness=<commit>
@@ -41,7 +48,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 import { cacheRoot } from "../pipeline/lib/shared-cache.mjs";
 import { blockIn } from "./main-build.mjs";
@@ -176,28 +183,44 @@ const PROGRESS = /^(step|checkpoint): |^(BUILT|REUSED|NOT COMPLETE|GOING ON|OVER
 
 const quoted = (word) => `'${word.replaceAll("'", "'\\''")}'`;
 
-/** Fetches the data of the place at o.commit onto the base drive, looking in every `every` seconds, and brings what
- * changed in its folder back to o.places. The machine works by itself: when this command ends, given again it follows. */
-export async function fetchData(box, o, every = 20) {
-  const place = `/tmp/places/${o.place}/place.json`;
-  const args = JSON.stringify([o.commit, o.place, ...o.fetching]);
+/** What --fetch and --measure run on the machine, in the harness's folder. */
+const FETCH = (place, given) => `node tools/fetch_place.mjs ${place}/place.json ${given}`;
+/** The three read the same points and nothing of one another's. Each links the pinned data first, and two may not at the same moment. */
+const MEASURE = (place, given) => [
+  `for what in decks heights roof-shapes; do node tools/machine-lock.mjs run --name=$what --budget-min=60 -- node pipeline/derive-$what.mjs ${place}/place.json ${place}/data/point-cloud --survey=${place}/survey.json & runs="$runs $!"; sleep 1; done`,
+  "for run in $runs; do wait $run || exit 1; done",
+  `node pipeline/derive-trees.mjs ${place}/place.json ${given}`,
+].join("; ");
+
+/** Runs --fetch or --measure (o.task) for the place at o.commit on a machine with the base drive, looking in every `every`
+ * seconds, and brings what it changed in the place's folder back to o.places. The machine works by itself: when this
+ * command ends, given again it follows. */
+export async function workOnData(box, o, every = 20) {
+  const place = `/tmp/places/${o.place}`;
+  const args = JSON.stringify([o.task, o.commit, o.place, ...o.given]);
   let machine = box.drive(o.drive).currentSandboxName;
   const asked = machine && (await box.ask(machine, `cat ${ASKED} 2>/dev/null || true`));
   if (asked === null) throw new Error(`${machine} has the drive and does not answer: give the same command again, or stop it if it is lost`);
   if (asked) {
-    if (asked.trim() !== args) throw new Error(`${machine} is fetching ${asked.trim()}, not ${args}: let it finish, or stop it`);
-    say(`${machine} is fetching this: following it`);
+    if (asked.trim() !== args) throw new Error(`${machine} is at ${asked.trim()}, not ${args}: let it finish, or stop it`);
+    say(`${machine} is at this: following it`);
   } else {
     if (machine) box.stop(machine);
     machine = await box.machine(o.drive, 120, (name) => prepare(box, name, o.commits, o.place));
     if (!machine) throw new Error("the machine was lost while it was set up: give the same command again");
-    // The data pinned so far is linked first: a fetch takes over what has not changed.
-    const fetching = `node --input-type=module -e 'import { ensureDownloads } from "./pipeline/lib/shared-cache.mjs"; ensureDownloads(process.argv[1])' ${place} && node tools/fetch_place.mjs ${place} ${o.fetching.map(quoted).join(" ")} && (cd /tmp/places && git diff --name-only | tar -cf ${DRIVE}/fetched.tar -T -) && sync; echo "exit $?"`;
-    box.run(machine, "starting the fetch", `${ENV}; cd /tmp/harness; rm -rf ${DRIVE}/cache/.fetch-* ${DRIVE}/fetched*; echo ${quoted(args)} > ${ASKED}; nohup setsid bash -c ${quoted(fetching)} > ${DRIVE}/fetched 2>&1 < /dev/null &`);
+    const given = o.given.map((arg) => {
+      const [, file] = /^--inventory=(.+)$/.exec(arg) ?? [];
+      if (!file) return quoted(arg);
+      box.copy(resolve(file), `${machine}:/tmp/${basename(file)}`);
+      return quoted(`--inventory=/tmp/${basename(file)}`);
+    }).join(" ");
+    // The data pinned so far is linked first: a fetch takes over what has not changed. What is new counts as changed.
+    const work = `node --input-type=module -e 'import { ensureDownloads } from "./pipeline/lib/shared-cache.mjs"; ensureDownloads(process.argv[1])' ${place}/place.json && (${{ fetch: FETCH, measure: MEASURE }[o.task](place, given)}) && (cd /tmp/places && git add -A && git diff --cached --binary > ${DRIVE}/changed.patch) && sync; echo "exit $?"`;
+    box.run(machine, `starting to ${o.task}`, `${ENV}; cd /tmp/harness; rm -rf ${DRIVE}/cache/.fetch-* ${DRIVE}/worked ${DRIVE}/changed.patch; echo ${quoted(args)} > ${ASKED}; nohup setsid bash -c ${quoted(work)} > ${DRIVE}/worked 2>&1 < /dev/null &`);
   }
   for (let last;;) {
     await wait(every);
-    const text = await box.ask(machine, `cat ${DRIVE}/fetched`);
+    const text = await box.ask(machine, `cat ${DRIVE}/worked`);
     if (text === null) throw new Error(`${machine} does not answer: give the same command again, which follows it if it is still there`);
     const lines = text.trimEnd().split("\n"), code = /^exit (\d+)$/.exec(lines.at(-1))?.[1];
     if (code) lines.pop();
@@ -205,11 +228,12 @@ export async function fetchData(box, o, every = 20) {
     if (!code) continue;
     if (code !== "0") {
       box.stop(machine);
-      throw new Error(`the fetch failed on ${machine}:\n${lines.join("\n")}`);
+      throw new Error(`the ${o.task} failed on ${machine}:\n${lines.join("\n")}`);
     }
-    using work = mkdtempDisposableSync(join(tmpdir(), "cloud-fetch-"));
-    box.copy(`${machine}:${DRIVE}/fetched.tar`, join(work.path, "fetched.tar"));
-    execFileSync("tar", ["-xf", join(work.path, "fetched.tar"), "-C", o.places]);
+    using work = mkdtempDisposableSync(join(tmpdir(), "cloud-data-"));
+    const patch = join(work.path, "changed.patch");
+    box.copy(`${machine}:${DRIVE}/changed.patch`, patch);
+    if (statSync(patch).size) git("-C", o.places, "apply", patch);
     // Stopping the machine is what saves the drive for the copies to come.
     box.stop(machine);
     return;
@@ -300,33 +324,35 @@ export async function buildBlock(box, o, every = 20) {
 }
 
 function usage(why) {
-  console.error(`usage: node tools/cloud-block.mjs --scope=<team> --project=<project> --drive=<base drive> --places=<checkout> --place=<folder> [--harness=<commit>] (--base | --fetch -- <arguments of fetch_place.mjs> | --block=14/<x>/<y> --budget-min=<minutes> --to=<folder>) (${why})`);
+  console.error(`usage: node tools/cloud-block.mjs --scope=<team> --project=<project> --drive=<base drive> --places=<checkout> --place=<folder> [--harness=<commit>] (--base | --fetch -- <arguments of fetch_place.mjs> | --measure [-- <arguments of derive-trees.mjs>] | --block=14/<x>/<y> --budget-min=<minutes> --to=<folder>) (${why})`);
   process.exit(2);
 }
 
 async function main() {
   const o = {};
   const given = process.argv.slice(2), end = given.indexOf("--");
-  if (end >= 0) o.fetching = given.splice(end).slice(1);
+  if (end >= 0) o.given = given.splice(end).slice(1);
   for (const arg of given) {
-    const [, name, value] = /^--(base|fetch|(?:scope|project|drive|places|place|harness|block|budget-min|to)(?==))(?:=(.+))?$/.exec(arg) ?? usage(`unknown or empty argument ${arg}`);
+    const [, name, value] = /^--(base|fetch|measure|(?:scope|project|drive|places|place|harness|block|budget-min|to)(?==))(?:=(.+))?$/.exec(arg) ?? usage(`unknown or empty argument ${arg}`);
     o[name] = value ?? true;
   }
-  for (const name of ["scope", "project", "drive", "places", "place", ...(o.base || o.fetch ? [] : ["block", "budget-min", "to"])]) if (!o[name]) usage(`no --${name}`);
-  if (Boolean(o.fetch) !== Boolean(o.fetching?.length)) usage("--fetch takes the arguments of fetch_place.mjs after --, and nothing else does");
-  if (!o.base && !o.fetch && !(Number(o["budget-min"]) > 0)) usage("--budget-min is how long the build should take, in minutes");
+  o.task = o.fetch ? "fetch" : o.measure && "measure";
+  for (const name of ["scope", "project", "drive", "places", "place", ...(o.base || o.task ? [] : ["block", "budget-min", "to"])]) if (!o[name]) usage(`no --${name}`);
+  if (o.given ? !o.task : o.fetch) usage("--fetch takes the arguments of fetch_place.mjs after --, --measure those of derive-trees.mjs, and nothing else does");
+  o.given ??= [];
+  if (!o.base && !o.task && !(Number(o["budget-min"]) > 0)) usage("--budget-min is how long the build should take, in minutes");
   o.places = resolve(o.places);
   const box = cloud(o);
   try {
-    if (o.fetch) {
-      // What comes back is for the checkout, so what is fetched for is its commit.
+    if (o.task) {
+      // What comes back is for the checkout, so the work is on its commit.
       const edits = git("-C", o.places, "status", "--porcelain", "--", o.place);
-      if (edits) throw new Error(`${o.places} has edits that are not committed, and the fetch is for its commit:\n${edits}`);
+      if (edits) throw new Error(`${o.places} has edits that are not committed, and the ${o.task} is for its commit:\n${edits}`);
       o.commits = mains(o);
       o.commit = o.commits[1][2] = git("-C", o.places, "rev-parse", "HEAD");
-      say(`fetching for ${o.place} at ${o.commit}`);
+      say(`${o.task} for ${o.place} at ${o.commit}`);
       box.makeDrive(o.drive);
-      await fetchData(box, o);
+      await workOnData(box, o);
       say(`base drive ${o.drive} is ready`);
     } else if (o.base) {
       box.makeDrive(o.drive);

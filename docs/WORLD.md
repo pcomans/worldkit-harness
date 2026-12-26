@@ -309,7 +309,10 @@ one, as `<machine>.left.log`.
 `--fetch` gets a place's data for all blocks at once: it runs
 [the fetch](FETCH.md) on a machine with the base drive, so the data never
 passes through your computer. The changed pins and sources come back to your
-checkout. Land them on the places' main before you build blocks: that is what
+checkout. `--measure` then takes
+[the measurements](REFINING.md#terrain-and-structures) of roofs, decks and
+trees there, and those come back the same way. Commit what the fetch changed
+first. Land both on the places' main before you build blocks: that is what
 blocks are built from.
 
 A block's build also holds the cells round it: one each way, and more where

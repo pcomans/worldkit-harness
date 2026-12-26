@@ -71,6 +71,8 @@ with the acquisition date and vertical datum. See the
 [measurement options](../pipeline/derive-heights.mjs) for coordinates and
 survey metadata. The build reads the filed results. The connected wall fit
 also reads the fetched points directly.
+Where the points are on a cloud drive, [`cloud-block.mjs --measure`](WORLD.md)
+runs all four there.
 
 **Build the surfaces.** The order matters at a crossing.
 
