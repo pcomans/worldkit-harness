@@ -45,6 +45,36 @@ test("a change of way and class leaves no transverse cap and tapers the barrier 
   assert.ok(top(-20) > 0.89 && top(0) < 0.17 && top(-3) > 0.2 && top(-3) < 0.85);
 });
 
+test("a road without a curb gets a barrier on the side where the ground drops away, and only there", () => {
+  const drop = (depth) => ({ ground: ([x, y]) => (x > 15 && x < 45 ? -depth * Math.max(0, Math.min(1, (y - 3) / 3)) : 0) });
+  const bus = road("a", [[0, 0], [60, 0]], "busway"), kinds = (roads, depth) => groundEdges({ roads, ...drop(depth) }).reports.map((r) => r.kind);
+  const { solids, reports } = generate([bus], drop(2));
+  assert.deepEqual(reports.map((r) => r.kind), ["barrier"]);
+  assert.ok(solids[0].positions.every(([x, , z]) => x > 13 && x < 47 && -z >= 3 - 1e-6));
+  assert.deepEqual(kinds([bus], 1), []);
+  // Not for a drop a few steps long.
+  assert.deepEqual(groundEdges({ roads: [bus], ground: ([x, y]) => (x > 28 && x < 31 ? -2 * Math.max(0, Math.min(1, (y - 3) / 3)) : 0) }).reports, []);
+  // A street with a curb keeps it, a path beside the drop needs none, and one said to have no edge gets none.
+  assert.ok(!kinds([main], 2).includes("barrier"));
+  assert.deepEqual(kinds([road("a", [[0, 0], [60, 0]], "busway", 6, { kerb: "no" })], 2), []);
+  assert.deepEqual(kinds([road("a", [[0, 0], [60, 0]], "track", 6, { surface: "dirt" })], 2), []);
+});
+
+test("a barrier over a drop is left out where something stands in it, on unpaved ways and lanes to a door, and never left as stubs", () => {
+  const ground = ([x, y]) => -2 * Math.max(0, Math.min(1, (y - 3) / 3)), bus = road("a", [[0, 0], [60, 0]], "busway");
+  const long = (roads, obstacles = []) => groundEdges({ roads, ground, obstacles }).reports.filter((r) => r.kind === "barrier").map((r) => Math.round(Math.hypot(r.to[0] - r.from[0], r.to[1] - r.from[1])));
+  assert.deepEqual(long([bus]), [60]);
+  // A building or a wall in the drop, right beside the road or 2 m off, keeps a car from it.
+  for (const y of [3.2, 5]) assert.deepEqual(long([bus], [{ shape: ribbonParts([[-5, y + 2], [65, y + 2]], 4)[0], stands: true }]), []);
+  for (const tags of [{}, { surface: "grass" }, { surface: "compacted" }]) assert.deepEqual(long([road("a", [[0, 0], [60, 0]], "track", 6, tags)]), []);
+  assert.deepEqual(long([road("a", [[0, 0], [60, 0]], "track", 6, { surface: "asphalt" })]), [60]);
+  assert.deepEqual(long([road("a", [[0, 0], [60, 0]], "service", 6, { service: "driveway" })]), []);
+  assert.deepEqual(long([road("a", [[0, 0], [60, 0]], "service")]), [60]);
+  // Paths every 5 m leave nothing between them long enough.
+  const paths = [10, 15, 20, 25].map((x) => road(`p${x}`, [[x, 3], [x, 20]], "footway", 2));
+  assert.ok(long([bus, ...paths]).every((m) => m >= 4), String(long([bus, ...paths])));
+});
+
 test("mapped barriers and negative curb evidence take priority", () => {
   const { solids } = generate(
     [

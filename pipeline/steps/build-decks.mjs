@@ -133,7 +133,7 @@ export function buildDecks({
   const { solids: supportSolids, reports: memberReports } = bridgeMembers(structureFiles.filter(f => !structuresOutside.includes(f)), carried.stretches, structuresPlanned.owners, water, colourOf);
   const ground = p => inPlace(p) ? groundHeight(...p) : null;
   const fixed = [
-    ...allBuildings.filter(b => b.drawn.length).map(b => ({ shape: b.drawn })),
+    ...allBuildings.filter(b => b.drawn.length).map(b => ({ shape: b.drawn, stands: true })),
     ...pieces.map(({ ground }) => ({ shape: ground.footprint, piece: ground })),
     ...all.areas.filter(a => a.material === "area_water").map(a => ({ shape: a.shape })),
     ...features.filter(f => f.line?.length >= 2 && (f.tags.highway === "steps" || ["rail","tram","light_rail"].includes(f.tags.railway)))
@@ -142,7 +142,7 @@ export function buildDecks({
     // reaches that high. Include the allowance for a top over a dip.
     ...all.barriers.filter(b => b.feature.line?.length >= 2).flatMap(({ feature, classified }) =>
       ribbonParts(feature.line, Math.max(1, classified.thickness_m), feature.source_key)
-        .map(shape => ({ shape, clearance: classified.height_m + BARRIER_ABOVE_M }))),
+        .map(shape => ({ shape, stands: true, clearance: classified.height_m + BARRIER_ABOVE_M }))),
   ];
   // The entrance planners reserve space against the original roads.
   // Keep later sidewalk and corner extensions out of that space too.

@@ -2,7 +2,7 @@
 // the local top]. A sloping traffic face, narrow crown, ledge and haunch.
 // Nothing projects into the existing carriageway.
 import earcut from "earcut";
-import { ARC_CHORD_M, distanceToLine, bounds, clipToConvex, signedRingArea, orient } from "../lib/geometry.mjs";
+import { ARC_CHORD_M, distanceToLine, bounds, clipToConvex, signedRingArea, orient, pointInMultiPolygon } from "../lib/geometry.mjs";
 import { freeway } from "../lib/freeway-supports.mjs";
 import { ClipType, combine, intersect } from "../lib/booleans.mjs";
 import { BoxIndex, distance, ON_EDGE_M } from "../lib/way-geometry.mjs";
@@ -197,7 +197,20 @@ function crossingDistance([x, y], crossings) {
   return gap;
 }
 
-function treatment(owner, p, direction, sidewalks, crossings) {
+// Where the ground DROP_WITHIN_M past the edge lies DROP_M lower, a road without a curb gets a barrier: a car would roll down.
+const DROP_M = 1.5, DROP_WITHIN_M = 3, DROP_LONG_M = 4;
+// Not where a building or a mapped wall stands in between.
+function drops(p, out, ground, standing) {
+  const at = (m) => p.map((v, axis) => v + out[axis] * m), [edge, foot] = [ground(p), ground(at(DROP_WITHIN_M))];
+  if (edge == null || foot == null || edge - foot < DROP_M) return false;
+  for (let m = 0.25; m <= DROP_WITHIN_M; m += 0.25) if (standing.near([...at(m), ...at(m)]).some((shape) => pointInMultiPolygon(at(m), shape))) return false;
+  return true;
+}
+const UNPAVED = new Set(["unpaved", "gravel", "fine_gravel", "compacted", "dirt", "earth", "ground", "mud", "sand", "grass"]);
+// Lanes to a door or a parking space: what guards their edge is mapped, or nothing does.
+const TO_A_DOOR = new Set(["driveway", "parking_aisle", "alley", "drive-through", "emergency_access"]);
+
+function treatment(owner, p, direction, { sidewalks, crossings, standing }, ground) {
   const { road, side } = owner,
     tags = road.feature.tags;
   if (tags.tunnel === "yes" || tags.ford === "yes") return {};
@@ -211,14 +224,11 @@ function treatment(owner, p, direction, sidewalks, crossings) {
     return { kind: "barrier" };
   }
   const tag = tags["sidewalk:" + side] ?? tags["sidewalk:both"] ?? tags.sidewalk;
-  if (
-    !street.has(tags.highway) ||
-    ["no", "none", side === "left" ? "right" : "left"].includes(tag) ||
-    ["unpaved", "gravel", "dirt", "ground"].includes(tags.surface)
-  )
-    return {};
+  if (UNPAVED.has(tags.surface)) return {};
+  const bare = () => (!TO_A_DOOR.has(tags.service) && (tags.highway !== "track" || tags.surface) && drops(p, direction, ground, standing) ? { kind: "barrier" } : {});
+  if (!street.has(tags.highway) || ["no", "none", side === "left" ? "right" : "left"].includes(tag)) return bare();
   const walk = ["yes", "both", "separate", side].includes(tag) || parallelSidewalk(p, direction, sidewalks) || crossing <= 4;
-  return walk || tags.highway === "residential" || tags.kerb ? { kind: "curb", walk } : {};
+  return walk || tags.highway === "residential" || tags.kerb ? { kind: "curb", walk } : bare();
 }
 
 // Reattach a boundary interval to the side of its source ribbon. Reject
@@ -332,6 +342,7 @@ function indexRoads(roads, obstacles, decks) {
     paved = new BoxIndex();
   const owners = new BoxIndex(),
     blocked = new BoxIndex(),
+    standing = new BoxIndex(),
     pavement = [];
   for (const road of roads) {
     if (road.road_class !== "vehicle") {
@@ -376,6 +387,7 @@ function indexRoads(roads, obstacles, decks) {
     }
   }
   for (const o of obstacles) blocked.add(box(o.shape), o);
+  for (const o of obstacles) if (o.stands) standing.add(box(o.shape), o.shape);
   for (const { positions, groups } of decks) {
     for (const tri of groups[0]?.triangles ?? []) {
       const points = tri.map((i) => positions[i]);
@@ -383,7 +395,7 @@ function indexRoads(roads, obstacles, decks) {
       blocked.add(box(shape), { shape, low: Math.min(...points.map((p) => p[1])) });
     }
   }
-  return { owners, joints, sidewalks, crossings, paved, blocked, pavement };
+  return { owners, joints, sidewalks, crossings, paved, blocked, standing, pavement };
 }
 
 // Where a straight edge is stepped: at fixed lines of the plan, under a metre
@@ -404,7 +416,20 @@ function stations(a, b) {
   return low === a ? points : points.reverse();
 }
 
-function perimeterRows(outline, { owners, joints, sidewalks, crossings }) {
+// A barrier shorter than DROP_LONG_M guards nothing.
+function dropStubs(rows, stands, remove) {
+  const at = (i) => rows[(i + rows.length) % rows.length], first = rows.findIndex((row) => !stands(row));
+  if (first < 0) return;
+  for (let i = first + 1; i < first + rows.length; i += 1) {
+    let [end, length] = [i, 0];
+    while (stands(at(end))) length += distance(at(end).p, at(end + 1).p), end += 1;
+    if (length < DROP_LONG_M) for (let j = i; j < end; j += 1) if (!freeway(at(j).road.feature.tags)) remove(at(j));
+    i = Math.max(i, end);
+  }
+}
+
+function perimeterRows(outline, index, ground) {
+  const { owners, joints } = index;
   // Two mapped ways can meet at an almost straight angle. Their caps
   // sometimes leave a hairline cut back to the centre of the street.
   // Bridge only cuts narrower than the ribbon chord tolerance.
@@ -436,9 +461,10 @@ function perimeterRows(outline, { owners, joints, sidewalks, crossings }) {
       const p = marks[k];
       const mid = mix(p, marks[k + 1], 0.5);
       const owner = ownerAt(mid, owners, joints);
-      rows.push({ p, road: owner?.road, ...(owner && treatment(owner, mid, normal(a, b), sidewalks, crossings)) });
+      rows.push({ p, road: owner?.road, ...(owner && treatment(owner, mid, normal(a, b), index, ground)) });
     }
   }
+  dropStubs(rows, (row) => row.kind === "barrier", (row) => delete row.kind);
   for (const row of rows) row.original = [row.p];
   roundCorners(rows);
   // Two small turns in succession often describe one corner. Avoid a
@@ -555,9 +581,11 @@ export function groundEdges({ roads, ground, obstacles = [], decks = [] }) {
   const cornerParts = [],
     runs = [];
   for (const outline of combine(ClipType.Union, index.pavement, []).flat()) {
-    const rows = perimeterRows(outline, index);
+    const rows = perimeterRows(outline, index, ground);
     placeSections(rows, ground);
     fitSections(rows, ground, index);
+    // What is left of one between the obstacles.
+    dropStubs(rows, (row) => row.draw && row.kind === "barrier", (row) => delete row.draw);
     cornerParts.push(...cornerPavement(rows, index.blocked));
     let run = [];
     function finish() {

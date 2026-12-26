@@ -13,7 +13,8 @@ distinctive towers, cables and trusses need a designer working from photos.
 
 Ordinary elevated motorways, trunks, their links and primary or secondary
 roads and links marked as expressways get two longitudinal girders. They
-follow the retained slab rows without changing the road or terrain. Skip
+follow the retained slab rows without changing the road or terrain. So does a
+busway on a bridge. Skip
 authored roadways, tunnels, declared landmarks and special spans such as
 suspension bridges.
 
@@ -84,7 +85,11 @@ deck lip. Residential streets can receive a 0.15 m high, 0.20 m wide
 curb. Primary, secondary, tertiary and unclassified roads need curb,
 sidewalk or crossing evidence. Side-specific tags, negative tags and
 unpaved surfaces can rule out a street curb. Skip inferred raised edges
-where the way specifies a flush or lowered curb. Leave openings at side
+where the way specifies a flush or lowered curb. Any other paved road gets the
+concrete barrier on a side without a curb where the ground 3 m past its edge
+lies 1.5 m or more lower for 4 m or longer. Not where a building or a
+mapped wall or fence stands within those 3 m, nor on a driveway, an alley, a parking
+aisle or a track with no surface mapped. Leave openings at side
 streets, driveways, entrance footprints, portal cuts and other paths. A barrier tapers over the last 6 m
 where its edge meets a curb.
 

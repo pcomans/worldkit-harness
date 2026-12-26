@@ -365,3 +365,8 @@ test("a matching piece beyond a deck end is not a seat on that deck", () => {
   const result = run(plan, { features, obstacles: [{ shape: piece.footprint, piece }] });
   assert.equal(result.reports[0].rejected[0]?.reason, "too close to deck end");
 });
+
+test("a busway on a bridge is built like a ramp, one on the ground is not", () => {
+  assert.ok(freeway({ highway: "busway", bridge: "yes" }));
+  assert.ok(!freeway({ highway: "busway" }) && !freeway({ highway: "busway", bridge: "no" }));
+});

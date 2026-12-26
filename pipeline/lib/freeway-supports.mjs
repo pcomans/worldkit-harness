@@ -16,6 +16,8 @@ import { round3 } from "./util.mjs";
 export function freeway(tags) {
   if ((tags.tunnel && tags.tunnel !== "no") || ["movable", "covered"].includes(tags.bridge)) return false;
   if (["suspension", "cable-stayed", "arch", "truss", "cantilever"].includes(tags["bridge:structure"])) return false;
+  // A busway on a bridge is built like a ramp. On the ground it can be a lane of a street.
+  if (tags.highway === "busway") return Boolean(tags.bridge) && tags.bridge !== "no";
   return (
     ["motorway", "motorway_link", "trunk", "trunk_link"].includes(tags.highway) ||
     (tags.expressway === "yes" && ["primary", "primary_link", "secondary", "secondary_link"].includes(tags.highway))
