@@ -585,7 +585,8 @@ kept 7 of 8 walls and refused 5 of 8 others in the first set, and 8 of 8 and 6 o
 in the second. What it still walls wrongly: overgrown banks, and steps that
 are something else (a pier's edge, a plaza).
 Ways of one width that meet end to end, with no other road there, are walled as one road, each with its own
-length of the wall. Where two walls want the same place, the one of the way with the lower number has it. The wall follows the road's
+length of the wall. Where two walls want the same place, the one that holds
+the higher bank there, by more than 0.5 m, has it, and of two alike the one of the way with the lower number. The wall follows the road's
 edge round bends, stands at the foot of the bank and covers the slope as far as it is steeper than 45°, with
 its top at the bank's crest, or level with the road where the ground falls
 away. The top is a narrow coping on the open side, with ground behind it. It stops at

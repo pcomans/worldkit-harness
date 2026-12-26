@@ -51,6 +51,9 @@ const TERRACE_M = 1.5, TERRACE_RISE_M = 0.15;
 const LIP_M = 0.3;
 // How far into its own road a wall may stand, inside a bend drawn with corners.
 const OWN_ROAD_M = 0.3;
+// Two walls over one bank hold about the same height, and rough ground would let
+// now one stand, now the other: this much more counts as a higher bank.
+const HIGHER_M = 0.5;
 // The width of the concrete seen from above; behind it lies ground.
 const COPING_M = 0.4;
 // Lengths along a road are summed from where its line starts, so they may differ in their last digits.
@@ -234,8 +237,9 @@ export function inTheWay({ features, buildings, water, pieces, openings }) {
  * needs no step in the survey; deckOver(p): the top of the bridge deck over a
  * point, or null: a survey cannot see the ground under one, so there a bank
  * needs no step either, and is looked for farther out, behind a sidewalk,
- * and its wall ends in the slab. Where two walls want one place, the one of the
- * way with the lower number has it. Returns [{ report, footprint, solid (a
+ * and its wall ends in the slab. Where two walls want one place, the one that
+ * holds the clearly higher bank there has it, or of two alike the one of the way with the
+ * lower number. Returns [{ report, footprint, solid (a
  * closed mesh, world axes) }], a wall for each way it runs along, end to end.
  */
 export function planBankWalls({ roads, height, survey, inPlace, buildings = [], obstacles, barriers, rails, doors = [], deckOver = () => null, settings = BANK_WALLS }) {
@@ -361,13 +365,15 @@ function standing(found, { length_m }) {
   const bays = found.map((wall) => wall.rows.slice(1).map((b, m) => {
     const a = wall.rows[m], way = wall.road.ways.findLast((w) => w.from_m <= (a.s + b.s) / 2);
     const ring = [a.inner, b.inner, b.outer, a.outer];
-    const bay = { wall, way, m, ring, side: (wall.sign > 0) !== way.reversed ? "left" : "right", box: boxOf(ring) };
+    const bay = { wall, way, m, ring, height: Math.max(a.height, b.height), side: (wall.sign > 0) !== way.reversed ? "left" : "right", box: boxOf(ring) };
     index.add(bay.box, bay);
     return bay;
   }));
   const inOrder = (a, b) => compareSourceKeys(a.way.key, b.way.key) || (a.side < b.side ? -1 : a.side > b.side ? 1 : 0);
   const along = ({ wall: { rows }, way, m }) => (way.reversed ? way.to_m - rows[m].s : rows[m].s - way.from_m);
-  const before = (a, b) => (inOrder(a, b) || a.box[0] - b.box[0] || a.box[1] - b.box[1]) < 0;
+  // The wall that holds the clearly higher bank stands.
+  const higher = (a, b) => (Math.abs(b.height - a.height) > HIGHER_M ? b.height - a.height : 0);
+  const before = (a, b) => (higher(a, b) || inOrder(a, b) || a.box[0] - b.box[0] || a.box[1] - b.box[1]) < 0;
   const stands = (bay) => !index.near(bay.box).some((other) => other.wall !== bay.wall && before(other, bay) && intersect([[bay.ring]], [[other.ring]]).length > 0);
   return bays.flatMap((own) => unbroken(own.filter(stands), (a, b) => b.m === a.m + 1)
     .filter((stretch) => {

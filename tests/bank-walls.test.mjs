@@ -376,6 +376,31 @@ test("no wall stands in another road's wall", () => {
   for (const [k, a] of walls.entries()) for (const b of walls.slice(k + 1)) assert.equal(area(intersect([a.footprint], [b.footprint])), 0);
 });
 
+test("of two walls that want one place the one that holds the higher bank stands, whichever road has the lower number", () => {
+  // A road under a bridge, and one at the top of the bank behind it. From far below, the lower road's
+  // wall holds all of the bank, the upper one's its top; past a ditch it is the upper one that holds more.
+  const between = (points) => (x, y) => { const k = points.findIndex(([at]) => at >= y); if (k <= 0) return points.at(k)[1]; const [a, b] = [points[k - 1], points[k]]; return a[1] + ((b[1] - a[1]) * (y - a[0])) / (b[0] - a[0]); };
+  const deckOver = ([x, y]) => (x > 10 && x < 30 && Math.abs(y) < 5 ? 12 : null);
+  const middle = (walls) => walls.filter((w) => { const [a, b] = xs(w); return a < 20 && b > 20; });
+  for (const [bank, stands] of [[[[5, 0], [8.5, 4.2], [10, 8.7]], "lower"], [[[3, 0], [7.5, -1.8], [8.5, -1.8], [10, 4]], "upper"]]) for (const lower of ["w1", "w2"]) {
+    const upper = lower === "w1" ? "w2" : "w1", height = between(bank);
+    const roads = [roadOf([[0, 0], [40, 0]], 6, lower), roadOf([[0, 15], [40, 15]], 8, upper)];
+    const alone = roads.map((road) => middle(plan(height, { roads: [road], deckOver })));
+    assert.deepEqual(alone.map((walls) => walls.length), [1, 1]);
+    assert.ok(area(intersect([alone[0][0].footprint], [alone[1][0].footprint])) > 1);
+    assert.deepEqual(middle(plan(height, { roads, deckOver })).map((w) => w.report.way), [stands === "lower" ? lower : upper], JSON.stringify(alone.flat().map((w) => w.report)));
+  }
+});
+
+test("two roads over one bank share one whole wall, however rough the ground", () => {
+  // Level roads 3 m apart in height, a step between them, and 2 cm of ripple on the ground.
+  const height = (x, y) => 3 * Math.max(0, Math.min(1, y - 4)) + 0.02 * Math.sin(2 * x + 3 * y);
+  for (const [low, high] of [["w1", "w2"], ["w2", "w1"]]) {
+    const walls = plan(height, { roads: [roadOf([[0, 0], [40, 0]], 6, low), roadOf([[0, 9], [40, 9]], 6, high)] });
+    assert.deepEqual(walls.map((w) => [w.report.way, w.report.length_m]), [["w1", 40]]);
+  }
+});
+
 // A ramp 4 m deep at its door (0, 0), cut 5 m wide into level ground, bending or straight.
 const rampAt = (line, slope = 1.5) => {
   const ramp = roadOf(line, 5), far = (x, y) => Math.min(...line.slice(1).map((b, k) => { const a = line[k], d = [b[0] - a[0], b[1] - a[1]], t = Math.max(0, Math.min(1, ((x - a[0]) * d[0] + (y - a[1]) * d[1]) / (d[0] ** 2 + d[1] ** 2))); return Math.hypot(x - a[0] - t * d[0], y - a[1] - t * d[1]); }));
