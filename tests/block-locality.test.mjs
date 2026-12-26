@@ -13,7 +13,7 @@ import { inferredLook, plainAnswers } from "../pipeline/lib/inferred-look.mjs";
 import { blockCells } from "../pipeline/lib/place-cells.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
 import { createPlanLattice, lineLat, lineLon } from "../pipeline/lib/quad-grid.mjs";
-import { REACH_M, within } from "../pipeline/lib/reach.mjs";
+import { REACH_M, aboutBlock, within } from "../pipeline/lib/reach.mjs";
 
 // The border is x = 0: a made-up row of ten cells, two blocks and what each holds of the other.
 const [X, Y] = [54616, 46490];
@@ -106,4 +106,29 @@ test("a block holds as many cells round it as its rules may look, more where cel
     return (Math.sqrt(blockCells(`14/16384/${y}`, everywhere, grid).length) - 4) / 2;
   };
   assert.deepEqual([0, 38, 48, 51, 60, 70].map(ring), [1, 1, 1, 2, 2, 2]);
+});
+
+test("a block asks about what is near its cells and near the whole of a road or a row of joined bridges that runs into them, and nothing farther off", () => {
+  const block = [[0, 0, 200, 200], [200, 0, 400, 200]];
+  const building = (key, x, y) => ({ source_key: key, tags: { building: "yes" }, area: rectangle(x, y, x + 10, y + 10), line: null, point: null });
+  const way = (key, line) => ({ source_key: key, tags: { highway: "residential" }, line, area: null, point: null });
+  const gate = (key, x, y) => ({ source_key: key, tags: { barrier: "gate" }, point: [x, y], line: null, area: null });
+  // Three bridges end to end, of which the first runs in, and one that only passes near the last.
+  const bridge = (key, line) => ({ ...way(key, line), tags: { highway: "footway", bridge: "yes" } });
+  const decks = [bridge("w13", [[50, 50], [50, -400]]), bridge("w14", [[50, -400], [60, -700]]), bridge("w15", [[60, -700], [60, -1100]]), bridge("w17", [[-900, 1400], [-900, 1900]])];
+  const about = [
+    building("w1", 100, 100), building("w2", 400 + REACH_M - 20, 100), gate("n1", -REACH_M + 5, 50),
+    way("w3", [[300, 100], [300, 900], [1500, 900]]), // runs in, and turns off far away
+    building("w4", 1200, 900 + REACH_M - 20),
+    way("w5", [[-500, 150], [900, 150]]), // crosses, with no point of it inside
+    building("w6", 850, 160),
+    ...decks.slice(0, 3), building("w16", 100, -1090),
+  ];
+  const farther = [
+    building("w7", 400 + REACH_M + 200, 700), building("w8", 900, 500), gate("n2", 100, 200 + REACH_M + 60),
+    way("w9", [[1700, 0], [1700, 600]]), building("w10", 1690, 300),
+    { source_key: "w11", tags: { route: "ferry" }, line: [[100, 100], [100, -3000]], area: null, point: null }, building("w12", 100, -2500), decks[3], building("w18", -890, 1880),
+  ];
+  const ferry = "w11"; // runs in, and is itself near, but nothing along it is
+  assert.deepEqual(aboutBlock([...farther, ...about], block, decks).map((f) => f.source_key), [ferry, ...about.map((f) => f.source_key)]);
 });

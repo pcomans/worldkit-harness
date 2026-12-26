@@ -575,7 +575,17 @@ test("the terrain: each export and the joined raster checked before they are kep
     // The size recorded (sources.json terrain.bytes, which builds check the
     // file against) is the joined file's, not the pieces' downloads.
     assert.equal(banded.bytes, statSync(banded.staged).size, "the size recorded is the joined file's");
-    assert.ok(!existsSync(join(dir, "place", "pieces")), "the pieces are working files, removed after the join, their folder too");
+    // The pieces stay until the caller has the whole fetch in place: a fetch given again asks for none of them, and for those of a changed request only.
+    const kept = readdirSync(join(dir, "place", "pieces")).map((name) => join(dir, "place", "pieces", name));
+    assert.equal(kept.length, 3);
+    const asks = () => [...server.gets.values()].reduce((sum, n) => sum + n, 0), asked = asks();
+    assert.deepEqual((await fetchTerrain(io, t, final, { piecesDir: join(dir, "place", "pieces") })).seams, banded.seams);
+    assert.equal(asks(), asked, "nothing asked for again");
+    // One whose contents never reached the disk is asked for again.
+    writeFileSync(kept[0], "");
+    assert.deepEqual((await fetchTerrain(io, t, final, { piecesDir: join(dir, "place", "pieces") })).seams, banded.seams);
+    assert.equal(asks(), asked + 1);
+    io.discard(join(dir, "place", "pieces"));
     const joined = readTerrainGrid(banded.staged);
     for (let r = 0; r < grid.height; r += 9) for (let c = 0; c < grid.width; c += 7) assert.equal(joined.value(c, r), grid.value(c, r));
     // An error page for the one export: refused, nothing staged.
@@ -588,7 +598,7 @@ test("the terrain: each export and the joined raster checked before they are kep
     io.discard(banded.staged);
     await assert.rejects(fetchTerrain(io, t, final, { piecesDir: join(dir, "place", "pieces") }), /terrain piece 2 of 3 \(rows 39 to 88, columns 0 to \d+\): .*piece-39-0\.tif\.part: the terrain export's corner lies 1\.000 px/u);
     assert.ok(!existsSync(stagedPath(final)));
-    assert.ok(!existsSync(join(dir, "place", "pieces")), "and after a failure");
+    assert.equal(readdirSync(join(dir, "place", "pieces")).length, 1, "the piece before it is kept, the refused one is not");
   } finally {
     await server.close();
   }
@@ -704,7 +714,7 @@ test("a place wider and taller than one request takes comes in pieces of rows an
   const { whole, asked, server, urlOf } = await fakeExportService(dir, t, { ...limits, fail: (...a) => busy(...a), noDataBeyond: 110 });
   try {
     const io = networkIo({ root: dir, maxBytes: 1e8, retryWaits: [0, 0, 0] });
-    const got = await fetchTerrain(io, t, join(dir, "place", "terrain.tif"), { urlOf, piecesDir: join(dir, "place", "pieces") });
+    const got = await fetchTerrain(io, t, join(dir, "place", "terrain.tif"), { urlOf, piecesDir: join(dir, "place", "pieces-0") });
     assert.equal(asked.filter(([row, col]) => row > 0 && col === 0).length, 3, "the busy piece asked three times");
     assert.ok(whole.some((v) => v === NO_DATA) && whole.some((v) => v !== NO_DATA));
     assert.equal(differingPixels(got.staged, t, whole), 0, "the joined raster is the surface read whole, across rows and columns, no data where it has none");
@@ -713,13 +723,13 @@ test("a place wider and taller than one request takes comes in pieces of rows an
     io.discard(got.staged);
     // Busy every time: asked four times, then the fetch stops, naming it.
     busy = (row, col) => (row > 0 && col === 0 ? 503 : null);
-    await assert.rejects(fetchTerrain(io, t, join(dir, "place", "terrain.tif"), { urlOf, piecesDir: join(dir, "place", "pieces") }), /terrain piece 4 of 6 \(rows 35 to 69, columns 0 to 33\): GET .* failed: HTTP 503 \(asked 4 times\)/u);
-    assert.ok(!existsSync(join(dir, "place", "pieces")) && !existsSync(stagedPath(join(dir, "place", "terrain.tif"))), "nothing kept");
+    await assert.rejects(fetchTerrain(io, t, join(dir, "place", "terrain.tif"), { urlOf, piecesDir: join(dir, "place", "pieces-1") }), /terrain piece 4 of 6 \(rows 35 to 69, columns 0 to 33\): GET .* failed: HTTP 503 \(asked 4 times\)/u);
+    assert.ok(!existsSync(join(dir, "place", "pieces-2")) && !existsSync(stagedPath(join(dir, "place", "terrain.tif"))), "nothing kept");
     // Asked without noData, the service writes its no data as 0.0 and
     // declares no no-data value: the first piece is refused, named.
     busy = () => null;
     const without = (request) => urlOf(request).replace(`&noData=${NO_DATA}`, "");
-    await assert.rejects(fetchTerrain(io, t, join(dir, "place", "terrain.tif"), { urlOf: without, piecesDir: join(dir, "place", "pieces") }), /terrain piece 1 of 6 .*: the terrain export declares no no-data value \(GDAL_NODATA absent\), -999999 was asked for/u);
+    await assert.rejects(fetchTerrain(io, t, join(dir, "place", "terrain.tif"), { urlOf: without, piecesDir: join(dir, "place", "pieces-3") }), /terrain piece 1 of 6 .*: the terrain export declares no no-data value \(GDAL_NODATA absent\), -999999 was asked for/u);
   } finally {
     await server.close();
   }

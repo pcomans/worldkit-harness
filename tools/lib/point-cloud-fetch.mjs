@@ -50,11 +50,10 @@ export function pointCloudArea(place, terrainBoxes) {
   const clip = placeClip(place, projection, { round: true, validate: true });
   const boxOf = (points) => {
     if (points.length === 0) return null;
-    const xs = points.map((p) => p[0]);
-    const ys = points.map((p) => p[1]);
-    const [west, south] = projection.toLonLat([Math.min(...xs), Math.min(...ys)]);
-    const [east, north] = projection.toLonLat([Math.max(...xs), Math.max(...ys)]);
-    return [west, south, east, north];
+    // One at a time: a call takes only so many arguments, and a city has more points.
+    let [west, south, east, north] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, y] of points) [west, south, east, north] = [Math.min(west, x), Math.min(south, y), Math.max(east, x), Math.max(north, y)];
+    return [...projection.toLonLat([west, south]), ...projection.toLonLat([east, north])];
   };
   const buildingPoints = placeBuildings(place, projection, clip).flatMap((b) => b.footprint.flat(2));
   // The map as the build reads it (passages.mjs readAsDrawn).

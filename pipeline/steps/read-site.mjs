@@ -11,6 +11,9 @@ import { createProjection } from "../lib/projection.mjs";
 import { round3 } from "../lib/util.mjs";
 import { AT_BUILDINGS, correctSurvey, hidesGround, lowestAlong } from "../lib/ground-at-buildings.mjs";
 import { createTerrainSurface } from "../lib/terrain-surface.mjs";
+import { deckWays } from "../lib/decks.mjs";
+import { aboutBlock } from "../lib/reach.mjs";
+import { findStructures } from "../lib/structures.mjs";
 import { loadPlaceTerrain } from "../lib/terrain-raster.mjs";
 import { compareSourceKeys } from "../lib/util.mjs";
 import { readPlaceInventory } from "../lib/deck-inventory.mjs";
@@ -130,12 +133,6 @@ export function readSite({ run: { args, given, gradeTolerance, recipe, out, star
   // sea area in): the place's piers and the sea area's cells are found on
   // it, and every shape the build draws comes from it.
   const mapFeatures = [...readOsmFeatures(place.osm, projection, place.road_surveys)];
-  // Each building's lowest ground as the survey reads it: what a roof was measured over (roof-heights.mjs).
-  const surveyBases = new Map(mapFeatures.filter(hidesGround).map((f) => [f.source_key, lowestAlong(f.area, raster, projection)]));
-  // The survey's guess under the buildings, kept from the ground beside them. What is saved from it is another survey's.
-  const corrected = correctSurvey({ raster, projection, mapFeatures, water });
-  console.log(`the survey beside buildings (docs/GRADING.md): ${corrected.moved} of its pixels moved over 0.1 m, the most ${round3(corrected.most_m)} m`);
-  if (observe) terrainHashes.push(createHash("sha256").update(JSON.stringify([AT_BUILDINGS, water, corrected.hiding.map((f) => f.area)])).digest("hex"));
   // Coverage selects features and cells. Terrain excludes structural decks.
   let { land: clip, terrainClip, piers } = placeLand(place, projection, mapFeatures, placePath);
   if (water != null) console.log(`piers: ${piers.decks.length} decks, ${piers.refused.length} unresolved outside or without geometry (todo.json piers)`);
@@ -236,6 +233,13 @@ export function readSite({ run: { args, given, gradeTolerance, recipe, out, star
     const held = gridCells.flatMap((cell) => rectM(cell.rect));
     [clip, terrainClip] = [intersect(clip, held), intersect(terrainClip, held)];
   }
+  const about = given("block") == null ? mapFeatures : aboutBlock(mapFeatures, gridCells.map((cell) => cell.rect.map((v) => v / 1000)), deckWays(mapFeatures, findStructures(mapFeatures)).map((d) => d.feature));
+  // Each building's lowest ground as the survey reads it: what a roof was measured over (roof-heights.mjs).
+  const surveyBases = new Map(about.filter(hidesGround).map((f) => [f.source_key, lowestAlong(f.area, raster, projection)]));
+  // The survey's guess under the buildings, kept from the ground beside them. What is saved from it is another survey's.
+  const corrected = correctSurvey({ raster, projection, mapFeatures: about, water });
+  console.log(`the survey beside buildings (docs/GRADING.md): ${corrected.moved} of its pixels moved over 0.1 m, the most ${round3(corrected.most_m)} m`);
+  if (observe) terrainHashes.push(createHash("sha256").update(JSON.stringify([AT_BUILDINGS, water, corrected.hiding.map((f) => f.area)])).digest("hex"));
   const { inPlace, elsewhere } = siteQueries({ clip, wholeLand });
   // A plan point (metres) in a grid cell built: by the lattice's lines.
   const builtIds = new Set(gridCells.map((cell) => cell.id));

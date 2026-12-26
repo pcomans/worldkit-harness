@@ -208,11 +208,12 @@ Paths in commands and in `sources.json` are relative to the repository root.
      is one column of full-width rows). All are on the whole request's
      pixel grid, each sharing its first row and first column with the
      pieces before it. They are fetched one at a time into
-     `data/terrain-pieces/` and joined, without resampling, into the one
+     `terrain-pieces/` in the regional cache and joined, without resampling, into the one
      `terrain.tif` the pipeline reads (`tools/lib/terrain-pieces.mjs`: a
      float32 GeoTIFF in strips, PixelIsArea, EPSG:4326, missing pixels
-     −999999 named in GDAL_NODATA; the pieces and their folder are working
-     files, removed after the join and after a failure). The join compares
+     −999999 named in GDAL_NODATA; a piece is kept under
+     the request it answers until the whole fetch is in place, so a fetch that
+     fails later, or is stopped, given again asks only for the rest). The join compares
      every shared pixel, the same pixel exported twice, and stops where
      they differ by more than 1 mm or one is missing where the other is
      not; `sources.json` lists the pieces and what each one's shared pixels

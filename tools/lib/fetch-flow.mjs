@@ -202,8 +202,11 @@ export const exportTiffBound = (width, height) => 4 * Math.ceil(width / 256) * 2
 // pieces into piecesDir joined into one raster; every export and the
 // joined raster checked to be the image asked for. urlOf(request) gives a
 // request's URL (with a survey lock). A piece that fails (after the busy
-// replies asked again, fetchOk) stops the fetch, named. Returns { staged,
-// bytes, seams }: bytes the staged file's size (null in a dry run).
+// replies asked again, fetchOk) stops the fetch, named. A piece is kept in
+// piecesDir under its request, and one that is there is checked and not
+// asked for again; the caller discards piecesDir once the whole fetch is in
+// place. Returns { staged, bytes, seams }: bytes the staged file's size (null
+// in a dry run).
 export async function fetchTerrain(io, terrain, terrainPath, { urlOf = (request) => request.url, piecesDir }) {
   const staged = stagedPath(terrainPath);
   const asked = (piece) => ({ ...piece, pixel_deg: terrain.pixel_deg });
@@ -220,42 +223,53 @@ export async function fetchTerrain(io, terrain, terrainPath, { urlOf = (request)
   }
   // Too large for one export: pieces, joined into the one raster.
   io.note(`terrain: ${terrain.width} × ${terrain.height} px is more than one request takes (${MAX_IMAGE_PX} px a side, ${MAX_EXPORT_PIXELS} px), fetched in ${terrain.pieces.length} pieces, one at a time`);
-  const piecePaths = terrain.pieces.map((piece) => join(piecesDir, `piece-${piece.row}-${piece.col}.tif`));
-  try {
-    for (const [k, piece] of terrain.pieces.entries()) {
-      const label = pieceName(piece, k, terrain.pieces.length);
-      try {
-        const size = await io.download(urlOf(piece), piecePaths[k], { plan: pixels(piece), check: (part) => checkTerrainImage(part, asked(piece)) });
-        if (!io.dryRun) io.note(`${label}: checked ${size} bytes`);
-      } catch (error) {
-        throw new Error(`${label}: ${error.message}`, { cause: error });
-      }
-    }
-    if (io.dryRun) {
-      io.note(`would join ${terrain.pieces.length} pieces into ${staged}`);
-      return { staged, bytes: null, seams: null };
-    }
-    const joined = joinPieces(staged, piecePaths, terrain);
-    io.note(`terrain: ${terrain.pieces.length} pieces joined; shared pixels: ${joined.seams.reduce((n, seam) => n + seam.compared, 0)} compared, largest difference ${Math.max(...joined.seams.map((seam) => seam.max_difference_m))} m`);
-    // An assertion on the writer, not a check of the service: each piece
-    // was checked against its request and the join checked them against the
-    // first piece's grid, so only a fault in the join's own writing could
-    // make the joined raster differ from the request. Kept for that.
+  const piecePaths = terrain.pieces.map((piece) => join(piecesDir, `${createHash("sha256").update(urlOf(piece)).digest("hex").slice(0, 16)}-piece-${piece.row}-${piece.col}.tif`));
+  for (const [k, piece] of terrain.pieces.entries()) {
+    const label = pieceName(piece, k, terrain.pieces.length);
     try {
-      checkTerrainImage(staged, terrain);
+      if (io.exists(piecePaths[k])) {
+        try {
+          checkTerrainImage(piecePaths[k], asked(piece));
+          io.note(`${label}: here from an earlier fetch`);
+          continue;
+        } catch (error) {
+          // A machine lost right after the download may leave it without its contents.
+          io.note(`${label}: asked for again, what is here is not it (${error.message})`);
+          io.discard(piecePaths[k]);
+        }
+      }
+      const size = await io.download(urlOf(piece), piecePaths[k], { plan: pixels(piece), check: (part) => checkTerrainImage(part, asked(piece)) });
+      if (!io.dryRun) io.note(`${label}: checked ${size} bytes`);
     } catch (error) {
-      io.discard(staged);
-      throw new Error(`the joined terrain is not the image asked for, though every piece was: a fault in the join (${error.message})`);
+      throw new Error(`${label}: ${error.message}`, { cause: error });
     }
-    // The size recorded is the joined file's (builds check the file
-    // against it); the pieces' downloads were counted against --max-bytes.
-    return { staged, bytes: io.size(staged), seams: joined.seams };
-  } finally {
-    // The pieces are working files: gone after the join, or after a
-    // failure, and their folder with them.
-    for (const path of piecePaths) io.discard(path);
-    io.discard(piecesDir);
   }
+  if (io.dryRun) {
+    io.note(`would join ${terrain.pieces.length} pieces into ${staged}`);
+    return { staged, bytes: null, seams: null };
+  }
+  let joined;
+  try {
+    joined = joinPieces(staged, piecePaths, terrain);
+  } catch (error) {
+    // Pieces that do not fit one another are asked for again.
+    for (const path of piecePaths) io.discard(path);
+    throw error;
+  }
+  io.note(`terrain: ${terrain.pieces.length} pieces joined; shared pixels: ${joined.seams.reduce((n, seam) => n + seam.compared, 0)} compared, largest difference ${Math.max(...joined.seams.map((seam) => seam.max_difference_m))} m`);
+  // An assertion on the writer, not a check of the service: each piece
+  // was checked against its request and the join checked them against the
+  // first piece's grid, so only a fault in the join's own writing could
+  // make the joined raster differ from the request. Kept for that.
+  try {
+    checkTerrainImage(staged, terrain);
+  } catch (error) {
+    io.discard(staged);
+    throw new Error(`the joined terrain is not the image asked for, though every piece was: a fault in the join (${error.message})`);
+  }
+  // The size recorded is the joined file's (builds check the file
+  // against it); the pieces' downloads were counted against --max-bytes.
+  return { staged, bytes: io.size(staged), seams: joined.seams };
 }
 
 const INVENTORY_ON_REQUEST = "a new inventory file is pinned only on request: --latest-inventory (the publisher's file as it is today)";
@@ -478,7 +492,7 @@ export async function fetchPlace({ root, place, placePath, newPlace, region, lat
       const terrainRequestedAt = io.now();
       const terrainGot = await fetchTerrain(io, terrain, place.terrain, {
         urlOf: (request) => (lockIds ? lockedTerrainUrl(request, lockIds) : request.url),
-        piecesDir: join(placeDir, "data", name ? `terrain-${name}-pieces` : "terrain-pieces"),
+        piecesDir: join(cacheDir, "terrain-pieces"),
       });
       staged.push([terrainGot.staged, place.terrain]);
 
@@ -541,9 +555,10 @@ export async function fetchPlace({ root, place, placePath, newPlace, region, lat
       const merged = io.exists(catalogPath) ? mergeCatalog(JSON.parse(io.readText(catalogPath)), catalog).catalog : catalog;
       await io.write(catalogPath, stableJson(merged));
     }
+    io.discard(join(cacheDir, "terrain-pieces"));
     return files;
   } finally {
-    // A failed run's staged files go; the old files and record stay.
+    // A failed run's staged files go; the old files and record stay, and the terrain's pieces for the next run.
     for (const [from] of staged) io.discard(from);
     if (scratch) rmSync(scratch, { recursive: true, force: true });
   }

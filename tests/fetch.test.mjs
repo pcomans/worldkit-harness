@@ -709,6 +709,19 @@ test("the point cloud's area holds the terrain's, every building drawn whole and
   }
 });
 
+test("the point cloud's area is found over more building corners than one call takes arguments", () => {
+  const [lon, lat] = projection.toLonLat(projection.toPlan([place.origin.lon, place.origin.lat]));
+  const RING = 1500, HOUSES = 100, nodes = [], ways = [];
+  for (let h = 0; h < HOUSES; h += 1) {
+    for (let k = 0; k < RING; k += 1) nodes.push(`<node id="${9e6 + h * RING + k}" version="1" lat="${lat + 3e-5 * Math.sin((2 * Math.PI * k) / RING)}" lon="${lon + 3e-5 * Math.cos((2 * Math.PI * k) / RING)}"/>`);
+    ways.push(`<way id="${8e6 + h}" version="1">${Array.from({ length: RING + 1 }, (_, k) => `<nd ref="${9e6 + h * RING + (k % RING)}"/>`).join("")}<tag k="building" v="yes"/></way>`);
+  }
+  const osm = join(temporaryDir(), "place.osm");
+  writeFileSync(osm, `<?xml version="1.0"?>\n<osm version="0.6">\n${[...nodes, ...ways].join("\n")}\n</osm>\n`);
+  const { parts } = pointCloudArea({ ...place, osm }, [[lon - 1e-3, lat - 1e-3, lon + 1e-3, lat + 1e-3]]);
+  assert.ok(Math.abs(parts.buildings[0] - (lon - 3e-5)) < 1e-7 && Math.abs(parts.buildings[3] - (lat + 3e-5)) < 1e-7);
+});
+
 test("the dry run plans the point cloud from an EPT: its description and hierarchy kept, every node sized, then fetched", async () => {
   const osmPlace = { ...place, osm: join(dirname(PLACE_PATH), "place.osm") };
   const centre = eptBoxOf({ bounds: [0, 0, 0, 1, 1, 1], srs: { wkt: WEB_MERCATOR_WKT } }, [place.origin.lon, place.origin.lat, place.origin.lon, place.origin.lat]);

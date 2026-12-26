@@ -319,7 +319,10 @@ A block's build also holds the cells round it: one each way, and more where
 cells are narrow, far north and south (`ringCells`). Of the rest of the place it
 solves only the roads that run into those cells, each whole, and the
 stretches of wall within 50 m of them (`near_walls`,
-[observe.py](../pipeline/walls/transfer/observe.py)), so a block costs about
+[observe.py](../pipeline/walls/transfer/observe.py)). The survey is corrected
+beside the buildings near all of these and the bridges they lead onto, each with
+all it is joined to (`aboutBlock`,
+[reach.mjs](../pipeline/lib/reach.mjs)). So a block costs about
 the same in a town or on a continent. The ring is there so that the
 block's edge is drawn as its neighbour draws it. It is left out of the joined
 world: each cell comes from its own block's build. Nothing is moved to make
