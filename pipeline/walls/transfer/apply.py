@@ -13,7 +13,7 @@ import shapely as sh
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from footprint import wall_body
+from footprint import solid, wall_body
 from patch import Surface
 from seating import contact_record, reconcile
 
@@ -351,7 +351,7 @@ def assemble(run, context, records, label, outlines=None):
         coverage = account(k, length.sum())
         owner = None
         supplied = []
-        if m.get("roles", {}).get("area") == "yes" and openings[key] != []:
+        if solid(m) and openings[key] != []:
             owner = footprint_owner(
                 m,
                 raw[sel],
@@ -438,7 +438,7 @@ def assemble(run, context, records, label, outlines=None):
         if length.sum() > p["length"][sel].sum() + 1.0e-4:
             raise ValueError(f"Repeated clipped span on {key}")
         src = interp(raw[i], t)
-        if m.get("roles", {}).get("area") == "yes":
+        if solid(m):
             if owner is None:
                 raise ValueError(f"{key}: no selected area for physical footprint")
             if terrain is None:

@@ -138,6 +138,9 @@ A solid `area=yes` footprint with a mapped rise is one body. A cell
 selection that intersects its interior gets the whole shell, owned once
 per level. Its `inPlace` perimeter includes any `owned_outside_m`
 beyond the selected cells. Touching just the boundary gives no ownership.
+Without a mapped rise a wall is drawn along the outline, as high as the survey
+shows there. What the outline holds is wall, not a yard, so the ground beside it
+stays as surveyed.
 A real gate, cut or ambiguous support still interrupts the fit.
 
 `roadContact` distinguishes seated, inferred, unsupported and withheld

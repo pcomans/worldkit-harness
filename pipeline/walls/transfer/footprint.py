@@ -24,6 +24,11 @@ def grade(xy, z, w):
     return pivot, coef, residual
 
 
+def solid(m):
+    """An outlined wall with a mapped height is one body. Without a height a wall is drawn along its outline; the ground beside either stays as surveyed (ground_roles.py)."""
+    return m["kind"] == "wall" and m.get("roles", {}).get("area") == "yes" and "height_m" in m
+
+
 def wall_body(m, raw, length, s):
     """Return the single triangle shell and its reproducible installation data."""
     from solids import extrude

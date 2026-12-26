@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pipeline/walls/transfer"))
 import numpy as np
+from footprint import solid
 from observe import NEAR_M, automatic_groups, near_walls, plan_grid
 
 
@@ -42,6 +43,13 @@ class WallCells(unittest.TestCase):
         self.assertEqual(near["long"][2], long[2][2:])
         joined = {"long": long, "far": way((-2000, 10), (-3000, 10)), "past": way((300 + NEAR_M + 1, 0), (900, 0))}
         self.assertEqual(list(near_walls(joined, block)), ["long"])
+
+    def test_an_outlined_wall_is_one_body_only_with_a_mapped_height(self):
+        outlined = {"kind": "wall", "roles": {"area": "yes"}}
+        self.assertTrue(solid({**outlined, "height_m": 2.0}))
+        self.assertFalse(solid(outlined))
+        self.assertFalse(solid({"kind": "wall", "roles": {}, "height_m": 2.0}))
+        self.assertFalse(solid({**outlined, "kind": "fence", "height_m": 2.0}))
 
     def test_a_wall_mapped_as_an_area_is_never_cut(self):
         ring = np.array([[360, 10], [340, 10], [340, 0], [360, 0], [360, 10]], float)
