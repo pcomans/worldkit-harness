@@ -165,7 +165,15 @@ Only what you cannot decide or cannot undo:
 - **Money and accounts:** a paid service, or anything in the user's name.
   Routine use of configured services for [family discovery](.claude/skills/family-discovery/SKILL.md)
   is already authorized.
-- Deploying or deleting data that cannot be rebuilt.
+- Deleting data that cannot be rebuilt.
+
+Publishing is not on this list. A checked world, player, website change or
+update of the public repository goes live, and the user hears about it
+afterwards, with pictures. A world may have known faults if none is serious
+and new compared with the live one. The user's worries are crashes and slow
+phones, a world that looks bad, and one that changes while they show it to
+people: ask if you doubt how it looks, and publish nothing while the user has
+asked to hold. See [publishing](docs/PUBLISHING.md).
 
 Everything else: act, land small, and report. A wrong call is reverted.
 When work turns out larger than expected, re-prioritise: raise the budget,

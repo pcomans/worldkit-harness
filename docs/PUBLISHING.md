@@ -34,7 +34,7 @@ serves the build and evidence archives. Players need no storage credentials.
 
 ```mermaid
 flowchart TD
-  A["Pinned joined build with release approval"] --> B["Verify receipt and reachable files"]
+  A["Pinned joined build, checked"] --> B["Verify receipt and reachable files"]
   B --> C["Collect tile dependencies and compress the textures"]
   C --> D["Upload missing objects to Vercel Blob"]
   D --> E["Verify public bytes and immutable manifest"]
@@ -65,8 +65,9 @@ the page. [SAFARI.md](SAFARI.md) has the limit and how to measure.
 ### Early previews
 
 A full graded build can finish with known geometry failures. Inspect
-`build.out.log` and `out/todo.json`, file the defects in the responsible
-repositories and obtain approval to release an early preview. A crash,
+`build.out.log` and `out/todo.json`, and file the defects in the responsible
+repositories. The build can go live as an early preview if it has no serious
+fault that the live world does not have; otherwise the user decides. A crash,
 partial build or missing data is ineligible. The failed verdict stands.
 
 Run `node tools/world-release.mjs preview-id "$JOINED"` under the machine
@@ -74,7 +75,7 @@ lock. Record the ID with the review. It binds the receipt, build log, asset
 pin, acquisition and the asset and tile hashes. For builds with
 `previewInputs`, the inventories must match those saved at completion.
 For an older completed build without that field, the first inspection
-establishes the output baseline. Check the original files before approval.
+establishes the output baseline. Check the original files before publishing.
 
 Append `--preview=<reviewed-id>` to the same `pack` or `publish` command
 below. Changes require a fresh review. The local and hosted manifests
