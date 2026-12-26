@@ -326,7 +326,7 @@ fn material(surface: &Surface, release: &Release, server: &AssetServer, commands
             base_color: Color::srgb_u8(0x92, 0x8d, 0x82),
             ..plain
         },
-        "water" => water(),
+        name if crate::street::is_water(name) => water(),
         // A pane over a dark room: what is seen is mostly what it reflects.
         "glass" => StandardMaterial {
             base_color: Color::linear_rgb(0.05, 0.06, 0.065),

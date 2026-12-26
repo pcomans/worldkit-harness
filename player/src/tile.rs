@@ -378,7 +378,7 @@ fn cliffs(parts: &mut Vec<(Surface, Part)>, id: TileId) {
     // Whatever was built: roads and paving, and also decks, walls and buildings. To two metres.
     let built: HashSet<[i32; 4]> = parts
         .iter()
-        .filter(|(s, _)| !open(s) && s.name != "water")
+        .filter(|(s, _)| !open(s) && !crate::street::is_water(&s.name))
         .flat_map(|(_, p)| {
             let corners = p.indices.as_chunks::<3>().0.iter();
             corners.map(|t| {

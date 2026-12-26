@@ -145,6 +145,11 @@ pub fn cover(name: &str) -> Option<Cover> {
     })
 }
 
+/// The sea, and the ponds and lakes the map holds.
+pub fn is_water(name: &str) -> bool {
+    matches!(name, "water" | "area_water")
+}
+
 pub fn is_ground(name: &str) -> bool {
     cover(name).is_some()
 }
@@ -901,7 +906,7 @@ impl Streets<'_> {
         server: &AssetServer,
     ) -> bool {
         let Some(study) = &mut self.study else { return false };
-        if surface.name == "water" {
+        if is_water(&surface.name) {
             commands.spawn((
                 Mesh3d(mesh.clone()),
                 MeshMaterial3d(study.water.clone()),
