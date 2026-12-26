@@ -43,28 +43,32 @@ function standing({ L, y }, objects) {
   return new Map(objects.map(({ at: [u, height, v], ...o }) => [JSON.stringify([u, v, o]), [u * W, height, v * H]]));
 }
 
+const FAR = { ground: Infinity, decks: Infinity };
+
 /**
  * The farthest any corner or middle of a triangle in one drawing of a tile
- * ({ L, x, y }) lies from the same thing in the other, metres. Infinity where
- * one draws a thing the other does not, or its lights or water mask differ.
+ * ({ L, x, y }) lies from the same thing in the other, metres: { ground (with
+ * the buildings and street objects that stand on it), decks }.
+ * Infinity where one draws a thing the other does not, or its lights or water
+ * mask differ.
  * Normals and collision shapes are not compared. Ground, and how high the
  * street objects stand on it, are measured only at the points (tile frame,
  * metres) that `ground` takes.
  */
 export function tileApart(tile, one, other, ground = () => true) {
   const [a, b] = [things(tile, one), things(tile, other)];
-  if (a.beside !== b.beside || a.drawn.size !== b.drawn.size || [...a.drawn.keys()].some((key) => !b.drawn.has(key))) return Infinity;
+  if (a.beside !== b.beside || a.drawn.size !== b.drawn.size || [...a.drawn.keys()].some((key) => !b.drawn.has(key))) return FAR;
   const [here, there] = [a, b].map(({ objects }) => standing(tile, objects));
-  if (here.size !== there.size || [...here.keys()].some((key) => !there.has(key))) return Infinity;
-  let apart = Math.max(0, ...[...here].filter(([, at]) => ground(at)).map(([key, at]) => Math.abs(at[1] - there.get(key)[1])));
+  if (here.size !== there.size || [...here.keys()].some((key) => !there.has(key))) return FAR;
+  const apart = { decks: 0, ground: Math.max(0, ...[...here].filter(([, at]) => ground(at)).map(([key, at]) => Math.abs(at[1] - there.get(key)[1]))) };
   for (const [key, triangles] of a.drawn) for (const [from, to] of [[triangles, b.drawn.get(key)], [b.drawn.get(key), triangles]]) {
-    const same = new Set(to.map(String)), taken = key.startsWith("ground ") ? ground : () => true;
+    const same = new Set(to.map(String)), kind = key.startsWith("decks ") ? "decks" : "ground", taken = key.startsWith("ground ") ? ground : () => true;
     for (const t of from) {
       if (same.has(String(t))) continue;
       for (const p of [...t, middle(t)].filter(taken)) {
         let near = Infinity;
-        for (const u of to) if ((near = Math.min(near, toTriangle(p, u))) <= apart) break;
-        apart = Math.max(apart, near);
+        for (const u of to) if ((near = Math.min(near, toTriangle(p, u))) <= apart[kind]) break;
+        apart[kind] = Math.max(apart[kind], near);
       }
     }
   }

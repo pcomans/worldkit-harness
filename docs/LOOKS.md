@@ -388,7 +388,8 @@ strip outside each street edge, bevelled at convex corners. Being one prism
 it shares no edge with another top face (the second review pass measured
 rounding overlaps where a separate cornice met the top tier's caps). A run
 whose glass depth from both sides would close the core (a fin narrower than
-twice the depth) has no windows in that tier; `report.listed` says so.
+twice the depth), or put it through the frame (a sharp tip), has no windows
+in that tier; `report.listed` says so.
 
 `toBuildingFile(out)` returns the building file: `fit` from the look's
 record with the massing's base, `members: []`, `frame { origin: "e0.start",
@@ -1071,7 +1072,9 @@ refuse, or split, where the build would not):
   (build-slice.mjs, the building-file loop);
 - `members`: the parts the build hosts in the building, in its order,
   each `outline` its `partShapes.get(key).footprint` outer ring, with
-  `courtyards` holding its inner rings (one polygon per member) and `lo_m` / `hi_m` its span over the
+  `courtyards` holding its inner rings, `more` its further polygons where the
+  map draws it as several apart (each a piece; a look's part may not cover
+  such a member: it is fitted to one ring), and `lo_m` / `hi_m` its span over the
   building's foot as `building-parts.mjs` `buildingsInParts` takes it
   (`partSpan`, with the never-buried lift of `boxOnSlope`), only the
   drawable ones;

@@ -358,10 +358,13 @@ the code.
 [The
 join](../pipeline/lib/join-blocks.mjs) refuses builds of different code,
 places, data or tools, or of different files of a building both hold, by the record each build keeps (`complete.json`), a
-block built without a neighbouring cell the world has, any two tiles whose
-shared side differs, open water included, and any tile at a block's side that
-the two blocks' builds draw more than 3 cm apart, as near as a T0 tile keeps
-to its surface: two builds add up the same numbers in another order. (Ground:
+block built without a neighbouring cell the world has, any step where two
+blocks meet that could be seen (over 1 cm; in the two farthest levels, over
+what the level keeps to its surface), open water included, a point there that
+only one of them has, and any tile at a block's side that the two blocks'
+builds draw more than 7 cm apart (a bridge: 3 cm): each may lie 3 cm off its
+surface, and two builds grade a road by what each knows of the roads it leads
+to. (Ground:
 in the half of the tile next to the block. A road is graded a little
 differently at the ring's outer side, and that fades on the way in.) It names neighbouring blocks that
 were not given: the world ends there.

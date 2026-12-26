@@ -571,6 +571,16 @@ test("members: one with no part of its own takes the outline's look, listed; a s
   assert.throws(() => generateParts({ outline: PODIUM_OUTLINE, members: PODIUM_MEMBERS, parts: [{ id: "ghost", covers: "w900399", ring: TOWER_RING }] }), /w900300: the part ghost covers w900399, which is not a member of the building/u);
 });
 
+test("a member the map draws as two polygons apart is a piece in each place, and no part of a look can be fitted to it", () => {
+  const [west, east] = [rect(0, 0, 12, 24), rect(28, 0, 40, 24)].map(SHIFT);
+  const member = { ...flatMem("w1", rect(0, 0, 12, 24), 0, 8, 2), more: [[east]] };
+  const { out } = flat({ height: 20, members: [member], parts: [] });
+  const low = out.report.parts.filter((p) => p.z[1] === 8);
+  assert.equal(low.length, 2);
+  assert.deepEqual(out.report.parts.filter((p) => p.z[1] === 20).map((p) => p.z[0]), [0]);
+  assert.throws(() => generateParts({ outline: SHIFT(P40), height: 20, members: [member], parts: [{ id: "wings", covers: "w1", ring: west }] }), /the part wings covers w1, which is 2 polygons apart/u);
+});
+
 test("a version-2 look's requests for better options reach the report, by part", () => {
   const { out } = generateParts({ outline: PODIUM_OUTLINE, members: PODIUM_MEMBERS, version: 2, parts: [{ id: "tower", covers: "w900302", ring: TOWER_RING, overrides: { ...CURTAIN, roofline: { pick: ["plain_parapet"], better_option: "A made-up crown of glass fins." } } }], streets: [PODIUM_STREET] });
   assert.deepEqual(out.report.requests, [{ part: "tower", param: "roofline", zone: null, pick: ["plain_parapet"], request: "A made-up crown of glass fins." }]);

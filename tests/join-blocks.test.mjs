@@ -25,13 +25,15 @@ const ORIGIN = tileBounds(14, X, Y);
 const projection = createProjection({ lon: ORIGIN.east, lat: ORIGIN.south });
 const lattice = createPlanLattice(projection);
 
-/** A tile that is one flat sheet of ground; with a deck, a second sheet that far over it. rise: what its west and its east side are raised by. */
-function flat(L, x, y, height, deck = 0, more = {}, rise = [0, 0]) {
+/** A tile that is one flat sheet of ground; with a deck, a second sheet that far over it. rise: what its west and its east side are raised by; middle: what a point in the middle of either is, none if null. */
+function flat(L, x, y, height, deck = 0, more = {}, rise = [0, 0], middle = [null, null]) {
   const b = tileBounds(L, x, y);
   const mm = (lon, lat) => projection.toPlan([lon, lat]).map((v) => Math.round(v * 1000));
   const [[w, s], [e, n]] = [mm(b.west, b.south), mm(b.east, b.north)];
-  const positions = [[w, s], [e, s], [e, n], [w, n]].flatMap(([east, north]) => [east / 1000, height + rise[east === w ? 0 : 1], -north / 1000]);
-  const part = { node: "ground", feature: 0, group: -1, positions, normals: [0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], indices: [0, 2, 1, 0, 3, 2] };
+  const ring = [[w, s, rise[0]], [e, s, rise[1]], ...(middle[1] === null ? [] : [[e, (s + n) / 2, middle[1]]]), [e, n, rise[1]], [w, n, rise[0]], ...(middle[0] === null ? [] : [[w, (s + n) / 2, middle[0]]])];
+  const positions = [...ring, [(w + e) / 2, (s + n) / 2, (rise[0] + rise[1]) / 2]].flatMap(([east, north, up]) => [east / 1000, height + up, -north / 1000]);
+  const indices = ring.flatMap((_, k) => [ring.length, (k + 1) % ring.length, k]);
+  const part = { node: "ground", feature: 0, group: -1, positions, normals: positions.map((_, k) => (k % 3 === 1 ? 1 : 0)), indices };
   return tileGlb({ ...more, level: 18 - L, palette: [["area:grass", "area_grass"]], parts: [part, ...(deck ? [{ ...part, node: "decks", positions: positions.map((v, k) => (k % 3 === 1 ? v + deck : v)) }] : [])] }, { L, x, y, rectMm: [w, s, e, n], projection, materials: MATERIALS });
 }
 
@@ -41,15 +43,16 @@ const EAST_START = tileId(16, 4 * X + 4, 4 * Y);
 const WEST_START = tileId(16, 4 * X + 3, 4 * Y);
 
 /** Writes the build of one block: open water, but for a tile of ground either side of where the blocks meet, and one farther in. */
-function build(dir, block, { deck = 0, besideDeck = 0, besideRise, height = WATER, row = 8, ring = true, starts = [EAST_START, WEST_START], lon = projection.origin.lon, sea, standing = [] } = {}) {
+function build(dir, block, { deck = 0, besideDeck = 0, besideRise, height = WATER, far = WATER, inside = 0, hump = 0, row = 8, ring = true, starts = [EAST_START, WEST_START], lon = projection.origin.lon, sea, standing = [] } = {}) {
   const x = Number(block.split("/")[1]);
   const other = x === X ? X + 1 : X;
   const column = x === X ? 4 * X + 4 : 4 * X + 3;
   const inRing = ([L, i]) => ring && (L < 16 ? i === column >> (16 - L) : i >> (L - 16) === column);
   const addresses = [14, 15, 16, 17, 18].flatMap((L) => [...under(L, x, Y), ...under(L, other, Y).filter(inRing)]);
   const [mine, theirs, inner] = (x === X ? [15, 16, 14] : [16, 15, 17]).map((i) => 16 * X + i);
-  const ground = new Map([[tileId(18, theirs, 16 * Y + 8), [WATER, besideDeck, {}, besideRise]], [tileId(18, inner, 16 * Y + 8), [WATER]], [tileId(18, mine, 16 * Y + row), [height, deck]]]);
-  const tiles = addresses.map(([L, i, j]) => (L < 16 || ground.has(tileId(L, i, j)) ? { L, x: i, y: j, glb: flat(L, i, j, ...(L < 16 ? [WATER] : ground.get(tileId(L, i, j)))) } : { L, x: i, y: j, openWater: true }));
+  const facing = (i, up) => (i === 16 * X + 16 ? [up, null] : [null, up]);
+  const ground = new Map([[tileId(18, theirs, 16 * Y + 8), [WATER, besideDeck, {}, besideRise, facing(theirs, 0)]], [tileId(18, inner, 16 * Y + 8), [WATER + inside]], [tileId(18, mine, 16 * Y + row), [height, deck, {}, [0, 0], facing(mine, hump)]]]);
+  const tiles = addresses.map(([L, i, j]) => (L < 16 || ground.has(tileId(L, i, j)) ? { L, x: i, y: j, glb: flat(L, i, j, ...(L < 16 ? [i >> (L - 14) === x ? far : WATER] : ground.get(tileId(L, i, j)))) } : { L, x: i, y: j, openWater: true }));
   const metadata = { water_level_m: WATER, level_vertical_tolerance_m: [0.03, 1, 1, 1, 1], level_skirt_m: [1, 1, 1, 1, 1], draw_hysteresis_m: 1, starts: starts.map(start) };
   mkdirSync(dir, { recursive: true });
   writeWorld({ out: join(dir, "tiles"), tiles, metadata });
@@ -151,8 +154,25 @@ test("a block's build holds its own cells and the place's cells round it", () =>
 });
 
 test("a join refuses a step between two blocks, from ground to ground and from ground to open water", () => {
-  const side = (row) => new RegExp(`${tileId(18, 16 * X + 15, 16 * Y + row)} east / ${tileId(18, 16 * X + 16, 16 * Y + row)}: .* gap 5 mm`);
-  for (const row of [8, 9]) assert.throws(() => joinBlocks(eastAs({ height: WATER + 0.005, row })), side(row));
+  const side = (row) => new RegExp(`${tileId(18, 16 * X + 15, 16 * Y + row)} east / ${tileId(18, 16 * X + 16, 16 * Y + row)}: .* gap 15 mm`);
+  for (const row of [8, 9]) {
+    assert.throws(() => joinBlocks(eastAs({ height: WATER + 0.015, row })), side(row));
+    assert.throws(() => joinBlocks(eastAs({ hump: 0.015, row })), side(row));
+  }
+  joinBlocks(eastAs({ hump: 0.005 }));
+});
+
+test("a join refuses a point only one of two blocks has on their side, however near the other's line: at a shore a line between two points can hide a drop", () => {
+  assert.throws(() => joinBlocks(eastAs({ hump: null })), /1 point without a partner, gap 0 mm/);
+});
+
+test("a join lets the far ground of two blocks step by no more than its level keeps to its surface", () => {
+  joinBlocks(eastAs({ far: WATER + 0.9 }));
+  assert.throws(() => joinBlocks(eastAs({ far: WATER + 1.1 })), new RegExp(`${WEST} east / ${EAST}: .* gap 1100 mm`));
+});
+
+test("a step inside a block is refused however small", () => {
+  assert.throws(() => joinBlocks(eastAs({ inside: 0.005 })), /gap 5 mm/);
 });
 
 test("a join refuses what is drawn over the ground on one side only: a deck that ends where the blocks meet", () => {
@@ -161,8 +181,8 @@ test("a join refuses what is drawn over the ground on one side only: a deck that
 
 test("ground a neighbour's tile has otherwise counts next to the block, not on the tile's far side", () => {
   const joined = (name, besideRise) => joinBlocks(new Map([[WEST, build(join(root, name), WEST, { besideRise })], [EAST, east]]));
-  joined("west-far", [0, 0.05]);
-  assert.throws(() => joined("west-near", [0.05, 0]), /differently, where they meet/);
+  joined("west-far", [0, 0.12]);
+  assert.throws(() => joined("west-near", [0.1, 0]), /differently, where they meet/);
   // The tiles on each side of a block: at a spot 5 m east and 5 m south of the tile's north-west corner.
   const near = (x, y) => halfNextTo(WEST, { L: 18, x: 16 * X + x, y: 16 * Y + y })([5, 0, 5]);
   assert.deepEqual({ east: near(16, 8), west: near(-1, 8), south: near(8, -1), north: near(8, 16), corner: near(16, 16), mine: near(8, 8) }, { east: true, west: false, south: true, north: false, corner: false, mine: true });
@@ -172,28 +192,31 @@ test("two drawings of a tile that differ in their water are not near each other"
   const tile = { L: 18, x: 16 * X, y: 16 * Y };
   const drawn = (more) => flat(tile.L, tile.x, tile.y, WATER, 0, more);
   const water = (n) => ({ water_mask: new Uint8Array(256 ** 2).fill(255, 0, n) });
-  assert.equal(tileApart(tile, drawn(water(9)), drawn(water(9))), 0);
-  assert.equal(tileApart(tile, drawn(water(9)), drawn(water(99))), Infinity);
-  assert.equal(tileApart(tile, drawn(water(9)), drawn({})), Infinity);
+  assert.equal(tileApart(tile, drawn(water(9)), drawn(water(9))).ground, 0);
+  assert.equal(tileApart(tile, drawn(water(9)), drawn(water(99))).ground, Infinity);
+  assert.equal(tileApart(tile, drawn(water(9)), drawn({})).ground, Infinity);
 });
 
 test("a street object is as far apart as the heights it stands at, on the ground that counts", () => {
   const tile = { L: 18, x: 16 * X, y: 16 * Y };
   const drawn = (height, more = {}) => flat(tile.L, tile.x, tile.y, WATER, 0, { objects: [{ kind: 0, variant: 0, model: 0, flags: 0, heading: 0, scale: 1, at: [5, height, -5], ...more }] });
-  assert.ok(Math.abs(tileApart(tile, drawn(20), drawn(20.01)) - 0.01) < 1e-9);
-  assert.equal(tileApart(tile, drawn(20), drawn(20, { heading: 9 })), Infinity);
-  assert.equal(tileApart(tile, drawn(20), flat(tile.L, tile.x, tile.y, WATER)), Infinity);
+  assert.ok(Math.abs(tileApart(tile, drawn(20), drawn(20.01)).ground - 0.01) < 1e-9);
+  assert.equal(tileApart(tile, drawn(20), drawn(20, { heading: 9 })).ground, Infinity);
+  assert.equal(tileApart(tile, drawn(20), flat(tile.L, tile.x, tile.y, WATER)).ground, Infinity);
   const nowhere = () => false;
-  assert.equal(tileApart(tile, drawn(20), drawn(25), nowhere), 0);
-  assert.equal(tileApart(tile, drawn(20), drawn(20, { heading: 9 }), nowhere), Infinity);
-  assert.equal(tileApart(tile, drawn(20), flat(tile.L, tile.x, tile.y, WATER), nowhere), Infinity);
+  assert.equal(tileApart(tile, drawn(20), drawn(25), nowhere).ground, 0);
+  assert.equal(tileApart(tile, drawn(20), drawn(20, { heading: 9 }), nowhere).ground, Infinity);
+  assert.equal(tileApart(tile, drawn(20), flat(tile.L, tile.x, tile.y, WATER), nowhere).ground, Infinity);
 });
 
-test("a join takes a neighbour's tile drawn as near as a T0 tile keeps to its surface, and refuses one farther off", () => {
+test("a join takes a neighbour's ground drawn as near as two T0 tiles of one surface may lie, and a bridge as near as one, and refuses either farther off", () => {
   const withDeck = build(join(root, "west-deck"), WEST, { besideDeck: 5 });
-  const joined = (deck) => joinBlocks(new Map([[WEST, withDeck], ...[...eastAs({ deck })].slice(1)]));
-  joined(5.02);
-  assert.throws(() => joined(5.05), /differently, where they meet/);
+  const deck = (height) => joinBlocks(new Map([[WEST, withDeck], ...[...eastAs({ deck: height })].slice(1)]));
+  deck(5.02);
+  assert.throws(() => deck(5.05), /differently, where they meet/);
+  const ground = (name, up) => joinBlocks(new Map([[WEST, build(join(root, name), WEST, { besideRise: [up, 0] })], [EAST, east]]));
+  ground("west-6cm", 0.06);
+  assert.throws(() => ground("west-8cm", 0.08), /differently, where they meet/);
 });
 
 test("a join refuses builds of two origins", () => {

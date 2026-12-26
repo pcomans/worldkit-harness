@@ -51,8 +51,21 @@ test("a step with clearance keeps its prescribed offsets", () => {
   assert.ok(!report.listed.some((entry) => entry.what === "relief"));
 });
 
-test("a crossing beyond the local inset allowance still refuses and names the tier", () => {
-  assert.throws(() => draw(step(0.06), "vertical"), /w900300: base-0.*core.*frame.*e[0-9]+/u);
+test("where the frame would cross the core beyond the local inset allowance, the walls that make it so have no windows, listed", () => {
+  const report = draw(step(0.06), "vertical");
+  const closed = report.listed.filter((entry) => entry.what === "windows").map((entry) => entry.reason);
+  assert.ok(closed.length && closed.every((reason) => /^storeys [0-9, ]+: no windows on e[0-9]+/u.test(reason)), JSON.stringify(closed));
+  assert.ok(report.openings.length > 0, "the other walls keep theirs");
+});
+
+test("a corner cut off by an arc, its two tips far sharper than its glass is deep, keeps the windows on its straight walls", () => {
+  // From (24, 0) back to (0, 24) along a circle that leaves each wall at some 8 degrees.
+  const [r, half] = [Math.hypot(12, 12) / Math.sin(0.65), 0.65];
+  const middle = 12 + (r * Math.cos(half)) / Math.SQRT2;
+  const arc = Array.from({ length: 11 }, (_, k) => 1.25 * Math.PI + half - (k + 1) * (half / 6)).map((t) => [middle + r * Math.cos(t), middle + r * Math.sin(t)]);
+  const report = draw([[0, 0], [24, 0], ...arc, [0, 24]], "vertical");
+  assert.deepEqual([...new Set(report.openings.map((o) => o.edge))].filter((e) => !["e0", "e13"].includes(e)), []);
+  assert.ok(report.openings.length > 0);
 });
 
 test("a recessed pier turns onto the solid bevel at a party wall without folding back", () => {

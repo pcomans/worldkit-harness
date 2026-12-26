@@ -601,19 +601,15 @@ export function slopedRoof(rings, planes, base, top, where) {
   // Which side of the ridge a point lies on: below 0 the first plane is the roof there, above 0 the second.
   const [gx, gz] = [planes[0].b - planes[1].b, -(planes[0].c - planes[1].c)];
   const side = ([x, z]) => planes[0].a - planes[1].a + gx * x + gz * z;
-  // The points on the ridge's line: where it crosses a wall, and a corner a crossing is merged into.
-  const onRidge = new Set();
+  // The points on the ridge's line: where it crosses a wall, and every corner
+  // nearer it than two corners of a shape may lie (pieces.mjs MIN_CORNER_M),
+  // so that a wall along the ridge has both its ends on it.
   const key = ([x, z]) => `${x},${z}`;
+  const onRidge = new Set(rings.flat().filter((p) => Math.abs(side(p)) < MIN_CORNER_M * Math.hypot(gx, gz)).map(key));
   const cutsAlong = (a, c) => {
     const [da, dc] = [side(a), side(c)];
-    if (!(da * dc < 0)) return [a, c];
+    if (!(da * dc < 0) || onRidge.has(key(a)) || onRidge.has(key(c))) return [a, c];
     const t = da / (da - dc);
-    // A crossing within MIN_CORNER_M of an end is that end (any two
-    // corners of a shape lie at least that far apart, pieces.mjs: a tile's
-    // 16-bit positions fold a shorter wall to a line).
-    const length = Math.hypot(c[0] - a[0], c[1] - a[1]);
-    if (t * length < MIN_CORNER_M) return onRidge.add(key(a)), [a, c];
-    if ((1 - t) * length < MIN_CORNER_M) return onRidge.add(key(c)), [a, c];
     const p = [a[0] + t * (c[0] - a[0]), a[1] + t * (c[1] - a[1])];
     onRidge.add(key(p));
     return [a, p, c];

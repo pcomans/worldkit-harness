@@ -464,6 +464,14 @@ test("each slope lit and collided as its own plane, on an outline whose walls th
     assert.ok(Math.abs(covered - area) < 0.05, `offset ${ridge_offset_m}: the collision covers ${covered} m2, not ${area}`);
   }
 });
+test("a wall that runs almost along the ridge, two of its corners within a hair of it, is on the ridge as a whole", () => {
+  // Two wings that meet at a 2 m wall 1 mm past the middle at one end and 13 mm at the other: only the second end has a wall that crosses the ridge.
+  const fp = [[[[0, 0], [20, 0], [20, 8], [10, 8], [10, 4.001], [8, 4.013], [8, 2], [0, 2]].map(([e, n]) => [e + 100, n + 200])]];
+  const roof = { planes: [{ a: -102, b: 0, c: 0.5 }, { a: 102, b: 0, c: -0.5 }] };
+  const area = 8 * 2 + 2 * 4.007 + 10 * 8;
+  const slopes = stageOf([{ footprint: fp, base_elevation_m: 10, height_m: 9, roof }]).parts.find((p) => p.node === "buildings" && p.feature === `swatch_${PALETTE.roof_default}`);
+  assert.ok(Math.abs(planArea(pointsOf(slopes)) - area) < 0.05, `the slopes cover ${planArea(pointsOf(slopes))} m2, not ${area}`);
+});
 test("end to end: derived from a point cloud into the tree, read by the build, drawn sloped where chosen, every flat roof listed with its reason", { timeout: 300_000 }, async () => {
   const dir = temporaryDir();
   const { place, root, points, survey } = writeSlopedPlace(dir);

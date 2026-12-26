@@ -128,6 +128,12 @@ measured in November 2026 on one place of 193 tiles, levels 0 to 4.
   it; same-level neighbours share identical side points; skirts on every
   tile hide what is left between levels. The build makes each shared side
   identical in both tiles; the writer and the format do not change.
+- **Between blocks built apart (2026-12-26):** both have the same points on
+  the side, at heights that may differ by 1 cm, in T3 and T4 by the level's
+  vertical tolerance (docs/WORLD.md, Building in blocks): each grades a road
+  by what it knows of the roads beyond. Measured over fifteen blocks: 0.5 mm
+  in T0, 2 mm in T3 and T4, and one point of 26 cm in T4. Inside a block
+  nothing changes.
 - **By:** owner, on PHP-218's downtown review (two T3 sides, 15/10486/23262
   east and 15/10487/23262 north, 781 mm and 670 mm apart).
 - **Cause (measured, PHP-218):** a ground point the build kept a few

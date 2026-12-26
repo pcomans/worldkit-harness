@@ -18,6 +18,10 @@ import { tileApart } from "./tile-apart.mjs";
 import { refuseDifferingSides } from "./tile-sides.mjs";
 import { FORMAT_VERSION } from "./tiles3d-write.mjs";
 
+// The most the ground may step where two blocks meet, as near as a car comes
+// to it: a centimetre is not seen, and a tile's skirt closes it.
+const STEP_M = 0.01;
+
 const parse = (id) => id.split("/").map(Number);
 const blockOf = (L, x, y) => tileId(14, Math.floor(x / 2 ** (L - 14)), Math.floor(y / 2 ** (L - 14)));
 
@@ -45,16 +49,18 @@ export function halfNextTo(block, { L, x, y }) {
 
 /** Each block's build also draws its neighbour's tiles, from the same map and
  * survey. Those that touch the block must show what the neighbour's own do,
- * as near as a T0 tile keeps to its surface (near_m): what differs there (a
- * bridge's height, a building one side does not have) is seen where the
- * blocks meet. Farther out the build knows too little, so of the ground only
+ * and what stands on the ground as near as two T0 tiles of one surface may
+ * lie, each near_m off it on its own side; a bridge, which no check of the
+ * sides sees, as near as one: what differs there (a bridge's height, a building one side does
+ * not have) is seen where the blocks meet. Farther out the build knows too little, so of the ground only
  * the half of the tile next to the block counts: what the ring's outer side
- * does to a road fades on the way in, and the shared side itself is exact.
+ * does to a road fades on the way in.
  * The sea made here is held to it as a block is: where a build draws more than
  * sea, a bridge say, that block has to be built. */
 function refuseDifferingCopies(blocks, sea, built, near_m, bare) {
   const own = new Map([...blocks, { tiles: sea }].flatMap((b) => b.tiles.filter((t) => t.L === 18).map((t) => [tileId(t.L, t.x, t.y), t])));
-  const alike = (a, b, nextTo) => (a?.glb && b?.glb ? Buffer.compare(a.glb, b.glb) === 0 || tileApart(a, a.glb, b.glb, nextTo) <= near_m : a?.openWater === true && b?.openWater === true);
+  const near = ({ ground, decks }) => ground <= 2 * near_m + STEP_M && decks <= near_m;
+  const alike = (a, b, nextTo) => (a?.glb && b?.glb ? Buffer.compare(a.glb, b.glb) === 0 || near(tileApart(a, a.glb, b.glb, nextTo)) : a?.openWater === true && b?.openWater === true);
   const seaOnly = new Set(sea.filter((t) => t.L === 14).map((t) => tileId(t.L, t.x, t.y)));
   const others = [...blocks.map((b) => b.block), ...seaOnly];
   const toBuild = new Set();
@@ -159,8 +165,17 @@ export function joinBlocks(builds) {
   const drawable = ({ kind }) => /\b(bridge=yes|man_made=(bridge|pier))\b/u.test(kind);
   const seaHere = new Set(sea);
   const bare = [...new Set((sea_area?.standing ?? []).filter(({ code, features }) => seaHere.has(code) && features.some(drawable)).map(({ code }) => blockOf(...parse(code))))].sort(order);
-  refuseDifferingSides(tiles, first.world.water_level_m);
-  refuseDifferingCopies(blocks, water, built, first.metadata.level_vertical_tolerance_m[0], bare);
+  // Two builds grade a road by what each knows of the roads it leads to, and
+  // that fades to millimetres at the side: both have every point there, at
+  // nearly one height. The two farthest levels may step by what they keep to
+  // their surface: from there it is not seen.
+  const [near_m, , , ...far] = first.metadata.level_vertical_tolerance_m;
+  const stepOf = { 18: STEP_M, 17: STEP_M, 16: STEP_M, 15: far[0], 14: far[1] };
+  refuseDifferingSides(tiles, first.world.water_level_m, ({ a, b, only_a, only_b, gap_mm }) => {
+    const [t, u] = [parse(a), parse(b)];
+    return blockOf(...t) !== blockOf(...u) && only_a + only_b === 0 && gap_mm <= 1000 * stepOf[t[0]];
+  });
+  refuseDifferingCopies(blocks, water, built, near_m, bare);
 
   const carStarts = blocks.flatMap((b) => b.world.car_starts.filter(({ cell }) => b.mine(cell))).sort((a, b) => fromMiddle(a.cell, b.cell));
   const seaCells = [...own("sea_cells"), ...sea].sort(order);

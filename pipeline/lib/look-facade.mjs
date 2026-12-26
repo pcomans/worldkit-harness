@@ -1504,21 +1504,50 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
     tier.bands = ss.map((s) => s.band).filter(Boolean);
     tier.d = tier.vertical === "glazing" ? GLAZING.d : Z[tier.zone].depth.d;
     tier.perRun = ss[0].runs.map((list) => [...list]);
-    const coreOf = () => {
-      const l = ringLoop(insetsOf(tier.perRun, tier.d));
-      return cleaned(l.points, l.tags).points;
+    const relief = tier.vertical === "glazing" ? GLAZING : Z[tier.zone].depth;
+    const cleanAt = (offset) => {
+      const loop = ringLoop(offset);
+      return cleaned(loop.points, loop.tags);
     };
-    const cutsCourt = ring => courts.some(court => !insideShell(ring, court));
-    const unsafe = ring => ringTrouble(ring) || cutsCourt(ring);
-    const initial = coreOf();
-    if (unsafe(initial)) {
+    const cutsCourt = (ring) => courts.some((court) => !insideShell(ring, court));
+    // The tier's frame ring and its core behind the glass: null where the
+    // openings of tier.perRun leave no room for the two.
+    const fitted = () => {
+      const runOpen = tier.perRun.map((list) => list.length > 0);
+      const insetOf = insetsOf(tier.perRun, tier.d);
+      const inner = cleanAt(insetOf);
+      if (ringTrouble(inner.points) || cutsCourt(inner.points)) return null;
+      const core = merged(inner);
+      if (!runOpen.some(Boolean)) return { insetOf, core };
+      // Against a sibling every member stands at least SET_BACK_M in.
+      const ringOff = (k) => (runOpen[runOf[k]] ? Math.max(relief.ring, sibRun[runOf[k]] ? SET_BACK_M : 0) : sibRun[runOf[k]] ? 2 * SET_BACK_M : SET_BACK_M);
+      const ring = cleanAt(ringOff);
+      if (ringTrouble(ring.points)) return null;
+      const conflicts = cutEdges(core, ring.points);
+      if (!conflicts.length) return { insetOf, core, ring, ringOff };
+      // A short step can leave the closed wall beyond a recessed spandrel.
+      // Move only a cut closed run behind it, keeping the glass, the frame
+      // and the opening layout fixed. The back of its strip follows the core.
+      for (const k of conflicts.filter((e) => !runOpen[runOf[e]])) {
+        // Bound the extra movement by the same tolerance as a ring chord.
+        const depth = CLOSED_INSET_M + RING_SIMPLIFY_M;
+        const offset = (j) => (runOf[j] === runOf[k] ? depth : insetOf(j));
+        const moved = merged(cleanAt(offset));
+        if (ringTrouble(moved.points) || cutsCourt(moved.points) || cutEdges(moved, ring.points).length || !pointInRing(moved.points[0], ring.points)) continue;
+        return { insetOf: offset, core: moved, ring, ringOff, closed: `closed inset ${depth} m on ${runs[runOf[k]].map((j) => `e${j}`).join("+")} to clear the recessed frame` };
+      }
+      return null;
+    };
+    if (!fitted()) {
+      const inner = cleanAt(insetsOf(tier.perRun, tier.d)).points;
+      const why = cutsCourt(inner) ? "would cross a courtyard" : ringTrouble(inner) ? "from both sides would close the core there" : "would put the core through the frame there";
       const order = tier.perRun.map((list, r) => r).filter((r) => tier.perRun[r].length > 0).sort((a, b) => runLength[a] - runLength[b]);
       // Every run whose closing alone mends the core is closed (both sides
       // of a fin, not one at random); else the shortest, one by one.
       const dropped = order.filter((r) => {
         const keep = tier.perRun[r];
         tier.perRun[r] = [];
-        const mends = !unsafe(coreOf());
+        const mends = fitted() !== null;
         tier.perRun[r] = keep;
         return mends;
       });
@@ -1527,11 +1556,13 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
         for (const r of order) {
           tier.perRun[r] = [];
           dropped.push(r);
-          if (!unsafe(coreOf())) break;
+          if (fitted()) break;
         }
       }
-      if (dropped.length) listed.push({ what: "windows", reason: `storeys ${tier.storeys.join(", ")}: no windows on ${dropped.map((r) => runs[r].map((k) => `e${k}`).join("+")).join(", ")}: the glass depth ${tier.d} m ${cutsCourt(initial) ? "would cross a courtyard" : "from both sides would close the core there"}` });
+      if (dropped.length) listed.push({ what: "windows", reason: `storeys ${tier.storeys.join(", ")}: no windows on ${dropped.map((r) => runs[r].map((k) => `e${k}`).join("+")).join(", ")}: the glass depth ${tier.d} m ${why}` });
     }
+    tier.fitted = fitted();
+    if (!tier.fitted) fail(`storeys ${tier.storeys.join(", ")}: the outline is too narrow or too sharp for a wall even without windows`);
   }
   // The roof ledge (LEDGES: a cornice, an eave): its top ledge.h of the
   // building is one more tier, plain, whose outline stands ledge.out out
@@ -1563,41 +1594,10 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
     const tierArrangement = Z[tier.zone].arrangement;
     const id = `${tier.zone}-${t}`;
     const top = t === lastTier && !corniceEdges && !gable ? roof : wall;
-    let insetOf = insetsOf(perRun, d);
-    // Against a sibling every member stands at least SET_BACK_M in.
+    const { insetOf, core: coreClean, ring: outerRing, ringOff, closed } = tier.fitted;
+    if (closed) listed.push({ what: "relief", reason: `${id}: ${closed}` });
     const sib = (k) => sibRun[runOf[k]];
-    const ringOff = (k) => (runOpen[runOf[k]] ? Math.max(relief.ring, sib(k) ? SET_BACK_M : 0) : sib(k) ? 2 * SET_BACK_M : SET_BACK_M);
-    const outerLoop = open && ringLoop(ringOff);
-    const outerRing = open && cleaned(outerLoop.points, outerLoop.tags);
-    if (open) checkRing(outerRing.points, `${id}'s rings`);
-    // The core.
     const core = meshBuilder(along);
-    const coreAt = (offset) => {
-      const loop = ringLoop(offset);
-      return merged(cleaned(loop.points, loop.tags));
-    };
-    let coreClean = coreAt(insetOf);
-    checkRing(coreClean.points, `${id}'s core (the outline inset by the glass depth)`);
-    // A short step can leave the closed wall beyond a recessed spandrel.
-    // Move only a cut closed run behind it, keeping the glass, the frame
-    // and the opening layout fixed. The back of its strip follows the core.
-    if (open && relief.ring > CLOSED_INSET_M && runOpen.includes(false)) {
-      const conflicts = cutEdges(coreClean, outerRing.points);
-      const original = insetOf;
-      for (const k of conflicts) {
-        if (runOpen[runOf[k]]) continue;
-        // Bound the extra movement by the same tolerance as a ring chord.
-        const depth = CLOSED_INSET_M + RING_SIMPLIFY_M;
-        const offset = (j) => runOf[j] === runOf[k] ? depth : original(j);
-        const candidate = coreAt(offset);
-        if (ringTrouble(candidate.points) || cutEdges(candidate, outerRing.points).length || !pointInRing(candidate.points[0], outerRing.points)) continue;
-        coreClean = candidate;
-        insetOf = offset;
-        listed.push({ what: "relief", reason: `${id}: closed inset ${depth} m on ${runs[runOf[k]].map((j) => `e${j}`).join("+")} to clear the recessed frame` });
-        break;
-      }
-      if (conflicts.length && insetOf === original) fail(`${id}'s core intersects the frame at ${conflicts.map((k) => `e${k}`).join(", ")}`);
-    }
     // A tier can span zones. Centre on each surviving body band, even
     // when a member was clipped. The same piers mask glass and rails.
     const cuts = [];
@@ -1612,7 +1612,6 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
       }
       if (cuts.length) sashDrawn = true;
     }
-    if (courts.some(court => !insideShell(coreClean.points, court))) fail(`${id}: the wall inset crosses a courtyard`);
     core.prism(coreClean.points, courts, z0, z1, (r, seg, strip) => {
       if (r > 0) return wall;
       if (!runOpen[runOf[coreClean.tags[seg]]]) return wall;
@@ -2098,8 +2097,9 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
 
 /**
  * A building the map holds as several members (massing.members: [{ id,
- * outline, lo_m, hi_m (metres over the base), levels (or null), ev (the
- * mark of its heights) }]): the build's own band decomposition
+ * outline, more (its further polygons, where it is several apart), lo_m,
+ * hi_m (metres over the base), levels (or null), ev (the mark of its
+ * heights) }]): the build's own band decomposition
  * (building-parts.mjs stackBands, the outline less its members as one more
  * member, as the build draws it); in each band, each member's ring clipped
  * to the band, in the massing's member order and the outline's rest last,
@@ -2137,6 +2137,7 @@ function partsFacade(look, massing, palette, groundAt) {
     if (part.covers === "outline") continue;
     const member = members.find((m) => m.id === part.covers);
     if (!member) fail(`the part ${part.id} covers ${part.covers}, which is not a member of the building (${[...ids].join(", ")})`);
+    if (member.more) fail(`the part ${part.id} covers ${part.covers}, which is ${member.more.length + 1} polygons apart: a look's part is fitted to one`);
     const fit = fitCheck({ key: { map_id: part.covers, snapshot: look.key.snapshot }, fit: { outline: part.fit.outline, members: [], stands_on: part.fit.stands_on } }, { map_id: member.id, snapshot: massing.snapshot, outline: member.outline, members: [], stands_on: massing.stands_on });
     if (!fit.fits) fail(`the part ${part.id} (${part.covers}) does not fit its member's ring: ${fit.failures.join("; ")}`);
   }
@@ -2151,15 +2152,15 @@ function partsFacade(look, massing, palette, groundAt) {
   // rounded to the millimetre). The build refuses a building file whose
   // outline rule b cuts, that has holes, or that a passage crosses, so for
   // every building it accepts this is the outline it draws.
-  const asRead = (ring, what, courts = []) => {
+  const asRead = (ring, what, courts = [], more = []) => {
     try {
-      return canonicalMultiPolygon([[ring, ...courts]], { label: what, round: true, validate: true });
+      return canonicalMultiPolygon([[ring, ...courts], ...more], { label: what, round: true, validate: true });
     } catch (error) {
       fail(`${what}: ${error.message}`);
     }
   };
   const drawn = asRead(ccwRing(massing.outline), "the map's ring");
-  for (const m of members) m.plan = asRead(m.ring, `the member ${m.id}`, m.courtyards);
+  for (const m of members) m.plan = asRead(m.ring, `the member ${m.id}`, m.courtyards, m.more);
   for (const m of members) {
     const outside = combine(ClipType.Difference, m.plan, drawn);
     // How deep it reaches: its farthest vertex from the outline's edges. Two

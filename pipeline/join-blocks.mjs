@@ -30,7 +30,7 @@ mkdirSync(out, { recursive: true });
 const written = writeWorld({ out: join(out, "tiles"), tiles, metadata });
 writeFileSync(join(out, "tiles", OBJECT_LIBRARY_FILE), library);
 writeFileSync(join(out, "world.json"), stableJson(world));
-console.log(`joined ${builds.size} blocks: ${world.grid_cells.length} cells, ${written.tiles} tiles, every shared side the same in both tiles`);
+console.log(`joined ${builds.size} blocks: ${world.grid_cells.length} cells, ${written.tiles} tiles, no step to be seen where they meet`);
 for (const [block, verdict] of failing) console.log(`block ${block} FAILS ITS OWN CHECKS: ${verdict}`);
 if (beyond.length) console.log(`the world ends at blocks the builds hold cells of and that were not given: ${beyond.join(", ")}`);
 if (bare.length) console.log(`only sea is drawn where the map has a bridge or a pier, their blocks not given: ${bare.join(", ")}`);

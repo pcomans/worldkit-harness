@@ -174,10 +174,11 @@ export function offSides(mesh, { rect, keepOff, verticalM, name }) {
  * side they share, or the same points at different heights, where the cells
  * on both sides are built (tiles3d-write.mjs sideMismatches; it also refuses a
  * point over its own tile's cells not built). Returns nothing when every
- * shared side is the same in both tiles.
+ * shared side is the same in both tiles. `unseen` takes a pair sideMismatches
+ * found and says whether to let it be.
  */
-export function refuseDifferingSides(tiles, water) {
-  const found = sideMismatches(tiles, water);
+export function refuseDifferingSides(tiles, water, unseen = () => false) {
+  const found = sideMismatches(tiles, water).filter((d) => !unseen(d));
   if (found.length === 0) return;
   const points = (n, what) => (n ? [`${n} point${n === 1 ? "" : "s"} ${what}`] : []);
   throw new Error(`world tree: ${found.length} shared side${found.length === 1 ? "" : "s"} where the neighbours' points differ (every point on a side is in both tiles, at one height: docs/TILES3D_DECISIONS.md D25):\n${found.map((d) => `  ${d.a} ${d.side} / ${d.b}: ${[...points(d.only_a + d.only_b, "without a partner"), ...points(d.apart, "at another height")].join(", ")}, gap ${d.gap_mm} mm`).join("\n")}`);
