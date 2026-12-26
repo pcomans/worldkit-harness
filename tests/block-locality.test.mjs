@@ -72,7 +72,7 @@ test("both blocks draw the walls on their border alike, whatever the banks, road
     const doors = some(0, 3, () => { const { source_key, line } = roads[Math.floor(random(0, roads.length))].feature; return { way: source_key, at: [line[0][0] + 2, line[0][1] + 5] }; });
     const bridges = some(0, 3, () => { const x = random(-250, 850); return [x, x + random(3, 25)]; });
     const deckOver = ([x]) => (bridges.some(([from, to]) => x >= from && x <= to) ? 12 : null);
-    const [west, east] = wallsAtBorder({ roads, height: level("ground"), survey: level("survey"), obstacles, doors, deckOver });
+    const [west, east] = wallsAtBorder({ roads, height: level("ground"), survey: level("survey"), buildings: obstacles.slice(1), obstacles: obstacles.slice(0, 1), doors, deckOver });
     walled += west.length > 0;
     assert.deepEqual(west, east, `round ${round}`);
   }
@@ -83,6 +83,13 @@ test("both blocks draw a wall alike where the road comes back beside itself from
   const height = (x, y) => 3 * Math.max(0, Math.min(1, (y - 33.6) / 1.5));
   const [west, east] = wallsAtBorder({ height, survey: height, roads: [road("w1", [[-200, 30], [250, 30]]), road("w2", [[250, 30], [262, 34], [250, 38], [-200, 38]]), road("w3", [[250, 30], [600, 30]])] });
   assert.ok(west.length);
+  assert.deepEqual(west, east);
+});
+
+test("a garage door a road reaches only out of a block's sight makes no ramp of it", () => {
+  const height = (x, y) => 4 * Math.max(0, Math.min(1, (y - 52.5) / 1.5));
+  const path = { ...road("w9", [[-300, 54.8], [300, 54.8]], 2), road_class: "foot" };
+  const [west, east] = wallsAtBorder({ height, survey: height, doors: [{ way: "w1", at: [0, 30] }], roads: [road("w1", [[0, 30], [300, 30]], 5), road("w2", [[300, 30], [360, 30], [360, 50], [300, 50]], 5), road("w3", [[300, 50], [-60, 50]], 5), path] });
   assert.deepEqual(west, east);
 });
 

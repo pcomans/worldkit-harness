@@ -12,6 +12,7 @@ import { pieceReplacements } from "../lib/pieces.mjs";
 import { DECK_SPOT } from "../lib/world-tree.mjs";
 import { checkPlanned } from "../lib/structure-file.mjs";
 import { faceFootprint, piecesInShells, planTubes } from "../lib/tube.mjs";
+import { deckJoints, jointTopAt } from "../lib/deck-joints.mjs";
 import { clearanceOf, deckTopAt, maxheightOf, planDecks, roadNetwork } from "../lib/decks.mjs";
 
 /** A pinned view of a point on a way (docs/GRADING.md, The gate on the
@@ -142,12 +143,17 @@ export function planStructures({
   for (const mouth of railRamps.mouths) console.log("rail tunnel mouth", mouth.report);
   for (const joint of railRamps.refused) console.log("rail tunnel mouth not built", joint);
   // Banks beside the graded roads that no earth could hold (bank-walls.mjs).
+  // A wall ends under a deck, the strip to its street's (build-decks.mjs) with it.
+  const tagsOf = new Map(deckPlanned.map((d) => [d.key, d.feature.tags]));
+  const [deckTop, stripTop] = [deckTopAt(deckPlan.decks), jointTopAt(deckJoints({
+    plans: deckPlan.decks.filter((plan) => plan.reason !== "tube"), tagsOf: (key) => tagsOf.get(key), keepsEdges: (key) => structuresPlanned.owners.has(key),
+  }))];
   const bankWalls = !graded ? [] : planBankWalls({
     roads: [...all.roads.filter(({ feature: f }) => !f.passage && !belowGround(f.tags) && !structures.ways.has(f.source_key)), ...cuttingRoads(features)],
     height: groundHeight, survey: (x, y) => raster.sampleLonLat(...projection.toLonLat([x, y])), inPlace,
-    doors: vehicleEntrances.map((e) => ({ way: e.report.way, at: e.footprint[0][0] })), deckOver: deckTopAt(deckPlan.decks),
+    doors: vehicleEntrances.map((e) => ({ way: e.report.way, at: e.footprint[0][0] })), deckOver: (p) => deckTop(p) ?? stripTop(p),
     ...inTheWay({ features, buildings: allBuildings.map((b) => b.drawn), water: all.areas.filter((a) => a.material === "area_water").map((a) => a.shape),
-      pieces: pieces.map((p) => p.ground.footprint), openings: [...tubeOpenings.map((o) => o.polygon), ...[...entrances, ...railRamps.mouths].map((e) => e.footprint), ...vehicleEntrances.flatMap((e) => [e.footprint, ...e.sides])] }),
+      pieces: pieces.map((p) => p.ground.footprint), openings: [...tubeOpenings.map((o) => o.polygon), ...[...entrances, ...railRamps.mouths].map((e) => e.footprint), ...vehicleEntrances.map((e) => e.footprint)] }),
   });
   if (bankWalls.length) console.log(`walls beside roads (todo.json bank_walls): ${bankWalls.length}, ${round3(bankWalls.reduce((sum, w) => sum + w.report.length_m, 0))} m, the highest ${Math.max(...bankWalls.map((w) => w.report.height_m))} m`);
   // The map's open flights on the ground (stairs.mjs).

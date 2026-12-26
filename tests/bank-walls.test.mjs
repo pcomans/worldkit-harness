@@ -332,14 +332,56 @@ test("no wall stands in another road's wall", () => {
   for (const [k, a] of walls.entries()) for (const b of walls.slice(k + 1)) assert.equal(area(intersect([a.footprint], [b.footprint])), 0);
 });
 
-test("a garage ramp's own side walls are not doubled", () => {
-  // A ramp 4 m deep at its door, the street level round it.
-  const height = (x, y) => (x < 0 ? 4 : Math.min(4, x * 0.2) + (4 - Math.min(4, x * 0.2)) * Math.max(0, Math.min(1, (Math.abs(y) - 2.5) / 1.5)));
-  const ramp = { ...roadOf([[20, 0], [0, 0]], 5), };
+// A ramp 4 m deep at its door (0, 0), cut 5 m wide into level ground, bending or straight.
+const rampAt = (line, slope = 1.5) => {
+  const ramp = roadOf(line, 5), far = (x, y) => Math.min(...line.slice(1).map((b, k) => { const a = line[k], d = [b[0] - a[0], b[1] - a[1]], t = Math.max(0, Math.min(1, ((x - a[0]) * d[0] + (y - a[1]) * d[1]) / (d[0] ** 2 + d[1] ** 2))); return Math.hypot(x - a[0] - t * d[0], y - a[1] - t * d[1]); }));
   ramp.feature.tags = { highway: "service" };
-  const door = { source_key: "n1", point: [0, 0], tags: { amenity: "parking_entrance" } };
-  const [gate] = planVehicleEntrances({ features: [door, ramp.feature], roads: [ramp], buildings: [], openings: [], height, inPlace: () => true });
-  assert.equal(gate.sides.length, 2);
-  const walls = plan(height, { roads: [ramp], ...inTheWay({ ...none, openings: [gate.footprint, ...gate.sides] }) });
-  for (const wall of walls) for (const side of gate.sides) assert.equal(area(intersect([wall.footprint], [side])), 0);
+  const height = (x, y) => { const floor = Math.min(4, Math.max(0, Math.hypot(x, y) * 0.2)); return x < 0 ? 4 : floor + (4 - floor) * Math.max(0, Math.min(1, (far(x, y) - 2.5) / slope)); };
+  return { ramp, height, doors: [{ way: "w1", at: [0, 0] }] };
+};
+const CURVED = Array.from({ length: 11 }, (_, k) => [15 * Math.sin(k * 0.12), 15 * (1 - Math.cos(k * 0.12))]);
+
+test("a garage ramp is walled on both sides, round its bend, and its door keeps clear", () => {
+  for (const line of [[[0, 0], [20, 0]], [[20, 0], [0, 0]], CURVED]) {
+    const { ramp, height } = rampAt(line);
+    const door = { source_key: "n1", point: [0, 0], tags: { amenity: "parking_entrance" } };
+    const [gate] = planVehicleEntrances({ features: [door, ramp.feature], roads: [ramp], buildings: [], openings: [], height, inPlace: () => true });
+    const walls = plan(height, { roads: [ramp], doors: [{ way: "w1", at: gate.footprint[0][0] }], ...inTheWay({ ...none, openings: [gate.footprint] }) });
+    assert.deepEqual(walls.map((w) => w.report.side).sort(), ["left", "right"]);
+    for (const wall of walls) {
+      closed(wall);
+      assert.ok(wall.report.length_m > 10, JSON.stringify(wall.report));
+      assert.equal(area(intersect([wall.footprint], [gate.footprint])), 0);
+      assert.equal(area(intersect([wall.footprint], ramp.parts[0])), 0);
+    }
+  }
+});
+
+test("what stands on a ramp's bank does not stop its wall: a sidewalk, the next lane, a house behind its face", () => {
+  const { ramp, height, doors } = rampAt([[0, 0], [20, 0]], 2.5);
+  const lengthOf = (rest, side = "left") => plan(height, { roads: [ramp], doors, ...rest }).find((w) => w.report.side === side)?.report.length_m ?? 0;
+  const free = lengthOf({}), walk = roadOf([[-5, 5.5], [30, 5.5]], 2, "w3");
+  Object.assign(walk, { road_class: "foot" }); walk.feature.tags = { highway: "footway", footway: "sidewalk" };
+  assert.ok(free > 10);
+  assert.equal(lengthOf({ roads: [ramp, walk] }), free);
+  assert.equal(lengthOf({ roads: [ramp, roadOf([[-5, 7], [30, 7]], 5, "w4")] }), free);
+  const house = (y) => [[[[-5, y], [45, y], [45, 20], [-5, 20]]]];
+  assert.equal(lengthOf({ buildings: [house(4)] }), free);
+  // One part way up would lose its front, and a path in the slope's middle its surface.
+  const beside = plan(height, { roads: [ramp], doors, buildings: [house(3.4)] }).filter((w) => w.report.side === "left");
+  assert.ok(beside.every((w) => xs(w)[0] > 5), JSON.stringify(beside.map(xs))); // where the ramp is deep
+  const steps = (x, y) => Math.max(height(x, y), y > 6 ? 5.5 : 0), path = Object.assign(roadOf([[-5, 5.2], [30, 5.2]], 1.5, "w5"), { road_class: "foot" });
+  const held = plan(steps, { roads: [ramp, path], doors }).find((w) => w.report.side === "left");
+  assert.ok(topAt(held) < 4, `its top is at ${topAt(held)}, the path at 4`);
+  // One right at the road's edge holds the bank itself. On a road that is no ramp a house stops the wall.
+  assert.equal(lengthOf({ buildings: [house(2.6)] }), 0);
+  assert.deepEqual(plan(bank(4, 2.5), { buildings: [house(4.5)] }), []);
+});
+
+test("the next ramp, beyond a ridge its guessed width runs over, does not lower a wall", () => {
+  const line = [[0, 0], [20, 0]], ramp = roadOf(line, 5), doors = [{ way: "w1", at: [0, 0] }];
+  // The other ramp's middle at y = 7, as deep as this one; the ridge between them from 3.3 to 4.7.
+  const height = (x, y) => 4 * Math.max(0, Math.min(1, (y - 2.5) / 0.8, y < 4.7 ? 1 : (5.5 - y) / 0.8));
+  const walls = plan(height, { roads: [ramp, roadOf([[0, 7], [20, 7]], 7.6, "w2")], doors }).filter((w) => w.report.way === "w1");
+  for (const wall of walls) assert.ok(topAt(wall) > 3.9, `${topAt(wall)}`);
 });

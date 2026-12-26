@@ -8,6 +8,8 @@ import { freeway, generateSupports } from "../lib/freeway-supports.mjs";
 import { ABOVE_M as BARRIER_ABOVE_M } from "../lib/barrier-tops.mjs";
 import { squareOfPoints } from "../lib/world-tree.mjs";
 import { listInventory } from "../lib/deck-inventory.mjs";
+import { deckJoints } from "../lib/deck-joints.mjs";
+import { round3 } from "../lib/util.mjs";
 import { colourOf, slabPieces } from "../lib/structure-file.mjs";
 import { tubeSolids } from "../lib/tube.mjs";
 import { BoxIndex, grow } from "../lib/way-geometry.mjs";
@@ -73,6 +75,18 @@ export function buildDecks({
       if (!quarterDecks.has(c.name)) quarterDecks.set(c.name, []);
       quarterDecks.get(c.name).push(slab);
     }
+  }
+  // The open strip between a street's deck and its sidewalk's own (deck-joints.mjs).
+  // A deck an artist's structure draws has its own edges.
+  const tagsOf = new Map(deckPlanned.map((d) => [d.key, d.feature.tags]));
+  const joints = deckJoints({ plans: drawnDecks.filter((plan) => plan.reason !== "tube"), tagsOf: (key) => tagsOf.get(key), keepsEdges: (key) => structuresPlanned.owners.has(key) });
+  if (joints.length) {
+    quarterDecks.set("", joints.map(({ key, solid }) => ({ key, ...solid })));
+    for (const { key, beside, length_m, widest_m } of joints) {
+      const lists = drawnDecks.find((plan) => plan.key === key).lists;
+      (lists.filled_to_street ??= []).push({ beside, length_m: round3(length_m), widest_m: round3(widest_m) });
+    }
+    console.log(`decks filled between a sidewalk and its street (todo.json decks, each deck's lists.filled_to_street): ${joints.length} strips, the widest ${round3(Math.max(...joints.map((j) => j.widest_m)))} m`);
   }
   // Each tube's solids (its shell and stand-in faces), cut with the decks.
   // Each a closed solid, outward, before it is cut (solid-checks.mjs): one

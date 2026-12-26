@@ -191,8 +191,8 @@ export const END_ABOVE_M = 0.5;
 // the deck over it.
 export const SMEAR_M = 1;
 
-const DECK_COLOUR_TOP = [92, 96, 112];
-const DECK_COLOUR_SIDE = [168, 164, 154];
+export const DECK_COLOUR_TOP = [92, 96, 112];
+export const DECK_COLOUR_SIDE = [168, 164, 154];
 
 // --- Geometry ----------------------------------------------------------------
 

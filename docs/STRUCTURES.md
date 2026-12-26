@@ -339,7 +339,7 @@ between 6 m and 30 m along it (a mean slope of 25% down to 5%): sooner is a
 cliff, later a street that climbs on its own. The road must be at least 8 m long and 3–9 m
 wide. It may curve: the map draws a curve in short segments, so the last
 segment says nothing about the ramp. The door faces the road's direction
-2 m out. Side walls still cover only a straight last segment.
+2 m out.
 
 The road already supplies the ramp, grade and collision. Nothing cuts,
 lowers or repaves it. If the survey misses a mapped basement descent,
@@ -359,24 +359,7 @@ can trim a jamb if at least 1.5 m remains on each side of the centre.
 Skip shared nodes, passages, bridges and conflicts with other roads,
 buildings, openings or already placed doors.
 
-### Unmapped ramp sides
-
-The entrance builder can add a concrete retaining wall and cap beside
-a descending terminal segment. It reads the original OSM barriers
-before any trimming. A mapped barrier crossing or occupying the side
-reserves that side, even if the wall fit is absent. The two sides are
-checked independently. An adjacent road, bend, building, opening or
-another door or wall also takes precedence.
-
-For this first pass the bank must rise at least 0.8 m within 3.1 m of
-the road edge at the door. Sample every metre uphill until the rise
-falls below 0.25 m or the bend starts. Require at least 4 m of run.
-The solid fills the bank out to the edge of the lane and extends
-below the low shoulder. Its crest follows a smoothed bank height and
-tapers at the uphill end. The existing road and terrain meshes are
-unchanged. The door's orange band marks the generated assembly.
-Each inferred side and length is listed in the vehicle entrance's
-`retaining_walls` report, looking out from the door.
+The banks beside its ramp are walled as any road's are (A wall beside a road).
 
 ## The roads it bears
 
@@ -602,6 +585,9 @@ since a mapped width is a guess. A fence is not in its way.
 A bank that rises within 8 m of an underground garage's door, beside the
 door's own road, needs no such step, up to 30 m along the ramp: a ramp is cut between walls, and a
 survey blurs a cut that narrow into a slope.
+Within 30 m of the door a sidewalk, a lane or a path on top of the bank does not stop the wall, nor does a
+building that stands on top of the bank behind its face. The wall ends just under what it holds up. A bank under 1 m,
+or one that rises less than 45° anywhere, gets none beside a ramp either.
 Nor does one where the road passes under a bridge deck with at least 3 m
 between the road and the deck's top, or within 20 m along the road from there: a survey from the
 air cannot see the ground under a deck, so its slope there is a guess, and a

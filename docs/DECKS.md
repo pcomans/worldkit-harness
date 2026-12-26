@@ -911,6 +911,26 @@ console count), and the drive check still finds the two slabs through
 each other there. Every height stays as planned; only the rows' tilt
 across changes.
 
+## A sidewalk beside its street
+
+Where the map draws a street's sidewalk as a bridge of its own, both slabs
+are drawn at their class's width, which leaves open air between them where
+the real deck is one. The strip between the sidewalk's edge and the nearest
+deck's is filled (`pipeline/lib/deck-joints.mjs`), as thick as a deck and
+sloping from the one top to the other, where they run side by side:
+
+- only from a way tagged `footway=sidewalk`, and only to a road: a path may be a bridge of its own;
+- only on the side of the nearer road, which is its street: what stands off the other side is another bridge;
+- only up to 8 m wide, and with the two tops at most 1 m apart (a deck at another level is passed over);
+- never past another sidewalk or path, and never at a deck an artist's structure draws.
+
+A retaining wall under the bridge ends below the strip as it does below a
+deck.
+
+The strip is inferred: the map says the sidewalk belongs to a street, not
+how wide the deck is. Each is listed with its sidewalk (`lists.filled_to_street`:
+the ways beside it, the length and the widest gap).
+
 ## What is drawn
 
 A plain slab per deck: its top at the stations' heights (mitred at each),
