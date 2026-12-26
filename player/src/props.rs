@@ -364,6 +364,9 @@ fn thinned(mesh: &Mesh, one_in: usize) -> Result<Mesh> {
         .map(|i| *i as u32)
         .collect();
     mesh.insert_indices(Indices::U32(kept));
+    // Leaves the points of the leaves left out behind: they would take the graphics card's memory unseen.
+    mesh.duplicate_vertices();
+    mesh.merge_duplicate_vertices()?;
     Ok(mesh)
 }
 
@@ -648,6 +651,7 @@ mod tests {
         let far = thinned(&near, 4).unwrap();
         assert_eq!(area(&far).0, 1000);
         assert!((area(&far).1 - area(&near).1).abs() < 1.0);
+        assert_eq!(far.count_vertices(), 2000, "the points of the leaves left out go too");
     }
 
     /// Trees of unknown kind are a plain ball of flat panels.
