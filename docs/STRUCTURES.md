@@ -563,7 +563,7 @@ than earth can stand. A graded build puts a plain concrete wall there
 
 It starts where the ground within 4 m of the road's edge (8 m of a railway's) rises or falls at least 1 m,
 with some metre of it at 45° or steeper, and goes on while the bank keeps
-half of both. Runs under 4 m are left alone.
+half of both. Runs under 4 m are left alone, but for one at a garage door (below).
 Steep is not enough: planted soil and rock stand steeper than 45° too. A wall
 is a step, so at least 0.38 of the survey's drop must lie in its steepest metre
 (the drop from 2 m before that metre to 2 m past it, the middle value over the run within 100 m each way). It is read from the survey at its own
@@ -584,7 +584,9 @@ railway on the ground. A mapped wall takes its place, also just inside the road'
 since a mapped width is a guess. A fence is not in its way.
 A bank that rises within 8 m of an underground garage's door, beside the
 door's own road, needs no such step, up to 30 m along the ramp: a ramp is cut between walls, and a
-survey blurs a cut that narrow into a slope.
+survey blurs a cut that narrow into a slope. A wall that starts within 3 m of the door may be as short as 2 m.
+Where its bank gives out, a wall into a rising bank runs out too: 45° in from its full depth to its coping,
+and as low as what of the bank it still covers. Against a garage's door, another wall or an obstacle it keeps its depth.
 Within 30 m of the door a sidewalk, a lane or a path on top of the bank does not stop the wall, nor does a
 building that stands on top of the bank behind its face. The wall ends just under what it holds up. A bank under 1 m,
 or one that rises less than 45° anywhere, gets none beside a ramp either.

@@ -112,7 +112,7 @@ export function planVehicleEntrances({ features, roads, buildings, openings, hei
         entrance: end.node.source_key, way: f.source_key, drop_m: round3(drop),
         invented: "closed roller door and concrete frame",
       };
-      gates.push({ footprint, report, solids: garageDoor(at, half, bottom, lintel, header) });
+      gates.push({ footprint, middle: at(0.2, 0), report, solids: garageDoor(at, half, bottom, lintel, header) });
     }
   }
   return gates;

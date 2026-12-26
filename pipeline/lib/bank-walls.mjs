@@ -35,6 +35,8 @@ const CLEAR_M = 0.05, CREST_M = 0.05, FOOT_M = 0.5;
 // A bank this near an underground garage's door is the side of its ramp, as far
 // along the road as a ramp takes to climb (plan-vehicle-entrances.mjs).
 const DOOR_M = 8, RAMP_M = 30;
+// A wall that starts this near the door stands against its frame, and may be this short.
+const FRAME_M = 3, AT_FRAME_M = 2;
 // A deck this far over a road passes over it: with less room under it, the road meets it.
 const UNDER_M = 3;
 // Its walls go on this far past it along the road, and stand this far out at most: behind a sidewalk.
@@ -53,6 +55,9 @@ const OWN_ROAD_M = 0.3;
 const COPING_M = 0.4;
 // Lengths along a road are summed from where its line starts, so they may differ in their last digits.
 const SUM_M = 1e-6;
+// Towards a free end a wall into a rising bank gets this much less deep in a
+// metre, down to its coping, and as low as what of the bank it still covers.
+const TAPER = 1;
 const [CONCRETE, CAP, GROUND] = [[175, 169, 158], [214, 209, 198], [102, 99, 93]];
 
 // Points every station along a line, each with its unit normal to the left:
@@ -244,7 +249,8 @@ export function planBankWalls({ roads, height, survey, inPlace, buildings = [], 
   for (const [index, lines] of [[walled, barriers], [railed, rails]]) for (const line of lines) if (line.length > 1) index.add(boxOf(line), line);
   const crosses = (index, ring) => index.near(boxOf(ring)).some((line) => lineCrossings(line, [...ring, ring[0]]).length > 0);
   // A bank that far along the road is read by the bridge near it in turn.
-  reach(settings.evidence_m + WING_M + UNDER_REACH_M, "a wall beside a road");
+  // A wall's end is felt along it as far as it tapers, and the three stations it is evened over.
+  reach(settings.evidence_m + WING_M + UNDER_REACH_M + UNDER_REACH_M / TAPER + 3 * settings.station_m, "a wall beside a road");
   const evidence_m = settings.evidence_m + SUM_M;
   const found = [];
   for (const road of joined) {
@@ -274,7 +280,8 @@ export function planBankWalls({ roads, height, survey, inPlace, buildings = [], 
         const all = run;
         run = [];
         const shares = new Map(all.map((k) => [k, stepShare((d) => at(stations[k], d - road.width_m / 2), road.width_m / 2, survey, banks[k].up)]));
-        const byDoor = all.filter((k) => banks[k].up > 0 && doors.some(({ way, at: [x, y] }) => road.ways.some((w) => w.key === way && own(w, k)) && Math.hypot(stations[k].p[0] - x, stations[k].p[1] - y) < DOOR_M));
+        const atDoor = (k, far) => banks[k].up > 0 && doors.some(({ way, at: [x, y] }) => road.ways.some((w) => w.key === way && own(w, k)) && Math.hypot(stations[k].p[0] - x, stations[k].p[1] - y) < far);
+        const byDoor = all.filter((k) => atDoor(k, DOOR_M));
         const kept = all.filter((k) => {
           const near = all.filter((j) => apart(j, k) <= evidence_m);
           if (!near.some((j) => holds(banks[j], 1))) return false;
@@ -282,7 +289,13 @@ export function planBankWalls({ roads, height, survey, inPlace, buildings = [], 
           if (banks[k].up > 0 && byDeck[k]) return true;
           return known[known.length >> 1] >= settings.step_share || byDoor.some((d) => apart(d, k) <= RAMP_M - DOOR_M);
         });
-        for (const stretch of unbroken(kept, (j, k) => k === j + 1)) found.push({ road, sign, falls: banks[stretch[0]].up < 0, rows: rowsOf({ at, stations, banks, run: stretch, deckOver }) });
+        const framed = byDoor.filter((k) => atDoor(k, FRAME_M)).map((k) => stations[k].s);
+        // Free where the bank itself gives out, or goes on as earth can hold it: not where another wall or an obstacle takes over.
+        const free = (k) => all.includes(k) || (banks[k] != null && !holds(banks[k], 0.5));
+        for (const stretch of unbroken(kept, (j, k) => k === j + 1)) {
+          const ends = [[stretch[0], -1], [stretch.at(-1), 1]].filter(([k, on]) => free(k + on) && !framed.includes(stations[k].s)).map(([k]) => stations[k].s);
+          found.push({ road, sign, falls: banks[stretch[0]].up < 0, framed, rows: rowsOf({ at, stations, banks, run: stretch, deckOver, height, ends }) });
+        }
       };
       // One bay of wall, from station a to b, or null where something stands in it.
       const clear = (a, b) => {
@@ -357,7 +370,10 @@ function standing(found, { length_m }) {
   const before = (a, b) => (inOrder(a, b) || a.box[0] - b.box[0] || a.box[1] - b.box[1]) < 0;
   const stands = (bay) => !index.near(bay.box).some((other) => other.wall !== bay.wall && before(other, bay) && intersect([[bay.ring]], [[other.ring]]).length > 0);
   return bays.flatMap((own) => unbroken(own.filter(stands), (a, b) => b.m === a.m + 1)
-    .filter((stretch) => stretch.at(-1).wall.rows[stretch.at(-1).m + 1].s - stretch[0].wall.rows[stretch[0].m].s >= length_m - SUM_M)
+    .filter((stretch) => {
+      const { rows, framed } = stretch[0].wall, [from, to] = [rows[stretch[0].m].s, rows[stretch.at(-1).m + 1].s];
+      return to - from >= (framed.includes(from) || framed.includes(to) ? AT_FRAME_M : length_m) - SUM_M;
+    })
     .flatMap((stretch) => unbroken(stretch, (a, b) => a.way === b.way)))
     .sort(([a], [b]) => inOrder(a, b) || along(a) - along(b)).map(wallOf);
 }
@@ -365,7 +381,7 @@ function standing(found, { length_m }) {
 const boxOf = (points) => points.reduce(([a, b, c, d], [x, y]) => [Math.min(a, x), Math.min(b, y), Math.max(c, x), Math.max(d, y)], [Infinity, Infinity, -Infinity, -Infinity]);
 
 // A wall's shape at each station of its run.
-function rowsOf({ at, stations, banks, run, deckOver }) {
+function rowsOf({ at, stations, banks, run, deckOver, height, ends }) {
   // The depth covers every bank near it, and the crest the ground over that
   // depth, evened out a little, so a rough survey does not make a rough wall.
   const nearby = (list, k, fn) => fn(list.slice(Math.max(0, k - 3), k + 4));
@@ -373,14 +389,25 @@ function rowsOf({ at, stations, banks, run, deckOver }) {
   const depths = run.map((k) => banks[k].depth);
   const starts = run.map((k) => banks[k].start);
   const from = starts.map((_, k) => Math.max(CLEAR_M, nearby(starts, k, (l) => Math.min(...l))));
-  const deep = depths.map((_, k) => Math.max(nearby(depths, k, most), from[k] + 0.25));
-  const covered = run.map((k, m) => banks[k].levels.slice(Math.floor(from[m] / banks[k].sample_m), Math.ceil(deep[m] / banks[k].sample_m) + 1));
-  const tops = covered.map(most), lows = covered.map((l) => Math.min(...l));
   // Held ground below the road ends at the height of the ground above it.
   const falls = banks[run[0]].up < 0;
+  const taper = run.map((k, m) => (falls ? Infinity : from[m] + COPING_M + TAPER * Math.min(...ends.map((end) => Math.abs(stations[k].s - end)))));
+  const deep = depths.map((_, k) => Math.max(Math.min(nearby(depths, k, most), taper[k]), from[k] + 0.25));
+  const covered = run.map((k, m) => banks[k].levels.slice(Math.floor(from[m] / banks[k].sample_m), Math.ceil(deep[m] / banks[k].sample_m) + 1));
+  const tops = covered.map(most), lows = covered.map((l) => Math.min(...l));
   // What lies on top of it is held up, not walled in.
   const holds = run.map((_, k) => nearby(run, k, (l) => Math.min(...l.map((j) => banks[j].holds ?? Infinity))) - UNDER_TOP_M);
-  const crest = tops.map((top, k) => Math.min(holds[k], (falls ? top : Math.max(top, Math.min(top + LIP_M, nearby(tops, k, (l) => l.reduce((a, b) => a + b, 0) / l.length)))) + CREST_M));
+  const tapers = depths.map((_, k) => taper[k] < nearby(depths, k, most)), evened = tops.map((top, k) => Math.min(holds[k], (falls || tapers[k] ? top : Math.max(top, Math.min(top + LIP_M, nearby(tops, k, (l) => l.reduce((a, b) => a + b, 0) / l.length)))) + CREST_M));
+  // Where it tapers, the ground between two rows may stand over the line from one to the next.
+  // A row rises for it, no higher than the rows beside it.
+  const over = run.slice(1).map((_, m) => (!tapers[m] && !tapers[m + 1] ? 0 : Math.max(0, ...[0.25, 0.5, 0.75].flatMap((t) => {
+    const mix = (list) => list[m] * (1 - t) + list[m + 1] * t, [a, b, near, far] = [stations[run[m]], stations[run[m + 1]], mix(from), mix(deep)];
+    return Array.from({ length: Math.ceil((far - near) / 0.25) + 1 }, (_, d) => {
+      const out = Math.min(near + d * 0.25, far), [p, q] = [at(a, out), at(b, out)];
+      return (height(p[0] * (1 - t) + q[0] * t, p[1] * (1 - t) + q[1] * t) ?? -Infinity) + CREST_M - mix(evened);
+    });
+  }))));
+  const crest = evened.map((top, m) => Math.min(holds[m], most(evened.slice(Math.max(0, m - 1), m + 2)), top + Math.max(over[m - 1] ?? 0, over[m] ?? 0)));
   const foot = lows.map((_, k) => nearby(lows, k, (list) => Math.min(...list)) - FOOT_M);
   // Under a deck over the road it ends inside the slab, not through the road on it; the deck's edge may lie short of the next row.
   const slab = run.map((k, m) => Math.min(...[k - 1, k, k + 1].filter((j) => stations[j]).flatMap((j) => banks[k].levels.map((_, d) => d * banks[k].sample_m).filter((d) => d <= deep[m]).map((d) => deckOver(at(stations[j], d))))

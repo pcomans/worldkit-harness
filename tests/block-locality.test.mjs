@@ -69,7 +69,7 @@ test("both blocks draw the walls on their border alike, whatever the banks, road
       return ways;
     }).map((way) => [random(0, 1), way]).sort(([a], [b]) => a - b).map(([, way]) => way);
     const obstacles = some(0, 6, () => { const [x, y] = [random(-250, 850), random(15, 65)]; return rectangle(x, y, x + 3, y + 3); });
-    const doors = some(0, 3, () => { const { source_key, line } = roads[Math.floor(random(0, roads.length))].feature; return { way: source_key, at: [line[0][0] + 2, line[0][1] + 5] }; });
+    const doors = some(0, 3, () => { const { source_key, line } = roads[Math.floor(random(0, roads.length))].feature; return { way: source_key, at: [line[0][0] + 1, line[0][1]] }; });
     const bridges = some(0, 3, () => { const x = random(-250, 850); return [x, x + random(3, 25)]; });
     const deckOver = ([x]) => (bridges.some(([from, to]) => x >= from && x <= to) ? 12 : null);
     const [west, east] = wallsAtBorder({ roads, height: level("ground"), survey: level("survey"), buildings: obstacles.slice(1), obstacles: obstacles.slice(0, 1), doors, deckOver });
@@ -95,7 +95,7 @@ test("a garage door a road reaches only out of a block's sight makes no ramp of 
 
 test("a rule that looks farther than two blocks both see is refused, by its name and the distance", () => {
   assert.throws(() => within(300, [[0, 0]], [], "a made-up rule"), /a made-up rule looks 300 m away.*150 m/);
-  assert.throws(() => planBankWalls({ roads: [], obstacles: [], barriers: [], rails: [], settings: { ...BANK_WALLS, evidence_m: 200 } }), /a wall beside a road looks 232 m away/);
+  assert.throws(() => planBankWalls({ roads: [], obstacles: [], barriers: [], rails: [], settings: { ...BANK_WALLS, evidence_m: 200 } }), /a wall beside a road looks 247 m away/);
   assert.deepEqual(within(REACH_M, [[0, 0], [10, 0]], [{ at: [150, 0] }, { at: [-145, 0] }], "a made-up rule"), [{ at: [150, 0] }]);
 });
 
