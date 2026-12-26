@@ -1,10 +1,13 @@
 // Outdoor stairs (docs/STRUCTURES.md, Stairs): each flight the map draws
 // (highway=steps) built as one solid, climbing the drawn ground between its
-// two ends. The ground is not touched: the flight covers it.
+// two ends. The flight covers the ground; where a hillside beside it stands
+// over its treads, the flight is dug in: the ground is opened along it and a
+// low wall at each side holds the bank.
 import { belowGround } from "./classify.mjs";
 import { intersect } from "./booleans.mjs";
-import { area, bounds, boundsOverlap, pointInMultiPolygon, signedRingArea } from "./geometry.mjs";
+import { area, bounds, boundsOverlap, distanceToLine, pointInMultiPolygon, signedRingArea } from "./geometry.mjs";
 import { closedSolidFaults } from "./solid-checks.mjs";
+import { BoxIndex } from "./way-geometry.mjs";
 import { round3 } from "./util.mjs";
 
 // The subway entrances' flights use the same riser (plan-entrances.mjs).
@@ -18,6 +21,15 @@ const LEAST_RISE_M = 0.3, SAMPLE_M = 0.25, FOOT_M = 0.4, OVER_M = 0.02;
 const SLIVER_M2 = 0.05;
 // How much of the inside corner a turning flight's treads share.
 const WINDER_M = 0.1;
+// A row of the treads or the walls this close to a corner of the line is the corner's.
+const HAIR_M = 0.002;
+// Ground more than this over a tread digs the flight in. Its walls stand
+// inside its width, a little over the bank; the ground runs to their middle.
+const DUG_M = 0.15, WALL_M = 0.15, LIP_M = 0.05;
+// How far a cut runs on into a flight it meets, and how far under the treads a wall passes there.
+const MEET_M = 0.15, UNDER_M = 0.02;
+// Finished ground this far over a tread, on this much of the flight, buries it.
+const BURIED_M = 0.3, BURIED_M2 = 0.5;
 const COLOURS = { wood: [139, 111, 78], brick: [150, 90, 74] };
 const CONCRETE = [186, 181, 171];
 
@@ -65,26 +77,81 @@ function trimmed(line, width, obstacles) {
  * flights: [{ feature, width_m }]; height(x, y): the drawn ground, null
  * without any; obstacles: [{ what, shape (a multipolygon) }] no flight is
  * built through.
- * Returns { stairs: [{ report, footprint, solid }], left: [{ way, why }] }:
- * every flight is in one of the two.
+ * Returns { stairs: [{ id, report, footprint, solid, walls, opening }], left:
+ * [{ way, why }] } (opening: the ground cut out for a flight dug in):
+ * every flight, or leg of one split at a sharp turn (report.leg), is in one of
+ * the two.
  */
 export function planStairs({ flights, height, inPlace, obstacles }) {
   const stairs = [], left = [];
   const boxed = obstacles.filter(({ shape }) => shape.length).map((o) => ({ ...o, box: bounds(o.shape) }));
-  for (const { feature, width_m: width } of flights) {
-    const { min_x, min_y, max_x, max_y } = bounds([[feature.line]]);
+  // The flight along a line, or why there is none.
+  const along = (feature, line, width) => {
+    const { min_x, min_y, max_x, max_y } = bounds([[line]]);
     const reach = { min_x: min_x - width, min_y: min_y - width, max_x: max_x + width, max_y: max_y + width };
-    const { line, by } = trimmed(feature.line, width, boxed.filter((o) => boundsOverlap(o.box, reach)));
-    const stair = notOutdoors(feature.tags) ?? (line ? flightOf({ ...feature, line }, width, height, inPlace) : `${by.what} is in its way`);
-    if (typeof stair === "string") left.push({ way: feature.source_key, why: stair });
-    else {
-      const box = bounds([stair.footprint]);
-      const hit = boxed.find((o) => boundsOverlap(o.box, box) && stair.bays.some((ring) => area(intersect([[ring]], o.shape)) > SLIVER_M2));
-      if (hit) left.push({ way: feature.source_key, why: `${hit.what} is in its way` });
-      else stairs.push(stair);
+    const free = trimmed(line, width, boxed.filter((o) => boundsOverlap(o.box, reach)));
+    const stair = notOutdoors(feature.tags) ?? (free.line ? flightOf({ ...feature, line: free.line }, width, height, inPlace) : `${free.by.what} is in its way`);
+    if (typeof stair === "string") return stair;
+    const box = bounds([stair.footprint]);
+    const hit = boxed.find((o) => boundsOverlap(o.box, box) && stair.bays.some((ring) => area(intersect([[ring]], o.shape)) > SLIVER_M2));
+    return hit ? `${hit.what} is in its way` : stair;
+  };
+  for (const { feature, width_m: width } of flights) {
+    const way = feature.source_key, { legs, short } = legsOf(feature.line, width);
+    const built = legs.map((line) => along(feature, line, width));
+    // Split only where every leg stands as a flight of its own.
+    if (legs.length && legs.length + short.length > 1 && built.every((leg) => typeof leg !== "string")) {
+      stairs.push(...built.map((leg, k) => ({ id: k ? `${way}:${k + 1}` : way, ...leg, report: { ...leg.report, ...(legs.length > 1 && { leg: k + 1 }) } })));
+      left.push(...short.map((length) => ({ way, why: `a leg of ${round3(length)} m lies within half the flight's width, at a turn too sharp for its treads` })));
+      continue;
     }
+    const whole = along(feature, feature.line, width);
+    if (typeof whole === "string") left.push({ way, why: whole });
+    else stairs.push({ id: way, ...whole });
   }
-  return { stairs, left };
+  // Dug in once every flight is known: where two meet, the cuts join and no wall stands on the other's treads.
+  const dug = stairs.map((stair) => stair.dig());
+  // The legs of one flight are dug in together: they overlap at their corners.
+  stairs.forEach(({ report }, k) => {
+    if (!dug[k] && report.leg && stairs.some((other, m) => dug[m]?.cut && other.report.way === report.way)) dug[k] = stairs[k].dig(true);
+  });
+  const near = (k, pick) => stairs.flatMap((other, m) => {
+    if (m === k || !dug[m]?.cut) return [];
+    const [a, b] = [stairs[k], other].map((x) => bounds([x.footprint]));
+    return a.min_x - MEET_M < b.max_x && b.min_x - MEET_M < a.max_x && a.min_y - MEET_M < b.max_y && b.min_y - MEET_M < a.max_y ? [pick(m)] : [];
+  });
+  const cuts = dug.map((d, k) => d?.cut?.(near(k, (m) => stairs[m].footprint)));
+  const built = stairs.map(({ dig: _, ...stair }, k) => {
+    if (!cuts[k]) return { ...stair, walls: [], report: { ...stair.report, ...(dug[k]?.why && { not_dug_in: dug[k].why }) } };
+    return { ...stair, walls: cuts[k].walls(near(k, (m) => cuts[m].polygon)), opening: { id: `opening:stairs:${stair.id}`, polygon: cuts[k].polygon }, report: { ...stair.report, dug_in: true } };
+  });
+  return { stairs: built, left };
+}
+
+// How treads fan round the corner b of a line a-b-c: the way in (d) and out
+// (e), the turn between them, and how far along each leg the fan reaches.
+function turnAt(a, b, c, width) {
+  const [la, lb] = [Math.hypot(b[0] - a[0], b[1] - a[1]), Math.hypot(c[0] - b[0], c[1] - b[1])];
+  const [d, e] = [[(b[0] - a[0]) / la, (b[1] - a[1]) / la], [(c[0] - b[0]) / lb, (c[1] - b[1]) / lb]];
+  const dot = d[0] * e[0] + d[1] * e[1], turn = d[0] * e[1] - d[1] * e[0];
+  const reach = (width / 2) * (Math.abs(turn) / (1 + dot)) + WINDER_M;
+  return { d, e, dot, turn, reach, fits: dot >= -0.5 && reach <= Math.min(la, lb) };
+}
+
+// A flight's line split where it turns by more than 60° with no room to fan:
+// each of the legs is a flight, and they meet on the ground at the corner. A
+// leg within half the flight's width is no flight: short has its length.
+function legsOf(points, width) {
+  const line = points.filter((p, k) => k === 0 || Math.hypot(p[0] - points[k - 1][0], p[1] - points[k - 1][1]) > 1e-3);
+  const legs = [[line[0]]];
+  for (let k = 1; k < line.length; k += 1) {
+    legs.at(-1).push(line[k]);
+    if (k === line.length - 1) break;
+    const { dot, fits } = turnAt(line[k - 1], line[k], line[k + 1], width);
+    if (dot < 0.5 && !fits) legs.push([line[k]]);
+  }
+  const lengthOf = (leg) => leg.slice(1).reduce((sum, p, k) => sum + Math.hypot(p[0] - leg[k][0], p[1] - leg[k][1]), 0);
+  return { legs: legs.filter((leg) => lengthOf(leg) > width / 2), short: legs.map(lengthOf).filter((length) => length <= width / 2) };
 }
 
 // One flight, its line turned to run uphill, or why there is none.
@@ -100,13 +167,10 @@ function flightOf(feature, width, height, inPlace) {
   // square to it: from `reach` before the corner to as far after it the treads
   // fan round the inside corner, WINDER_M of it on each side.
   const corners = line.slice(1, -1).flatMap((p, m) => {
-    const j = m + 1, [a, b] = [line[j - 1], line[j + 1]], [la, lb] = [S[j] - S[j - 1], S[j + 1] - S[j]];
-    const [d, e] = [[(p[0] - a[0]) / la, (p[1] - a[1]) / la], [(b[0] - p[0]) / lb, (b[1] - p[1]) / lb]];
-    const dot = d[0] * e[0] + d[1] * e[1], turn = d[0] * e[1] - d[1] * e[0];
-    const reach = (width / 2) * (Math.abs(turn) / (1 + dot)) + WINDER_M;
-    if (dot < -0.5 || Math.abs(turn) < 0.01 || reach > Math.min(la, lb)) return [];
+    const { d, e, dot, turn, reach, fits } = turnAt(line[m], p, line[m + 2], width);
+    if (!fits || Math.abs(turn) < 0.01) return [];
     const inner = Math.sign(turn), size = ((width / 2) * inner) / (1 + dot);
-    return [{ s: S[j], reach, inner, d, e, at: [p[0] - (d[1] + e[1]) * size, p[1] + (d[0] + e[0]) * size] }];
+    return [{ s: S[m + 1], reach, inner, d, e, at: [p[0] - (d[1] + e[1]) * size, p[1] + (d[0] + e[0]) * size] }];
   });
   // The two sides at `s`, square to the line, mitred where it turns.
   const sidesAt = (s) => {
@@ -151,7 +215,8 @@ function flightOf(feature, width, height, inPlace) {
   let from = 0;
   for (let k = 1; k <= steps; k += 1) {
     const next = k === steps ? count : samples.findIndex((x) => x.high > base + k * riser - 1e-9);
-    const s = k === steps ? total : Math.max(from, samples[Math.max(next, 0)].s);
+    const start = k === steps ? total : Math.max(from, samples[Math.max(next, 0)].s);
+    const s = S.find((corner) => Math.abs(corner - start) < HAIR_M) ?? start;
     if (s > from + 1e-6) treads.push({ from, to: s, h: base + k * riser });
     from = s;
   }
@@ -193,8 +258,131 @@ function flightOf(feature, width, height, inPlace) {
   const longest = Math.max(...treads.map((t) => t.to - t.from));
   return {
     bays,
+    heights: cuts.map((c) => c.h),
+    dig: (anyway) => dugIn({ anyway, treads, corners: S, total, width, sidesAt, lowAt, height }),
     footprint: [[...rows.map((row) => row.sides[0]), ...rows.map((row) => row.sides[1]).toReversed()]],
     report: { way: feature.source_key, steps, riser_m: round3(riser), rise_m: round3(rise), length_m: round3(total), longest_tread_m: round3(longest), invented: "its treads: the map gives the flight's line, the ground its height" },
     solid: { positions, groups: [{ colour: COLOURS[feature.tags.surface] ?? CONCRETE, triangles }] },
   };
+}
+
+/**
+ * The flights with ground left on their treads, read off the finished ground
+ * (triangles, an array or a TriangleStore: { corners: [[x, y, height] × 3] }), the walls' reshaping of it
+ * included: [{ way, at, over_m (the most over a tread), area_m2 }].
+ */
+export function groundOnStairs(stairs, triangles) {
+  const index = new BoxIndex(), spots = [];
+  const step = SAMPLE_M / 2;
+  for (const { report: { way }, bays, heights } of stairs) bays.forEach(([r0, r1, l1, l0], k) => {
+    const long = Math.max(Math.hypot(r1[0] - r0[0], r1[1] - r0[1]), Math.hypot(l1[0] - l0[0], l1[1] - l0[1])), wide = Math.hypot(l0[0] - r0[0], l0[1] - r0[1]);
+    const [n, m] = [Math.ceil(long / step), Math.ceil(wide / step)];
+    for (let i = 0; i < n; i += 1) for (let j = 0; j < m; j += 1) {
+      const [t, u] = [(i + 0.5) / n, (j + 0.5) / m];
+      // Earth against a side or an end, or in a wall there, is not on the treads.
+      if (Math.min(u, 1 - u) * wide < WALL_M || (k === 0 && t * long < WALL_M) || (k === bays.length - 1 && (1 - t) * long < WALL_M)) continue;
+      const at = [0, 1].map((c) => (1 - u) * (r0[c] + t * (r1[c] - r0[c])) + u * (l0[c] + t * (l1[c] - l0[c])));
+      const spot = { way, at, tread: heights[k], over: 0, area: (area([[bays[k]]]) / (n * m)) };
+      spots.push(spot);
+      index.add([at[0], at[1], at[0], at[1]], spot);
+    }
+  });
+  for (let k = 0; k < triangles.length; k += 1) {
+    const [a, b, c] = triangles.at(k).corners;
+    const box = [Math.min(a[0], b[0], c[0]), Math.min(a[1], b[1], c[1]), Math.max(a[0], b[0], c[0]), Math.max(a[1], b[1], c[1])];
+    const d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+    if (Math.abs(d) < 1e-12) continue;
+    for (const spot of index.near(box)) {
+      const [x, y] = spot.at;
+      const u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / d, v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / d;
+      if (u >= 0 && v >= 0 && u + v <= 1) spot.over = Math.max(spot.over, u * a[2] + v * b[2] + (1 - u - v) * c[2] - spot.tread);
+    }
+  }
+  const buried = Map.groupBy(spots.filter((s) => s.over > BURIED_M), (s) => s.way);
+  return [...buried].map(([way, on]) => {
+    const most = on.reduce((p, q) => (q.over > p.over ? q : p));
+    return { way, at: most.at, over_m: round3(most.over), area_m2: round3(on.reduce((sum, s) => sum + s.area, 0)) };
+  }).filter((f) => f.area_m2 >= BURIED_M2);
+}
+
+// The ground cut out along a flight that a hillside stands over, and the walls
+// round the cut: null where the flight lies clear of the ground (unless dug in anyway), { why } where
+// its walls cannot be laid, or { cut(footprints of the dug flights near) ->
+// { polygon, walls(their cuts) } }.
+function dugIn({ anyway, treads, corners, total, width, sidesAt, lowAt, height }) {
+  const between = ([a, b], t) => [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+  const count = Math.ceil(total / SAMPLE_M);
+  const treadAt = (s) => Math.max(...treads.filter((t) => s >= t.from - 1e-6 && s <= t.to + 1e-6).map((t) => t.h));
+  const wall = WALL_M / width, across = [0, wall / 2, wall, 0.25, 0.5, 0.75, 1 - wall, 1 - wall / 2, 1];
+  const rowAt = (s, sides = sidesAt(s)) => ({ s, sides, tread: treadAt(Math.min(Math.max(s, 0), total)), foot: lowAt(s), ground: across.map((t) => height(...between(sides, t))) });
+  const inOrder = (at) => at.sort((a, b) => a - b).filter((s, k, all) => k === 0 || s - all[k - 1] > 1e-3);
+  const at = inOrder([...corners, ...Array.from({ length: count + 1 }, (_, k) => (k / count) * total).filter((s) => !corners.some((corner) => Math.abs(corner - s) < HAIR_M))]), rows = at.map((s) => rowAt(s));
+  if (!anyway && !rows.some((row) => Math.max(...row.ground) - row.tread > DUG_M)) return null;
+  // Folded between two rows: neither diagonal cuts the strip there in two.
+  const upright = (...rings) => rings.every((ring) => signedRingArea(ring) > 0);
+  if (rows.slice(1).some(({ sides: [r1, l1] }, k) => {
+    const [r0, l0] = rows[k].sides;
+    return !upright([r0, r1, l1], [r0, l1, l0]) && !upright([r0, r1, l0], [r1, l1, l0]);
+  })) return { why: "its bends lie too close together for walls" };
+  return { cut(footprints) {
+    // An end where another flight goes on is cut on into it.
+    const on = (s) => footprints.some((footprint) => [0.25, 0.5, 0.75].some((t) => pointInMultiPolygon(between(sidesAt(s), t), [footprint])));
+    const [first, last] = [on(-WALL_M / 2) ? -MEET_M : WALL_M / 2, on(total + WALL_M / 2) ? total + MEET_M : total - WALL_M / 2];
+    const line = [first, ...at.filter((s) => s > first + 1e-3 && s < last - 1e-3), last].map(sidesAt);
+    const polygon = [[...line.map((sides) => between(sides, wall / 2)), ...line.map((sides) => between(sides, 1 - wall / 2)).toReversed()]];
+    const walls = (cuts) => {
+      // On its outline the ground still stands: two flights in line share one.
+      const inCut = (p) => cuts.some((cut) => pointInMultiPolygon(p, [cut]) && distanceToLine(p, [...cut[0], cut[0][0]]) > 1e-4);
+      // Where the segment p-q crosses another flight's cut, as shares of it.
+      const crossings = (p, q) => cuts.flatMap(([ring]) => ring.flatMap((a, k) => {
+        const b = ring[(k + 1) % ring.length], [dx, dy, ex, ey] = [q[0] - p[0], q[1] - p[1], b[0] - a[0], b[1] - a[1]], d = dx * ey - dy * ex;
+        if (Math.abs(d) < 1e-12) return [];
+        const t = ((a[0] - p[0]) * ey - (a[1] - p[1]) * ex) / d, u = ((a[0] - p[0]) * dy - (a[1] - p[1]) * dx) / d;
+        return t > 0 && t < 1 && u >= 0 && u <= 1 ? [t] : [];
+      }));
+      // The list with a station close on each side of every crossing, so the wall steps down there.
+      const stations = (list, pointAt) => inOrder([...list, ...list.slice(1).flatMap((s, k) => crossings(pointAt(list[k]), pointAt(s)).flatMap((t) => [-0.002, 0.002].map((d) => list[k] + t * (s - list[k]) + d)))]);
+      const [from, to] = [first - WALL_M / 2, last + WALL_M / 2];
+      const along = [from, ...at.filter((s) => s > from + 1e-3 && s < to - 1e-3), to];
+      // A side wall's top over the bank beside it and the treads it runs along; under the treads in another flight's cut.
+      const beside = (picks, t0, t1) => {
+        // Straight between two rows, as the cut's edge is: beside a corner the sides run out to its mitre.
+        const sidesOn = (s) => {
+          const k = Math.max(1, along.findIndex((x) => x >= s)), t = (s - along[k - 1]) / (along[k] - along[k - 1]), [p, q] = [along[k - 1], along[k]].map(sidesAt);
+          return [0, 1].map((side) => between([p[side], q[side]], t));
+        };
+        const mid = (s) => between(sidesOn(s), (t0 + t1) / 2), list = stations(along, mid).map((s) => rowAt(s, sidesOn(s)));
+        return prism(list.map((row, k) => ({ a: between(row.sides, t0), b: between(row.sides, t1), foot: row.foot,
+          top: inCut(mid(row.s)) ? row.tread - UNDER_M : Math.max(...list.slice(Math.max(0, k - 1), k + 2).flatMap((r) => [r.tread, ...picks.map((i) => r.ground[i])])) + LIP_M })));
+      };
+      // At its two ends a sill under the ground's cut edge, level with the ground, reaching back to the flight's end.
+      const sill = (s, end) => {
+        const [near, middle, far] = [Math.min(s - WALL_M / 2, end), s, Math.max(s + WALL_M / 2, end)].map((x) => rowAt(x)), n = Math.max(4, Math.ceil(width / SAMPLE_M));
+        const list = stations(Array.from({ length: n + 1 }, (_, k) => wall / 2 + (k / n) * (1 - wall)), (t) => between(middle.sides, t));
+        return prism(list.map((t) => {
+          const [a, b] = [between(near.sides, t), between(far.sides, t)];
+          return { a, b, foot: Math.min(near.foot, far.foot), top: inCut(between(middle.sides, t)) ? middle.tread - UNDER_M : Math.max(height(...a), height(...b)) };
+        }));
+      };
+      return [beside([0, 1, 2], 0, wall), beside([6, 7, 8], 1 - wall, 1), sill(first, 0), sill(last, total)];
+    };
+    return { polygon, walls };
+  } };
+}
+
+// A closed solid through a run of upright sections: { a, b (plan), foot, top }.
+function prism(sections) {
+  const positions = sections.flatMap(({ a, b, foot, top }) => [[a, foot], [a, top], [b, top], [b, foot]].map(([[x, y], h]) => [x, h + OVER_M, -y].map((v) => Math.round(v * 10000) / 10000)));
+  const triangles = [[0, 1, 2], [0, 2, 3]];
+  for (let k = 0; k + 1 < sections.length; k += 1) for (let m = 0; m < 4; m += 1) {
+    const [p, q] = [4 * k + m, 4 * k + (m + 1) % 4];
+    triangles.push([p, p + 4, q + 4], [p, q + 4, q]);
+  }
+  const last = 4 * (sections.length - 1);
+  triangles.push([last, last + 2, last + 1], [last, last + 3, last + 2]);
+  const volume = triangles.reduce((sum, t) => {
+    const [a, b, c] = t.map((i) => positions[i].map((v, m) => v - positions[0][m]));
+    return sum + a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+  }, 0);
+  return { positions, groups: [{ colour: CONCRETE, triangles: volume > 0 ? triangles : triangles.map(([a, b, c]) => [a, c, b]) }] };
 }

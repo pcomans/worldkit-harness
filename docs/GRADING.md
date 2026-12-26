@@ -1793,7 +1793,7 @@ Owner-agreed principle (2026-11-13): a spot goes on this list only where a
 general rule cannot solve it. It is a standing list any later work can add
 to, not a phase. Every build writes it, one file beside its other outputs
 (`todo.json`, unsolved.mjs), and prints a summary; it repeats no fact the
-build computes elsewhere. Nine kinds, for now:
+build computes elsewhere. Ten kinds, for now:
 
 - `tunnel_mouth`: a tunnel's end in the place (tunnels are not drawn: a
   gap, the ground road ending square at the mouth), id
@@ -1857,6 +1857,11 @@ build computes elsewhere. Nine kinds, for now:
   anything is graded (above), so what is left has another cause: a guess that
   reaches farther out, a road's blend, a wall nobody mapped. Not read where
   another building or water lies within 6.5 m.
+- `ground_on_stairs`: a flight built (docs/STRUCTURES.md, Stairs) with the
+  finished ground more than 0.3 m over its treads on 0.5 m² or more, id
+  `ground_on_stairs:<flight>`. Read after the mapped walls have reshaped the
+  ground, on a graded build; earth against the flight's sides and ends does
+  not count. It always fails.
 
 Ids are built from map ids alone, never from positions or lengths, so they
 stay the same from build to build while the map's ways do; a way split,

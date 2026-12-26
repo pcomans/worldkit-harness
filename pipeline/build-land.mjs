@@ -18,6 +18,7 @@ import { placeMappedWalls } from "./steps/place-mapped-walls.mjs";
 import { meshWallTerrain } from "./steps/mesh-wall-terrain.mjs";
 import { checkRoads } from "./steps/check-roads.mjs";
 import { findIssues } from "./steps/find-issues.mjs";
+import { groundOnStairs } from "./lib/stairs.mjs";
 
 /** Makes the land in `land` (lib/saved-land.mjs). `held` disposes of the wall
  * fit, whose scene is returned (null without mapped walls). */
@@ -51,9 +52,12 @@ export async function buildLand({ run, observer, inputs, land, held, took }) {
   const placement = await placeMappedWalls({ workers, fit, site, layers, plans, walls, writer });
   const placedWalls = await meshWallTerrain({ workers, fit, placement, walls, site, world, terrain, writer, nearTiles, land });
   took("walls placed");
+  // Before checkRoads lets the finished ground go.
+  const stairsBuried = terrain.graded ? groundOnStairs(plans.stairs, terrain.graded.shipped) : [];
+  if (!terrain.graded && plans.stairs.length) console.log("ground on the stairs' treads: not read (the build is not graded)");
   const roadChecks = await checkRoads({ workers, site, world, terrain, plans, decks, writer, done });
   took("the shipped roads checked");
-  const issues = findIssues({ site, world, layers, terrain, plans, walls: placedWalls, decks });
+  const issues = findIssues({ site, world, layers, terrain, plans, walls: placedWalls, decks, stairsBuried });
   took("unsolved spots found");
   land.save({ site, world, layers, terrain, plans, walls: { ...walls, ...placedWalls }, decks, starts, pieces, nearTiles, writer, roadChecks, issues });
   took("the land saved");

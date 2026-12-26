@@ -271,7 +271,7 @@ class Surface:
         self.openings = sh.STRtree(sh.linestrings(missing) if missing else [])
 
     def protect_edges(self, neighbours, portals):
-        """Share the pavement, portal cuts and shores across tile boundaries.
+        """Share the pavement, cuts in the ground and shores across tile boundaries.
 
         The bank sharing an edge may be on another tile. Include every level
         the patch edits so coincident samples always get the same weight.
@@ -324,7 +324,7 @@ class Surface:
         return foot
 
     def grade_weight(self, xy):
-        """The fit's weight beside the pavement and the portal cuts.
+        """The fit's weight beside the pavement and the cuts in the ground.
 
         A road holds the ground on its own side of a wall alone. Past the
         wall the ground is at another level, however near it is in plan.

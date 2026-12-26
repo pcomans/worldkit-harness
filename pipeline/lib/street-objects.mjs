@@ -146,7 +146,7 @@ const indoorWhy = (tags) => (tags.indoor === "yes" ? "indoor=yes" : tags.level !
  * The street objects of a build: points [{ id (map id), at: [x, y] plan
  * metres, tags }] judged against the world as built: { quarterAt(p) ->
  * { name, code } or null (not in a cell built: ignored), buildings, pieces,
- * water, decks, carriageways: [{ key, shape (multipolygon, plan metres) }],
+ * openings, water, decks, carriageways: [{ key, shape (multipolygon, plan metres) }],
  * seaAt(p, r) -> why or null (the place's sea under the disc), ways: [{ key,
  * line, vehicle }] (the drawn roads' centre lines, for the headings),
  * shores: [{ key, line }] (the sea's edges, for a bench's heading),
@@ -154,7 +154,7 @@ const indoorWhy = (tags) => (tags.indoor === "yes" ? "indoor=yes" : tags.level !
  * holding the anchor that names the kind) }. In order: a kind without a
  * model is listed no_model; indoor (indoor=yes, a level tag); its disc
  * inside a drawn building (inside_building) or a hand-made piece's footprint
- * (in_piece), on water (on_water), on a deck or bridge (on_deck), on the
+ * (in_piece), where the ground is cut out (in_opening), on water (on_water), on a deck or bridge (on_deck), on the
  * vehicle roads' ribbons (on_carriageway); else drawn, where the map puts
  * it. A tree's model is one of `world.treeModels` (Map variant -> models,
  * tree-models.mjs readTreeModels) by its trunk size (chooseTreeModel).
@@ -198,6 +198,11 @@ export function judgeObjects(points, world) {
     const piece = hit(pieces, p.at, r);
     if (piece) {
       list(p, kind, "in_piece", `within ${r} m of the piece ${piece.key}'s footprint (the piece draws what stands there)`);
+      continue;
+    }
+    const opening = hit(world.openings, p.at, r);
+    if (opening) {
+      list(p, kind, "in_opening", `within ${r} m of ${opening.key}, where the ground is cut out`);
       continue;
     }
     const water = hit(world.water, p.at, r);

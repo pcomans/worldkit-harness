@@ -123,7 +123,7 @@ export function planPartition({ quarters, clip, gridM, surface, water, sea = [],
   const box = [Infinity, Infinity, -Infinity, -Infinity];
   for (const rect of all) for (let i = 0; i < 4; i++) box[i] = i < 2 ? Math.min(box[i], rect[i]) : Math.max(box[i], rect[i]);
 
-  // A tube's openings (tube.mjs; docs/STRUCTURES.md, A tube): first in the
+  // The openings (a tube's, an entrance's, a dug flight's): first in the
   // place, ground like any in the partition and its check, taken out of
   // the tile by its writer (build-slice.mjs openGround).
   const base = [

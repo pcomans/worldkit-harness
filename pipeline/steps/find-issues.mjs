@@ -44,6 +44,7 @@ export function findIssues({
   plans: { nearGridM, groundHeight, railRamps },
   walls: { omittedBarriers, coverage },
   decks: { drawnDecks },
+  stairsBuried,
 }) {
   // The spots no rule solves (docs/GRADING.md, Unsolved spots), each from
   // what the build found above, with the place's decisions: todo.json.
@@ -125,6 +126,8 @@ export function findIssues({
       size_m: Math.abs(found.climb_m), size: "how far the ground at the wall lies off the open ground's own line", length_m: found.length_m }] : [];
   });
   const wayLines = new Map(features.filter((f) => f.line).map((f) => [f.source_key, f.line]));
+  const stairItems = stairsBuried.map(({ way, at, over_m, area_m2 }) => ({ id: `ground_on_stairs:${way}`, kind: "ground_on_stairs", at, line: wayLines.get(way), way,
+    did: `built the flight, and left ground on ${area_m2} m² of its treads`, size_m: over_m, size: "the most the finished ground stands over a tread", area_m2 }));
   const lineOfKey = (key) => wayLines.get(key) ?? null;
   // The covered stretches under a structure, each its own item; a mouth's is the tunnel_mouth's.
   const coveredItems = [];
@@ -260,7 +263,7 @@ export function findIssues({
   }
 
   return {
-    viewField, outlineRange, maxMove, structureItems, wallItems, deckSmears, mapGeometryOf, coveredItems, movedItems, groundItems, holeItems, climbItems,
+    viewField, outlineRange, maxMove, structureItems, wallItems, deckSmears, mapGeometryOf, coveredItems, movedItems, groundItems, holeItems, climbItems, stairItems,
     groundOf, sizeBeforeOf, patchGround,
   };
 }

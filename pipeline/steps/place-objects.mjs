@@ -16,6 +16,7 @@ export async function placeObjects({
   site: { assets, place, water, projection, clip, piers },
   world: { tree, pieces },
   layers: { features, areas, buildings },
+  plans: { tubeOpenings },
   decks: { ownerAt, drawnDecks, drawnRoads },
 }) {
   // Every mapped point of a known kind in a full quarter (docs/CHUNK_FORMAT.md,
@@ -27,6 +28,7 @@ export async function placeObjects({
     // a look or a building file is in it too (its outline as drawn).
     buildings: buildings.filter((b) => b.drawn.length).map((b) => ({ key: b.feature.source_key, shape: b.drawn })),
     pieces: pieces.map(({ piece, ground }) => ({ key: ground.id, shape: ground.footprint, solids: (piece.solids ?? []).length })),
+    openings: tubeOpenings.map((o) => ({ key: o.id, shape: [o.polygon] })),
     water: areas.filter((a) => a.material === "area_water").map((a) => ({ key: a.feature.source_key, shape: a.shape })),
     seaAt: (p, r) => {
       if (water == null) return null;

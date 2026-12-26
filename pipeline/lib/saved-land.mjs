@@ -39,7 +39,7 @@ const HANDED = {
     "mappedBuildings", "buildingsOverWater", "overWater", "allBuildings", "piersListed", "buildings", "passageLines", "openingsPlanned",
   ],
   plans: [
-    "nearGridM", "deckPlan", "structuresPlanned", "structuresOutside", "tubesPlanned", "entrances", "vehicleEntrances", "railRamps", "bankWalls", "stairs",
+    "nearGridM", "deckPlan", "structuresPlanned", "structuresOutside", "tubesPlanned", "entrances", "vehicleEntrances", "railRamps", "bankWalls", "stairs", "tubeOpenings",
     "stairsLeft",
   ],
   walls: ["barrierLines", "omittedBarriers", "flaggedBarriers"],
@@ -52,7 +52,7 @@ const HANDED = {
   writer: ["ALL_LEVELS", "L2", "L3", "L4", "worldTiles", "waterCandidates", "statsRows", "keptOffSides", "worst", "meshSeconds", "levelSeconds", "beyondBound"],
   roadChecks: ["gate"],
   issues: [
-    "maxMove", "structureItems", "wallItems", "deckSmears", "patchGround", "coveredItems", "movedItems", "groundItems", "holeItems", "climbItems", "groundOf", "sizeBeforeOf",
+    "maxMove", "structureItems", "wallItems", "deckSmears", "patchGround", "coveredItems", "movedItems", "groundItems", "holeItems", "climbItems", "stairItems", "groundOf", "sizeBeforeOf",
   ],
 };
 const WRITTEN = ["walls.json", "fit.json"];

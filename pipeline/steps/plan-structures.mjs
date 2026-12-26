@@ -170,6 +170,8 @@ export function planStructures({
       ...[...entrances, ...vehicleEntrances].map((e) => ({ what: `the entrance ${e.report.entrance}`, shape: [e.footprint] })),
     ],
   });
+  // A flight dug into a hillside opens the ground along it.
+  tubeOpenings.push(...stairs.flatMap((s) => s.opening ?? []));
   if (stairs.length + stairsLeft.length) console.log(`stairs (todo.json stairs): ${stairs.length} flights built, ${stairs.reduce((sum, s) => sum + s.report.steps, 0)} steps; ${stairsLeft.length} left out (stairs_left_out)`);
   // A tube's portal face holds the map's walls as a piece's footprint does
   // (pieces.mjs pieceReplacements; docs/STRUCTURES.md, A tube; docs/PIECES.md,

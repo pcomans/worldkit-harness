@@ -526,7 +526,18 @@ one closed solid (`pipeline/lib/stairs.mjs`). The map gives its line, its
 width where tagged and its surface; the ground at its ends and along it gives
 the heights. The risers are even, about 0.18 m, and each tread starts where
 the ground reaches the one below, so level ground along a flight becomes a
-landing. The ground is not changed: the flight covers it. Which way is up is
+landing. The flight covers the ground. Where a hillside beside it stands more
+than 0.15 m over a tread, the flight is dug in (`dug_in`): the ground is
+opened along it, and a low wall at each side, inside its width, holds the
+bank. Where two dug flights meet, their cuts join: a wall passes under the
+other's treads and holds the bank everywhere else. A
+path that joins a dug flight midway from uphill steps down over its wall. A
+flight that turns by more than 60° with no room for its treads to fan is
+split there: each leg is a flight (`leg`), and they meet on the ground at the
+corner. A leg within half the width is left out and listed. Where a leg
+cannot be built, the line stays whole. A
+bend too tight for walls leaves the flight as it was (`not_dug_in`). Which
+way is up is
 the ground's, not the map's `incline`. A flight mapped on to a road's centre
 line or a building's door ends at the edge.
 
@@ -536,7 +547,7 @@ an escalator, ground climbing under 0.3 m, too steep for stairs or falling
 more than 1 m again (a flight over a crest), bends too close together for
 its width, or a building, road, water,
 piece or opening in its way, by name. The treads are inferred:
-`step_count` is not read, and handrails and side walls are not drawn.
+`step_count` is not read, and handrails are not drawn.
 
 ## A rail ramp
 

@@ -102,7 +102,7 @@ export function buildDecks({
   for (const t of tubesPlanned.tubes) addShell(`tube:${t.file.id}:${t.part.id}`, tubeSolids(t));
   for (const well of entrances) addShell(`subway:${well.report.way}`, well.solids);
   for (const gate of vehicleEntrances) addShell(`garage:${gate.report.way}`, gate.solids);
-  for (const stair of stairs) addShell(`stairs:${stair.report.way}`, [{ ...stair.solid, support: true, through: 2 }]);
+  for (const stair of stairs) addShell(`stairs:${stair.id}`, [stair.solid, ...stair.walls].map((solid) => ({ ...solid, support: true, through: 2 })));
   for (const mouth of railRamps.mouths) addShell(`rail:${mouth.report.ways[0]}`, mouth.solids);
   for (const wall of bankWalls) addShell(`bank:${wall.report.way}`, [{ ...wall.solid, support: true, through: 2 }]);
   // Where a deck is carried on along its road (docs/DECKS.md, Where a deck

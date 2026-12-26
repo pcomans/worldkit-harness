@@ -18,7 +18,7 @@ function missing({ coverage = {}, footprint = null } = {}) {
     world: { decksMeasured: null, pieces: [] },
     layers: { allBuildings: [], all: { barriers: [{ feature }], areas: [] }, surveyHeight: survey, features: [feature], structures: { ways: new Map() }, replaced: { barriers: new Map(footprint ? [["w900200", footprint]] : []) } },
     terrain: { walls, nearSurface: { vertexElevation: survey }, graded: { moveLimit: 2, covered: [], report: { covered: [] }, lines: {}, ways: [], overLimit: [], field } },
-    plans: { nearGridM: 1, groundHeight: survey, railRamps: { refused: [] } }, walls: { omittedBarriers: [], coverage }, decks: { drawnDecks: [] },
+    plans: { nearGridM: 1, groundHeight: survey, railRamps: { refused: [] } }, walls: { omittedBarriers: [], coverage }, decks: { drawnDecks: [] }, stairsBuried: [],
   });
   return wallItems[0].missing_wall_m;
 }

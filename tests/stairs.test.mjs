@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { RISER_M, planStairs } from "../pipeline/lib/stairs.mjs";
-import { area } from "../pipeline/lib/geometry.mjs";
+import { RISER_M, groundOnStairs, planStairs } from "../pipeline/lib/stairs.mjs";
+import { area, bounds, distanceToLine, pointInMultiPolygon } from "../pipeline/lib/geometry.mjs";
 import { closedSolidFaults } from "../pipeline/lib/solid-checks.mjs";
 
 const flight = (line, tags = {}) => ({ feature: { source_key: "w1", line, tags: { highway: "steps", ...tags } }, width_m: 2 });
@@ -106,3 +106,155 @@ test("two bends close together: each side fans round its own, and what cannot be
   assert.equal(stairs.length, 0);
   assert.match(left[0].why, /bends/u);
 });
+
+// The highest the ground left standing lies over the flight's treads, a
+// hand's breadth in from its edges and its ends.
+const groundOver = ({ solid, opening }, height, [x0, x1], half) => {
+  let most = -Infinity;
+  for (let x = x0 + 0.3; x < x1 - 0.3; x += 0.1) for (let y = -half + 0.2; y <= half - 0.2; y += 0.1) {
+    if (opening && pointInMultiPolygon([x, y], [opening.polygon])) continue;
+    const tread = Math.max(...solid.groups[0].triangles.map((t) => t.map((i) => solid.positions[i])).flatMap(([a, b, c]) => {
+      const d = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+      if (Math.abs(d) < 1e-9) return [];
+      const u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (-y - c[2])) / d, v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (-y - c[2])) / d;
+      return u >= 0 && v >= 0 && u + v <= 1 ? [u * a[1] + v * b[1] + (1 - u - v) * c[1]] : [];
+    }));
+    most = Math.max(most, height(x, y) - tread);
+  }
+  return most;
+};
+
+test("a flight across a hillside is dug in: no ground over its treads, a wall at each side as high as the bank", () => {
+  for (const cross of [0.5, -0.5, 0.9]) {
+    const slope = (x, y) => hill(x) + cross * y;
+    const { stairs: [stair] } = plan(slope);
+    assert.ok(stair.opening, `${cross}: nothing opened`);
+    assert.ok(groundOver(stair, slope, [0, 12], 1) < 0.02, `${cross}: ${groundOver(stair, slope, [0, 12], 1)}`);
+    for (const wall of stair.walls) assert.deepEqual(closed(wall), []);
+    // The ground's cut edge ends in a wall: under its top, over its foot.
+    for (const [x, y] of stair.opening.polygon[0]) {
+      const near = stair.walls.filter(({ positions: p }) => p.some(([px, , pz]) => Math.hypot(px - x, -pz - y) < 0.4)).flatMap(({ positions }) => positions.filter(([px, , pz]) => Math.hypot(px - x, -pz - y) < 0.4).map((p) => p[1]));
+      assert.ok(Math.max(...near) > slope(x, y) - 0.06 && Math.min(...near) < slope(x, y), `${cross}: the cut's edge at ${x},${y} is open`);
+    }
+    assert.equal(stair.report.dug_in, true);
+  }
+});
+
+test("a dug flight turns with its line; one that lies clean on its slope opens nothing", () => {
+  const { stairs: [bent] } = plan((x, y) => 0.4 * x + 0.75 * y, [[0, 0], [6, 0], [10, 3]]);
+  assert.ok(bent.opening && bent.walls.every((wall) => closed(wall).length === 0));
+  assert.ok(area([bent.opening.polygon]) < area([bent.footprint]));
+  const { stairs: [clean] } = plan(hill);
+  assert.deepEqual([clean.opening, clean.walls, clean.report.dug_in], [undefined, [], undefined]);
+});
+
+test("ground left on a flight's treads is found, with how high and how much; a flight clear of it, or dug in, is not", () => {
+  const { stairs } = plan(hill);
+  // The finished ground: a strip of triangles over the flight, at `over` above the slope.
+  const ground = (over, y0 = -3, y1 = 3) => Array.from({ length: 12 }, (_, x) => {
+    const p = (px, py) => [px, py, hill(px) + over];
+    return [{ key: "a", corners: [p(x, y0), p(x + 1, y0), p(x + 1, y1)] }, { key: "a", corners: [p(x, y0), p(x + 1, y1), p(x, y1)] }];
+  }).flat();
+  assert.deepEqual(groundOnStairs(stairs, ground(0)), []);
+  const [found] = groundOnStairs(stairs, ground(1));
+  assert.equal(found.way, "w1");
+  assert.ok(found.over_m > 0.6 && found.over_m < 1.1, `${found.over_m}`);
+  assert.ok(found.area_m2 > 10, `${found.area_m2}`);
+  assert.deepEqual(groundOnStairs(stairs, ground(1, 0.9, 3)), [], "earth against its side is no earth on it");
+});
+
+test("a wide flight dug in leaves no ground on its treads, its sills' strip at the ends not counted", () => {
+  const slope = (x, y) => hill(x) + 0.6 * y;
+  const { stairs: [stair] } = planStairs({ flights: [{ ...flight([[0, 0], [12, 0]]), width_m: 8 }], height: slope, inPlace: () => true, obstacles: [] });
+  assert.ok(stair.opening);
+  // The ground left standing before and after the cut.
+  const xs = stair.opening.polygon[0].map(([x]) => x), p = (x, y) => [x, y, slope(x, y)];
+  const left = [[-1, Math.min(...xs)], [Math.max(...xs), 13]].flatMap(([x0, x1]) => [{ corners: [p(x0, -5), p(x1, -5), p(x1, 5)] }, { corners: [p(x0, -5), p(x1, 5), p(x0, 5)] }]);
+  assert.deepEqual(groundOnStairs([stair], left), []);
+});
+
+test("two bends too close for the walls: not dug in, and says so", () => {
+  const { stairs: [stair] } = planStairs({ flights: [{ ...flight([[0, 0], [5.891, 1.98], [7.121, 0.889], [9.161, -5.506]]), width_m: 4 }], height: (x, y) => 0.59 * x - 0.73 * y, inPlace: () => true, obstacles: [] });
+  assert.deepEqual([stair.opening, stair.walls], [undefined, []]);
+  assert.match(stair.report.not_dug_in, /bends/u);
+});
+
+test("a line is split where it turns too sharply for treads to fan; a leg within half the flight's width goes, listed; a curve of short pieces stays one", () => {
+  const legs = (line, height = (x, y) => 0.4 * x + 0.5 * y) => planStairs({ flights: [{ ...flight(line), width_m: 2 }], height, inPlace: () => true, obstacles: [] });
+  assert.deepEqual(legs([[0, 0], [6, 1.5], [0, 4]]).stairs.map((s) => [s.id, s.report.way, s.report.leg]), [["w1", "w1", 1], ["w1:2", "w1", 2]]);
+  const { stairs: [tail, ...rest], left } = legs([[0, 0], [6, 0], [6, 0.9]]);
+  assert.deepEqual([rest.length, tail.report.length_m], [0, 6]);
+  assert.deepEqual(left.map((l) => l.way), ["w1"]);
+  assert.match(left[0].why, /0\.9 m/u);
+  const curve = Array.from({ length: 31 }, (_, k) => [6 * Math.sin(k / 20), 6 - 6 * Math.cos(k / 20)]);
+  assert.deepEqual(legs(curve).stairs.map((s) => [s.id, s.report.leg]), [["w1", undefined]]);
+  // A leg too flat for a flight of its own: the line stays whole, as it can be built.
+  const flat = legs([[0, 0], [6, 0], [6.07, 0.5], [0.2, 1.4]], (x, y) => 0.1 * x + 0.45 * y);
+  assert.deepEqual([flat.stairs.map((s) => s.id), flat.left], [["w1"], []]);
+  // Legs all too short to be flights: whole again.
+  assert.deepEqual(legs([[0, 0], [0.9, 0], [0.9, 0.9]]).stairs.map((s) => s.id), ["w1"]);
+  // One leg dug in digs the other, so neither's wall stands on the other's treads.
+  const both = legs([[0, 0], [-1.35, -1.87], [0.06, -3.19], [-2.68, -1.5]], (x, y) => 0.32 * x - 0.13 * y).stairs;
+  assert.ok(both.length > 1 && (both.every((s) => s.opening) || both.every((s) => !s.opening)), JSON.stringify(both.map((s) => s.report)));
+});
+
+test("where dug flights meet, the cut's edge ends in a wall and no wall stands on the other's treads", () => {
+  let slope = (x, y) => 0.4 * x + 0.5 * y;
+  const plan = (...lines) => planStairs({ flights: lines.map(([line, width_m = 2], k) => ({ feature: { ...flight(line).feature, source_key: `w${k + 1}` }, width_m })), height: slope, inPlace: () => true, obstacles: [] }).stairs;
+  const cases = {
+    "end to end": plan([[[0, 0], [6, 0]]], [[[6, 0], [12, 0]]]),
+    "wide to narrow": plan([[[0, 0], [6, 0]], 4], [[[6, 0], [12, 0]]]),
+    "a turn at the joint": plan([[[0, 0], [6, 0]]], [[[6, 0], [6, 6]]]),
+    "from the middle": plan([[[0, 0], [12, 0]]], [[[6, 0], [6, 8]]]),
+    "a hairpin in one line": plan([[[0, 0], [6, 1.5], [0, 4]]]),
+    "a turn back 0.5 m on": plan([[[0, 0], [8, 0], [8, 0.5], [0, 4]]]),
+    crossing: plan([[[0, 0], [12, 0]]], [[[4, 4], [8, -4]]]),
+  };
+  for (const [name, stairs] of Object.entries(cases)) {
+    assert.equal(new Set(stairs.map((s) => s.opening?.id)).size, 2, name);
+    check(name, stairs);
+  }
+  slope = (x, y) => 0.42 * x + 0.43 * y;
+  check("beside an outside corner", plan([[[0, 0], [5.886, -1.412], [6.41, -3.142]], 4], [[[6.41, -3.142], [9.438, -2.508]], 4]));
+  // Two rows a hair apart: the tread's boundary is the corner.
+  slope = (x, y) => 0.3 * x + 0.36 * y;
+  for (const d of [-0.0005, 0, 0.0005]) check(`a corner ${d} m off a station`, plan([[[0, 0], [4 + d, 0], [4 + d + (4 - d) * Math.cos(1), (4 - d) * Math.sin(1)]], 3]));
+
+  function check(name, stairs) {
+    assert.ok(stairs.length && stairs.every((s) => s.opening), name);
+    for (const stair of stairs) {
+      for (const wall of stair.walls) assert.deepEqual(closed(wall), [], name);
+      // Something lies under every spot of the cut.
+      const { min_x, min_y, max_x, max_y } = bounds([stair.opening.polygon]);
+      for (let x = min_x + 0.013; x < max_x; x += 0.03) for (let y = min_y + 0.013; y < max_y; y += 0.11) {
+        if (pointInMultiPolygon([x, y], [stair.opening.polygon])) assert.ok(stairs.some((s) => [s.solid, ...s.walls].some((solid) => topOver(solid, [x, y]) > -Infinity)), `${name}: a slot at ${x}, ${y}`);
+      }
+      const others = stairs.filter((s) => s !== stair), solids = stairs.flatMap((s) => [s.solid, ...s.walls]);
+      const ring = stair.opening.polygon[0];
+      ring.forEach((a, k) => { for (let t = 0.05; t < 1; t += 0.1) {
+        const b = ring[(k + 1) % ring.length], p = [0, 1].map((c) => a[c] + t * (b[c] - a[c]));
+        if (others.some((o) => pointInMultiPolygon(p, [o.opening.polygon]) || distanceToLine(p, [...o.opening.polygon[0], o.opening.polygon[0][0]]) < 0.01)) continue;
+        const top = Math.max(...solids.map((solid) => topOver(solid, p)));
+        assert.ok(top > slope(...p) - 0.05, `${name}: a slit of ${(slope(...p) - top).toFixed(2)} m at ${p}`);
+      } });
+      // Nothing of its walls stands over the treads where the other flight runs.
+      for (const other of others) for (const [r0, r1, l1, l0] of other.bays) for (const u of [0.15, 0.3, 0.5, 0.7, 0.85]) {
+        const p = [0, 1].map((c) => ((1 - u) * (r0[c] + r1[c]) + u * (l0[c] + l1[c])) / 2), tread = Math.max(...stairs.map((s) => topOver(s.solid, p))), top = Math.max(...stair.walls.map((wall) => topOver(wall, p)));
+        assert.ok(top < tread + 0.2, `${name}: a wall ${(top - tread).toFixed(2)} m over a tread`);
+      }
+    }
+  }
+});
+
+// The highest point of a solid over a spot of the plan; -Infinity off it.
+function topOver({ positions, groups }, [x, y]) {
+  let top = -Infinity;
+  for (const { triangles } of groups) for (const t of triangles) {
+    const [a, b, c] = t.map((k) => [positions[k][0], -positions[k][2], positions[k][1]]);
+    const d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+    if (Math.abs(d) < 1e-12) continue;
+    const u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / d, v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / d;
+    if (u >= -1e-9 && v >= -1e-9 && u + v <= 1 + 1e-9) top = Math.max(top, u * a[2] + v * b[2] + (1 - u - v) * c[2]);
+  }
+  return top;
+}

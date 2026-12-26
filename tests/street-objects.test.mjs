@@ -30,7 +30,7 @@ const SCENE = () => {
   return {
     quarterAt: ([x, y]) => (x >= -100 && x < 100 && y >= 0 && y < 200 ? { name: "q", code: "C" } : null),
     buildings: [{ key: "w10", shape: box(30, 70, 45, 85) }],
-    pieces: [],
+    pieces: [], openings: [],
     water: [{ key: "w11", shape: box(-60, 70, -40, 90) }],
     seaAt: () => null,
     shores: [],
@@ -242,6 +242,13 @@ test("a piece with solids draws what stands on it; one of ground alone leaves th
   const on = (solids) => judge(hydrant, { ...SCENE(), pieces: [{ key: "dig", shape: box(-5, 52, 5, 65), solids }] });
   assert.deepEqual(on(1).listed.map((o) => o.reason), ["in_piece"]);
   assert.deepEqual([on(0).listed, on(0).drawn.map((o) => o.id)], [[], ["n900"]]);
+});
+
+test("what stands where the ground is cut out is listed: it has nothing to stand on", () => {
+  const hydrant = [{ id: "n900", at: [0, 54], tags: { emergency: "fire_hydrant" } }];
+  const { drawn, listed } = judge(hydrant, { ...SCENE(), openings: [{ key: "opening:stairs:w5", shape: box(-5, 52, 5, 65) }] });
+  assert.deepEqual([drawn, listed.map((o) => o.reason)], [[], ["in_opening"]]);
+  assert.match(listed[0].why, /opening:stairs:w5/u);
 });
 
 test("a shape whose box the disc is clear of is not read edge by edge", () => {

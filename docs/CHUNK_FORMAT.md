@@ -179,7 +179,7 @@ fails a build:
 | | `escape` | an arrester bed for runaway trucks: loose gravel, not a road surface; its ground stays the survey's |
 | | `raceway` | a racing course, from a kart track to a dirt circuit: no width or surface to default to; its ground stays the survey's |
 | | `emergency_bay` | mapped as a line along a carriageway's edge: the carriageway is drawn; mapped as an area, the area rules draw it |
-| | `steps` | a flight of steps: drawn as stairs where it lies in the open on the ground (stairs.mjs), as nothing on a structure, indoors or in a tunnel; the ground under one stays the survey's (a flight still opens a barrier it crosses). |
+| | `steps` | a flight of steps: drawn as stairs where it lies in the open on the ground (stairs.mjs), as nothing on a structure, indoors or in a tunnel; the ground under one stays the survey's unless the flight is dug into a hillside (a flight still opens a barrier it crosses). |
 | no class | any value not documented | drawn as nothing, counted, and **fails the build**, its ways named |
 
 Any feature with a `highway` value and `area=yes`, a multipolygon (an area
@@ -315,13 +315,15 @@ listed with its reason and map id, not drawn:
 4. a drawn building (a map box or a building file): `inside_building`;
 5. the footprint of a hand-made piece with solids (the piece draws what
    stands there): `in_piece`. A piece of ground alone keeps the objects on it;
-6. a water area (`area_water`), the sea outside the place's land (with a
+6. ground cut out for a tunnel, a subway entrance or stairs dug into a
+   hillside: `in_opening`;
+7. a water area (`area_water`), the sea outside the place's land (with a
    water level), or, read in the anchor's quarter's T0 mesh, the drawn sea
    within the disc (the survey under the water level inside the land; a
    disc reaching over the quarter's side into the next quarter's drawn sea
    is not seen there): `on_water`;
-7. a drawn deck's ribbon or a `man_made=bridge` outline: `on_deck`;
-8. a drawn vehicle road's ribbon (the class's or tagged width):
+8. a drawn deck's ribbon or a `man_made=bridge` outline: `on_deck`;
+9. a drawn vehicle road's ribbon (the class's or tagged width):
    `on_carriageway`.
 
 A mapped object on a median between two carriageways passes (the map put

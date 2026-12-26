@@ -29,7 +29,9 @@
 //   (sidewalk-holes.mjs), as over a building site open when it was flown;
 // - ground_on_wall: a building whose ground still climbs its wall, or falls
 //   away from it (climbing-ground.mjs), where the survey's guess under it
-//   reaches farther out than the build corrects.
+//   reaches farther out than the build corrects;
+// - ground_on_stairs: a flight with finished ground left on its treads
+//   (stairs.mjs groundOnStairs). It always fails until accepted.
 //
 // Each item: { id (kind and map object: stable between builds while the
 // map's ways are unchanged), kind, at (plan), did (what the build did
@@ -101,8 +103,8 @@
 // decision whose item the build no longer finds (`stale`) fails the build
 // too, to be removed.
 
-export const KINDS = Object.freeze(["tunnel_mouth", "bridge_end", "road_moved_too_far", "ground_moved_too_far", "road_under_structure", "retaining_wall", "odd_water", "sidewalk_in_hole", "ground_on_wall"]);
-// The kinds that always fail the build until accepted.
+export const KINDS = Object.freeze(["tunnel_mouth", "bridge_end", "road_moved_too_far", "ground_moved_too_far", "road_under_structure", "retaining_wall", "odd_water", "sidewalk_in_hole", "ground_on_wall", "ground_on_stairs"]);
+// The kinds that fail the build for their move until accepted.
 export const FAILING = Object.freeze(["road_moved_too_far", "ground_moved_too_far"]);
 // The kinds that fail the build until accepted when their size (the ground
 // moved within their reach) is past the move limit.
@@ -346,6 +348,7 @@ export function failReason(item, maxMove) {
   // covers all its ground (build-slice.mjs: found only without the pieces).
   if (FAILING.includes(item.kind) && !(item.kind === "ground_moved_too_far" && !(item.size_m > maxMove))) return `${item.kind.replaceAll("_", " ")}: ${item.size_m} m past the move limit of ${maxMove} m${causeOf(item)}`;
   if (item.problem) return item.problem;
+  if (item.kind === "ground_on_stairs") return `ground stands up to ${item.size_m} m over the flight's treads`;
   if (item.kind === "ground_on_wall" && item.size_m > maxMove) return `the ground at the building's wall lies ${item.size_m} m off the ground a few metres out, past the limit of ${maxMove} m`;
   if (item.kind === "sidewalk_in_hole" && item.size_m > maxMove) return `the sidewalk runs through a hole ${item.size_m} m deep, past the limit of ${maxMove} m: a street's sidewalk is rarely so far below its street, so look at a photo newer than the survey`;
   return [
