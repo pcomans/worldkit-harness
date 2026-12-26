@@ -51,9 +51,9 @@ const measured = (over = {}) => {
   const m = { ...GOOD, ...(over.roof_m != null && over.roof_high_m === undefined ? { roof_high_m: over.roof_m + 0.3 } : {}), ...over };
   return { ...m, flags: measurementFlags(m) };
 };
-const choose = (over = {}, { tags = { building: "yes", height: "9" }, base = 10, digest = GOOD.outline_digest, declared = null, given } = {}) => chooseHeight({
+const choose = (over = {}, { tags = { building: "yes", height: "9" }, base = 10, digest = GOOD.outline_digest, declared = null, given, surveyed } = {}) => chooseHeight({
   key: "w1", given: given ?? (tags.height ? { height_m: Number(tags.height), height_rule: "osm_height" } : tags["building:levels"] ? { height_m: 3 * Number(tags["building:levels"]), height_rule: "osm_levels" } : { height_m: 6, height_rule: "default" }),
-  m: measured(over), base, digest, tags, flown: "2024-05-02", declared,
+  m: measured(over), base, surveyed, digest, tags, flown: "2024-05-02", declared,
 });
 
 test("defaults only keeps mapped metres and levels, including on stepped roofs, and respects trust and declarations", () => {
@@ -190,6 +190,8 @@ test("precedence: a changed outline, a declaration and a map newer than the surv
   // The ground moved either way: higher or lower than it was measured on.
   assert.equal(choose({}, { base: 10 - GROUND_MOVED_M - 0.001 }).reason, "ground_changed");
   assert.equal(choose({}, { base: 10 - GROUND_MOVED_M }).reason, "map_differs");
+  // The ground beside a building is corrected after it was measured: the survey is still the same one.
+  assert.equal(choose({}, { base: 8, surveyed: 10 }).reason, "map_differs");
   // A lift of a survey height is no conflict in the map.
   const lifted = boxOnSlope({ base_elevation_m: 10, max_elevation_m: 14.8 }, { height_m: 5, height_rule: "survey" });
   assert.equal(lifted.lift.tagged, false);

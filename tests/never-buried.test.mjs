@@ -222,7 +222,7 @@ test("end to end: buildings on the synthetic place's hill and across its cell bo
   assert.ok(![EAST_CELL, WEST_CELL].includes(across.square), "across the cells' border: filed in a square holding both");
   for (const l of todo.buildings_lifted) {
     assert.ok(Math.abs(l.roof_m - (l.highest_ground_m + l.height_m / 2)) < 0.002 && Math.abs(l.lift_m - (l.roof_m - l.given_roof_m)) < 0.002, JSON.stringify(l));
-    assert.ok(Math.abs(l.rise_m - { w40: 4.98, w41: 6.64, w42: 4.98, w44: 4.47 }[l.source_key]) < 0.05, JSON.stringify(l));
+    assert.ok(Math.abs(l.rise_m - { w40: 4.98, w41: 6.64, w42: 4.98, w44: 5.08 }[l.source_key]) < 0.05, JSON.stringify(l)); // w44's ramp starts at its wall: the build takes part of it for the survey's guess
   }
   // Listed in every cell its outline touches: w44 in the west cell (its
   // middle) and the east one, filed in neither.

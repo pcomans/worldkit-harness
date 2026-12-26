@@ -82,6 +82,7 @@ test("every kind of unsolved spot is listed; a decision flips its status; a stal
     ...banked.map((r) => ({ id: `retaining_wall:${r.source_key}`, kind: "retaining_wall", at: r.at, size_m: 0, step_m: r.step_m })),
     ...odd.map((w) => ({ id: `odd_water:${w.source_key}`, kind: "odd_water", at: w.at, size_m: w.edge_range_m })),
     { id: "sidewalk_in_hole:w13", kind: "sidewalk_in_hole", at: [5, 5], size_m: 0.4 },
+    { id: "ground_on_wall:w14", kind: "ground_on_wall", at: [5, 5], size_m: 0.4 },
   ];
   const open = unsolvedSpots(items, {}, 0.5);
   assert.deepEqual(KINDS.filter((kind) => open.counts[kind].open > 0), KINDS);
@@ -153,6 +154,13 @@ test("an item whose ground moves past the limit fails until accepted with its si
   assert.match(typo[0].failing, /its decision is "Accept", and only "accept" \(in lower case\) lets the build pass/u);
   // Two items with one id are a bug, not a list.
   assert.throws(() => unsolvedSpots([items[0], { ...items[0] }]), /listed twice/u);
+});
+
+test("ground on a building's wall past the move limit fails until accepted; less is only listed", () => {
+  const climb = (size_m, decisions = {}) => unsolvedSpots([{ id: "ground_on_wall:w1", kind: "ground_on_wall", at: [0, 0], size_m }], decisions, 2).failing.map((item) => item.id);
+  assert.deepEqual(climb(3.2), ["ground_on_wall:w1"]);
+  assert.deepEqual(climb(1.9), []);
+  assert.deepEqual(climb(3.2, { "ground_on_wall:w1": { decision: "accept", size_m: 3.2 } }), []);
 });
 
 test("a sidewalk in a hole deeper than the move limit fails until decided; a shallower one is only listed", () => {

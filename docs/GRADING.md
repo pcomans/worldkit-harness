@@ -594,6 +594,32 @@ an eighth for each edge). In a region (near a host) each triangle's ground
 is read over its area, in rows of samples no further apart than the
 survey's resolution.
 
+**The survey beside a building.** A survey from the air sees no ground
+under a building. Its bare-earth grid holds a guess there, often metres off,
+and the grid's smoothing carries the guess out through the walls: on the
+trial place open ground at 4.6 m read 5.5 to 6.5 m at a wall and over 8 m
+inside. Drawn as it is, the ground climbs the wall. So before the build
+grades anything, each pixel within 3 m outside a wall, or 2 m inside it, is held
+to within 0.4 m of the ground up to 7 m round it (`ground-at-buildings.mjs`).
+That ground is a plane fitted to the pixels round it, each trusted the more
+the farther it lies from any wall, so a hillside keeps its slope up to the
+wall and in a narrow alley the middle decides. The plane's slope counts as far as
+it fits those pixels, up to 45°. Where a hill starts at the wall itself, the survey's climb
+cannot be told from its guess, and part of the hill is taken for it: a known limit.
+Nor can the foot of a steep hill be told from a retaining wall's face smeared into a slope:
+a wall about 3 m from a building lifts or lowers the yard between them by up to 1.6 m. A building open beneath (a
+roof on posts, a raised base) or underground hides nothing and changes
+nothing. The survey smears a shore into a
+slope, so within 2.5 m of ground below the drawn water level it is left as it is and
+nothing is read from it: a quay keeps its height, with any climb at its
+walls. Dry ground that low is left too, a known limit. Of
+two levels parted by a step the one farther from the wall counts: a dry
+terrace under 3 m wide between a wall and a drop is lowered with it, a known
+limit. The build prints how many pixels moved and the most. The survey's file
+is not changed: the mapped walls' fit and the derive steps read it as it is,
+and a measured roof is checked against it (docs/HEIGHTS.md). The tools that
+hold a build against the survey correct it the same way.
+
 **Nothing beyond the mapped width.** Nothing past an end node is read,
 nothing inside a host, and nothing beyond the mapped width: a region's
 sample farther than its half width from every segment of the run's line
@@ -1767,7 +1793,7 @@ Owner-agreed principle (2026-11-13): a spot goes on this list only where a
 general rule cannot solve it. It is a standing list any later work can add
 to, not a phase. Every build writes it, one file beside its other outputs
 (`todo.json`, unsolved.mjs), and prints a summary; it repeats no fact the
-build computes elsewhere. Eight kinds, for now:
+build computes elsewhere. Nine kinds, for now:
 
 - `tunnel_mouth`: a tunnel's end in the place (tunnels are not drawn: a
   gap, the ground road ending square at the mouth), id
@@ -1820,6 +1846,17 @@ build computes elsewhere. Eight kinds, for now:
   `survey_depth_m`, the survey's. Not found: a hole no mapped sidewalk
   crosses, one that reaches more than 9 m from the sidewalk (a whole lot
   dug out beside it), and one the sidewalk's end lies in.
+- `ground_on_wall`: a building whose ground as drawn climbs its wall, or
+  falls away from it, by 1 m or more over 4 m of the wall or longer
+  (climbing-ground.mjs), id `ground_on_wall:<building>`. Read at the wall and
+  twice farther out, 3.5 and 6.5 m: the two give the slope the ground has
+  there, so a hillside is none; past a slope of 1 in 2, which may be a
+  step (a quay's edge) as well as a hill, the ground at the wall need only
+  fit one of the two. Size, how far the ground at the
+  wall lies off that line. The survey beside a building is corrected before
+  anything is graded (above), so what is left has another cause: a guess that
+  reaches farther out, a road's blend, a wall nobody mapped. Not read where
+  another building or water lies within 6.5 m.
 
 Ids are built from map ids alone, never from positions or lengths, so they
 stay the same from build to build while the map's ways do; a way split,
@@ -1840,7 +1877,7 @@ largest vertical step across one field cell in it).
 **What fails the build.** Until the place accepts it: every
 `road_moved_too_far` and `ground_moved_too_far`; a `tunnel_mouth`,
 `bridge_end`, `retaining_wall` or `road_under_structure` whose size is
-past `max_move_m`; a `sidewalk_in_hole` deeper than that; a `retaining_wall` whose `missing_wall_m` is
+past `max_move_m`; a `sidewalk_in_hole` deeper than that, or a `ground_on_wall` past it; a `retaining_wall` whose `missing_wall_m` is
 `max_move_m` or more (a drop with nothing built to hold it; its accept
 states that step as `step_m`, and fails again when the step grows past it
 by more than 0.1 m); and any item with a `problem` (a covered stretch longer

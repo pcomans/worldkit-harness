@@ -10,8 +10,10 @@
 // A real place is read only under the machine lock.
 
 import { buildCliffs, cliffLines } from "./lib/build-cliffs.mjs";
-import { loadPlace, placeOutlines, surveyWater, validatePlace } from "./lib/place.mjs";
+import { loadPlace, placeOutlines, placeWater, surveyWater, validatePlace } from "./lib/place.mjs";
 import { createProjection } from "./lib/projection.mjs";
+import { correctSurvey } from "./lib/ground-at-buildings.mjs";
+import { readOsmFeatures } from "./lib/osm.mjs";
 import { loadPlaceTerrain } from "./lib/terrain-raster.mjs";
 import { createTerrainSurface } from "./lib/terrain-surface.mjs";
 import { refuseUnlessMadeUp } from "../tools/machine-lock.mjs";
@@ -26,5 +28,8 @@ refuseUnlessMadeUp(placePath);
 const place = loadPlace(placePath);
 validatePlace(place, { path: placePath });
 const projection = createProjection(place.origin);
-const surface = createTerrainSurface({ raster: loadPlaceTerrain(place, surveyWater(place)), projection, gridM: place.terrain_grid_m });
+// The survey as the build reads it.
+const raster = loadPlaceTerrain(place, surveyWater(place));
+correctSurvey({ raster, projection, mapFeatures: [...readOsmFeatures(place.osm, projection, place.road_surveys)], water: placeWater(place) });
+const surface = createTerrainSurface({ raster, projection, gridM: place.terrain_grid_m });
 for (const line of cliffLines(buildCliffs({ out, surface, projection, gridM: place.terrain_grid_m, outline: placeOutlines(place).map((ring) => ring.map((q) => projection.toPlan(q))), ...(write ? { write } : {}) }))) console.log(line);

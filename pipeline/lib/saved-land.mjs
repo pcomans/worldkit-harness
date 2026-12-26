@@ -28,7 +28,7 @@ import { siteQueries } from "../steps/read-site.mjs";
 import { readTree } from "../steps/read-world.mjs";
 
 const HANDED = {
-  site: ["place", "water", "clip", "wholeLand", "mapFeatures", "piers", "seaArea", "seaCodes", "placeCodes", "gridCells", "builtIds", "codes"],
+  site: ["place", "water", "surveyBases", "clip", "wholeLand", "mapFeatures", "piers", "seaArea", "seaCodes", "placeCodes", "gridCells", "builtIds", "codes"],
   world: [
     "heightsRead", "heights", "roofsRead", "roofShapes", "roofChoices", "decksMeasured", "decksSurveyDiffers", "pieces", "piecesElsewhere", "kindOf",
     "fullCodes", "quarters", "noDataOutside",
@@ -52,7 +52,7 @@ const HANDED = {
   writer: ["ALL_LEVELS", "L2", "L3", "L4", "worldTiles", "waterCandidates", "statsRows", "keptOffSides", "worst", "meshSeconds", "levelSeconds", "beyondBound"],
   roadChecks: ["gate"],
   issues: [
-    "maxMove", "structureItems", "wallItems", "deckSmears", "patchGround", "coveredItems", "movedItems", "groundItems", "holeItems", "groundOf", "sizeBeforeOf",
+    "maxMove", "structureItems", "wallItems", "deckSmears", "patchGround", "coveredItems", "movedItems", "groundItems", "holeItems", "climbItems", "groundOf", "sizeBeforeOf",
   ],
 };
 const WRITTEN = ["walls.json", "fit.json"];

@@ -174,6 +174,12 @@ function parse(path, bytes, fill, open = null) {
     top: tie[4] + (tie[1] + centreShift) * scale[1],
     dx: scale[0],
     dy: scale[1],
+    // Writes a measured pixel, for every reader of these bytes, other threads' too (ground-at-buildings.mjs).
+    correct(column, row, value) {
+      if (sample(column, row) == null) return;
+      const block = Math.floor(row / blockHeight) * blocksAcross + Math.floor(column / blockWidth);
+      view.setFloat32(offsets[block] + ((row % blockHeight) * blockWidth + (column % blockWidth)) * 4, value, little);
+    },
     value(column, row) {
       if (column < 0 || row < 0 || column >= width || row >= height) return null;
       return sample(column, row) ?? (filled?.[row * width + column] ? fill : null);
@@ -249,6 +255,7 @@ function rasterOf({ path, bytes, waterLevelM, open }) {
   return {
     shared: [{ path, bytes, waterLevelM, open: raster.filled }],
     gridAt: () => raster,
+    grids: [raster],
     pixelSize: [raster.dx, raster.dy],
     size: [raster.width, raster.height],
     corner: [raster.left, raster.top],
@@ -331,6 +338,7 @@ function joined(rasters) {
   const at = (x, y) => boxes.findIndex(([w, s, e, n]) => x >= w && x <= e && y >= s && y <= n);
   return {
     shared: rasters.flatMap((r) => r.shared),
+    grids: rasters.flatMap((r) => r.grids),
     corner: [west, north], pixelSize: [dx, dy], size: [(east - west) / dx, (north - south) / dy],
     gridAt(x, y) {
       const raster = rasters[at(x, y)];

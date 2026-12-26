@@ -16,7 +16,7 @@ function missing({ coverage = {}, footprint = null } = {}) {
   const { wallItems } = findIssues({
     site: { place: {}, inPlace: () => true },
     world: { decksMeasured: null, pieces: [] },
-    layers: { all: { barriers: [{ feature }], areas: [] }, surveyHeight: survey, features: [feature], structures: { ways: new Map() }, replaced: { barriers: new Map(footprint ? [["w900200", footprint]] : []) } },
+    layers: { allBuildings: [], all: { barriers: [{ feature }], areas: [] }, surveyHeight: survey, features: [feature], structures: { ways: new Map() }, replaced: { barriers: new Map(footprint ? [["w900200", footprint]] : []) } },
     terrain: { walls, nearSurface: { vertexElevation: survey }, graded: { moveLimit: 2, covered: [], report: { covered: [] }, lines: {}, ways: [], overLimit: [], field } },
     plans: { nearGridM: 1, groundHeight: survey, railRamps: { refused: [] } }, walls: { omittedBarriers: [], coverage }, decks: { drawnDecks: [] },
   });

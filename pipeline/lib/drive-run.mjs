@@ -10,13 +10,14 @@ import { bridgeRoutes, checkBridges, checkPassages, passageRoutes, readBuildSurf
 import { classify } from "./classify.mjs";
 import { pointInMultiPolygon } from "./geometry.mjs";
 import { readOsmFeatures } from "./osm.mjs";
-import { loadPlace, surveyWater, validatePlace } from "./place.mjs";
+import { loadPlace, placeWater, surveyWater, validatePlace } from "./place.mjs";
 import { placeLand } from "./piers.mjs";
 import { createProjection } from "./projection.mjs";
 import { tileAt, tileId } from "./quad-grid.mjs";
 import { readAsDrawn } from "./passages.mjs";
 import { findStructures } from "./structures.mjs";
 import { createTerrainSurface } from "./terrain-surface.mjs";
+import { correctSurvey } from "./ground-at-buildings.mjs";
 import { loadPlaceTerrain } from "./terrain-raster.mjs";
 import { cellOfPlan } from "./world-tree.mjs";
 import { refuseStagedBuild } from "./staged-build.mjs";
@@ -31,7 +32,10 @@ function loaded(placePath) {
   // The place's land: its outline and accepted pier coverage
   // (piers.mjs placeLand), as the build reads it.
   const { land: clip } = placeLand(place, projection, mapFeatures, placePath);
-  const surface = createTerrainSurface({ raster: loadPlaceTerrain(place, surveyWater(place)), projection, gridM: place.terrain_grid_m });
+  // The survey as the build reads it.
+  const raster = loadPlaceTerrain(place, surveyWater(place));
+  correctSurvey({ raster, projection, mapFeatures, water: placeWater(place) });
+  const surface = createTerrainSurface({ raster, projection, gridM: place.terrain_grid_m });
   // The map as the build reads it (passages.mjs readAsDrawn: a drawn
   // building passage is a road on the ground, not a tunnel).
   const asRead = readAsDrawn(mapFeatures, clip);

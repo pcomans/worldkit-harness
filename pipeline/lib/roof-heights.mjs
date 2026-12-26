@@ -235,14 +235,16 @@ export const HEIGHT_REASONS = Object.freeze({
  * Which height the build draws a building with (docs/HEIGHTS.md, The
  * precedence). given: buildingHeight(tags) ({ height_m, height_rule });
  * m: its measurement from the heights file, or null; base: the lowest
- * ground of its outline as the build reads it; digest: outlineDigest of
+ * ground of its outline as the build reads it; surveyed: the same in the
+ * survey as it is, before the ground beside buildings is corrected
+ * (ground-at-buildings.mjs), as the measurement read it; digest: outlineDigest of
  * its footprint now; tags: the map's; flown: the survey's flight date
  * (YYYY-MM-DD); declared: the declaration "keep the map's height" on it
  * ({ reason, folder }), or null. Returns null without a measurement (the
  * map's height, as before), else { height_m, height_rule, used, reason,
  * survey_height_m, …, text }.
  */
-export function chooseHeight({ key, given, m, base, digest, tags, flown, declared = null, defaultsOnly = false }) {
+export function chooseHeight({ key, given, m, base, surveyed = base, digest, tags, flown, declared = null, defaultsOnly = false }) {
   if (!m) return null;
   const survey = m.roof_m == null ? null : round3(m.ground_m + m.roof_m - base);
   const failures = trustFailures(m);
@@ -254,9 +256,9 @@ export function chooseHeight({ key, given, m, base, digest, tags, flown, declare
   let reason;
   let why = "";
   if (m.outline_digest !== digest) reason = "outline_changed";
-  else if (Math.abs(base - m.ground_m) > GROUND_MOVED_M) {
+  else if (Math.abs(surveyed - m.ground_m) > GROUND_MOVED_M) {
     reason = "ground_changed";
-    why = `its lowest outline ground is ${round3(base)} m, the measurement's ${m.ground_m} m (more than ${GROUND_MOVED_M} m apart)`;
+    why = `its lowest outline ground is ${round3(surveyed)} m, the measurement's ${m.ground_m} m (more than ${GROUND_MOVED_M} m apart)`;
   } else if (declared && declared.decision !== "reviewed_roof_height") {
     reason = "declared";
     why = `${declared.folder}: ${declared.reason}`;

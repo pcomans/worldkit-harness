@@ -94,7 +94,7 @@ export function readWorld({
   // cell is read as it is too: land within the margin of one needs its
   // survey there (the refusal names the sea cell); a sea cell's own no data
   // is known sea, not counted (knownSea).
-  const rawSurface = water == null ? surface : createTerrainSurface({ raster: loadPlaceTerrain(place), projection, gridM: place.terrain_grid_m });
+  const rawSurface = createTerrainSurface({ raster: loadPlaceTerrain(place), projection, gridM: place.terrain_grid_m });
   // The farthest a level moves the outline (survey-gaps.mjs).
   const outlineShiftM = levelsOutlineShiftM(place.far_levels);
   const surveyGapsFound = surveyGaps({ surface: rawSurface, gridM: place.terrain_grid_m, cells: gridCells.map((cell) => ({ code: cell.id, rect: cell.rect.map((v) => v / 1000) })), clip, water, projection, outlineShiftM, knownSea: seaCodes.map((code) => seaRects.get(code).map((v) => v / 1000)) });

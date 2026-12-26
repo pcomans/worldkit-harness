@@ -6,6 +6,9 @@ import { ATTACH_M, attributeMoves, project } from "../lib/ground-moves.mjs";
 import { structureSpots } from "../lib/unsolved.mjs";
 import { fittedDescription } from "../walls/diagnostics.mjs";
 import { wallGroups } from "../lib/wall-steps.mjs";
+import { openBeneath } from "../lib/building-parts.mjs";
+import { climbingGround } from "../lib/climbing-ground.mjs";
+import { BoxIndex, boxOf } from "../lib/way-geometry.mjs";
 import { holeAlong, sidewalkHoles } from "../lib/sidewalk-holes.mjs";
 import { onlyBefore } from "../lib/piece-spots.mjs";
 import { deckTopAt, findSmears, groundSeenIndex, smearAt } from "../lib/decks.mjs";
@@ -34,9 +37,9 @@ export function issueQueries({ features, nearSurface, nearGridM, groundHeight })
 
 /** Locate suspect structures, grade changes and discontinuities. */
 export function findIssues({
-  site: { place, inPlace },
+  site: { place, water, inPlace },
   world: { decksMeasured, pieces },
-  layers: { all, surveyHeight, features, structures, replaced },
+  layers: { all, allBuildings, surveyHeight, features, structures, replaced },
   terrain: { walls, nearSurface, graded },
   plans: { nearGridM, groundHeight, railRamps },
   walls: { omittedBarriers, coverage },
@@ -107,6 +110,19 @@ export function findIssues({
     return { id: `sidewalk_in_hole:${h.source_key}`, kind: "sidewalk_in_hole", at: h.at, line: h.line,
       did: `kept the survey's ground, which drops ${round3(h.depth_m)} m under the sidewalk and rises again on every side, over ${h.length_m} m of it: a hole open when the survey was flown, or a real one`,
       size_m: left?.depth_m ?? 0, size: "the depth of the hole along the sidewalk in the ground as drawn", survey_depth_m: round3(h.depth_m), length_m: h.length_m };
+  });
+  // Buildings whose ground climbs a wall as drawn.
+  const standing = allBuildings.filter(({ feature }) => !openBeneath(feature.tags));
+  const footprints = new BoxIndex();
+  for (const { footprint } of standing) footprints.add(boxOf(footprint.flat(2)), footprint);
+  const built = (x, y) => footprints.near([x, y, x, y]).some((shape) => pointInMultiPolygon([x, y], shape));
+  // A quay's edge at a wall drops into the water, and is no ground.
+  const dryGround = (x, y) => { const h = groundHeight(x, y); return h != null && (water == null || h > water + 0.5) ? h : null; };
+  const climbItems = standing.flatMap(({ feature, footprint }) => {
+    const found = climbingGround(footprint, dryGround, built);
+    return found && inPlace(found.at) ? [{ id: `ground_on_wall:${feature.source_key}`, kind: "ground_on_wall", at: found.at, line: footprint[0][0], way: feature.source_key,
+      did: `drew the ground ${Math.abs(found.climb_m)} m ${found.climb_m > 0 ? "up" : "down"} at the building's wall, over ${found.length_m} m of it, from where the ground a few metres out leads`,
+      size_m: Math.abs(found.climb_m), size: "how far the ground at the wall lies off the open ground's own line", length_m: found.length_m }] : [];
   });
   const wayLines = new Map(features.filter((f) => f.line).map((f) => [f.source_key, f.line]));
   const lineOfKey = (key) => wayLines.get(key) ?? null;
@@ -244,7 +260,7 @@ export function findIssues({
   }
 
   return {
-    viewField, outlineRange, maxMove, structureItems, wallItems, deckSmears, mapGeometryOf, coveredItems, movedItems, groundItems, holeItems,
+    viewField, outlineRange, maxMove, structureItems, wallItems, deckSmears, mapGeometryOf, coveredItems, movedItems, groundItems, holeItems, climbItems,
     groundOf, sizeBeforeOf, patchGround,
   };
 }

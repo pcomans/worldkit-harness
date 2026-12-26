@@ -180,7 +180,7 @@ it. `"decision": "accept"` (exactly, in lower case) lets the build pass on
 an item that fails it (a `road_moved_too_far`, a `ground_moved_too_far`, a
 `tunnel_mouth`, `bridge_end`, `retaining_wall` or `road_under_structure`
 whose ground moves past `max_move_m`, a `retaining_wall` the build did not
-put there across a step of at least that, a `sidewalk_in_hole` deeper than it,
+put there across a step of at least that, a `sidewalk_in_hole` deeper than it, a `ground_on_wall` past it,
 or a covered stretch with a problem),
 with the item's size as `size_m` (the largest move of the ground there, in
 metres) and every patch of ground past the limit it covers as `patches`; a

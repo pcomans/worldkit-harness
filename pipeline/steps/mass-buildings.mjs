@@ -30,7 +30,7 @@ export function massBuildings({ site, world, layers, terrain, plans, decks }) {
 /** The masses of the buildings against the graded field: their boxes, and
  * divide() them into parts and roofs, then open() them for the ways through. */
 export function shapeMasses({
-  site: { place, projection, surface, mapFeatures, piers, clip, surfaceOf: previewSurface },
+  site: { place, projection, surface, surveyBases, mapFeatures, piers, clip, surfaceOf: previewSurface },
   world: { tree, heights, roofShapes, roofChoices, pieces },
   layers: { all, passagePlan, partsNotDrawn, partShapes, allBuildings, passageLines, openingsPlanned },
   terrain: { nearSurface },
@@ -70,6 +70,7 @@ export function shapeMasses({
     const ground = support ? deckSurface(support) : surfaceOf(key);
     const profile = groundProfile(footprint, ground);
     // A measured roof is trusted against the survey's ground, not the graded.
+    const ownGround = support || onPiece.has(key) || previewSurface || !surveyBases.has(key);
     const surveyed = support || onPiece.has(key) || previewSurface ? profile.base_elevation_m : groundProfile(footprint, surface).base_elevation_m;
     const moved = Math.abs(surveyed - profile.base_elevation_m) >= 0.001;
     baseEvidence.set(key, support ? (support.floating ? "guess: " : "measured: ") + support.key + " " + support.evidence : onPiece.has(key) ? "inferred: lowest ground along the outline, as a piece draws it"
@@ -80,7 +81,7 @@ export function shapeMasses({
     const declaration = tree?.heightDeclarations[`${HEIGHT_SPOT}:${key}`];
     const choice = heights ? chooseHeight({
       defaultsOnly: place.survey_heights === "defaults_only",
-      key, given, m: heights.entries.get(key) ?? null, base: surveyed, digest: outlineDigest(footprint, projection), tags: feature.tags, flown: heights.survey.flown,
+      key, given, m: heights.entries.get(key) ?? null, base: surveyed, surveyed: ownGround ? surveyed : surveyBases.get(key), digest: outlineDigest(footprint, projection), tags: feature.tags, flown: heights.survey.flown,
       declared: declaration ?? null,
     }) : null;
     if (choice) heightChoices.set(key, choice);

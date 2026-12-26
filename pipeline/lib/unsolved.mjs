@@ -26,7 +26,10 @@
 // - odd_water: an inland water whose outline's ground varies too much to
 //   lie flat, and every stormwater basin (drawn as ground);
 // - sidewalk_in_hole: a mapped sidewalk the survey drops away under
-//   (sidewalk-holes.mjs), as over a building site open when it was flown.
+//   (sidewalk-holes.mjs), as over a building site open when it was flown;
+// - ground_on_wall: a building whose ground still climbs its wall, or falls
+//   away from it (climbing-ground.mjs), where the survey's guess under it
+//   reaches farther out than the build corrects.
 //
 // Each item: { id (kind and map object: stable between builds while the
 // map's ways are unchanged), kind, at (plan), did (what the build did
@@ -36,7 +39,8 @@
 // road_moved_too_far the size is the largest move of the ground the build
 // makes within its reach (ground-moves.mjs; for a road_moved_too_far at
 // least its centre line's move); for a ground_moved_too_far, its patch's;
-// for a sidewalk_in_hole, the hole's depth in the ground as drawn.
+// for a sidewalk_in_hole, the hole's depth in the ground as drawn; for a
+// ground_on_wall, how far the ground at the wall lies off the open ground's line.
 //
 // An item fails the build until a decision accepts it when: it is a
 // road_moved_too_far or a ground_moved_too_far; it is a tunnel_mouth,
@@ -44,7 +48,7 @@
 // the move limit (a covered stretch's own road cut or filled past it, an
 // 8 m crest cut under a deck among them, fails like any other move: the
 // accept records that someone looked); it is a sidewalk_in_hole deeper than
-// the move limit; it is a retaining_wall the survey
+// the move limit, or a ground_on_wall past it; it is a retaining_wall the survey
 // steps across by the move limit or more where the build put no wall
 // (`missing_wall_m`; its accept states that step as `step_m`); or the build found a problem with
 // it (`problem`: a rail ramp left without its tunnel mouth
@@ -97,7 +101,7 @@
 // decision whose item the build no longer finds (`stale`) fails the build
 // too, to be removed.
 
-export const KINDS = Object.freeze(["tunnel_mouth", "bridge_end", "road_moved_too_far", "ground_moved_too_far", "road_under_structure", "retaining_wall", "odd_water", "sidewalk_in_hole"]);
+export const KINDS = Object.freeze(["tunnel_mouth", "bridge_end", "road_moved_too_far", "ground_moved_too_far", "road_under_structure", "retaining_wall", "odd_water", "sidewalk_in_hole", "ground_on_wall"]);
 // The kinds that always fail the build until accepted.
 export const FAILING = Object.freeze(["road_moved_too_far", "ground_moved_too_far"]);
 // The kinds that fail the build until accepted when their size (the ground
@@ -342,6 +346,7 @@ export function failReason(item, maxMove) {
   // covers all its ground (build-slice.mjs: found only without the pieces).
   if (FAILING.includes(item.kind) && !(item.kind === "ground_moved_too_far" && !(item.size_m > maxMove))) return `${item.kind.replaceAll("_", " ")}: ${item.size_m} m past the move limit of ${maxMove} m${causeOf(item)}`;
   if (item.problem) return item.problem;
+  if (item.kind === "ground_on_wall" && item.size_m > maxMove) return `the ground at the building's wall lies ${item.size_m} m off the ground a few metres out, past the limit of ${maxMove} m`;
   if (item.kind === "sidewalk_in_hole" && item.size_m > maxMove) return `the sidewalk runs through a hole ${item.size_m} m deep, past the limit of ${maxMove} m: a street's sidewalk is rarely so far below its street, so look at a photo newer than the survey`;
   return [
     FAILING_BY_MOVE.includes(item.kind) && item.size_m > maxMove && `the ground within its reach lies ${item.size_m} m off the survey, past the move limit of ${maxMove} m${causeOf(item)}`,

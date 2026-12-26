@@ -8,6 +8,8 @@ import { blockCells, placeGridCells, readSeaRecord } from "../lib/place-cells.mj
 import { indexOf as cellIndex } from "../lib/quad-grid.mjs";
 import { keepOffMm, tileLinesMm } from "../lib/tiles3d-write.mjs";
 import { createProjection } from "../lib/projection.mjs";
+import { round3 } from "../lib/util.mjs";
+import { AT_BUILDINGS, correctSurvey, hidesGround, lowestAlong } from "../lib/ground-at-buildings.mjs";
 import { createTerrainSurface } from "../lib/terrain-surface.mjs";
 import { loadPlaceTerrain } from "../lib/terrain-raster.mjs";
 import { compareSourceKeys } from "../lib/util.mjs";
@@ -128,6 +130,12 @@ export function readSite({ run: { args, given, gradeTolerance, recipe, out, star
   // sea area in): the place's piers and the sea area's cells are found on
   // it, and every shape the build draws comes from it.
   const mapFeatures = [...readOsmFeatures(place.osm, projection, place.road_surveys)];
+  // Each building's lowest ground as the survey reads it: what a roof was measured over (roof-heights.mjs).
+  const surveyBases = new Map(mapFeatures.filter(hidesGround).map((f) => [f.source_key, lowestAlong(f.area, raster, projection)]));
+  // The survey's guess under the buildings, kept from the ground beside them. What is saved from it is another survey's.
+  const corrected = correctSurvey({ raster, projection, mapFeatures, water });
+  console.log(`the survey beside buildings (docs/GRADING.md): ${corrected.moved} of its pixels moved over 0.1 m, the most ${round3(corrected.most_m)} m`);
+  if (observe) terrainHashes.push(createHash("sha256").update(JSON.stringify([AT_BUILDINGS, water, corrected.hiding.map((f) => f.area)])).digest("hex"));
   // Coverage selects features and cells. Terrain excludes structural decks.
   let { land: clip, terrainClip, piers } = placeLand(place, projection, mapFeatures, placePath);
   if (water != null) console.log(`piers: ${piers.decks.length} decks, ${piers.refused.length} unresolved outside or without geometry (todo.json piers)`);
@@ -242,7 +250,7 @@ export function readSite({ run: { args, given, gradeTolerance, recipe, out, star
   const startable = codes;
 
   return {
-    assets, downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
+    assets, downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, surveyBases, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
     elsewhere, wholeLand, outline, terrainClip, piers, placeCodes, lattice, seaArea, seaCodes, seaRects, gridIdAt, deckInPlace, isSea, keepOffOf, rectM, gridCells, builtIds,
     inBuilt, inPlace, codes, startable,
   };

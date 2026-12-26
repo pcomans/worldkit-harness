@@ -34,7 +34,7 @@ import { canonicalMultiPolygon, centroid, circle, clipLine, distanceToLine, poin
 import { barrierCrossings, barrierOpenings } from "./lib/lines-and-points.mjs";
 import { classify, structureWidth } from "./lib/classify.mjs";
 import { indexOf } from "./lib/quad-grid.mjs";
-import { loadPlace, surveyWater, validatePlace } from "./lib/place.mjs";
+import { loadPlace, placeWater, surveyWater, validatePlace } from "./lib/place.mjs";
 import { placeLand } from "./lib/piers.mjs";
 import { createProjection } from "./lib/projection.mjs";
 import { readOsmFeatures } from "./lib/osm.mjs";
@@ -42,6 +42,7 @@ import { readAsDrawn } from "./lib/passages.mjs";
 import { findStructures } from "./lib/structures.mjs";
 import { sliceDraws } from "./lib/slice-draws.mjs";
 import { createTerrainSurface } from "./lib/terrain-surface.mjs";
+import { correctSurvey } from "./lib/ground-at-buildings.mjs";
 import { loadPlaceTerrain } from "./lib/terrain-raster.mjs";
 import { MOVE_TOLERANCE_M, readPiece } from "./lib/pieces.mjs";
 import { LEVEL0 } from "./lib/slice.mjs";
@@ -81,7 +82,10 @@ const projection = createProjection(place.origin);
 const mapFeatures = [...readOsmFeatures(place.osm, projection, place.road_surveys)];
 const { land: clip } = placeLand(place, projection, mapFeatures, placePath);
 const G = place.terrain_grid_m;
-const surface = createTerrainSurface({ raster: loadPlaceTerrain(place, surveyWater(place)), projection, gridM: G });
+// The survey as the build reads it.
+const survey = loadPlaceTerrain(place, surveyWater(place));
+correctSurvey({ raster: survey, projection, mapFeatures, water: placeWater(place) });
+const surface = createTerrainSurface({ raster: survey, projection, gridM: G });
 
 // The build as the game reads it: world.json and the world tree's T0 tiles
 // (tests/reader.mjs treeTiles: the build's own reader of the tile format).
