@@ -80,6 +80,18 @@ Above every other rule here:
    reconsider; going on can be right, with a new budget and a reason. The
    budget is a signal and never lowers the bar for done.
 
+## Model in Blender
+
+Blender is the only authoring path for new 3D models, from street furniture
+and trees to buildings and landmarks. Keep repeated designs configurable
+and preserve what makes them recognizable at play distance.
+
+**Hand-authored WorldKit geometry is deprecated. Do not use it for new
+content.** Keep existing building files and geometry generators working
+for maintenance and rebuilds. Never copy them as a starting point for a
+new model. Site measurements, membership and placement remain WorldKit
+inputs. See [detailed content](.claude/skills/detailed-content/SKILL.md).
+
 ## Done is in the built world
 
 For a [building survey or grouping proposal](.claude/skills/family-discovery/SKILL.md),

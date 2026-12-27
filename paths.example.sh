@@ -17,8 +17,8 @@ export WK_SCRATCH=/path/to/scratch
 # (node tools/world-assets.mjs install; docs/WORLD_STORAGE.md, Assets).
 export WK_ASSETS=/path/to/worldkit-assets
 # Python 3.13 with the bpy 5.2.4 module, NumPy, SciPy and scikit-image: Blender
-# as a separate program, for the species studies and tools/tree-models.mjs
-# (docs/TREE_MODELS.md).
+# as a separate program for model authoring. See docs/TREE_MODELS.md
+# for the tree export.
 export WK_PYTHON=/path/to/python
 # The machine lock for heavy jobs (tools/machine-lock.mjs):
 # required, and the same path for every heavy job on the machine, in a

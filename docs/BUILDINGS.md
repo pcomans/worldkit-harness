@@ -1,10 +1,10 @@
 # Building files
 
-A detailed building is drawn from its **building file**: one structured file
-per building, the generator's only source of geometry for it. It replaces the
-map-derived box and every map part inside the building's outline. The word is
-"building file"; earlier designs and the detailed-content skill called it a
-"form", a word kept only for shape.
+**Hand-authored WorldKit geometry is deprecated. Do not use it for new
+content.** [Author models in Blender](../AGENTS.md#model-in-blender).
+This document describes the supported building file for existing content.
+The build reads its geometry in place of the map-derived box and the map
+parts inside the outline.
 
 What exists (2026-11-26): the reader and validator, the fit check, and the
 massing generator with its two solid checks (pure, `building-file.mjs`,
@@ -35,7 +35,7 @@ stay with the place, in its member file. The build runs the family and
 draws the building file it returns as a unique hero's
 ([FAMILIES.md](FAMILIES.md)).
 
-One builder from before families still writes a `building.json` per
+A deprecated builder from before families still writes a `building.json` per
 building when it is authored; its buildings count as unique heroes until
 it becomes a family (FAMILIES.md, The port, step 5). The
 [forked shelter builder](../tools/lib/forked-shelter.mjs) is that one. Its [tests](../tests/forked-shelter.test.mjs) show a scalloped
@@ -405,7 +405,7 @@ its triangles seen from above).
 
 ### Raised letters and printed signs
 
-Hero generators can use [hero-lettering.mjs](../pipeline/lib/hero-lettering.mjs)
+For maintenance of existing signs, [hero-lettering.mjs](../pipeline/lib/hero-lettering.mjs) was used
 to bake single-line text into ordinary solids. Call `fontOutlines` once per
 font and spacing choice with all the strings for the job, and name the font
 file: `{ font: file }` is required, and a font without one of the letters
@@ -466,25 +466,11 @@ volume: one shell inside out is refused, naming its first triangle, though
 the whole mesh's volume may be positive. Its shells may cross one another; a
 face buried inside the solid is the modeller's to avoid: no check sees it.
 
-**Geometry is always data** in the building file, whatever tool or script
-produced it, `made_by` recording that tool or script. A mesh made by someone
-else (a downloaded or third-party model) is not allowed, by the rule against
-third-party material (AGENTS.md, Guardrails).
-
-**Where solids come from** (a convention; the harness holds no code for it):
-a modeller writes the data by hand or with a small script kept with the
-place. The modeller runs the script and saves its output into the building
-file as data, committed with the place; `made_by` names the script and its
-hash, so a reader can tell the data was generated and from what. The build
-reads data only and never runs a place's script, as with hand-made pieces
-(docs/PIECES.md).
-
-**What the named shapes are for.** Prisms and stacks are short to write,
-checkable against measurements number by number (a stage's top against the
-survey), reviewable against photos, small, and give the far levels a form
-for free (In the build, The levels). Prefer them where the building is made of them; a
-solid is for what they cannot say (a wheel, a sculpture, a curved roof). A
-later branch adds a swept profile (a section along a path) and window grids.
+**Existing solids.** The build reads data and never runs a place's
+script. Preserve the source and the `made_by` provenance of generated
+solids. Prisms and stacks encode measured shapes with built-in distant
+forms. Free solids carry explicit vertices and triangles.
+[Repository guardrails](../AGENTS.md#guardrails) apply to every model.
 
 ## Massing
 

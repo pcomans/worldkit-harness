@@ -440,7 +440,11 @@ ground plane, and nothing reaches below 0.35 m, so a model stands on
 sloped ground without a gap under it up to a slope of about 1 in 2.8;
 on steeper ground a gap can appear under the footing farthest downhill.
 
-**Replacing a model.** A model can be replaced in the library without
+**Existing model maintenance.** Hand-authoring street geometry in
+`object-models.mjs` is deprecated. Do not use it for new content.
+[Author models in Blender](../AGENTS.md#model-in-blender).
+
+A model can be replaced in the library without
 rebuilding the tiles when its kind's footprint radius (`radius_m`) and its
 `collision` stay the same: a rebuild then changes only `tiles/library.json`.
 New tree kinds and models need no rebuild ([New trees in a finished

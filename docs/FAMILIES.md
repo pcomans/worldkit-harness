@@ -1,8 +1,10 @@
 # Building families
 
 For an area survey, start with [family discovery](../.claude/skills/family-discovery/SKILL.md).
-For implementation, see [Heroes](REFINING.md#heroes). The build reads
-`member.json` and runs the named family from the [registry](../pipeline/families/index.mjs).
+[Model new families in Blender](../AGENTS.md#model-in-blender).
+**Writing geometry directly in JavaScript is deprecated. Do not use it
+for new content.** The [registered generators](../pipeline/families/index.mjs)
+below describe how existing families rebuild from `member.json`.
 
 ## The gap
 
@@ -104,6 +106,9 @@ Keep unmatched buildings at their supported level of detail.
 
 ### Implementing a family
 
+Keep the Blender construction shared and expose the differences that matter
+at each site. One change to the design should reach all members.
+
 Record the evidence and the differences in the member file. A valid member
 can still be a partial reconstruction. For example, a roof spanning several
 houses may dominate the view even when each facade is accurate. Consider
@@ -196,7 +201,7 @@ is a fault of its family, fixed in the family. The bar is checked as a
 unique hero's is: matched views of the built member beside dated photos
 of the building (the human-visual-review skill).
 
-### A family is harness code, run by the build
+### Existing family generators in the build
 
 A family is a module in the harness: `pipeline/families/<name>.mjs`,
 exporting its `name`, its `version`, a strict reader for its config (an
@@ -416,6 +421,9 @@ notes are free notes in the place, not a format.
   (a made-up row, `tests/fixtures/housing-member.mjs`).
 
 ## The port, in order
+
+Historical plan for the existing JavaScript families. For new work see
+[Model in Blender](../AGENTS.md#model-in-blender).
 
 1. **Wiring** (built). The member reader, the family index and the
    build path, proven on a stand-in family and made-up fixtures.

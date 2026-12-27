@@ -8,9 +8,14 @@ description: Use when matching, building or reviewing lettering on WorldKit hero
 Find a font that matches the sign in dated photographs. Judge the actual
 wording in game at its intended viewing distance. Identify any approximation.
 
-Bake the lettering into ordinary solids with [WorldKit’s lettering functions](../../../pipeline/lib/hero-lettering.mjs).
-The [raised letter and printed sign examples](../../../docs/BUILDINGS.md#raised-letters-and-printed-signs)
-cover placement, materials and tile rounding.
+Author new lettering with the [Blender model](../../../AGENTS.md#model-in-blender).
+Keep the font source, version and file hash with the design.
+
+## Maintaining existing WorldKit signs
+
+[WorldKit’s lettering functions](../../../pipeline/lib/hero-lettering.mjs)
+baked signs into ordinary solids. The [raised letter and printed sign examples](../../../docs/BUILDINGS.md#raised-letters-and-printed-signs)
+explain placement, materials and tile rounding for those models.
 
 `fontOutlines` accepts a local font path. Cache licensed downloads in
 `~/.worldkit-cache/fonts` and record the source, version and file

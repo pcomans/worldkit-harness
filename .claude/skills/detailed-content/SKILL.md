@@ -1,6 +1,6 @@
 ---
 name: detailed-content
-description: Author or review detailed WorldKit content from dated evidence, including family members, individual heroes, window grids, rule-placed objects, textures and materials.
+description: Author or review detailed WorldKit content from dated evidence, including Blender models, family members, individual heroes, window grids, rule-placed objects, textures and materials.
 ---
 
 # Detailed content
@@ -14,22 +14,31 @@ For surveys and grouping see [family discovery](../family-discovery/SKILL.md).
 Reuse compatible terrain from main. Resolve any unexpected solve of
 unchanged ground before rebuilding.
 
-## One way per kind of content
+## From Blender to the world
 
-| Kind | Where it lives | Built by |
-|---|---|---|
-| Decorated | One `look.json` per building in the place | General-purpose procedural renderer |
-| Family hero | One `member.json` per building in the place | A building family in the harness, run by the build ([docs/FAMILIES.md](../../../docs/FAMILIES.md)) |
-| Unique hero | One fitted `building.json` in the place | Individually modelled, using shared parts where useful |
-| Plants, street furniture, poles, markings, rails | map data plus the place's palettes (which species and item types are evidenced where) | harness rules per block, seeded by map id or world position, placing library objects (NOT YET BUILT) |
-| Ground the build cannot make | a piece (docs/PIECES.md) | the harness piece builder |
+[Model in Blender](../../../AGENTS.md#model-in-blender). Keep one editable
+source for the family and its distance models. For scripted models,
+[`WK_PYTHON`](../../../paths.example.sh) runs Blender’s `bpy` in a separate
+process. The [street tree study](../../../studies/street-trees) shows
+how one source produces variants for a [tree-specific export](../../../docs/TREE_MODELS.md).
+
+**Hand-authored WorldKit geometry is deprecated. Do not use it for new
+content.** The existing [building files](../../../docs/BUILDINGS.md) and
+[JavaScript generators](../../../docs/FAMILIES.md) document how to maintain
+and rebuild existing models. If the target cannot carry a Blender asset,
+report the missing capability. Keep the Blender source.
+
+The build still reads `look.json` for decoration, `member.json` for family
+membership and fitted `building.json` files for existing individual heroes.
+[Street object rules](../../../docs/CHUNK_FORMAT.md#street-objects) place
+supported [kinds and variants](../../../pipeline/lib/object-kinds.mjs).
+[Pieces](../../../docs/PIECES.md) supply ground the build cannot make.
 
 Choose by structure in dated photos. Use the general renderer where it
 captures the building. Share repeated construction through a family with
 site-specific fits. See [building families](../../../docs/FAMILIES.md).
-Landmarks use fitted building files too. Keep geometry
-in supported inputs, without per-building code, third-party meshes,
-duplicated absolute footprints or edits to built output. Record the
+Keep per-building code, third-party meshes, duplicated absolute
+footprints and edits to built output out of the world. Record the
 [fit](../../../docs/REFINING.md#the-fit-record) so stale inputs are visible.
 Mapped piers count as land at deck height.
 

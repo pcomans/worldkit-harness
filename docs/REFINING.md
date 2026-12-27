@@ -9,6 +9,10 @@ To propose which buildings to tackle together, use
 [family discovery](../.claude/skills/family-discovery/SKILL.md). A survey
 can stand on its photographic evidence.
 
+[Model in Blender](../AGENTS.md#model-in-blender). The
+[content guide](../.claude/skills/detailed-content/SKILL.md#from-blender-to-the-world)
+separates model authoring from the inputs the build reads.
+
 When implementing changes, run **one place build**. Terrain, street objects, decorated buildings and
 heroes meet in [the same command](../pipeline/build-slice.mjs). The work
 before it differs. A survey can supply a roof height, a photo can tell
@@ -227,17 +231,13 @@ See [Finding candidate families](FAMILIES.md#finding-candidate-families)
 for using catalogue answers and architectural descriptions to find
 similar buildings and judging the match from photos.
 
-- **Family hero.** Select members from dated evidence. Keep the reviewed
-  generator in the [family registry](../pipeline/families/index.mjs) and
-  each building's measurements, membership evidence and configuration
-  with the place. The build runs the named version once it has measured
-  the boxes. It records the defaults used and a hash of the generated
-  building file.
-- **Unique hero.** For a handpicked landmark, retain the description and
-  evidence with the place. Author the [building file](BUILDINGS.md) in
-  the building's local frame with its base elevation, volumes, free
-  solids, materials and distant forms. An authoring script can write that
-  file. The build reads the file itself.
+Use Blender for family and individual models. Keep each building's
+description, evidence, measurements and membership with the place.
+
+**Legacy geometry authoring is deprecated. Do not use it for new content.**
+For existing family heroes the build runs the [registered generator](../pipeline/families/index.mjs)
+and records its defaults and a hash of the resulting building file.
+For existing unique heroes it reads the fitted [building file](BUILDINGS.md).
 
 Both use the same solid checks and replace the original box and its
 parts. Check the near form at T0 and the simpler hero at T1–T4.
