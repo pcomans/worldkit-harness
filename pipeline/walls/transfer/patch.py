@@ -222,7 +222,6 @@ class Surface:
         active = self.model["active"] & ~self.model["elevated"]
         self.guides(self.model["xy"], active, track, scope)
         self.half = self.model["width"][self.stations] / 2
-        self.beside = self.model["beside"][self.stations]
         left, right = self.model["ground"][self.stations].mean(1).T
         self.drop = left - right
         self.blocks = [
@@ -304,12 +303,8 @@ class Surface:
 
     def outside_walls(self, roads):
         """The pavement without what lies inside a wall's body: a road that
-        ends on top of a wall reaches past the wall's middle line. Where the
-        wall stands back from its line, up the bank, its body reaches there."""
+        ends on top of a wall reaches past the wall's middle line."""
         body = sh.buffer(self.lines.geometries, self.half)  # Round ends close a bend.
-        back = np.where(self.beside * self.drop < 0, self.beside, 0)
-        strip = sh.buffer(self.lines.geometries, -back, single_sided=True)
-        body = sh.union(body, strip)
         roads = np.array(roads, object)
         i, j = sh.STRtree(body).query(roads, predicate="intersects")
         for k in np.unique(i):
