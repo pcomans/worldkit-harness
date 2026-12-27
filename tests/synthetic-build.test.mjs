@@ -230,7 +230,7 @@ test("fences and walls stand at levels 0, 1 and 2, cut at their gates there too;
 });
 
 test("every key's material is its key's: terrain, a road class's, an area's by its tags, the sea's water", () => {
-  const MATERIAL = { terrain: "terrain", "road:vehicle": "road_vehicle", "road:pedestrian": "road_pedestrian", "area:w301": "area_park", "area:w302": "area_leisure", "area:w303": "area_grass", skirt: "skirt" };
+  const MATERIAL = { terrain: "terrain", "road:vehicle": "road_vehicle", "road:pedestrian": "road_pedestrian", "area:w301": "area_park", "area:w302": "area_rubber", "area:w303": "area_grass", skirt: "skirt" };
   const seen = new Set();
   for (const name of ["plain", "sea"]) {
     for (const { key, material } of checkOf(name).tiles.flatMap((t) => t.triangles)) {

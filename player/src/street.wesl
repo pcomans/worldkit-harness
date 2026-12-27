@@ -31,7 +31,7 @@ struct Street {
     reach: f32,
     layer: u32,
     // 1: this surface takes paint and wear. 2: it is cut into slabs. 3: it is grass. 4: other open ground.
-    // 5: a rock face. 6: the floor of a wood.
+    // 5: a rock face. 6: the floor of a wood. 7: earth with bushes or reeds in patches. 8: turf, short and even.
     kind: u32,
     mapped: u32,
 }
@@ -76,10 +76,10 @@ fn stains(p: vec2<f32>) -> f32 {
 
 // Bare and trodden places in grass. The same sum as `worn` in verge.rs.
 fn worn_ground(p: vec2<f32>) -> f32 {
-    return smoothstep(0.64, 0.78, stains(p / 7.0));
+    return smoothstep(0.70, 0.82, stains(p / 7.0));
 }
 
-// Where ivy and shrubs grow on the floor of a wood. The same sum as `overgrown` in verge.rs.
+// Where ivy and shrubs grow on the floor of a wood, and bushes and reeds in the open. The same sum as `overgrown` in verge.rs.
 fn overgrown(p: vec2<f32>) -> f32 {
     return smoothstep(0.34, 0.50, stains(p / 11.0 + 60.0));
 }
@@ -203,7 +203,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Soil shows where the grass is worn. It is dug, so its own height decides the ragged edge.
         let soil = textureSampleGrad(colour_layers, ground_sampler, plan / 2.6, 3u, dx / 2.6, dy / 2.6);
         let bare = smoothstep(0.35, 0.65, worn_ground(plan) + (soil.a - 0.65) * 3.5);
-        colour = mix(colour, soil.rgb * vec3<f32>(0.157, 0.128, 0.095), bare);
+        colour = mix(colour, soil.rgb * vec3<f32>(0.172, 0.126, 0.082), bare);
     } else if street.kind == 6u {
         // Leaves lie deeper in some places, and elsewhere the dark earth shows between them.
         colour *= mix(0.62, 1.12, smoothstep(0.30, 0.62, stains(plan / 3.1 + 11.0)));
@@ -214,6 +214,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let humps = smoothstep(0.32, 0.68, stains(plan / 1.3 + 23.0));
         let leafy = green.rgb * vec3<f32>(0.115, 0.145, 0.115) * mix(0.45, 1.4, humps);
         colour = mix(colour, leafy, grown * 0.85);
+    } else if street.kind == 7u {
+        // Dry grass between, and the green of the bushes or reeds in their place where they are too far
+        // off to be drawn.
+        let grass = textureSampleGrad(colour_layers, ground_sampler, turned * plan / 2.3, 2u, turned * dx / 2.3, turned * dy / 2.3);
+        let thin = worn_ground(plan) + (0.5 - near.a) * 0.6;
+        colour = mix(colour, grass.rgb * street.tint.rgb * vec3<f32>(6.2, 4.2, 6.5), 0.7 * (1.0 - smoothstep(0.1, 0.6, thin)));
+        let grown = smoothstep(0.35, 0.65, overgrown(plan) + (0.5 - near.a) * 0.5);
+        let humps = smoothstep(0.32, 0.68, stains(plan / 1.7 + 23.0));
+        colour = mix(colour, grass.rgb * vec3<f32>(0.20, 0.20, 0.20) * mix(0.5, 1.35, humps), grown * 0.85);
+    } else if street.kind == 8u {
+        // Too short for its blades to be told apart: only their grain.
+        let grain = textureSampleGrad(colour_layers, ground_sampler, turned * plan / 0.8, 2u, turned * dx / 0.8, turned * dy / 0.8);
+        let broad_tone = mix(0.90, 1.10, smoothstep(0.3, 0.7, broad));
+        colour = street.tint.rgb * broad_tone * mix(vec3<f32>(1.0), grain.rgb / street.mean.rgb, 0.35);
     }
 
     if known > 0.0 && pixel < 0.18 {

@@ -52,22 +52,39 @@ A closed list; the consumer maps each to a material.
 | Index | Key | Used for |
 |---|---|---|
 | 0 | `terrain` | Ground the map says nothing about: no mapped area or way covers it, or its area matches no rule. The build marks it magenta. The player draws it a neutral grey. |
-| 1 | `area_grass` | `landuse=grass\|meadow\|village_green\|recreation_ground\|cemetery`, `natural=grassland\|heath\|scrub`. |
+| 1 | `area_grass` | `landuse=grass\|meadow\|village_green\|recreation_ground\|cemetery`, `leisure=golf_course`, `golf=rough\|driving_range\|practice`. |
 | 2 | `area_landuse` | Any other `landuse=*`. |
-| 3 | `area_leisure` | `leisure=pitch\|playground\|dog_park\|track`. |
+| 3 | `area_leisure` | Play surfaces of grass: `leisure=pitch\|playground\|dog_park\|track` (Play surfaces, below). |
 | 4 | `area_park` | `leisure=park\|garden\|common\|nature_reserve`. |
-| 5 | `area_paved` | `amenity=parking`, `place=square`, `highway=*` with `area=yes` or on a multipolygon relation (an area by definition, `area=yes` or not). |
-| 6 | `area_sand` | `natural=sand\|beach`. |
+| 5 | `area_paved` | `amenity=parking`, `place=square`, `highway=*` with `area=yes` or on a multipolygon relation (an area by definition, `area=yes` or not), play surfaces of asphalt or concrete. |
+| 6 | `area_sand` | `natural=sand\|beach\|shingle`, `golf=bunker`, play surfaces of sand. |
 | 7 | `area_water` | `natural=water`, any `water=*` but `basin`, `landuse=reservoir`. |
-| 8 | `area_wood` | `natural=wood`, `landuse=forest`. |
+| 8 | `area_wood` | `natural=wood`, `landuse=forest`, `wetland=swamp\|mangrove`. |
 | 9 | `road_vehicle` | Vehicle roads. |
 | 10 | `road_pedestrian` | Pedestrian ways. |
 | 11 | `water` | The sea (palette keys `sea`, `sea:outside`): flat at `water_level_m`. |
 | 12 | `area_basin` | `water=basin`, `landuse=basin`: a stormwater basin, ground (docs/GRADING.md, Inland water). |
+| 13 | `area_turf` | Grass kept even, or made to look so: `golf=green\|tee\|fairway`, play surfaces of artificial turf. |
+| 14 | `area_court` | Hard courts, painted for their game. The paint is inferred. |
+| 15 | `area_rubber` | Running tracks and the soft floors of playgrounds. Inferred where the map gives no `surface`. |
+| 16 | `area_scrub` | `natural=scrub\|heath\|shrubbery`. The map does not place its bushes: the player's are inferred. |
+| 17 | `area_grassland` | `natural=grassland`: long dry grass. |
+| 18 | `area_rock` | `natural=bare_rock\|scree`, `man_made=breakwater\|groyne`. |
+| 19 | `area_wetland` | Other `natural=wetland`: mud, with rough grass in patches. |
+| 20 | `area_yard` | Land in use, taken to be paved: `landuse=industrial\|retail\|commercial\|garages\|depot\|port`, `amenity=school`, `man_made=reservoir_covered`. The paving is inferred. |
+| 21 | `area_bare` | Land laid open, taken to be earth and gravel: `landuse=construction\|brownfield\|landfill\|railway\|quarry`. The earth is inferred. |
+| 22 | `area_earth` | Play surfaces of earth, clay, gravel or bark, and `wetland=tidalflat`. |
 
-Area rules are tried in the order basin, water, wood, sand, leisure, park,
-grass, paved, landuse; the first match wins. A polygon that is also a building is
+Area rules are tried in the order they stand in `AREA_RULES`
+([classify.mjs](../pipeline/lib/classify.mjs)); the first match wins. A polygon that is also a building is
 a building.
+
+**Play surfaces.** A pitch, playground, dog park or track is made of what its
+`surface` says. A value the rules do not know says nothing. Without one, what
+its game is played on decides (`PLAYED_ON`: tennis on a court, boules on
+earth), then a track or a playground is rubber, and everything else grass. A
+track drawn as one loop, and not said to be an area, holds a field of grass:
+its lanes are not drawn.
 
 ### Areas and roads
 

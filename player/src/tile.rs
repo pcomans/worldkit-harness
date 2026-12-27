@@ -359,9 +359,18 @@ fn inferred(parts: &mut HashMap<Surface, Part>, ground: &[Triangle]) {
 }
 
 /// Gives what was inferred its orange back, under a name that no material claims. Of a wood only its
-/// outline is known, and all that lies and grows on its floor is inferred.
+/// outline is known, and all that lies and grows on its floor is inferred. Of yards and land laid
+/// open only the use is known, and what they are made of is inferred.
 pub fn mark(surface: &mut Surface) {
-    if [INFERRED_WALK, INFERRED_CONCRETE, INFERRED_CLIFF, "area_wood"].contains(&surface.name.as_str()) {
+    let inferred = [
+        INFERRED_WALK,
+        INFERRED_CONCRETE,
+        INFERRED_CLIFF,
+        "area_wood",
+        "area_yard",
+        "area_bare",
+    ];
+    if inferred.contains(&surface.name.as_str()) {
         let [r, g, b] = INFERRED;
         *surface = Surface {
             name: "inferred".into(),
@@ -375,7 +384,16 @@ fn cliffs(parts: &mut Vec<(Surface, Part)>, id: TileId) {
     let open = |s: &Surface| {
         matches!(
             crate::street::cover(&s.name),
-            Some(Cover::Unknown | Cover::Soil | Cover::Wood | Cover::Rough | Cover::Lawn)
+            Some(
+                Cover::Unknown
+                    | Cover::Soil
+                    | Cover::Wood
+                    | Cover::Scrub
+                    | Cover::Marsh
+                    | Cover::Rough
+                    | Cover::Meadow
+                    | Cover::Lawn
+            )
         )
     };
     // Whatever was built: roads and paving, and also decks, walls and buildings. To two metres.
@@ -399,8 +417,13 @@ fn cliffs(parts: &mut Vec<(Surface, Part)>, id: TileId) {
         })
         .collect();
     let mut faces = Part::default();
-    // Roots hold the soil of a wood, however steep: the map says what grows there, and it is not rock.
-    for (_, part) in parts.iter_mut().filter(|(s, _)| open(s) && s.name != "area_wood") {
+    // Roots hold the soil of a wood and of scrub, however steep: the map says what grows there, and it is
+    // not rock. What the map calls rock is drawn as rock already.
+    let settled = ["area_wood", "area_scrub", "area_rock"];
+    for (_, part) in parts
+        .iter_mut()
+        .filter(|(s, _)| open(s) && !settled.contains(&s.name.as_str()))
+    {
         let (offset, size) = (crate::street::offset(id), id.size_m().as_vec2());
         let (rest, rock) = crate::cliffs::carve(
             &part.positions,
@@ -873,7 +896,9 @@ mod tests {
         };
         assert!(rock("terrain"));
         assert!(rock("area_park"));
-        assert!(!rock("area_wood"));
+        for name in ["area_wood", "area_scrub", "area_rock", "area_court"] {
+            assert!(!rock(name), "{name}");
+        }
     }
 
     #[test]
@@ -904,7 +929,14 @@ mod tests {
             name: name.into(),
             values: [9000; 5],
         };
-        for name in [INFERRED_WALK, INFERRED_CONCRETE, INFERRED_CLIFF, "area_wood"] {
+        for name in [
+            INFERRED_WALK,
+            INFERRED_CONCRETE,
+            INFERRED_CLIFF,
+            "area_wood",
+            "area_yard",
+            "area_bare",
+        ] {
             let mut surface = named(name);
             mark(&mut surface);
             assert_eq!(surface.values[..3], [65535, 14146, 0]);

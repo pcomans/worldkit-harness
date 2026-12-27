@@ -32,7 +32,7 @@ import {
 } from "./lib/suspects.mjs";
 import { canonicalMultiPolygon, centroid, circle, clipLine, distanceToLine, pointInMultiPolygon, pointInRing } from "./lib/geometry.mjs";
 import { barrierCrossings, barrierOpenings } from "./lib/lines-and-points.mjs";
-import { classify, structureWidth } from "./lib/classify.mjs";
+import { LAND_USE, classify, structureWidth } from "./lib/classify.mjs";
 import { indexOf } from "./lib/quad-grid.mjs";
 import { loadPlace, surveyWater, validatePlace } from "./lib/place.mjs";
 import { placeLand } from "./lib/piers.mjs";
@@ -333,13 +333,12 @@ if (signals.has(3)) {
   const gateAt = (p) => openings.some((o) => Math.hypot(o.point[0] - p[0], o.point[1] - p[1]) <= o.width_m / 2);
   // A drawn area that a way ending on a barrier goes on into: one holding
   // the point just beyond the end (the way it ran) and not the point just
-  // before it (it starts at the barrier). Not a land-use outline (a
-  // landuse=* drawn as generic land use: it says what the land is for, not
-  // that a way goes on).
+  // before it (it starts at the barrier). Not a land-use outline (it
+  // says what the land is for, not that a way goes on).
   const areaBuckets = new Map();
   for (const f of placed) {
     const c = classify(f);
-    if (sliceDraws(f, c, structures) !== "area" || c.material === "area_landuse") continue;
+    if (sliceDraws(f, c, structures) !== "area" || LAND_USE.includes(c.material)) continue;
     const pts = f.area.flat(2);
     const [x0, x1] = [Math.min(...pts.map((q) => q[0])), Math.max(...pts.map((q) => q[0]))];
     const [y0, y1] = [Math.min(...pts.map((q) => q[1])), Math.max(...pts.map((q) => q[1]))];

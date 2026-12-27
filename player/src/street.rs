@@ -109,7 +109,8 @@ impl MaterialExtension for Street {
 
 /// What a surface is made of: a layer of the ground textures, its average linear colour and roughness,
 /// and whether it takes paint (1), is cut into slabs (2), is grass that wears through (3), other open ground (4),
-/// a rock face (5) or the floor of a wood (6).
+/// a rock face (5), the floor of a wood (6), earth with bushes or reeds in patches (7)
+/// or turf, short and even (8).
 fn made_of(name: &str) -> Option<(u32, [f32; 4], u32)> {
     Some(match name {
         "road_vehicle" => (0, [0.062, 0.062, 0.063, 0.88], 1),
@@ -119,10 +120,18 @@ fn made_of(name: &str) -> Option<(u32, [f32; 4], u32)> {
         "area_paved" => (1, [0.165, 0.158, 0.142, 0.88], 0),
         // The map says nothing about this ground: a neutral grey that claims nothing.
         "terrain" | SHORE => (3, [0.125, 0.119, 0.107, 0.93], 4),
-        INFERRED_CLIFF => (3, [0.125, 0.119, 0.107, 0.93], 5),
+        INFERRED_CLIFF | "area_rock" => (3, [0.125, 0.119, 0.107, 0.93], 5),
         "area_grass" | "area_park" | "area_leisure" => (2, [0.055, 0.072, 0.024, 0.94], 3),
         "area_landuse" | "area_basin" => (2, [0.072, 0.068, 0.034, 0.95], 3),
         "area_wood" => (4, [0.078, 0.057, 0.037, 0.95], 6),
+        "area_scrub" => (3, [0.150, 0.122, 0.083, 0.95], 7),
+        "area_wetland" => (3, [0.062, 0.055, 0.040, 0.60], 7),
+        "area_grassland" => (2, [0.150, 0.118, 0.056, 0.95], 3),
+        "area_turf" => (2, [0.034, 0.066, 0.021, 0.93], 8),
+        "area_court" => (0, [0.046, 0.063, 0.040, 0.88], 0),
+        "area_rubber" => (0, [0.112, 0.037, 0.026, 0.94], 0),
+        "area_yard" => (0, [0.088, 0.086, 0.081, 0.90], 0),
+        "area_bare" | "area_earth" => (3, [0.118, 0.096, 0.070, 0.95], 4),
         "area_sand" => (3, [0.36, 0.30, 0.21, 0.95], 4),
         _ => return None,
     })
@@ -137,11 +146,15 @@ pub const INFERRED_CLIFF: &str = "inferred_cliff";
 pub fn cover(name: &str) -> Option<Cover> {
     Some(match name {
         "road_vehicle" => Cover::Road,
-        "road_pedestrian" | "area_paved" | INFERRED_WALK => Cover::Paved,
+        "road_pedestrian" | "area_paved" | "area_yard" | INFERRED_WALK => Cover::Paved,
         "area_grass" | "area_park" | "area_leisure" => Cover::Lawn,
         "area_landuse" | "area_basin" => Cover::Rough,
         "area_wood" => Cover::Wood,
-        "area_sand" => Cover::Soil,
+        "area_scrub" => Cover::Scrub,
+        "area_wetland" => Cover::Marsh,
+        "area_grassland" => Cover::Meadow,
+        "area_turf" | "area_court" | "area_rubber" => Cover::Kept,
+        "area_sand" | "area_bare" | "area_earth" | "area_rock" => Cover::Soil,
         "terrain" | SHORE | INFERRED_CLIFF => Cover::Unknown,
         _ => return None,
     })
@@ -1344,6 +1357,17 @@ mod tests {
         .iter()
         .any(|i| i.as_ref().is_some_and(|i| !images.contains(i)));
         (waits, street.about.mapped == 1)
+    }
+
+    #[test]
+    fn every_kind_of_ground_the_build_can_name_has_a_look() {
+        let table: serde_json::Value = serde_json::from_str(include_str!("../../assets/materials.json")).unwrap();
+        let names = table["materials"].as_object().unwrap().keys();
+        let areas: Vec<_> = names.filter(|n| n.starts_with("area_") && !is_water(n)).collect();
+        assert!(areas.len() > 10);
+        for name in areas {
+            assert!(made_of(name).is_some() && cover(name).is_some(), "{name}");
+        }
     }
 
     #[test]

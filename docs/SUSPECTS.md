@@ -356,7 +356,7 @@ map buildings names neither, and the finder says so.
   - a way that **ends on the barrier where a drawn area goes on beyond**:
     an area the build draws (a garden, a parking lot, a paved square, …)
     holding the point just beyond the end and not the point just before it.
-    A land-use outline (`landuse=*` drawn as generic land use) does not
+    A land-use outline (`LAND_USE` in classify.mjs: generic land use, yards, bare land) does not
     count: it says what the land is for, not that a way goes on;
   - a way that touches the barrier and leaves on the side it came from
     without lying along it;

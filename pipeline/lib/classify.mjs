@@ -272,31 +272,90 @@ export const OPENING_BARRIERS = Object.freeze(["gate", "lift_gate", "swing_gate"
 export const DEFAULT_OPENING_WIDTH_M = 1.5;
 
 
-// First matching rule wins: [tag, accepted values (null = any value), material].
+// What a play surface (leisure=pitch, playground, dog_park, track) is made
+// of, by the map's `surface`. A value not listed says nothing.
+const PLAY_SURFACES = Object.freeze({
+  grass: "area_leisure",
+  artificial_turf: "area_turf",
+  asphalt: "area_paved", concrete: "area_paved", paved: "area_paved", paving_stones: "area_paved", acrylic: "area_court", hard: "area_paved",
+  tartan: "area_rubber", rubber: "area_rubber", rubbercrumb: "area_rubber",
+  sand: "area_sand",
+  dirt: "area_earth", earth: "area_earth", ground: "area_earth", gravel: "area_earth", fine_gravel: "area_earth", compacted: "area_earth",
+  clay: "area_earth", woodchips: "area_earth", mulch: "area_earth",
+});
+// What a game is played on where the map does not say. A court is a hard
+// surface painted for its game.
+const PLAYED_ON = Object.freeze({
+  ...Object.fromEntries(["tennis", "basketball", "netball", "pickleball", "padel", "badminton", "four_square", "hopscotch", "shuffleboard", "futsal"].map((game) => [game, "area_court"])),
+  skateboard: "area_paved", roller_skating: "area_paved",
+  boules: "area_earth", horseshoes: "area_earth", horse_racing: "area_earth", equestrian: "area_earth",
+  beachvolleyball: "area_sand",
+});
+const listed = (value) => (value ?? "").split(/[;/]/u).map((v) => v.trim()).filter(Boolean);
+/**
+ * The material of a play surface: its `surface`, else what its games are
+ * played on, else a track's or a playground's rubber, else grass. A field of
+ * dirt and grass is a field of grass with a dirt infield. A track drawn as one
+ * loop (`line`, a closed way not said to be an area) holds a field, unless it
+ * is a rink.
+ */
+function playSurface({ leisure, surface, sport, area }, line) {
+  const games = [...new Set(listed(sport).map((game) => PLAYED_ON[game] ?? "area_leisure"))];
+  const game = games.length === 1 ? games[0] : games.length ? "area_leisure" : null;
+  if (leisure === "track" && line && area !== "yes" && game !== "area_paved") return "area_leisure";
+  const made = listed(surface).map((s) => PLAY_SURFACES[s]).filter(Boolean);
+  if (made.includes("area_leisure")) return "area_leisure";
+  if (made.length) return made[0] === "area_paved" && game === "area_court" ? game : made[0];
+  if (leisure === "track" || leisure === "playground") return game == null || game === "area_leisure" ? "area_rubber" : game;
+  return game ?? "area_leisure";
+}
+
+// First matching rule wins: [tag, accepted values (null = any value),
+// material, or a function of the tags and the closed way that gives it].
 // Stormwater basins (water=basin, landuse=basin) are ground, mostly dry,
 // not standing water: their own class, draped on the ground like any area
 // (docs/GRADING.md, Inland water).
+// What a kind of land is made of where the map names only its use
+// (area_yard, area_bare) is inferred, and so is what grows on area_scrub:
+// the player marks them (docs/CHUNK_FORMAT.md, Ground materials).
 const AREA_RULES = Object.freeze([
+  ["man_made", ["reservoir_covered"], "area_yard"],
   ["water", ["basin"], "area_basin"],
   ["landuse", ["basin"], "area_basin"],
   ["natural", ["water"], "area_water"],
   ["water", null, "area_water"],
   ["landuse", ["reservoir"], "area_water"],
+  ["golf", ["bunker"], "area_sand"],
+  ["golf", ["green", "tee", "fairway"], "area_turf"],
   ["natural", ["wood"], "area_wood"],
   ["landuse", ["forest"], "area_wood"],
-  ["natural", ["sand", "beach"], "area_sand"],
-  ["leisure", ["pitch", "playground", "dog_park", "track"], "area_leisure"],
+  ["natural", ["sand", "beach", "shingle"], "area_sand"],
+  ["natural", ["bare_rock", "scree"], "area_rock"],
+  ["man_made", ["breakwater", "groyne"], "area_rock"],
+  ["wetland", ["swamp", "mangrove"], "area_wood"],
+  ["wetland", ["tidalflat"], "area_earth"],
+  ["natural", ["wetland"], "area_wetland"],
+  ["natural", ["scrub", "heath", "shrubbery"], "area_scrub"],
+  ["natural", ["grassland"], "area_grassland"],
+  ["leisure", ["pitch", "playground", "dog_park", "track"], playSurface],
   ["leisure", ["park", "garden", "common", "nature_reserve"], "area_park"],
   ["landuse", ["grass", "meadow", "village_green", "recreation_ground", "cemetery"], "area_grass"],
-  ["natural", ["grassland", "heath", "scrub"], "area_grass"],
+  ["leisure", ["golf_course"], "area_grass"],
+  ["golf", ["rough", "driving_range", "practice"], "area_grass"],
   ["amenity", ["parking"], "area_paved"],
   ["place", ["square"], "area_paved"],
+  ["amenity", ["school"], "area_yard"],
   ["highway", ROAD_TYPE_AREAS, "area_landuse"],
   ["highway", null, "area_paved"],
+  ["landuse", ["industrial", "retail", "commercial", "garages", "depot", "port"], "area_yard"],
+  ["landuse", ["construction", "brownfield", "landfill", "railway", "quarry"], "area_bare"],
   ["landuse", null, "area_landuse"],
 ]);
 
-export const AREA_MATERIALS = Object.freeze([...new Set(AREA_RULES.map((rule) => rule[2]))].sort());
+/** Of those, what land is made of where the map says only what it is for. */
+export const LAND_USE = Object.freeze(["area_landuse", "area_yard", "area_bare"]);
+/** Every material the rules can give an area. */
+export const AREA_MATERIALS = Object.freeze([...new Set([...AREA_RULES.map((rule) => rule[2]).filter((m) => typeof m === "string"), ...Object.values(PLAY_SURFACES), ...Object.values(PLAYED_ON)])].sort());
 
 // A length in metres as the map gives it ("12", "12.5", "12 m", or in feet
 // and inches the map's way, "12'6\"" or "14'": 0.3048 m a foot, 0.0254 m
@@ -566,9 +625,12 @@ export function classify(feature) {
     return width && { kind: "road", road_class: width.road_class, width_m: width.width_m };
   }
   if (!feature.area || below?.underground) return null;
-  const rule = areaRule(tags);
-  return rule ? { kind: "area", material: rule[2] } : null;
+  const material = areaMaterial(feature);
+  return material && { kind: "area", material };
 }
 
-/** The area rule (AREA_RULES: [key, values, material]) an area with these tags is drawn by, the first that matches, or null. */
-export const areaRule = (tags) => AREA_RULES.find(([key, values]) => tags[key] != null && (values == null || values.includes(tags[key]))) ?? null;
+/** What an area is drawn as, by the first of AREA_RULES that matches its tags; null when none does. */
+function areaMaterial({ tags, line }) {
+  const material = AREA_RULES.find(([key, values]) => tags[key] != null && (values == null || values.includes(tags[key])))?.[2] ?? null;
+  return typeof material === "function" ? material(tags, line) : material;
+}

@@ -1,11 +1,12 @@
 //! [Study] What grows and lies beside the street: blades of grass near the viewer, ivy and shrubs in
-//! woods, and the open square of soil a street tree stands in.
+//! woods, bushes in scrub, and the open square of soil a street tree stands in.
 //!
 //! The grass is opaque blades, lush and dry tufts, darker at
 //! the root, thinner over worn ground, and fewer and wider with distance so that the lawn's own
 //! texture takes over unseen.
 //!
-//! The map says where a wood is, and nothing of what grows low in it: the ivy and shrubs are inferred.
+//! The map says where woods and scrub are, and nothing of where in them a plant stands: the ivy, shrubs
+//! and bushes are inferred.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -28,8 +29,9 @@ const FAR_M: f32 = 46.0;
 /// The same for shrubs, which stand higher.
 const SHRUB_NEAR_M: f32 = 24.0;
 const SHRUB_FAR_M: f32 = 110.0;
-/// The chance of a shrub on a square metre of a wood, before they crowd in thickets.
+/// The chance of a shrub on a square metre of a wood, and of scrub, before they crowd in thickets.
 const SHRUBS: f32 = 0.06;
+const BUSHES: f32 = 0.06;
 /// The model of the ivy and the shrubs (tools/street-study/undergrowth.py).
 pub const UNDERGROWTH: &str = "undergrowth";
 const VARIANTS: usize = 4;
@@ -44,6 +46,12 @@ pub enum Cover {
     Rough,
     Soil,
     Wood,
+    Scrub,
+    Marsh,
+    /// Long dry grass.
+    Meadow,
+    /// Made even, for play: nothing grows on it.
+    Kept,
     /// The map does not say.
     Unknown,
 }
@@ -54,6 +62,7 @@ pub type Triangle = ([Vec3; 3], Cover);
 enum Growth {
     Mown,
     Rough,
+    Dry,
     Ivy,
     Shrub,
 }
@@ -81,7 +90,7 @@ pub struct Patch {
 pub fn worn(p: Vec2) -> f32 {
     let q = p / 7.0;
     let n = noise(q) * 0.5 + noise(q * 2.7 + 17.0) * 0.3 + noise(q * 7.1 + 5.0) * 0.2;
-    let t = ((n - 0.64) / 0.14).clamp(0.0, 1.0);
+    let t = ((n - 0.70) / 0.12).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
@@ -116,12 +125,14 @@ fn noise(p: Vec2) -> f32 {
 /// a leaf. Shrubs keep off by their own width.
 pub fn patches(ground: &[Triangle], size: Vec2, offset: Vec2) -> Vec<Patch> {
     // Half metres, from the tile's corner.
-    let mut heights: HashMap<IVec2, (f32, Vec3, Growth)> = default();
+    let mut heights: HashMap<IVec2, (f32, Vec3, Growth, Cover)> = default();
     for ([a, b, c], cover) in ground {
         // Grass leaves the steepest banks bare, ivy hardly any.
         let (growth, steepest) = match cover {
             Cover::Lawn => (Growth::Mown, 0.8),
-            Cover::Rough => (Growth::Rough, 0.8),
+            Cover::Rough | Cover::Marsh => (Growth::Rough, 0.8),
+            Cover::Meadow => (Growth::Dry, 0.7),
+            Cover::Scrub => (Growth::Dry, 0.45),
             Cover::Wood => (Growth::Ivy, 0.45),
             _ => continue,
         };
@@ -137,14 +148,14 @@ pub fn patches(ground: &[Triangle], size: Vec2, offset: Vec2) -> Vec<Patch> {
                 let side = |p: &Vec3, q: &Vec3| (q.xz() - p.xz()).perp_dot(at - p.xz()) * n.y.signum();
                 if side(a, b) <= 1e-3 && side(b, c) <= 1e-3 && side(c, a) <= 1e-3 && up.y > steepest {
                     let y = a.y - ((at.x - a.x) * n.x + (at.y - a.z) * n.z) / n.y;
-                    heights.insert(IVec2::new(x, z), (y, up, growth));
+                    heights.insert(IVec2::new(x, z), (y, up, growth, *cover));
                 }
             }
         }
     }
     let last = (size * 2.0).floor().as_ivec2();
     let mut out = Vec::new();
-    for (at, (y, up, growth)) in &heights {
+    for (at, (y, up, growth, cover)) in &heights {
         if at.x % 2 == 0 || at.y % 2 == 0 {
             continue;
         }
@@ -157,8 +168,9 @@ pub fn patches(ground: &[Triangle], size: Vec2, offset: Vec2) -> Vec<Patch> {
         };
         let place = at.as_vec2() / 2.0;
         let wood = *growth == Growth::Ivy;
-        let thin = if wood {
-            1.0 - overgrown(place + offset)
+        let sparse = 1.0 - overgrown(place + offset);
+        let thin = if wood || *cover == Cover::Marsh {
+            sparse
         } else {
             worn(place + offset)
         };
@@ -171,8 +183,14 @@ pub fn patches(ground: &[Triangle], size: Vec2, offset: Vec2) -> Vec<Patch> {
         let chance = hash(cell);
         let variant = (chance * 97.0) as usize % VARIANTS;
         // Shrubs crowd in thickets.
-        let crowd = 0.2 + 5.0 * (noise(spot / 7.0 + 90.0) - 0.45).max(0.0) * (1.2 - thin);
-        if wood && hash(cell + 31) < SHRUBS * crowd && open(3) {
+        let crowd = 0.2 + 5.0 * (noise(spot / 7.0 + 90.0) - 0.45).max(0.0) * (1.2 - sparse);
+        let shrubs = match cover {
+            Cover::Wood => SHRUBS * crowd,
+            Cover::Scrub => BUSHES * (crowd + 0.8) * (1.0 - sparse),
+            _ => 0.0,
+        };
+        // Bushes are planted in beds too, which are narrow.
+        if hash(cell + 31) < shrubs && open(if *cover == Cover::Scrub { 2 } else { 3 }) {
             out.push(Patch {
                 place: Transform {
                     translation: Vec3::new(place.x, y - 0.1, place.y),
@@ -195,6 +213,7 @@ pub fn patches(ground: &[Triangle], size: Vec2, offset: Vec2) -> Vec<Patch> {
         let tall = match growth {
             Growth::Mown => 0.05,
             Growth::Rough => 0.11,
+            Growth::Dry => 0.17,
             _ => 1.0,
         } * (0.8 + 0.5 * chance)
             * (1.0 - 0.6 * thin);
@@ -234,10 +253,10 @@ impl Lawn {
 #[derive(Resource)]
 pub struct Verge {
     pub pending: bool,
-    /// By variant: many fine blades, and few wide ones.
-    grass: Vec<[Handle<Mesh>; 2]>,
-    /// Mown, and left to grow.
-    greens: [Handle<StandardMaterial>; 2],
+    /// Upright, and dry and leaning, each by variant: many fine blades, and few wide ones.
+    grass: [Vec<[Handle<Mesh>; 2]>; 2],
+    /// Mown, left to grow, and dry.
+    greens: [Handle<StandardMaterial>; 3],
     /// Ivy and then shrubs, by variant: near, and far. And their leaves. None until their model is here.
     undergrowth: Option<(Vec<Handle<Mesh>>, Handle<StandardMaterial>)>,
 }
@@ -258,15 +277,21 @@ impl Verge {
         Self {
             pending: false,
             undergrowth: None,
-            greens: [green(0.066, 0.086, 0.029), green(0.086, 0.081, 0.040)],
-            grass: (0..VARIANTS as u32)
-                .map(|v| {
-                    [
-                        meshes.add(blades(v, 95, 5, 0.0042, true)),
-                        meshes.add(blades(v, 95, 2, 0.011, false)),
-                    ]
-                })
-                .collect(),
+            greens: [
+                green(0.066, 0.086, 0.029),
+                green(0.086, 0.081, 0.040),
+                green(0.150, 0.122, 0.064),
+            ],
+            grass: [0.03, 0.16].map(|lean| {
+                (0..VARIANTS as u32)
+                    .map(|v| {
+                        [
+                            meshes.add(blades(v, 95, 5, 0.0042, true, lean)),
+                            meshes.add(blades(v, 95, 2, 0.011, false, lean)),
+                        ]
+                    })
+                    .collect()
+            }),
         }
     }
 }
@@ -339,9 +364,9 @@ pub fn grow(
                 }
             } else if away < far * 1.12 && !standing.contains_key(&i) {
                 let looks = match patch.growth {
-                    Growth::Mown | Growth::Rough => {
-                        let green = &verge.greens[(patch.growth == Growth::Rough) as usize];
-                        verge.grass[patch.variant]
+                    Growth::Mown | Growth::Rough | Growth::Dry => {
+                        let green = &verge.greens[patch.growth as usize];
+                        verge.grass[(patch.growth == Growth::Dry) as usize][patch.variant]
                             .each_ref()
                             .map(|mesh| (mesh.clone(), green.clone()))
                     }
@@ -387,7 +412,7 @@ pub fn grow(
 }
 
 /// A square metre of tufts one unit tall. The colours vary about the material's own.
-fn blades(seed: u32, tufts: u32, each: u32, half_width: f32, bent: bool) -> Mesh {
+fn blades(seed: u32, tufts: u32, each: u32, half_width: f32, bent: bool, lean: f32) -> Mesh {
     let (mut points, mut normals, mut colours, mut indices) = (vec![], vec![], vec![], vec![]);
     let mut uv = Vec::new();
     let mut count = 0;
@@ -403,10 +428,10 @@ fn blades(seed: u32, tufts: u32, each: u32, half_width: f32, bent: bool) -> Mesh
             let root = tuft + Vec2::from_angle(random() * TAU) * random() * 0.06;
             let (side, over) = (
                 Vec2::from_angle(random() * TAU),
-                Vec2::from_angle(random() * TAU) * 0.03 * random(),
+                Vec2::from_angle(random() * TAU) * lean * random(),
             );
             let shade = 0.9 + 0.2 * random();
-            let up = Vec3::new(over.x * 14.0, 1.0, over.y * 14.0).normalize();
+            let up = Vec3::new(over.x * 0.42 / lean, 1.0, over.y * 0.42 / lean).normalize();
             let first = points.len() as u32;
             // A blade is a triangle, or a bent strip of three.
             let rows: &[(f32, f32)] = if bent {
@@ -550,13 +575,14 @@ mod tests {
     fn grass_keeps_to_the_lawn_and_off_worn_ground() {
         let grown = patches(&lawn(Cover::Lawn), Vec2::splat(80.0), Vec2::ZERO);
         assert!(
-            grown.len() > 3200 && grown.len() < 6300,
+            grown.len() > 3200 && grown.len() < 6400,
             "{} of 6400 square metres",
             grown.len()
         );
         for patch in &grown {
             let at = patch.place.translation;
             assert!(at.x >= 0.5 && at.x <= 79.5 && at.z >= 0.5 && at.z <= 79.5 && (at.y - 2.0).abs() < 0.01);
+            assert!(worn(at.xz()) <= 0.75, "grass on worn ground at {at}");
         }
         assert!(patches(&lawn(Cover::Paved), Vec2::splat(80.0), Vec2::ZERO).is_empty());
     }
@@ -569,6 +595,26 @@ mod tests {
         let (ivy, shrubs) = (count(Growth::Ivy), count(Growth::Shrub));
         assert!(ivy > 1600 && ivy < 5900, "ivy on {ivy} of 6400 square metres");
         assert!(shrubs > 60 && shrubs < 600, "{shrubs} shrubs");
+    }
+
+    #[test]
+    fn scrub_has_bushes_in_dry_grass_a_marsh_reeds_and_a_court_nothing() {
+        let count = |cover, growth| {
+            let grown = patches(&lawn(cover), Vec2::splat(80.0), Vec2::ZERO);
+            grown.iter().filter(|p| p.growth == growth).count()
+        };
+        let (bushes, shrubs) = (count(Cover::Scrub, Growth::Shrub), count(Cover::Wood, Growth::Shrub));
+        assert!(
+            bushes > shrubs && bushes < 2 * shrubs,
+            "{bushes} bushes, {shrubs} shrubs in a wood"
+        );
+        assert!(count(Cover::Scrub, Growth::Dry) > 3200);
+        assert_eq!(count(Cover::Scrub, Growth::Ivy), 0);
+        assert!(count(Cover::Meadow, Growth::Dry) > 3200);
+        assert_eq!(count(Cover::Meadow, Growth::Shrub), 0);
+        let reeds = count(Cover::Marsh, Growth::Rough);
+        assert!(reeds > 1600 && reeds < 5900, "reeds on {reeds} of 6400 square metres");
+        assert!(patches(&lawn(Cover::Kept), Vec2::splat(80.0), Vec2::ZERO).is_empty());
     }
 
     #[test]
