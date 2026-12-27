@@ -23,3 +23,9 @@ git -C "$drive/assets" cat-file -e "$assets^{commit}" 2>/dev/null || git -C "$dr
 # The code and the places as they were sent, on the machine itself.
 for name in harness places; do git clone -q "$drive/sent/$name.git" "/tmp/$name"; done
 cd /tmp/harness && npm ci --no-audit --no-fund --ignore-scripts > /dev/null
+# The densest blocks need a little more than the machine's memory, for a few
+# minutes. Without this the kernel kills the build.
+sudo fallocate -l 16G /spare
+sudo chmod 600 /spare
+sudo mkswap /spare > /dev/null
+sudo swapon /spare

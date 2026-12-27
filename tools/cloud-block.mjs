@@ -95,11 +95,12 @@ function cloud({ scope, project }) {
     },
     stop,
     /** What `script` prints on the machine; null when it fails there or the machine is gone.
-     * A machine that crashed may be listed as running and never answer: 30 s is an answer. */
+     * A machine that crashed may be listed as running and never answer. 90 s, as this computer may be the slow one:
+     * at 30 s it gave up on machines that were well. */
     async ask(name, script) {
       for (let i = 0; i < 3; i += 1) {
         if (i) await wait(5); // the network between here and there may fail too
-        const r = onMachine(name, script, 30);
+        const r = onMachine(name, script, 90);
         if (r.status === 0) return r.stdout;
       }
       return null;
@@ -151,8 +152,11 @@ async function prepare(box, machine, commits, place) {
 
   // The data by its content: only what this drive lacks.
   const objects = `${DRIVE}/cache/objects`;
-  const there = new Set((await box.ask(machine, `mkdir -p ${objects} && ls ${objects}`)).split("\n"));
-  const lacking = [...new Set(Object.values(JSON.parse(pinned(`${place}/downloads.lock.json`)).files))].filter((hash) => !there.has(hash));
+  const wanted = new Set(Object.values(JSON.parse(pinned(`${place}/downloads.lock.json`)).files));
+  // Compared there: 100 000 names took longer to come here than a machine has to answer.
+  const told = await box.ask(machine, `set -o pipefail; mkdir -p ${objects} && git -C ${DRIVE}/sent/places.git show main:${place}/downloads.lock.json | grep -oE "[0-9a-f]{64}" | sort -u | comm -23 - <(ls ${objects} | sort)`);
+  if (told === null) throw new Error(`${machine} did not say which of the place's files its drive lacks`);
+  const lacking = told.split("\n").filter((hash) => wanted.has(hash));
   const nowhere = lacking.filter((hash) => !existsSync(join(cacheRoot(), "objects", hash)));
   if (nowhere.length) throw new Error(`${nowhere.length} of the place's pinned files are neither on the drive nor here (${nowhere[0]}): fetch them with --fetch, and build on a copy of the base drive made after that`);
   for (let i = 0, part = [], bytes = 0; i < lacking.length; i += 1) {
@@ -197,7 +201,7 @@ const MEASURE = (place, given) => [
 /** Runs --fetch or --measure (o.task) for the place at o.commit on a machine with the base drive, looking in every `every`
  * seconds, and brings what it changed in the place's folder back to o.places. The machine works by itself: when this
  * command ends, given again it follows. */
-export async function workOnData(box, o, every = 20) {
+export async function workOnData(box, o, every = 60) {
   const place = `/tmp/places/${o.place}`;
   const args = JSON.stringify([o.task, o.commit, o.place, ...o.given]);
   let machine = box.drive(o.drive).currentSandboxName;
@@ -243,7 +247,7 @@ export async function workOnData(box, o, every = 20) {
 }
 
 /** Builds block o.block with the machines of `box` (cloud), looking in every `every` seconds. */
-export async function buildBlock(box, o, every = 20) {
+export async function buildBlock(box, o, every = 60) {
   let { commits } = o;
   const drive = `${o.drive}-${o.block.replaceAll("/", "-")}`;
   if (!box.drive(o.drive)) throw new Error(`there is no base drive ${o.drive}: make it with --base`);
