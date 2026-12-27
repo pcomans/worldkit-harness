@@ -150,6 +150,13 @@ test("where the ground behind is too low for an opening nothing is drawn, and th
   assert.match(left[0].why, /too low for an opening/u);
 });
 
+test("an opening is set into its bank: ground that rises only farther back, or only to the side, leaves none", () => {
+  const drawn = (rise) => planned(door, lane, { height: (x, y) => (x < 0 ? rise(-x, y) : x * 0.15) }).gates.length;
+  assert.equal(drawn((back) => Math.min(3, back * 0.4)), 1, "a bank that stands 1.2 m high 3 m back");
+  assert.equal(drawn((back) => Math.min(3, back * 0.36)), 0, "one that stands 1.08 m high there, and higher behind");
+  assert.equal(drawn((back, y) => (y > 1 ? 3 : 0.3)), 0, "a bank behind one side alone");
+});
+
 test("the guard stands on the ground right behind the opening, not on a hill farther back", () => {
   const { gates: [gate] } = planned(door, lane, { height: (x) => (x < 0 ? 3 - 0.5 * x : x * 0.15) });
   assert.ok(Math.abs(Math.max(...gate.solids.map((s) => heights(s)[1])) - (3.5 + 1.05)) < 1e-3);

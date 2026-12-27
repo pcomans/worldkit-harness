@@ -362,8 +362,8 @@ in. So it gets a dark opening, 2.65 m high, or as low as 2.1 m where less
 fits under the ground right behind it, and its beam goes on 1.05 m over that ground as
 a guard. The walls beside the ramp carry the same guard. Where the highest ground
 behind stands less than 1.3 m over the ramp's foot, not even 2.1 m and the beam
-fit under a guard: nothing is drawn, and the entrance is
-listed in `todo.json` under `vehicle_entrances_left_out`, with why.
+fit under a guard. Where the ground within 3 m behind its middle rises less than
+1 m, the opening would stand by itself. In both cases nothing is drawn, and the entrance is listed in `todo.json` under `vehicle_entrances_left_out`, with why.
 
 The frame occupies the last metre of the road. A building at the edge
 can trim a jamb if at least 1.5 m remains on each side of the centre.

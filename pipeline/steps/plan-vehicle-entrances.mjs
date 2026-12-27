@@ -14,6 +14,9 @@ const DOOR_M = 2.65, LOWEST_M = 2.1, BEAM_M = 0.25;
 const OVER_M = 2, MIDDLE_M = 1.5;
 // A guard stands on the ground this near behind it.
 const NEAR_M = 1;
+// An opening is set into a bank: behind the middle of it the ground rises this
+// much over the ramp's foot, within this.
+const BANK_RISE_M = 1, BANK_M = 3;
 
 // The point `s` metres along `line` from its first point.
 function pointAlong(line, s) {
@@ -109,12 +112,13 @@ export function planVehicleEntrances({ features, roads, buildings, openings, hei
       // A ramp dug below the street ends at a wall as high as the street
       // behind it: the concrete over the door goes up to that ground, looked
       // for half the road's width and 2 m past the door.
-      let behind = -Infinity, near = -Infinity;
+      let behind = -Infinity, near = -Infinity, bank = -Infinity;
       for (let s = 0; s <= width / 2 + 2; s += 0.5) for (const u of [lo, (lo + hi) / 2, hi]) {
         const p = point(-s, u), z = inPlace(p) ? height(...p) : null;
         if (!Number.isFinite(z)) continue;
         behind = Math.max(behind, z);
         if (s <= NEAR_M) near = Math.max(near, z);
+        if (s <= BANK_M && u === (lo + hi) / 2) bank = Math.max(bank, z);
       }
       const report = { entrance: end.node.source_key, way: f.source_key, drop_m: round3(drop) };
       const gate = { footprint, middle: at(0.2, 0) };
@@ -128,6 +132,10 @@ export function planVehicleEntrances({ features, roads, buildings, openings, hei
       // there is a dark opening, its beam carried on as the ramp's guard wall.
       // The foot is read a little inside the road's edges, where its banks begin.
       const floor = Math.max(...[0.3 - half, 0, half - 0.3].map((u) => ground(at(0.95, u))));
+      if (bank < floor + BANK_RISE_M) {
+        left.push({ ...report, why: `the ground within ${BANK_M} m behind its middle stands ${round3(bank - floor)} m over the ramp's foot: an opening would stand by itself` });
+        continue;
+      }
       if (floor + LOWEST_M + BEAM_M > behind + GUARD_M) {
         left.push({ ...report, why: `the ground behind it stands ${round3(behind - floor)} m over the ramp's foot: too low for an opening` });
         continue;
