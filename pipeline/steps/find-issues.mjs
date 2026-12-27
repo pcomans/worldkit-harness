@@ -9,7 +9,8 @@ import { structureSpots } from "../lib/unsolved.mjs";
 import { fittedDescription } from "../walls/diagnostics.mjs";
 import { wallGroups } from "../lib/wall-steps.mjs";
 import { openBeneath } from "../lib/building-parts.mjs";
-import { climbingGround, lookAt } from "../lib/climbing-ground.mjs";
+import { climbingGround, lookAt, offHits } from "../lib/climbing-ground.mjs";
+import { hitIndex } from "../lib/ground-at-buildings.mjs";
 import { stairsTooLow } from "../lib/stairs.mjs";
 import { BoxIndex, boxOf } from "../lib/way-geometry.mjs";
 import { holeAlong, sidewalkHoles } from "../lib/sidewalk-holes.mjs";
@@ -40,7 +41,7 @@ export function issueQueries({ features, nearSurface, nearGridM, groundHeight })
 
 /** Locate suspect structures, grade changes and discontinuities. */
 export function findIssues({
-  site: { place, water, inPlace },
+  site: { place, water, inPlace, groundSeen },
   world: { decksMeasured, pieces },
   layers: { all, allBuildings, surveyHeight, features, structures, replaced },
   terrain: { walls, nearSurface, graded },
@@ -125,11 +126,14 @@ export function findIssues({
   const built = (x, y) => footprints.near([x, y, x, y]).some((shape) => pointInMultiPolygon([x, y], shape));
   // A quay's edge at a wall drops into the water, and is no ground.
   const dryGround = (x, y) => { const h = groundHeight(x, y); return h != null && (water == null || h > water + 0.5) ? h : null; };
+  const offSeen = groundSeen ? offHits(groundSeen, hitIndex(groundSeen, Array.from({ length: groundSeen.length / 3 }, (_, k) => k))) : undefined;
+  const climbFrom = { off: "where the survey hit it", none: "where the ground a few metres out leads (the survey hit no ground there)",
+    hit: "where the ground a few metres out leads (the survey hit it at that height: a terrace, or the building's own dock taken for ground)" };
   const climbItems = standing.flatMap(({ feature, footprint }) => {
-    const found = climbingGround(footprint, dryGround, built);
+    const found = climbingGround(footprint, dryGround, built, offSeen);
     return found && inPlace(found.at) ? [{ id: `ground_on_wall:${feature.source_key}`, kind: "ground_on_wall", at: found.at, line: footprint[0][0], look: lookAt(found, (x, y) => !built(x, y) && dryGround(x, y) != null), way: feature.source_key,
-      did: `drew the ground ${Math.abs(found.climb_m)} m ${found.climb_m > 0 ? "up" : "down"} at the building's wall, over ${found.length_m} m of it, from where the ground a few metres out leads`,
-      size_m: Math.abs(found.climb_m), size: "how far the ground at the wall lies off the open ground's own line", length_m: found.length_m }] : [];
+      did: `drew the ground ${Math.abs(found.climb_m)} m ${found.climb_m > 0 ? "up" : "down"} at the building's wall, over ${found.length_m} m of it, from ${climbFrom[found.survey]}`,
+      size_m: Math.abs(found.climb_m), size: `how far the ground at the wall lies off ${found.survey === "off" ? "the survey's own hits" : "the open ground's own line"}`, survey: found.survey, length_m: found.length_m }] : [];
   });
   const wayLines = new Map(features.filter((f) => f.line).map((f) => [f.source_key, f.line]));
   const stairItems = stairsBuried.map(({ way, at, over_m, area_m2 }) => ({ id: `ground_on_stairs:${way}`, kind: "ground_on_stairs", at, line: wayLines.get(way), way,

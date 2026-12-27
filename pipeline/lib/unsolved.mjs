@@ -28,8 +28,8 @@
 // - sidewalk_in_hole: a mapped sidewalk the survey drops away under
 //   (sidewalk-holes.mjs), as over a building site open when it was flown;
 // - ground_on_wall: a building whose ground still climbs its wall, or falls
-//   away from it (climbing-ground.mjs), where the survey's guess under it
-//   reaches farther out than the build corrects;
+//   away from it (climbing-ground.mjs), off where the survey hit the ground
+//   there, or where it hit none, off what the open ground leads to;
 // - ground_on_stairs: a flight with finished ground left on its treads
 //   (stairs.mjs groundOnStairs). It always fails until accepted;
 // - stairs_too_low: a flight whose ground climbs far too little for the steps the map counts
@@ -44,7 +44,7 @@
 // makes within its reach (ground-moves.mjs; for a road_moved_too_far at
 // least its centre line's move); for a ground_moved_too_far, its patch's;
 // for a sidewalk_in_hole, the hole's depth in the ground as drawn; for a
-// ground_on_wall, how far the ground at the wall lies off the open ground's line; for a
+// ground_on_wall, how far the ground at the wall lies off the survey's hits or the open ground's line; for a
 // ground_on_stairs, how far it stands over a tread; for a stairs_too_low, how
 // much more its steps would climb.
 //

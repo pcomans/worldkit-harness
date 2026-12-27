@@ -1,114 +1,165 @@
-// The survey beside a building (ground-at-buildings.mjs).
+// The survey beside a building (ground-at-buildings.mjs, ground-hits.mjs).
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
 
-import { AT_BUILDINGS, correctSurvey, groundAtBuildings } from "../pipeline/lib/ground-at-buildings.mjs";
+import { correctAsBuilt, correctSurvey, groundAtBuildings, partHits, wallDistance, writeCorrections } from "../pipeline/lib/ground-at-buildings.mjs";
+import { groundHits } from "../pipeline/lib/ground-hits.mjs";
 import { rectangle } from "../pipeline/lib/geometry.mjs";
+import { createProjection } from "../pipeline/lib/projection.mjs";
+import { toSource, WEB_MERCATOR, writeEpt } from "./fixtures/point-cloud.mjs";
+import { temporaryDir } from "./helpers.mjs";
 
-// A made-up survey of 80 m by 80 m, half a metre a pixel, its frame the plan's own.
-const SIDE = 160, STEP = 0.5;
+// A made-up survey of 40 m by 40 m, half a metre a pixel, its frame the plan's own.
+const SIDE = 80, STEP = 0.5;
 function surveyed(heightAt) {
-  const h = Float64Array.from({ length: SIDE * SIDE }, (_, k) => heightAt((k % SIDE + 0.5) * STEP, 80 - (Math.floor(k / SIDE) + 0.5) * STEP));
+  const h = Float64Array.from({ length: SIDE * SIDE }, (_, k) => heightAt((k % SIDE + 0.5) * STEP, 40 - (Math.floor(k / SIDE) + 0.5) * STEP));
   const inIt = (c, r) => c >= 0 && r >= 0 && c < SIDE && r < SIDE;
-  return { left: 0, top: 80, width: SIDE, height: SIDE, dx: STEP, dy: STEP, value: (c, r) => (inIt(c, r) ? h[r * SIDE + c] : null), correct: (c, r, v) => { h[r * SIDE + c] = v; },
-    at: (x, y) => h[Math.floor((80 - y) / STEP) * SIDE + Math.floor(x / STEP)] };
+  return { left: 0, top: 40, width: SIDE, height: SIDE, dx: STEP, dy: STEP, value: (c, r) => (inIt(c, r) ? h[r * SIDE + c] : null), correct: (c, r, v) => { h[r * SIDE + c] = v; },
+    at: (x, y) => h[Math.floor((40 - y) / STEP) * SIDE + Math.floor(x / STEP)], heights: h };
 }
 const same = (p) => p;
-const correct = (raster, footprints, water = null) => groundAtBuildings({ raster, toPlan: same, toLonLat: same, footprints, water });
-const HOUSE = rectangle(30, 30, 50, 50);
+const HOUSE = rectangle(14, 14, 26, 26);
 /** Metres outside the house. */
-const off = (x, y) => Math.hypot(Math.max(30 - x, 0, x - 50), Math.max(30 - y, 0, y - 50));
-/** Open ground, with the guess the survey holds under the house bleeding `reach` metres out of it. */
-const bled = (ground, guess, reach = 2) => (x, y) => ground(x, y) + Math.max(0, 1 - off(x, y) / reach) * guess;
-
-test("ground that climbs a wall, or falls away from it, is held to the ground a few metres out", () => {
-  for (const guess of [4, -4]) {
-    const raster = surveyed(bled(() => 5, guess));
-    assert.ok(Math.abs(raster.at(29.75, 40) - 5) > 2, "the survey's own climb");
-    correct(raster, [HOUSE]);
-    for (const [x, y] of [[29.75, 40], [29.25, 31], [40, 50.25], [50.25, 50.25], [30.75, 40]]) assert.ok(Math.abs(raster.at(x, y) - 5) <= AT_BUILDINGS.keep_m + 0.15, `${x}, ${y}: ${raster.at(x, y)}`);
-    // Open ground, and what lies deep under the house, stay the survey's.
-    assert.equal(raster.at(20, 40), 5);
-    assert.equal(raster.at(40, 40), 5 + guess);
-  }
-});
-
-test("a hillside keeps its slope up to the wall, and the guess on it goes", () => {
-  const hill = (x, y) => 0.25 * x + 0.1 * y, clean = surveyed(hill), raster = surveyed(bled(hill, 4));
-  correct(clean, [HOUSE]);
-  correct(raster, [HOUSE]);
-  for (const [x, y] of [[29.75, 40.25], [50.25, 40.25], [40.25, 29.75], [40.25, 50.25]]) {
-    assert.ok(Math.abs(clean.at(x, y) - hill(x, y)) < 0.02, `${x}, ${y}: ${clean.at(x, y)} for ${hill(x, y)}`);
-    assert.ok(Math.abs(raster.at(x, y) - hill(x, y)) < AT_BUILDINGS.keep_m + 0.4, `${x}, ${y}: ${raster.at(x, y)} for ${hill(x, y)}`);
-  }
-});
-
-test("a hill as steep as earth stands is left as surveyed at a building on it", () => {
-  for (const slope of [0.4, 0.8, 1]) for (const house of [HOUSE, rectangle(30, 30, 36, 50)]) {
-    const hill = (x) => slope * Math.max(0, x - 20), raster = surveyed(hill);
-    correct(raster, [house]);
-    for (let x = 20.25; x < 60; x += 0.5) for (let y = 25.25; y < 55; y += 0.5) assert.ok(Math.abs(raster.at(x, y) - hill(x)) < 0.1, `${slope}: ${x}, ${y}: ${raster.at(x, y)} for ${hill(x)}`);
-  }
-});
-
-test("a step at a door stays, and between two close houses the middle of the alley decides", () => {
-  const step = surveyed((x, y) => 5 + (off(x, y) < 1 ? 0.3 : 0));
-  correct(step, [HOUSE]);
-  assert.ok(Math.abs(step.at(29.75, 40) - 5.3) < 0.05, `${step.at(29.75, 40)}`);
-  const next = rectangle(54, 30, 70, 50), alley = surveyed((x) => 5 + (x > 30 && x < 70 ? Math.max(0, 1 - Math.min(Math.abs(x - 50), Math.abs(x - 54)) / 1.5 * (x > 50 && x < 54 ? 1 : 0)) * 3 : 0));
-  assert.ok(alley.at(50.25, 40) > 7);
-  correct(alley, [HOUSE, next]);
-  // The guess has bled into most of the strip, so some of it stays.
-  assert.ok(alley.at(50.25, 40) < 6 && alley.at(53.75, 40) < 6, `${alley.at(50.25, 40)} ${alley.at(53.75, 40)}`);
-});
-
-test("a quay a few metres from a shed stays level to its edge", () => {
-  const shore = surveyed((x) => (x > 24.5 ? 4 : -1));
-  correct(shore, [HOUSE]);
-  for (const [x, y] of [[29.75, 40], [28.25, 40], [27.25, 33]]) assert.equal(shore.at(x, y), 4, `${x}, ${y}`);
-});
-
-test("a quay narrower than what is trusted keeps its height, and the water beside it its own", () => {
-  for (const wide of [1, 2, 3, 4, 5]) {
-    // As surveyed the edge is no step but a slope, metres wide.
-    for (const smear of [0.01, 2.5]) {
-      const shore = surveyed((x) => Math.max(-0.3, Math.min(4, 4 - (4.3 * (30 - wide - x)) / smear)));
-      correct(shore, [HOUSE], 1);
-      for (let x = 30.25 - wide; x < 32; x += 0.5) assert.ok(Math.abs(shore.at(x, 40) - 4) < 0.05, `${wide} m wide over ${smear} m, at ${x}: ${shore.at(x, 40)}`);
-      assert.ok(Math.abs(shore.at(29.75 - wide - smear, 40) + 0.3) < 1e-6);
+const off = (x, y) => Math.hypot(Math.max(14 - x, 0, x - 26), Math.max(14 - y, 0, y - 26));
+/** What the laser hit, every 40 cm: hitAt(x, y) → the height of the ground hit there, or null. */
+function hitsOf(hitAt) {
+  const hits = [];
+  for (let x = 0.2; x < 40; x += 0.4) for (let y = 0.2; y < 40; y += 0.4) { const z = hitAt(x, y); if (z != null) hits.push(x, y, z); }
+  return Float32Array.from(hits);
+}
+/** The bare-earth grid drawn between those hits: each pixel the nearest hits' mean, so a step is smeared over a metre or two. */
+function between(hits) {
+  const by = new Map();
+  for (let k = 0; k < hits.length; k += 3) { const key = `${Math.floor(hits[k])},${Math.floor(hits[k + 1])}`; if (!by.has(key)) by.set(key, []); by.get(key).push(k); }
+  return surveyed((x, y) => {
+    for (let r = 1; ; r += 1) {
+      let [sum, count] = [0, 0];
+      for (let i = Math.floor(x - r); i <= Math.floor(x + r); i += 1) for (let j = Math.floor(y - r); j <= Math.floor(y + r); j += 1) for (const k of by.get(`${i},${j}`) ?? []) if (Math.hypot(hits[k] - x, hits[k + 1] - y) < r) { sum += hits[k + 2]; count += 1; }
+      if (count) return sum / count;
     }
+  });
+}
+function correct(raster, hits, footprints = [HOUSE]) {
+  const toWall = wallDistance(footprints, 8);
+  return groundAtBuildings({ raster, toPlan: same, toLonLat: same, toWall, hits, parted: partHits(hits, toWall) });
+}
+/** The survey of what was hit, corrected, and as it was. */
+function done(hitAt, footprints) {
+  const hits = hitsOf(hitAt), before = between(hits), after = between(hits);
+  return { ...correct(after, hits, footprints), before, after };
+}
+
+test("a deck the house stands on is not the ground beside it, however far its outline is off", () => {
+  for (const past of [0.5, 1.3, 2.1]) {
+    const { before, after, most_m } = done((x, y) => (off(x, y) < past ? 9 : 5 + 0.02 * x));
+    assert.ok(before.at(13.75, 20) > 6.5, `the survey's own climb: ${before.at(13.75, 20)}`);
+    assert.ok(most_m > 1.5);
+    for (const [x, y] of [[13.75, 20], [13.25, 15], [12.25, 20], [20, 26.25], [26.75, 26.75], [14.75, 20]]) assert.ok(Math.abs(after.at(x, y) - 5 - 0.02 * x) < 0.1, `${past}: ${x}, ${y}: ${after.at(x, y)}`);
+    // Open ground, and what lies deep under the house, stay the survey's.
+    for (const [x, y] of [[4, 20], [7.25, 20], [20, 20]]) assert.equal(after.at(x, y), before.at(x, y));
   }
 });
 
-test("a building mapped twice hides its ground as one does", () => {
-  const [once, twice] = [surveyed(bled(() => 5, 4)), surveyed(bled(() => 5, 4))];
-  correct(once, [HOUSE]);
-  correct(twice, [HOUSE, rectangle(30, 30, 50, 50)]);
-  for (let x = 25.25; x < 33; x += 0.5) assert.equal(twice.at(x, 40), once.at(x, 40));
+test("a deck a little farther out than an outline is off does not leave its edge standing alone", () => {
+  const { before, after } = done((x, y) => (off(x, y) < 2.7 ? 9 : 5));
+  assert.ok(before.at(11.75, 20) > 7);
+  for (let x = 9.25; x < 12; x += 0.5) assert.ok(after.at(x, 20) < 5.1, `${x}: ${after.at(x, 20)}`);
 });
 
-test("a pixel's height does not depend on the buildings far from it", () => {
-  const ground = bled((x, y) => 0.1 * x + Math.sin(x / 5) + Math.cos(y / 4), 3), [alone, both] = [surveyed(ground), surveyed(ground)];
-  correct(alone, [HOUSE]);
-  correct(both, [rectangle(66, 60, 78, 78), HOUSE]);
-  for (let x = 25.25; x < 55; x += 0.5) for (let y = 25.25; y < 55; y += 0.5) assert.equal(both.at(x, y), alone.at(x, y));
+test("ground the laser hit at a wall stays as surveyed, whatever its shape", () => {
+  const grounds = {
+    "a terrace 4 m wide": (x, y) => (off(x, y) === 0 ? null : off(x, y) < 4 ? 8 : 5),
+    "a terrace that goes on under the house": (x, y) => (off(x, y) < 4 ? 8 : 5),
+    "a ledge 1.5 m wide": (x, y) => (off(x, y) === 0 ? null : off(x, y) < 1.5 ? 7 : 5),
+    "a passage 2 m wide, dug 5 m down": (x, y) => (off(x, y) === 0 ? null : off(x, y) < 2 ? 0 : 5),
+    "a hill as steep as earth stands": (x) => Math.max(0, x - 4),
+    "a quay 2 m wide": (x, y) => (off(x, y) === 0 ? null : x > 12 ? 4 : 0),
+  };
+  for (const [what, hitAt] of Object.entries(grounds)) {
+    const { before, after, moved } = done(hitAt);
+    assert.equal(moved, 0, what);
+    assert.deepEqual(after.heights, before.heights, what);
+  }
+});
+
+test("ground the laser never hit is left as surveyed", () => {
+  const { before, after } = done((x, y) => (off(x, y) < 6 ? null : 5 + (x > 20 ? 4 : 0)));
+  assert.deepEqual(after.heights, before.heights);
+});
+
+test("the ground just inside an outline drawn too wide is ground, and a court deeper in is not", () => {
+  const hits = hitsOf((x, y) => (off(x, y) > 0 || x < 14.8 ? 5 : x > 19 && x < 21 && y > 19 && y < 21 ? 8 : null));
+  const { ground, wrong } = partHits(hits, wallDistance([HOUSE], 8));
+  const has = (list, x, y) => list.some((k) => Math.hypot(hits[3 * k] - x, hits[3 * k + 1] - y) < 0.3);
+  assert.ok(has(ground, 14.6, 20.2) && !has(wrong, 14.6, 20.2));
+  assert.ok(!has(ground, 20.2, 20.2) && !has(wrong, 20.2, 20.2), "too far in to say anything of the ground outside");
+});
+
+test("a building mapped twice hides its ground as one does, and one far off changes nothing", () => {
+  const deck = (x, y) => (off(x, y) < 1 ? 9 : 5 + Math.sin(x / 5));
+  const [once, twice, both] = [[HOUSE], [HOUSE, rectangle(14, 14, 26, 26)], [rectangle(36, 36, 39, 39), HOUSE]].map((footprints) => done(deck, footprints).after.heights);
+  assert.deepEqual(twice, once);
+  assert.deepEqual(both, once);
+});
+
+test("a point cloud of another survey than the terrain's is refused", () => {
+  const hits = hitsOf(() => 5), raster = surveyed(() => 6);
+  assert.throws(() => correct(raster, hits), /not the survey the terrain was made from.*1 m/u);
+});
+
+test("the build keeps the pixels it corrected, and a tool's survey is corrected the same", () => {
+  const hits = hitsOf((x, y) => (off(x, y) < 1 ? 9 : 5)), [built, read] = [between(hits), between(hits)], dir = temporaryDir();
+  const mapFeatures = [{ source_key: "w1", tags: { building: "yes" }, area: HOUSE }], projection = { toPlan: same, toLonLat: same };
+  const corrected = correctSurvey({ raster: { grids: [built] }, projection, mapFeatures, hits }), { beside, ground } = corrected;
+  assert.ok(beside.moved > 100 && ground.length > 0 && !ground.some((z, k) => k % 3 === 2 && z > 5));
+  writeCorrections(dir, { grids: [built] }, corrected);
+  correctAsBuilt({ grids: [read] }, dir);
+  assert.deepEqual(read.heights, built.heights);
+  for (const grids of [[read, read], [{ ...read, left: 1 }]]) assert.throws(() => correctAsBuilt({ grids }, dir), /another survey/u);
+  assert.throws(() => correctAsBuilt({ grids: [read] }, join(dir, "elsewhere")), /survey-corrected\.json is missing/u);
+});
+
+test("the ground hits are read from the place's point cloud, round its buildings alone", async () => {
+  const dir = temporaryDir(), placePath = join(dir, "place.json"), origin = { lon: -30, lat: 40 }, projection = createProjection(origin);
+  writeFileSync(placePath, "{}");
+  const read = () => groundHits({ placePath, origin, footprints: [HOUSE] });
+  assert.match((await read()).reason, /no declared point cloud/u);
+  const points = [];
+  for (let east = 0.3; east < 40; east += 1) for (let north = 0.3; north < 40; north += 2) points.push({ east, north, z: 5, cls: 2, gps: 0 }, { east, north, z: 15, cls: 6, gps: 0 }, { east, north, z: 25, cls: 2, withheld: true, gps: 0 });
+  writeEpt(join(dir, "cloud"), toSource(points, projection, WEB_MERCATOR));
+  const point_cloud = { folder: "cloud", datum: { horizontal: "WGS 84", vertical: "NAVD88" }, nodes: 2 };
+  writeFileSync(join(dir, "sources.json"), JSON.stringify({ point_cloud }));
+  // The first node, half the points: the next level's lie closer together than is needed.
+  const { hits } = await read(), near = points.slice(0, points.length / 2).filter((p) => p.cls === 2 && !p.withheld && (wallDistance([HOUSE], 8)(p.east, p.north) !== Infinity));
+  assert.equal(hits.length / 3, near.length);
+  await assert.rejects(groundHits({ placePath, origin, footprints: [rectangle(4000, 4000, 4010, 4010)] }), /no part of the point cloud covers/u);
+  for (let k = 0; k < hits.length; k += 3) assert.ok(Math.abs(hits[k + 2] - 5) < 0.01 && near.some((p) => Math.hypot(p.east - hits[k], p.north - hits[k + 1]) < 0.02));
+  writeFileSync(join(dir, "sources.json"), JSON.stringify({ point_cloud: { ...point_cloud, datum: undefined } }));
+  await assert.rejects(read(), /datum/u);
+  assert.ok(readFileSync(placePath));
 });
 
 test("a garage door in a building's face stays there; one on the step in open ground moves, and the map with it", () => {
-  const door = { source_key: "n1", point: [30, 40], tags: { amenity: "parking_entrance" } };
-  const ramp = { source_key: "w1", line: [[0, 40], [30, 40]], tags: { highway: "service" } };
+  const door = { source_key: "n1", point: [14, 20], tags: { amenity: "parking_entrance" } };
+  const ramp = { source_key: "w1", line: [[0, 20], [14, 20]], tags: { highway: "service" } };
   const house = { source_key: "w2", area: HOUSE, tags: { building: "yes" } };
-  const down = (x) => 5 - Math.min(30, x) / 8;
-  const run = (heightAt, mapFeatures) => {
-    const grid = surveyed(heightAt);
+  const down = (x) => 5 - Math.min(14, x) / 6;
+  const run = (grid, mapFeatures, hits = null) => {
     const sampleLonLat = (x, y) => {
       const [c, r] = [x / STEP - 0.5, (SIDE * STEP - y) / STEP - 0.5], [i, j] = [Math.floor(c), Math.floor(r)], [u, v] = [c - i, r - j];
       return (grid.value(i, j) * (1 - u) + grid.value(i + 1, j) * u) * (1 - v) + (grid.value(i, j + 1) * (1 - u) + grid.value(i + 1, j + 1) * u) * v;
     };
-    return correctSurvey({ raster: { grids: [grid], sampleLonLat }, projection: { toPlan: same, toLonLat: same }, mapFeatures, water: null });
+    return correctSurvey({ raster: { grids: [grid], sampleLonLat }, projection: { toPlan: same, toLonLat: same }, mapFeatures, hits });
   };
-  assert.equal(run(bled(down, 4), [door, ramp, house]).atFoot.size, 0);
-  const open = run((x) => (x < 28.5 ? down(x) : Math.min(5, down(28.5) + (x - 28.5) * 1.5)), [door, ramp]);
+  // The deck over the door is a step in the survey as it came, and none once it is taken out.
+  const hits = hitsOf((x, y) => (off(x, y) < 0.5 ? 9 : down(x)));
+  assert.equal(run(between(hits), [door, ramp, house]).atFoot.size, 2);
+  assert.equal(run(between(hits), [door, ramp, house], hits).atFoot.size, 0);
+  const grid = surveyed((x) => (x < 12.5 ? down(x) : Math.min(5, down(12.5) + (x - 12.5) * 1.5))), open = run(grid, [door, ramp]), dir = temporaryDir();
   assert.equal(open.atFoot.size, 2);
-  assert.ok(open.mapFeatures[1].line[1][0] < 29 && open.raised.length === 1);
+  assert.ok(open.atFoot.get("w1").line[1][0] < 13 && open.raised.length === 1);
+  writeCorrections(dir, { grids: [grid] }, open);
+  assert.deepEqual([...correctAsBuilt({ grids: [grid] }, dir)], [["w1", { line: open.atFoot.get("w1").line }], ["n1", { point: open.atFoot.get("n1").point }]]);
 });

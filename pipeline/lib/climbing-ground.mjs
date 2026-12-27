@@ -1,6 +1,7 @@
 // Where the drawn ground still climbs a building's wall, or falls away from
 // it (docs/GRADING.md, The survey beside a building): the ground at the wall
-// against what the ground a few metres out leads to.
+// against where the survey hit it there, or where it hit nothing, against
+// what the ground a few metres out leads to.
 import { round3 } from "./util.mjs";
 
 // Read this far out of the wall: where they meet, and twice in the open.
@@ -8,13 +9,25 @@ const AT_M = [0.25, 3.5, 6.5];
 // A spot along the wall every so often, and how long a stretch must be to count.
 const EVERY_M = 1, LONG_M = 4;
 const STEEPEST = 0.5;
+// The survey saw the ground at a spot where it hit it this often this near.
+const SEEN_M = 1, SEEN = 3;
 export const CLIMB_M = 1;
+
+/** How far the drawn ground lies over the nearest in height of the hits round a spot, or null where the survey
+ * saw none; hits: [x, y, z, ...], index: hitIndex() of them. A step within reach has hits on both its sides. */
+export const offHits = (hits, index) => (x, y, height) => {
+  let [count, off] = [0, Infinity];
+  index.near(x, y, SEEN_M, (k) => { count += 1; if (Math.abs(height - hits[3 * k + 2]) < Math.abs(off)) off = height - hits[3 * k + 2]; });
+  return count < SEEN ? null : off;
+};
 
 /** footprint: the building's multipolygon (plan metres, outer rings counterclockwise, holes clockwise);
  * heightAt(x, y): the drawn ground, null for none; built(x, y): whether another
- * building stands there. The longest stretch where the ground at the wall lies
- * CLIMB_M or more off the open ground's own line: { at, out (the way out of the wall there), climb_m, length_m }, or null. */
-export function climbingGround(footprint, heightAt, built) {
+ * building stands there; offSeen(x, y, height): offHits(), for a survey with a point cloud. The longest stretch where
+ * the ground at the wall lies CLIMB_M or more off where the survey hit it, or off the open ground's own line where it
+ * hit nothing, or over that line where it hit it there: { at, out (the way out of the wall there), climb_m, length_m,
+ * survey ("off" its hits, "hit" at that height, "none" hit there) }, or null. */
+export function climbingGround(footprint, heightAt, built, offSeen = () => null) {
   let worst = null;
   for (const ring of footprint.flat()) {
     let run = [];
@@ -22,7 +35,7 @@ export function climbingGround(footprint, heightAt, built) {
       const length_m = run.length * EVERY_M;
       if (length_m >= LONG_M && (!worst || length_m > worst.length_m)) {
         const most = run.reduce((a, b) => (Math.abs(b.climb) > Math.abs(a.climb) ? b : a));
-        worst = { at: most.p.map(round3), out: most.out, climb_m: round3(most.climb), length_m };
+        worst = { at: most.p.map(round3), out: most.out, climb_m: round3(most.climb), length_m, survey: most.survey };
       }
       run = [];
     };
@@ -39,9 +52,13 @@ export function climbingGround(footprint, heightAt, built) {
         // Under a hill that rises from the wall it may lie between them, a yard cut into the hill.
         const slope = (h[1] - h[2]) / (AT_M[2] - AT_M[1]), rise = h[0] - h[1], along = slope * (AT_M[1] - AT_M[0]);
         const yard = slope < -STEEPEST && rise < 0 && rise > along;
-        const climb = h.includes(null) ? null : yard ? 0 : Math.abs(slope) > STEEPEST && Math.abs(rise) < Math.abs(rise - along) ? rise : rise - along;
+        const off = h[0] == null ? null : offSeen(...spots[0], h[0]);
+        const line = h.includes(null) ? null : yard ? 0 : Math.abs(slope) > STEEPEST && Math.abs(rise) < Math.abs(rise - along) ? rise : rise - along;
+        // Low ground that was hit is real. High ground that was hit may be a terrace, or the building's own dock.
+        const survey = off == null ? "none" : Math.abs(off) >= CLIMB_M ? "off" : "hit";
+        const climb = survey === "none" ? line : survey === "off" ? off : Math.max(0, line ?? 0);
         if (climb == null || Math.abs(climb) < CLIMB_M || (run.length && Math.sign(run[0].climb) !== Math.sign(climb))) close();
-        if (climb != null && Math.abs(climb) >= CLIMB_M) run.push({ p: spots[0], out: [u[1], -u[0]], climb });
+        if (climb != null && Math.abs(climb) >= CLIMB_M) run.push({ p: spots[0], out: [u[1], -u[0]], climb, survey });
       }
       next = m - length;
     }

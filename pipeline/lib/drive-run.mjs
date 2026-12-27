@@ -10,7 +10,7 @@ import { bridgeRoutes, checkBridges, checkPassages, passageRoutes, readBuildColl
 import { carMayUse, classify, structureWidth } from "./classify.mjs";
 import { pointInMultiPolygon } from "./geometry.mjs";
 import { readOsmFeatures } from "./osm.mjs";
-import { loadPlace, placeWater, surveyWater, validatePlace } from "./place.mjs";
+import { loadPlace, surveyWater, validatePlace } from "./place.mjs";
 import { placeLand } from "./piers.mjs";
 import { createProjection } from "./projection.mjs";
 import { tileAt, tileId } from "./quad-grid.mjs";
@@ -18,7 +18,7 @@ import { readAsDrawn } from "./passages.mjs";
 import { floodRoads, obstacleIndex } from "./road-flood.mjs";
 import { findStructures } from "./structures.mjs";
 import { createTerrainSurface } from "./terrain-surface.mjs";
-import { correctSurvey } from "./ground-at-buildings.mjs";
+import { correctAsBuilt } from "./ground-at-buildings.mjs";
 import { loadPlaceTerrain } from "./terrain-raster.mjs";
 import { cellOfPlan } from "./world-tree.mjs";
 import { refuseStagedBuild } from "./staged-build.mjs";
@@ -37,13 +37,13 @@ function loadedMap(placePath) {
   const { land: clip } = placeLand(place, projection, mapFeatures, placePath);
   // A drawn building passage is a road on the ground, not a tunnel (passages.mjs readAsDrawn).
   const asRead = readAsDrawn(mapFeatures, clip);
-  return { place, projection, mapFeatures, clip, features: asRead.features, asRead };
+  return { place, projection, clip, features: asRead.features, asRead };
 }
-// And its survey.
-function loaded(placePath) {
-  const { place, projection, mapFeatures, clip, features, asRead } = loadedMap(placePath);
+// And its survey, as the build in `out` read it.
+function loaded(placePath, out) {
+  const { place, projection, clip, features, asRead } = loadedMap(placePath);
   const raster = loadPlaceTerrain(place, surveyWater(place));
-  correctSurvey({ raster, projection, mapFeatures, water: placeWater(place) });
+  correctAsBuilt(raster, out);
   const surface = createTerrainSurface({ raster, projection, gridM: place.terrain_grid_m });
   return { place, projection, clip, surface, features, structures: findStructures(features), asRead };
 }
@@ -158,7 +158,7 @@ export function driveCheckWith({ out, features: mappedFeatures, structures: mapp
 /** The drive check of a build's bridges, from a place file. */
 export function driveCheck(placePath, out) {
   refuseStagedBuild(out, "the drive check");
-  const l = loaded(placePath);
+  const l = loaded(placePath, out);
   const todo = existsSync(join(out, "todo.json")) ? JSON.parse(readFileSync(join(out, "todo.json"), "utf8")) : {};
   return driveCheckWith({ out, ...l, overrides: l.place.road_limits ?? {}, decks: todo.decks?.decks ?? null, built: builtCells(out), ...passagesOf(l.asRead), seeThroughClass: null, borne: borneWidths(todo.structures ?? []) });
 }
@@ -242,7 +242,7 @@ export function driveCheckLines({ bridges, summary, passages = [], see_through: 
  * not wired into the build): { routes, by_criterion, worst (ten) }.
  */
 export function networkReport(placePath, out) {
-  const l = loaded(placePath);
+  const l = loaded(placePath, out);
   const inPlace = (p) => pointInMultiPolygon(p, l.clip);
   const roads = l.features.filter((f) => f.line?.length >= 2 && classify(f)?.kind === "road" && !l.structures.ways.has(f.source_key) && f.line.some(inPlace));
   const index = readBuildSurfaces(out, { projection: l.projection, near: roads.map((f) => f.line), reach: 10 });

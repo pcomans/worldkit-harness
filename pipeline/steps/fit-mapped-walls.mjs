@@ -1,8 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempDisposableSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { placeSources } from "../lib/place.mjs";
-import { eptDatumOf } from "../lib/point-cloud.mjs";
+import { declaredCloud } from "../lib/ground-hits.mjs";
 import { checkSurveyNodes, publishSolution, restoreSolution } from "../lib/shared-cache.mjs";
 import { digest } from "../lib/file-inventory.mjs";
 import { limitWalls, useWalls } from "../lib/saved-walls.mjs";
@@ -12,19 +11,6 @@ import { workerCount } from "../lib/worker-pool.mjs";
 import { isSurfaceWall } from "../walls/transfer/survey-plan.mjs";
 import { capture } from "../walls/transfer/scene.mjs";
 
-// Local LAS tiles and EPTs used for height measurements can have a datum
-// record alone. A fetch records its extent, node count and other evidence.
-// Any part of that receipt, even just the manifest, requires the full checks.
-// Filed measurements remain usable after a local cloud has been archived.
-function localMeasurements(placePath, cloud) {
-  if (!cloud.datum || Object.keys(cloud).some(k => k !== "folder" && k !== "datum") ||
-      Object.keys(cloud.datum).some(k => k !== "horizontal" && k !== "vertical")) return false;
-  const folder = resolve(dirname(placePath), cloud.folder);
-  if (existsSync(join(folder, "nodes.json"))) return false;
-  eptDatumOf(placePath, folder);
-  return true;
-}
-
 // The fit needs the ground survey even though its wall heights come from
 // map semantics and the raster. Unknown or missing data inside a declared
 // point cloud is an error, never permission to use different geometry.
@@ -32,14 +18,8 @@ export function wallSurvey({ placePath, mapFeatures }, graded) {
   if (!graded) return { reason: "ungraded build" };
   if (!mapFeatures.some(isSurfaceWall))
     return { reason: "no mapped walls" };
-  const file = join(dirname(placePath), "sources.json");
-  if (!existsSync(file)) return { reason: "no declared point cloud" };
-  const { sources } = placeSources(placePath, "the wall survey");
-  if (!Object.hasOwn(sources, "point_cloud")) return { reason: "no declared point cloud" };
-  const folder = sources.point_cloud?.folder;
-  if (typeof folder !== "string" || !folder.trim()) throw Error(`${file}: missing point_cloud.folder for mapped walls`);
-  if (localMeasurements(placePath, sources.point_cloud))
-    return { reason: "local measurement files only, no fetched wall survey" };
+  const { reason } = declaredCloud(placePath);
+  if (reason) return { reason };
   return { place: resolve(placePath) };
 }
 

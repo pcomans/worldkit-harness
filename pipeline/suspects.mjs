@@ -34,7 +34,7 @@ import { canonicalMultiPolygon, centroid, circle, clipLine, distanceToLine, poin
 import { barrierCrossings, barrierOpenings } from "./lib/lines-and-points.mjs";
 import { classify, structureWidth } from "./lib/classify.mjs";
 import { indexOf } from "./lib/quad-grid.mjs";
-import { loadPlace, placeWater, surveyWater, validatePlace } from "./lib/place.mjs";
+import { loadPlace, surveyWater, validatePlace } from "./lib/place.mjs";
 import { placeLand } from "./lib/piers.mjs";
 import { createProjection } from "./lib/projection.mjs";
 import { readOsmFeatures } from "./lib/osm.mjs";
@@ -42,7 +42,7 @@ import { readAsDrawn } from "./lib/passages.mjs";
 import { findStructures } from "./lib/structures.mjs";
 import { sliceDraws } from "./lib/slice-draws.mjs";
 import { createTerrainSurface } from "./lib/terrain-surface.mjs";
-import { correctSurvey } from "./lib/ground-at-buildings.mjs";
+import { correctAsBuilt } from "./lib/ground-at-buildings.mjs";
 import { loadPlaceTerrain } from "./lib/terrain-raster.mjs";
 import { MOVE_TOLERANCE_M, readPiece } from "./lib/pieces.mjs";
 import { LEVEL0 } from "./lib/slice.mjs";
@@ -84,7 +84,7 @@ const { land: clip } = placeLand(place, projection, mapFeatures, placePath);
 const G = place.terrain_grid_m;
 // The survey as the build reads it.
 const survey = loadPlaceTerrain(place, surveyWater(place));
-const corrected = correctSurvey({ raster: survey, projection, mapFeatures, water: placeWater(place) });
+const atFoot = correctAsBuilt(survey, buildDir);
 const surface = createTerrainSurface({ raster: survey, projection, gridM: G });
 
 // The build as the game reads it: world.json and the world tree's T0 tiles
@@ -142,7 +142,7 @@ console.log(`read ${quarters.length} T0 tiles of ${fullCells.length} cells: ${tr
 
 // The map, as the build reads it (passages.mjs readAsDrawn: a drawn
 // building passage is a road on the ground, not a tunnel).
-const features = readAsDrawn(corrected.mapFeatures, clip).features;
+const features = readAsDrawn(mapFeatures.map((f) => ({ ...f, ...atFoot.get(f.source_key) })), clip).features;
 // As the build: a structure way its decks list measured on the ground is a
 // ground road, a ground way it measured as a deck between two decks a deck,
 // and a ground way it planned as a deck from its hand profile a deck.

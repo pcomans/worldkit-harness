@@ -5,6 +5,7 @@
 import { format } from "node:util";
 import { parentPort, receiveMessageOnPort } from "node:worker_threads";
 import { brotliCompressSync } from "node:zlib";
+import { nodeHits, openCloud } from "./lib/ground-hits.mjs";
 import { openGate, readStretch } from "./lib/grade-gate-areas.mjs";
 import { meshPlanned, traceBorders } from "./lib/slice.mjs";
 import { cachedMesher, savedBand } from "./lib/mesh-window.mjs";
@@ -35,6 +36,8 @@ function ask(question) {
 }
 
 const tasks = {
+  // The ground hits of one node of the survey's point cloud.
+  readGround: ({ cloud, path }) => nodeHits(sharedValue(cloud, openCloud), path),
   // A band of the ground partition's rows.
   cutBand: ({ job, place }) => savedBand(place, job),
   // The borders of some quarters.
@@ -63,7 +66,7 @@ const tasks = {
 let log = [];
 for (const level of ["log", "warn", "error"]) console[level] = (...args) => log.push([level, format(...args)]);
 
-parentPort.on("message", ({ share, drop, value, task, data }) => {
+parentPort.on("message", async ({ share, drop, value, task, data }) => {
   if (share) {
     shared.set(share, { value });
     return;
@@ -75,7 +78,7 @@ parentPort.on("message", ({ share, drop, value, task, data }) => {
   log = [];
   let result;
   try {
-    result = { value: tasks[task](data), log };
+    result = { value: await tasks[task](data), log };
   } catch (error) {
     result = { error, log };
   }

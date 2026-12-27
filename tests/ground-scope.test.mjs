@@ -112,14 +112,14 @@ test("nothing edited names nothing; changed grading settings are refused", () =>
   assert.throws(() => groundScope(base.inputs, looser), /settings or origin/);
 });
 
-test("two edited places against their base: each one's cells, and those both can change", (t) => {
+test("two edited places against their base: each one's cells, and those both can change", async (t) => {
   const dir = temporaryDir();
   t.mock.property(process, "env", { ...process.env, WK_CACHE_REMOTE: "", WK_CACHE_ROOT: join(dir, "scratch") });
   t.mock.method(console, "log", () => {});
   const write = (name, options) => writeSliceSynthetic(join(dir, name), options);
   const files = [write("base"), write("wider", { osm: (text) => text.replace('<nd ref="9002"/>', '<nd ref="9002"/><tag k="width" v="7"/>') }), write("raised")];
   writeTerrain(JSON.parse(readFileSync(files[2])).terrain, (x, y) => hill(x, y) + (Math.hypot(x, y) < 60 ? 1 : 0), { extent: SLICE_EXTENT });
-  const { edits: [wider, raised], shared } = terrainScopes(files[0], files.slice(1));
+  const { edits: [wider, raised], shared } = await terrainScopes(files[0], files.slice(1));
   assert.ok(wider.cells.length && raised.cells.length);
   assert.ok(wider.sections.some((name) => name.startsWith("w209@")));
   assert.deepEqual(shared.map(({ cells }) => cells), [wider.cells.filter((id) => raised.cells.includes(id))].filter((cells) => cells.length));

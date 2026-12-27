@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { climbingGround, lookAt } from "../pipeline/lib/climbing-ground.mjs";
+import { climbingGround, lookAt, offHits } from "../pipeline/lib/climbing-ground.mjs";
+import { hitIndex } from "../pipeline/lib/ground-at-buildings.mjs";
 import { rectangle } from "../pipeline/lib/geometry.mjs";
 
 const HOUSE = rectangle(0, 0, 20, 10);
@@ -48,4 +49,26 @@ test("a spot is looked at from open ground before its wall", () => {
   assert.ok(from[1] < -7 && Math.abs(Math.hypot(from[0] - to[0], from[1] - to[1]) - 12) < 1e-9 && to === spot.at, `${from}`);
   assert.ok(lookAt(spot, (x, y) => y < 0 && x < spot.at[0] + 0.1)[0][0] < spot.at[0], "a neighbour on one side");
   assert.equal(lookAt(spot, (x, y) => y < 0 && y > -4), null, "a narrow gap");
+});
+
+test("where the survey hit the ground at the wall, the ground is held against that and not against the open ground's line", () => {
+  const seen = (hitAt) => {
+    const hits = [];
+    for (let x = -3; x < 23; x += 0.5) for (let y = -3; y < 0; y += 0.5) { const z = hitAt(-y, x); if (z != null) hits.push(x, y, z); }
+    return offHits(hits, hitIndex(hits, hits.map((_, k) => k).filter((k) => 3 * k < hits.length)));
+  };
+  const terrace = (d) => (d < 2 ? 3 : 0), flat = () => 0;
+  assert.ok(climbingGround(HOUSE, south(terrace), none).climb_m > 2, "nothing known of it");
+  const high = climbingGround(HOUSE, south(terrace), none, seen(terrace));
+  assert.ok(high.climb_m > 2 && high.survey === "hit" && high.length_m === 20, "a terrace, or the building's own dock");
+  const passage = (d) => (d < 2 ? -3 : 0);
+  assert.ok(climbingGround(HOUSE, south(passage), none).climb_m < -2, "nothing known of it");
+  assert.equal(climbingGround(HOUSE, south(passage), none, seen(passage)), null, "a real passage");
+  // A passage beside the wall filled to the level of the street: no climb by the open ground's line.
+  assert.equal(climbingGround(HOUSE, flat, none), null);
+  const buried = climbingGround(HOUSE, flat, none, seen((d) => (d < 2 ? -4 : 0)));
+  assert.ok(buried.climb_m === 4 && buried.survey === "off" && buried.length_m === 20, JSON.stringify(buried));
+  // Hit along part of the wall alone: the rest is read by the line.
+  const part = climbingGround(HOUSE, south(passage), none, seen((d, x) => (x < 5 ? passage(d) : null)));
+  assert.ok(part.survey === "none" && part.length_m < 16, JSON.stringify(part));
 });

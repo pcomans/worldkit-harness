@@ -18,11 +18,11 @@ import { mapLayers } from "./steps/map-layers.mjs";
 import { readArgs, readSite } from "./steps/read-site.mjs";
 import { readWorld } from "./steps/read-world.mjs";
 
-function read(file) {
+async function read(file) {
   using inputs = buildInputs();
   const args = [file, "--grade"];
   const run = readArgs({ args, observer: {}, command: ["node", "pipeline/terrain-scope.mjs", ...process.argv.slice(2)] });
-  const site = readSite({ run, inputs });
+  const site = await readSite({ run, inputs });
   const world = readWorld({ site });
   return scopeInputs({ site, world, layers: mapLayers({ site, world }) });
 }
@@ -30,12 +30,12 @@ function read(file) {
 const shared = (a, b) => a.filter((item) => b.includes(item));
 
 /** The scopes of edited places against the base, and what each two share. */
-export function terrainScopes(base, edited) {
-  const before = read(base);
-  const edits = edited.map((place) => {
-    const { cells, sections } = groundScope(before, read(place));
-    return { place, cells, sections: [...sections.keys()].sort() };
-  });
+export async function terrainScopes(base, edited) {
+  const before = await read(base), edits = [];
+  for (const place of edited) {
+    const { cells, sections } = groundScope(before, await read(place));
+    edits.push({ place, cells, sections: [...sections.keys()].sort() });
+  }
   const both = edits.flatMap((a, i) => edits.slice(i + 1).map((b) => ({ places: [a.place, b.place], cells: shared(a.cells, b.cells), sections: shared(a.sections, b.sections) })));
   return { base, edits, shared: both.filter(({ cells }) => cells.length) };
 }
@@ -49,7 +49,7 @@ if (import.meta.main) {
   // The steps say what they read on standard output; the answer is alone there.
   const log = console.log;
   console.log = console.error;
-  const result = terrainScopes(base, edited);
+  const result = await terrainScopes(base, edited);
   console.log = log;
   console.log(JSON.stringify(result, null, 1));
 }

@@ -9,9 +9,9 @@ import { indexOf as cellIndex } from "../lib/quad-grid.mjs";
 import { keepOffMm, tileLinesMm } from "../lib/tiles3d-write.mjs";
 import { createProjection } from "../lib/projection.mjs";
 import { round3 } from "../lib/util.mjs";
-import { AT_BUILDINGS, correctSurvey, hidesGround, lowestAlong } from "../lib/ground-at-buildings.mjs";
+import { correctSurvey, hidesGround, lowestAlong } from "../lib/ground-at-buildings.mjs";
+import { groundHits } from "../lib/ground-hits.mjs";
 import { createTerrainSurface } from "../lib/terrain-surface.mjs";
-import { BEHIND_DOORS } from "../lib/ground-behind-doors.mjs";
 import { deckWays } from "../lib/decks.mjs";
 import { aboutBlock } from "../lib/reach.mjs";
 import { findStructures } from "../lib/structures.mjs";
@@ -72,7 +72,7 @@ export function readArgs({ args, observer, command }) {
 }
 
 /** Read and validate the place, survey, map and requested grid. */
-export function readSite({ run: { args, given, gradeTolerance, recipe, out, started, assets }, inputs }) {
+export async function readSite({ run: { args, given, gradeTolerance, recipe, out, started, assets }, inputs }) {
   // --block names its cells once the place's are known (below).
   let cellsNamed = given("cells");
   const option = (name) => (name === "cells" ? cellsNamed : given(name));
@@ -237,13 +237,14 @@ export function readSite({ run: { args, given, gradeTolerance, recipe, out, star
   const about = given("block") == null ? mapFeatures : aboutBlock(mapFeatures, gridCells.map((cell) => cell.rect.map((v) => v / 1000)), deckWays(mapFeatures, findStructures(mapFeatures)).map((d) => d.feature));
   // Each building's lowest ground as the survey reads it: what a roof was measured over (roof-heights.mjs).
   const surveyBases = new Map(about.filter(hidesGround).map((f) => [f.source_key, lowestAlong(f.area, raster, projection)]));
-  // The survey's guess under the buildings, kept from the ground beside them. What is saved from it is another survey's.
-  const corrected = correctSurvey({ raster, projection, mapFeatures: about, water });
+  // The buildings' own part of the survey, kept from the ground beside them. What is saved from it is another survey's.
+  const { hits = null, reason } = await groundHits({ placePath, downloadId, origin: place.origin, footprints: about.filter(hidesGround).map((f) => f.area) });
+  const corrected = correctSurvey({ raster, projection, mapFeatures: about, hits });
   if (corrected.atFoot.size) mapFeatures = mapFeatures.map((f) => corrected.atFoot.get(f.source_key) ?? f);
   for (const [key, { line }] of corrected.atFoot) if (line) console.log(`the garage door at the end of ${key} (docs/GRADING.md): set at its ramp's foot, up to 2 m in front of its mapped place`);
-  console.log(`the survey beside buildings (docs/GRADING.md): ${corrected.moved} of its pixels moved over 0.1 m, the most ${round3(corrected.most_m)} m`);
+  console.log(`the survey beside buildings (docs/GRADING.md): ${hits ? `${corrected.beside.moved} of its pixels moved over 0.1 m, the most ${round3(corrected.beside.most_m)} m, by ${hits.length / 3} ground hits` : `left as it is (${reason})`}`);
   for (const { way, level_m, most_m } of corrected.raised) console.log(`the survey behind the garage door of ${way} (docs/GRADING.md): ${most_m ? `raised to ${round3(level_m)} m, by ${round3(most_m)} m at most` : `stands at ${round3(level_m)} m, nothing raised`}`);
-  if (observe) terrainHashes.push(createHash("sha256").update(JSON.stringify([AT_BUILDINGS, water, corrected.hiding.map((f) => f.area), ...(corrected.doors.length ? [BEHIND_DOORS, corrected.doors, corrected.roads, corrected.wet] : [])])).digest("hex"));
+  if (observe) terrainHashes.push(createHash("sha256").update(JSON.stringify([corrected.written, [...corrected.atFoot]])).digest("hex"));
   const { inPlace, elsewhere } = siteQueries({ clip, wholeLand });
   // A plan point (metres) in a grid cell built: by the lattice's lines.
   const builtIds = new Set(gridCells.map((cell) => cell.id));
@@ -258,7 +259,7 @@ export function readSite({ run: { args, given, gradeTolerance, recipe, out, star
   const startable = codes;
 
   return {
-    assets, downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, surveyBases, garageEnds: corrected.raised.map((r) => r.end), terrainHashes, cellRect, cellIndex, mapFeatures, clip,
+    assets, downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, surveyBases, garageEnds: corrected.raised.map((r) => r.end), surveyCorrected: corrected, groundSeen: corrected.ground, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
     elsewhere, wholeLand, outline, terrainClip, piers, placeCodes, lattice, seaArea, seaCodes, seaRects, gridIdAt, deckInPlace, isSea, keepOffOf, rectM, gridCells, builtIds,
     inBuilt, inPlace, codes, startable,
   };

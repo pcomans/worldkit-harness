@@ -11,8 +11,8 @@ import { readSite } from "./steps/read-site.mjs";
 import { readWorld } from "./steps/read-world.mjs";
 
 /** `fit` (null without mapped walls) is the caller's to dispose of. */
-export function solvePlace({ run, inputs, took }) {
-  const site = readSite({ run, inputs });
+export async function solvePlace({ run, inputs, took }) {
+  const site = await readSite({ run, inputs });
   const world = readWorld({ site });
   took("the place and its world read");
   const layers = mapLayers({ site, world });

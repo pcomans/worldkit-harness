@@ -2,6 +2,7 @@
 // tile of them meshed. A building is its basic massing here
 // (mass-buildings.mjs), so no building file can change the land.
 import { checkpoints } from "./lib/checkpoints.mjs";
+import { writeCorrections } from "./lib/ground-at-buildings.mjs";
 import { workerPool } from "./lib/worker-pool.mjs";
 import { chooseStarts } from "./lib/start-stretch.mjs";
 import { solvePlace } from "./solve-place.mjs";
@@ -24,7 +25,7 @@ import { groundOnStairs } from "./lib/stairs.mjs";
  * fit, whose scene is returned (null without mapped walls). */
 export async function buildLand({ run, observer, inputs, land, held, took }) {
   const done = checkpoints(process.env.WK_CHECKPOINTS);
-  const { site, world, layers, terrain, ...solved } = solvePlace({ run, inputs, took });
+  const { site, world, layers, terrain, ...solved } = await solvePlace({ run, inputs, took });
   const fit = held.use(solved.fit);
   const plans = planStructures({ site, world, layers, terrain });
   const walls = planBarriers({ site, layers, plans });
@@ -33,6 +34,7 @@ export async function buildLand({ run, observer, inputs, land, held, took }) {
   console.log(`car start: ${[...starts.keys()].join(", ") || "none: no road in this block for the car"}`);
   took("structures, barriers and decks built");
   const writer = createTileWriter({ site, plans, fit, land, observer });
+  writeCorrections(site.out, site.raster, site.surveyCorrected);
   const massing = fit && massBuildings({ site, world, layers, terrain, plans, decks });
   const pieces = placePieces({ site, world, decks });
   took("the basic massing made");

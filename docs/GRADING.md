@@ -594,31 +594,42 @@ an eighth for each edge). In a region (near a host) each triangle's ground
 is read over its area, in rows of samples no further apart than the
 survey's resolution.
 
-**The survey beside a building.** A survey from the air sees no ground
-under a building. Its bare-earth grid holds a guess there, often metres off,
-and the grid's smoothing carries the guess out through the walls: on the
-trial place open ground at 4.6 m read 5.5 to 6.5 m at a wall and over 8 m
-inside. Drawn as it is, the ground climbs the wall. So before the build
-grades anything, each pixel within 3 m outside a wall, or 2 m inside it, is held
-to within 0.4 m of the ground up to 7 m round it (`ground-at-buildings.mjs`).
-That ground is a plane fitted to the pixels round it, each trusted the more
-the farther it lies from any wall, so a hillside keeps its slope up to the
-wall and in a narrow alley the middle decides. The plane's slope counts as far as
-it fits those pixels, up to 45°. Where a hill starts at the wall itself, the survey's climb
-cannot be told from its guess, and part of the hill is taken for it: a known limit.
-Nor can the foot of a steep hill be told from a retaining wall's face smeared into a slope:
-a wall about 3 m from a building lifts or lowers the yard between them by up to 1.6 m. A building open beneath (a
-roof on posts, a raised base) or underground hides nothing and changes
-nothing. The survey smears a shore into a
-slope, so within 2.5 m of ground below the drawn water level it is left as it is and
-nothing is read from it: a quay keeps its height, with any climb at its
-walls. Dry ground that low is left too, a known limit. Of
-two levels parted by a step the one farther from the wall counts: a dry
-terrace under 3 m wide between a wall and a drop is lowered with it, a known
-limit. The build prints how many pixels moved and the most. The survey's file
+**The survey beside a building.** A survey's bare-earth grid is drawn
+between the points where its laser hit the ground (class 2 of its point
+cloud). Beside a wall those hits are right. But some hits are a building's own: the deck, dock or podium it
+stands on, taken for ground. Where that reaches past the mapped outline, which is
+off by up to 2.5 m, the grid carries its height down to the street over a metre
+or two, and the ground climbs the wall. So before the build grades anything it reads the hits within 8 m of
+every wall (`ground-hits.mjs`) and leaves out the building's own
+(`ground-at-buildings.mjs`): those up to 2.5 m outside a wall, on a surface
+that goes on inside at the same height, ends in a step, and hardly goes on past those 2.5 m
+(at most 15 % of the hits there are as high), with what is left of that surface's edge;
+and those inside that lie over a step from the ground outside.
+The pixels up to 5 m outside the wall and 2 m inside it that such a hit reached are drawn again from the ground hits
+round them. **Every other pixel stays as surveyed.** A terrace, a dug
+passage or a cliff at a wall is real where the laser hit it, and holding the
+ground at a wall to a plane through the ground farther out buried or flattened them.
+
+What this does not know. A surface no more than 2.5 m wide between a wall and a drop, level with
+the building's own floor, is taken for the building's even where it is a real terrace.
+A ledge that narrow at another height than the floor stays, and is drawn as steep ground.
+Under a deck, a dense hedge or a roof's edge the laser hit nothing, and the
+grid's straight line between the nearest hits stays: no better guess is known. (Hidden hits were guessed worse by a plane or
+by smoothing than by that line.) The build lists such a spot where the line climbs the wall.
+A building open beneath (a roof on posts, a raised base) or underground hides
+nothing and changes nothing.
+
+A dock under a roof, with no hit inside to tell it by, stays too, and so does a deck that reaches 3 m or more past the outline:
+the build lists both (`ground_on_wall`), for a hit does not tell them from a terrace.
+
+The levels of an EPT are read until its points lie 0.6 m apart. A
+cloud that lies over 0.2 m off the terrain is another survey's, and stops the build. A place without a
+fetched point cloud keeps its survey as it is, and the build says so. The build
+prints how many pixels moved and the most, and keeps each in
+`survey-corrected.json`, from which the tools that hold a build against the
+survey correct it the same way. The survey's file
 is not changed: the mapped walls' fit and the derive steps read it as it is,
-and a measured roof is checked against it (docs/HEIGHTS.md). The tools that
-hold a build against the survey correct it the same way.
+and a measured roof is checked against it (docs/HEIGHTS.md).
 
 **The survey behind a garage's door.** A ramp dug below the street ends at its
 door, and the ground over the garage starts right behind it. The survey smears
@@ -1867,16 +1878,21 @@ build computes elsewhere. Eleven kinds, for now:
   dug out beside it), and one the sidewalk's end lies in.
 - `ground_on_wall`: a building whose ground as drawn climbs its wall, or
   falls away from it, by 1 m or more over 4 m of the wall or longer
-  (climbing-ground.mjs), id `ground_on_wall:<building>`. Read at the wall and
+  (climbing-ground.mjs), id `ground_on_wall:<building>`. Where the survey hit
+  the ground at the wall (three hits or more within 1 m), the drawn ground is held against
+  those hits. Off them, a passage filled level with the street say, `survey` is `off`, the size is how far the ground lies
+  off the nearest hit in height, and the cause is the build's own: a road's blend, a wall's fit, or the correction above.
+  At their height, low ground is real and no item. High ground may be a terrace or the building's own dock,
+  and hits do not tell which: it is held against the open ground as below, with `survey` `hit`.
+  Where the survey hit nothing there, the ground is read at the wall and
   twice farther out, 3.5 and 6.5 m: the two give the slope the ground has
   there, so a hillside is none; past a slope of 1 in 2, which may be a
   step (a quay's edge) as well as a hill, the ground at the wall need only
   fit one of the two, or, under a hill that rises from the wall, lie between
   them, as a yard cut into it does. Not found, so: a pit at a wall that faces
-  a step 3.5 to 6.5 m out, no deeper than about the step is high. Size, how far the ground at the
-  wall lies off that line. The survey beside a building is corrected before
-  anything is graded (above), so what is left has another cause: a guess that
-  reaches farther out, a road's blend, a wall nobody mapped. Not read where
+  a step 3.5 to 6.5 m out, no deeper than about the step is high. `survey` is `none`, the size is how far
+  the ground at the wall lies off that line, and nobody knows from the data whether it is wrong:
+  only a dated photo tells. That reading is not made where
   another building or water lies within 6.5 m.
 - `ground_on_stairs`: a flight built (docs/STRUCTURES.md, Stairs) with the
   finished ground more than 0.3 m over its treads on 0.5 m² or more, id

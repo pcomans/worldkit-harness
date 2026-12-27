@@ -3,7 +3,7 @@
 // building to how the land was made. The folder holds:
 //   tiles/              the land's tiles (land-tiles.mjs)
 //   land                HANDED as plain data
-//   walls.json, fit.json  what the land's steps wrote beside the world
+//   walls.json, fit.json, survey-corrected.json  what the land's steps wrote beside the world
 // It is kept as the last of the land's checkpoints (checkpoints.mjs), whose
 // folder says what it was made from. Without that folder it goes with the build.
 import { execFileSync } from "node:child_process";
@@ -55,7 +55,7 @@ const HANDED = {
     "maxMove", "structureItems", "wallItems", "deckSmears", "patchGround", "coveredItems", "movedItems", "groundItems", "holeItems", "climbItems", "stairItems", "groundOf", "sizeBeforeOf",
   ],
 };
-const WRITTEN = ["walls.json", "fit.json"];
+const WRITTEN = ["walls.json", "fit.json", "survey-corrected.json"];
 
 // v8 writes a field no loop sees, or a class's object, as if it had none: refused here, by where it is.
 function plain(value, path, seen = new Set()) {
