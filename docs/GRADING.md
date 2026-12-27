@@ -605,8 +605,13 @@ or two, and the ground climbs the wall. So before the build grades anything it r
 every wall (`ground-hits.mjs`) and leaves out the building's own
 (`ground-at-buildings.mjs`): those up to 2.5 m outside a wall, on a surface
 that goes on inside at the same height, ends in a step, and hardly goes on past those 2.5 m
-(at most 15 % of the hits there are as high), with what is left of that surface's edge;
-and those inside that lie over a step from the ground outside.
+(at most 15 % of the hits there are as high), with what is left of that surface's edge.
+That floor is looked for up to 8 m round the hit. Where the laser hit next to nothing of it, as under most
+towers, a strip at the wall counts too if it is level (four in five of its hits within 0.2 m) and stands over open, even ground
+(20 hits or more, within 1.5 m of each other), and hardly any ground within 8 m lies as high (5 % of the hits): a podium on a street,
+and not a terrace between houses on a hill or round a tower. Nor may the strip lead out past the outline's error within 12 m, followed
+from hit to hit: a narrow footpath in front of houses, over a street, does.
+Left out as well are those inside that lie over a step from the ground outside.
 The pixels up to 5 m outside the wall and 2 m inside it that such a hit reached are drawn again from the ground hits
 round them. **Every other pixel stays as surveyed.** A terrace, a dug
 passage or a cliff at a wall is real where the laser hit it, and holding the
@@ -614,6 +619,7 @@ ground at a wall to a plane through the ground farther out buried or flattened t
 
 What this does not know. A surface no more than 2.5 m wide between a wall and a drop, level with
 the building's own floor, is taken for the building's even where it is a real terrace.
+So is a level ledge that narrow over a flat street, where nothing was hit inside.
 A ledge that narrow at another height than the floor stays, and is drawn as steep ground.
 Under a deck, a dense hedge or a roof's edge the laser hit nothing, and the
 grid's straight line between the nearest hits stays: no better guess is known. (Hidden hits were guessed worse by a plane or
@@ -621,7 +627,7 @@ by smoothing than by that line.) The build lists such a spot where the line clim
 A building open beneath (a roof on posts, a raised base) or underground hides
 nothing and changes nothing.
 
-A dock under a roof, with no hit inside to tell it by, stays too, and so does a deck that reaches 3 m or more past the outline:
+A deck that reaches 3 m or more past the outline stays, and so does one beside a street that climbs past its height:
 the build lists both (`ground_on_wall`), for a hit does not tell them from a terrace.
 
 The levels of an EPT are read until its points lie 0.6 m apart. A

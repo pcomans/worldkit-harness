@@ -27,7 +27,12 @@ for (const mapped of [false, true])
           .replace(/<way id="9[2-8]">[^]*?<\/way>/g, "")
           .replace(/(<way id="71">[^]*?k="highway" v=")residential/, "$1motorway_link"),
       );
-      // Put the marked crossing beyond the low deck at x=23 on the south side.
+      // A low footbridge over the south sidewalk alone at x=23, and the marked crossing beyond it.
+      const low = [44, 55].map((y, i) => {
+        const [lon, lat] = PROJECTION.toLonLat([23, y]);
+        return `<node id="${9810 + i}" lat="${lat}" lon="${lon}"/>`;
+      });
+      const footbridge = '<way id="9810"><nd ref="9810"/><nd ref="9811"/><tag k="highway" v="footway"/><tag k="bridge" v="yes"/><tag k="layer" v="1"/></way>';
       // The two checks below cover both the obstruction and the open crossing.
       const crossingEnds = [52, 68].map((y, i) => {
         const [lon, lat] = PROJECTION.toLonLat([34, y]);
@@ -35,9 +40,9 @@ for (const mapped of [false, true])
       });
       const crossing = '<way id="9800"><nd ref="9800"/><nd ref="9801"/><tag k="highway" v="footway"/><tag k="footway" v="crossing"/></way>';
       writeFileSync(map, readFileSync(map, "utf8")
-        .replace("<way ", crossingEnds.join("\n") + "\n<way ")
+        .replace("<way ", [...crossingEnds, ...low].join("\n") + "\n<way ")
         .replace('<tag k="name" v="Test Street"/>', '$&<tag k="sidewalk" v="both"/>')
-        .replace("</osm>", crossing + "\n</osm>"));
+        .replace("</osm>", crossing + footbridge + "\n</osm>"));
       if (!mapped) {
         // A low fence crosses below the deck at the future pier site.
         const ends = [114, 126].map((y, i) => {

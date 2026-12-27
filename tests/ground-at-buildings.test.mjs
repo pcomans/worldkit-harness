@@ -68,14 +68,35 @@ test("a deck a little farther out than an outline is off does not leave its edge
   for (let x = 9.25; x < 12; x += 0.5) assert.ok(after.at(x, 20) < 5.1, `${x}: ${after.at(x, 20)}`);
 });
 
+test("a podium's edge is the building's where the laser hit little or nothing under the house", () => {
+  const street = (x) => 5 + 0.02 * x, steep = (x) => 1 + 0.25 * x, past = (x, y) => off(x, y) < 1.7;
+  const podiums = {
+    "nothing under the house": (x, y) => (off(x, y) === 0 ? null : past(x, y) ? 9 : street(x)),
+    "its floor hit 5 m in alone": (x, y) => (off(x, y) === 0 ? (Math.min(x - 14, 26 - x, y - 14, 26 - y) > 5 ? 9 : null) : past(x, y) ? 9 : street(x)),
+    "its floor hit 5 m in, on a steep street": (x, y) => (off(x, y) === 0 ? (Math.min(x - 14, 26 - x, y - 14, 26 - y) > 5 ? 9 : null) : past(x, y) ? 9 : steep(x)),
+    "nothing hit just before its edge": (x, y) => (off(x, y) === 0 ? 9 : off(x, y) < 0.7 ? 9 : off(x, y) < 2.3 ? null : street(x)),
+  };
+  for (const [what, hitAt] of Object.entries(podiums)) {
+    const { before, after } = done(hitAt), ground = what.includes("steep") ? steep : street;
+    assert.ok(before.at(13.75, 20) > 7, `${what}: the survey's own climb: ${before.at(13.75, 20)}`);
+    for (const [x, y] of [[13.75, 20], [12.75, 17], [20, 26.25], [26.75, 20]]) assert.ok(Math.abs(after.at(x, y) - ground(x)) < 0.6, `${what}: ${x}, ${y}: ${after.at(x, y)}`);
+  }
+});
+
 test("ground the laser hit at a wall stays as surveyed, whatever its shape", () => {
   const grounds = {
     "a terrace 4 m wide": (x, y) => (off(x, y) === 0 ? null : off(x, y) < 4 ? 8 : 5),
     "a terrace that goes on under the house": (x, y) => (off(x, y) < 4 ? 8 : 5),
-    "a ledge 1.5 m wide": (x, y) => (off(x, y) === 0 ? null : off(x, y) < 1.5 ? 7 : 5),
+    "a ledge 1.5 m wide at another height than the floor": (x, y) => (off(x, y) === 0 ? 7.7 : off(x, y) < 1.5 ? 7 : 5),
+    "a ledge over a steep hillside": (x, y) => (off(x, y) === 0 ? null : off(x, y) < 1.5 ? 9 : 6 - off(x, y)),
+    "a terrace round a tower, wide elsewhere": (x, y) => (off(x, y) === 0 ? null : off(x, y) < (y > 15 && y < 25 ? 1.5 : 6) && x < 14 ? 9 : 5),
+    "a terrace the laser saw in pieces, wide elsewhere": (x, y) => (off(x, y) === 0 || Math.abs(Math.abs(y - 20) - 5.5) < 0.8 ? null : off(x, y) < (y > 15 && y < 25 ? 1.5 : 6) && x < 14 ? 9 : 5),
+    "a narrow footpath over a street, wide past the house": (x, y) => (off(x, y) === 0 ? null : x > 12.4 && x < 14 && y > 17 ? 9 : 5),
+    "a ledge with little seen past it": (x, y) => (off(x, y) === 0 ? null : off(x, y) < 1.5 ? 9 : (off(x, y) < 2.9 && (x + y) % 1 < 0.5) || off(x, y) > 7 ? 5 : null),
+    "a path that climbs along the wall": (x, y) => (off(x, y) === 0 ? null : off(x, y) < 1.5 ? 7 + 0.15 * (x + y) : 5),
     "a passage 2 m wide, dug 5 m down": (x, y) => (off(x, y) === 0 ? null : off(x, y) < 2 ? 0 : 5),
     "a hill as steep as earth stands": (x) => Math.max(0, x - 4),
-    "a quay 2 m wide": (x, y) => (off(x, y) === 0 ? null : x > 12 ? 4 : 0),
+    "a quay 2 m wide": (x, y) => (off(x, y) === 0 || x < 12 ? null : 4),
   };
   for (const [what, hitAt] of Object.entries(grounds)) {
     const { before, after, moved } = done(hitAt);

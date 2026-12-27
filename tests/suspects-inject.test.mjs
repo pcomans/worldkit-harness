@@ -124,11 +124,11 @@ test("faults injected into the drawn tiles each come out, with their own numbers
 
   const faulty2 = join(dir, "a", "faulty2");
   cpSync(out, faulty2, { recursive: true });
-  const distance = ([x,,z]) => Math.hypot(x - 21, z + 95);
+  const distance = ([x,,z]) => Math.hypot(x - 21, z + 25);
   const surveyOffset = ([x,,z]) => Math.hypot(x - Math.round(x), z - Math.round(z));
   const peak = treeTiles(out, {projection:PROJECTION}).flatMap(tile => tile.triangles)
     .filter(t => t.kind === "ground" && !t.key?.startsWith("road:"))
-    .flatMap(t => t.points).filter(p => distance(p) < 2 && Math.abs(p[2]+95)<1).sort((a,b) => surveyOffset(a)-surveyOffset(b))[0];
+    .flatMap(t => t.points).filter(p => distance(p) < 2 && Math.abs(p[2]+25)<1).sort((a,b) => surveyOffset(a)-surveyOffset(b))[0];
   assert.ok(peak, "a terrain vertex beside w5");
   const LATER = [
     { op: "raise", x: 125, z: -115, r: 9, dh: 9, skipKeys: ["road:"] }, // ground 9 m up over a flat survey, through the 6 m shed w11
@@ -161,7 +161,7 @@ test("faults injected into the drawn tiles each come out, with their own numbers
   assert.ok(barriers.measured[0] === cut.id && barriers.unmeasured.includes(gap(third)[0].id), "the measured fault first, the flags after it");
   // The ground fault beside the deck: kept with its numbers, ranked, marked
   // less sure, and listed by its size with the sure one far from it.
-  const deck = members(third, (m) => m.kind === "ground_off_survey" && near(m, 21, -95, 4));
+  const deck = members(third, (m) => m.kind === "ground_off_survey" && near(m, 21, -25, 4));
   assert.ok(deck.some((m) => m.suspect.class === "ranked" && m.suspect.less_sure?.deck === "w5" && Math.abs(m.size_m - 2) < 0.15), JSON.stringify(deck.map((m) => [m.size_m, m.suspect.less_sure])));
   const sure = members(third, (m) => m.kind === "ground_off_survey" && near(m, 100, -185, 4));
   assert.ok(sure.some((m) => m.suspect.class === "ranked" && !m.suspect.less_sure && Math.abs(m.size_m - 3) < 0.15), JSON.stringify(sure.map((m) => m.size_m)));

@@ -24,8 +24,10 @@ export const AT_BUILDINGS = Object.freeze({
   within_m: 1,
   // Heights this near each other are one surface,
   same_m: 0.5,
-  // looked for this far round a hit.
+  // looked for this far round a hit,
   round_m: 4,
+  // and this far for the building's floor, which the laser seldom hits near its edge.
+  floor_m: 8,
   // A step: over same_m, and steeper than earth stands.
   steepest: 1,
   // Pixels are drawn again up to this far outside a wall and inside it,
@@ -38,17 +40,26 @@ export const AT_BUILDINGS = Object.freeze({
 const FEW = 4;
 // At most this share of the hits past the outline's own error may go on at a deck's height.
 const GOES_ON = 0.15;
+// A podium's edge with no floor hit behind it: this share of the strip at the wall lies within LEVEL_M of one height,
+const MOSTLY = 0.8, LEVEL_M = 0.2;
+// at least so many hits past it lie within EVEN_M of each other (a street, not a slope with terraces),
+const OPEN = 20, EVEN_M = 1.5;
+// and at most this share of those up to floor_m away lie at its height: a tower's terrace is wide somewhere.
+const WIDE = 0.05;
+// Nor does the strip, followed from hit to hit (this far apart, this much up or down) for so many metres, lead out past
+// the outline's error: a narrow footpath over a street does.
+const HIT_M = 1, RISE_M = 0.2, FOLLOW_M = 12;
 // A surface known for a building's is its own this far on.
 const SPREAD_M = 1.5;
 // A surface ends where a lower one lies this near.
-const END_M = 1.5;
+const END_M = 2;
 // The grid is spoilt where a building's hit is no more than this farther than one on the ground.
 const MARGIN_M = 1.5;
 // The grid and the hits are one survey: half of all pixels lie this near the hits on them.
 const AGREE_M = 0.2;
 
 // From a pixel to a hit, along that hit's surface to what tells whose it is, and from there to a wall.
-export const AT_BUILDINGS_REACH_M = AT_BUILDINGS.from_m + MARGIN_M + SPREAD_M + AT_BUILDINGS.round_m + END_M + AT_BUILDINGS.from_m;
+export const AT_BUILDINGS_REACH_M = AT_BUILDINGS.from_m + MARGIN_M + SPREAD_M + Math.max(AT_BUILDINGS.floor_m, FOLLOW_M) + END_M + AT_BUILDINGS.from_m;
 
 /** The buildings that hide the ground under them from a survey: drawn, and not open beneath. */
 export const hidesGround = ({ area, tags }) => area != null && tags.building != null && tags.building !== "no" && !openBeneath(tags) && !belowGround(tags)?.underground;
@@ -162,9 +173,10 @@ export function hitIndex(hits, kept) {
  * hits ([x, y, z, ...], plan metres). A hit outside a wall is the
  * building's own when it lies on a surface that goes on inside at the same
  * height, ends in a step, and does not go on past what an outline is off by.
+ * Where nothing was hit inside, a level strip over open, even ground is it too.
  */
 export function partHits(hits, toWall) {
-  const { outline_m, within_m, same_m, round_m, steepest } = AT_BUILDINGS;
+  const { outline_m, within_m, same_m, round_m, floor_m, steepest } = AT_BUILDINGS;
   const count = hits.length / 3, off = new Float32Array(count), all = [], away = [];
   for (let k = 0; k < count; k += 1) { off[k] = toWall(hits[3 * k], hits[3 * k + 1]); (off[k] === FAR ? away : all).push(k); }
   const z = (k) => hits[3 * k + 2], spot = (k) => [hits[3 * k], hits[3 * k + 1]];
@@ -174,15 +186,35 @@ export function partHits(hits, toWall) {
   const close = all.filter((k) => off[k] > 0 && off[k] <= outline_m);
   for (const k of close) index.near(...spot(k), END_M, (q, d) => { if (off[q] > off[k] && z(k) - z(q) > same_m + steepest * d) ends[k] = 1; });
   const drops = hitIndex(hits, close.filter((k) => ends[k]));
+  const leadsOut = (from) => {
+    const seen = new Set([from]), [x, y] = spot(from);
+    let out = 0;
+    for (const p of seen) {
+      index.near(...spot(p), HIT_M, (q) => {
+        if (seen.has(q) || off[q] <= 0 || Math.abs(z(q) - z(p)) > RISE_M || Math.hypot(hits[3 * q] - x, hits[3 * q + 1] - y) > FOLLOW_M) return;
+        seen.add(q);
+        if (off[q] > outline_m) out += 1;
+      });
+      if (out >= FEW) return true;
+    }
+    return false;
+  };
   const sure = close.filter((k) => {
-    let [end, floor, level, past, on] = [false, 0, 0, 0, 0];
-    const same = (q) => Math.abs(z(q) - z(k)) < same_m;
+    let [end, past, on, strip, flat, low, high] = [false, 0, 0, 0, 0, Infinity, -Infinity], [around, wide] = [0, 0];
+    const same = (q) => Math.abs(z(q) - z(k)) < same_m, near = { floor: 0, level: 0 }, far = { floor: 0, level: 0 };
     drops.near(...spot(k), round_m, (q) => { end ||= same(q); });
     if (!end) return false;
-    index.near(...spot(k), round_m, (q) => {
-      if (off[q] <= -within_m) { floor += 1; level += same(q); } else if (off[q] > outline_m) { past += 1; on += z(q) > z(k) - same_m; }
+    index.near(...spot(k), floor_m, (q, d) => {
+      const up = z(q) - z(k);
+      if (off[q] > outline_m) { around += 1; wide += same(q); }
+      if (off[q] <= -within_m) for (const seen of d <= round_m ? [near, far] : [far]) { seen.floor += 1; seen.level += same(q); }
+      else if (d > round_m) return;
+      else if (off[q] > outline_m) { past += 1; if (up > -same_m) on += 1; else { low = Math.min(low, z(q)); high = Math.max(high, z(q)); } }
+      else if (off[q] > 0 && up > -2 * same_m) { strip += 1; flat += Math.abs(up) < LEVEL_M; }
     });
-    return level >= FEW && level >= floor / 2 && past >= FEW && on <= past * GOES_ON;
+    if (past < FEW || on > past * GOES_ON) return false;
+    if ([near, far].some(({ floor, level }) => level >= FEW && level >= floor / 2)) return true;
+    return far.floor < FEW && strip >= FEW && flat >= strip * MOSTLY && past >= OPEN && high - low < EVEN_M && wide <= around * WIDE && !leadsOut(k);
   });
   // The rest of that surface: few hits inside are near its far edge, and a street may climb past its end.
   const own = new Uint8Array(count);
