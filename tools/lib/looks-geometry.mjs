@@ -48,9 +48,11 @@ export function previewLook(inputs, key, look) {
   const tree = { lookFiles: { [key]: "look.json" }, buildingFolders: new Map([[key, { folder: key }]]), heightDeclarations: {} };
   const world = { tree, heights, roofShapes: roofShapes ?? { entries: new Map() }, roofChoices: new Map(), pieces: [] };
   const files = resolveBuildingFiles({ site, world, layers, readRecord: () => look });
-  shapeBuildings({ site, world, layers, files, terrain: { nearSurface: surface }, plans: { groundHeight: surface.elevationAt } });
+  let generated;
+  const onDressed = (id, made) => { if (id === key) generated = made; };
+  shapeBuildings({ site, world, layers, files, terrain: { nearSurface: surface }, plans: { groundHeight: surface.elevationAt }, onDressed });
   return {
-    generated: files.fileBuildings.get(key).generated,
+    generated,
     roof: world.roofChoices.get(key),
     ground: surface.evidence,
   };

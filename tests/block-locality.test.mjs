@@ -37,12 +37,13 @@ const house = (key, x) => {
 
 test("both blocks give a building on their border the same guessed front, however far off the one it is taken from", () => {
   const x = TILE - 6, ring = [[x - 6, 100], [x + 6, 100], [x + 6, 120], [x - 6, 120]];
-  const from = (metres) => both((held) => inferredLook(house("w1", x), { ring, stands_on: "ground" }, [house("w2", x + metres)].filter((h) => held(h.at))).from);
+  const from = (metres) => both((held) => inferredLook(house("w1", x), { ring, stands_on: "ground" }, [painted("w2", x + metres)].filter((h) => held(h.at)), { white: 2, green: 1 })).map(({ from: key, look }) => key && `${key} ${look.walls.body.colour}`);
+  const painted = (key, at) => { const h = house(key, at); h.answers.wall_material.body.pick = ["wood_siding"]; h.answers.wall_colour.body.pick = ["navy"]; return h; };
   for (let metres = 20; metres <= 400; metres += 10) {
     const [west, east] = from(metres);
     assert.equal(west, east, `a dressed building ${metres} m away`);
   }
-  assert.deepEqual(from(50), ["w2", "w2"], "one near enough is still taken");
+  assert.ok(from(50)[0]?.startsWith("w2 "), "one near enough is still taken");
 });
 
 const road = (key, line, width = 6) => ({ feature: { source_key: key, line, tags: { highway: "residential" } }, road_class: "vehicle", width_m: width, parts: ribbonParts(line, width, key) });

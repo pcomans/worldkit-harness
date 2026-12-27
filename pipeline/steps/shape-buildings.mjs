@@ -11,7 +11,7 @@ import { mappedSupport } from "../lib/piers.mjs";
 import { LEVELS } from "../lib/slice.mjs";
 import { round3 } from "../lib/util.mjs";
 import { squareOfPoints } from "../lib/world-tree.mjs";
-import { INFERRED_LOOK, inferredLook, mayHaveFront } from "../lib/inferred-look.mjs";
+import { INFERRED_LOOK, inferredLook, mayHaveFront, sharesOf } from "../lib/inferred-look.mjs";
 import { outlineDigest } from "../lib/roof-heights.mjs";
 import { chooseLookRoof, chooseRoof } from "../lib/roof-shapes.mjs";
 import { shapeMasses } from "./mass-buildings.mjs";
@@ -31,8 +31,10 @@ export function lookNeighbourhood(footprint) {
 }
 
 /** Dress the masses (mass-buildings.mjs) in the building files: the heroes,
- * the family members, the looks and the looks inferred for the rest. */
-export function shapeBuildings({ site, world, layers, files: { fileBuildings }, terrain, plans }) {
+ * the family members, the looks and the looks inferred for the rest.
+ * `onDressed(key, generated)` is given what the generator made of each look,
+ * which is not kept. */
+export function shapeBuildings({ site, world, layers, files: { fileBuildings }, terrain, plans, onDressed = null }) {
   const { projection, mapFeatures, piers, clip } = site;
   const { roofShapes, roofChoices } = world;
   const { partsNotDrawn, partShapes, allBuildings, openingsPlanned } = layers;
@@ -67,6 +69,7 @@ export function shapeBuildings({ site, world, layers, files: { fileBuildings }, 
     const byKey = new Map(allBuildings.map((b) => [b.feature.source_key, b]));
     const dressed = [...fileBuildings.values()].filter((f) => f.look)
       .map((f) => ({ ...sizeOf(byKey.get(f.key)), answers: f.answers, written: f.look.written, snapshot: f.look.key.snapshot }));
+    const shares = sharesOf(site.place, dressed);
     const hosts = new Set([...partsNotDrawn.values()].map((p) => p.host));
     const supportOf = mappedSupport(mapFeatures);
     for (const b of allBuildings) {
@@ -82,7 +85,7 @@ export function shapeBuildings({ site, world, layers, files: { fileBuildings }, 
       const ring = openRing(mapped[0][0]);
       const courtyards = mapped[0].slice(1).map(openRing);
       try {
-        const { look, from } = inferredLook(size, { ring, courtyards, stands_on: support.stands_on }, dressed);
+        const { look, from } = inferredLook(size, { ring, courtyards, stands_on: support.stands_on }, dressed, shares);
         const fit = fitCheck({ key: look.key, fit: { ...look.fit, members: [] } }, { map_id: key, snapshot: "unknown", outline: ring, courtyards, members: [], stands_on: support.stands_on });
         if (!fit.fits) throw new Error(fit.failures.join("; "));
         fileBuildings.set(key, { key, folder: null, raw: null, building: null, fit, members: [], middle: size.at, footprint: b.footprint, drawn: b.drawn, square: squareOfPoints(projection, mapped[0][0]), look, inferred: { from }, ring, stands_on: support.stands_on, tags });
@@ -263,7 +266,11 @@ export function shapeBuildings({ site, world, layers, files: { fileBuildings }, 
           ? (east, north) => groundHeight(east, north) - base.elevation_m : null;
         const prepared = prepareLook(f.look, massing, { gable, groundAt, mapMembers: f.members });
         const surfaces = farSurfaces(prepared.generated, lookBandsOf.get(f.key)?.bands ?? null);
-        Object.assign(f, prepared, { surfaces, gable });
+        onDressed?.(f.key, prepared.generated);
+        // Only what later steps read: the generated file and its other forms
+        // take most of the memory, and a block holds thousands of looks.
+        const { solids, fit, building, generated } = prepared;
+        Object.assign(f, { solids, fit, building: { fit: building.fit }, generated: { report: generated.report }, surfaces, gable });
         lookListedOf.set(f.key, listed);
       } catch (error) {
         if (f.inferred) {

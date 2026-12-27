@@ -283,6 +283,13 @@ const GLAZING = { d: 0.3, ring: 0, pier: 0.02, bay_m: 6, pier_m: 0.6, sill_m: 0.
 const CURTAIN_BAY_M = 1.5;
 const SASH_HEIGHT_M = 0.06;
 const DIVIDER_WIDTH_M = 0.06;
+// A window's frame round its glass: how wide it shows, and how far its two
+// upright bars stand in front of the glass. Guesses.
+const WINDOW_FRAME_M = 0.08;
+const WINDOW_FRAME_DEPTH_M = 0.03;
+// A building whose frames would take more triangles than this (a large round
+// tower) is drawn without them.
+const WINDOW_FRAME_TRIANGLES = 10000;
 const MULLION_M = 0.08;
 const RIBBON_MULLION_M = 0.06;
 // Ribbon mullions and the bar between paired panes project from the glass.
@@ -335,8 +342,8 @@ export const COVERAGE = Object.freeze({
   "window_panes.few_lights": no("later, as a glass texture: geometry would cost too many triangles"),
   "window_panes.small_pane_grid": no("later, as a glass texture: geometry would cost too many triangles"),
   "window_panes.none": yes("no windows"),
-  "frame_colour.dark": yes("the swatch of mullions, strip spandrels and pane divisions"),
-  "frame_colour.light": yes("the swatch of mullions, strip spandrels and pane divisions"),
+  "frame_colour.dark": yes("the swatch of the frames round windows, mullions, strip spandrels and pane divisions"),
+  "frame_colour.light": yes("the swatch of the frames round windows, mullions, strip spandrels and pane divisions"),
   "frame_colour.coloured": no("cut until the catalogue gives a tone: no hue is given"),
   "frame_colour.none": yes("no frames"),
   ...Object.fromEntries(["ordinary", "tinted_blue_green", "dark_tinted", "bronze_gold", "mirror"].map((id) => [`glass_look.${id}`, yes("the glass swatch (flat colour; roughness is slice 2a)")])),
@@ -1163,7 +1170,7 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
     : !palette.glass[glassLook] ? "no glass swatch for the pane division"
     : framePick === "coloured" ? "no hue given for the frame"
     : !paneFrame ? "no light or dark frame swatch for the pane division" : null;
-  let sashDrawn = false, pairedDrawn = false;
+  let sashDrawn = false, pairedDrawn = false, framesDrawn = false;
   // The arrangements with frame geometry in the frame colour: mullions
   // (ribbon, curtain wall) and set-back spandrels (vertical strips).
   const mullioned = drawnArrangements.has("ribbon") || drawnArrangements.has("curtain_wall") || drawnArrangements.has("vertical_strips");
@@ -1409,6 +1416,11 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
     else tiers.push({ sig, zone: s.zone, vertical: s.vertical, storeys: [i] });
   });
 
+  // Separate windows get a frame round their glass, in every zone: two cuts
+  // a row round the core and two bars a column. A band of glass has its
+  // mullions instead, a storefront its piers.
+  const canFrame = (tier) => tier.vertical !== "glazing" && ["punched", "grid_infill"].includes(Z[tier.zone].arrangement) && Boolean(paneFrame && palette.glass[glassLook]);
+
   // ---- geometry ----
   const offPoint = (k, s, o) => add(add(P[k], mul(T[k], s)), mul(N[k], o));
   const join = (k, p, q) => {
@@ -1453,6 +1465,10 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
     }
     return kept.sort((a, b) => a - b);
   })();
+  // About what the frames cost: the rings follow `keep`.
+  const frameTriangles = tiers.filter(canFrame).reduce((sum, { storeys: rows }) => sum + 4 * rows.length * keep.length + 24 * plan2[rows[0]].runs.flat().length, 0);
+  const framed = (tier) => frameTriangles <= WINDOW_FRAME_TRIANGLES && canFrame(tier);
+  if (frameTriangles > WINDOW_FRAME_TRIANGLES) listed.push({ what: "window frames", reason: `left out: they would take ${frameTriangles} triangles, over ${WINDOW_FRAME_TRIANGLES}` });
   mark("ring_simplify_m", RING_SIMPLIFY_M, "guess: the frame's rings and the core follow the outline within this along runs of short facets, never outside it");
   const simplified = keep.length < n;
   // A loop of the kept vertices, each chord offset as the edge it starts.
@@ -1600,22 +1616,29 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
     const core = meshBuilder(along);
     // A tier can span zones. Centre on each surviving body band, even
     // when a member was clipped. The same piers mask glass and rails.
+    // With frames the glass starts and ends inside each band: what lies
+    // between two rows of glass is one strip in the frame's colour, its
+    // middle behind the spandrel.
     const cuts = [];
     let sashH = 0;
-    if (open && panes === "sash" && !paneReason) {
-      for (const s of ss) {
-        if (s.zone !== "body" || s.vertical === "glazing" || !s.band) continue;
+    const frames = open && framed(tier);
+    for (const s of open ? ss : []) {
+      if (!s.band) continue;
+      const sash = panes === "sash" && !paneReason && s.zone === "body" && s.vertical !== "glazing";
+      if (frames) cuts.push(r4(s.band[0] + WINDOW_FRAME_M));
+      if (sash) {
         const lo = r4((s.band[0] + s.band[1] - SASH_HEIGHT_M) / 2);
         const hi = r4(lo + SASH_HEIGHT_M);
         cuts.push(lo, hi);
         sashH += hi - lo;
+        sashDrawn = true;
       }
-      if (cuts.length) sashDrawn = true;
+      if (frames) cuts.push(r4(s.band[1] - WINDOW_FRAME_M));
     }
     core.prism(coreClean.points, courts, z0, z1, (r, seg, strip) => {
       if (r > 0) return wall;
       if (!runOpen[runOf[coreClean.tags[seg]]]) return wall;
-      return strip % 2 ? paneFrame : glass;
+      return strip % 2 === (frames ? 0 : 1) ? paneFrame : glass;
     }, top, wall, cuts);
     // The far mix: front-face areas per swatch, per run.
     const areas = new Map();
@@ -1624,6 +1647,7 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
     const pairedBands = open && panes === "paired" && !paneReason
       ? ss.filter(s => s.band && (s.zone === "body" || (s.zone === "top" && look.part.answers.window_arrangement.top.pick[0] === "same_as_body")))
       : [];
+    const dividerW = pairedBands.length ? DIVIDER_WIDTH_M : 0;
     const dividerArea = DIVIDER_WIDTH_M * pairedBands.reduce((sum, s) => sum + s.band[1] - s.band[0], 0);
     const bandH = open ? bands.reduce((s, [lo, hi]) => s + hi - lo, 0) : 0;
     const ringH = z1 - z0 - bandH;
@@ -1637,7 +1661,8 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
       addArea(ringSwatch, len * ringH);
       const list = perRun[r];
       const glassW = list.reduce((s, o) => s + o.to - o.from, 0);
-      const frameArea = glassW * sashH + list.length * dividerArea;
+      const rows = ss.filter((s) => s.band).length;
+      const frameArea = glassW * sashH + list.length * dividerArea + (frames ? 2 * WINDOW_FRAME_M * ((glassW - list.length * dividerW) * rows + list.length * (bandH - sashH - 2 * WINDOW_FRAME_M * rows)) : 0);
       const infill = list.reduce((sum, o) => sum + (o.to - o.from) * (o.lift ?? 0), 0);
       if (infill) addArea(wall, infill);
       addArea(glass, glassW * bandH - frameArea - infill);
@@ -1683,6 +1708,7 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
     all.sort((p, q) => (((p.start % perimeter) + perimeter) % perimeter) - (((q.start % perimeter) + perimeter) % perimeter));
     // One vertical bar per column of identical openings. The spandrels
     // cover it between floors, and the ends sit just inside the rings.
+    const bars = [];
     if (pairedBands.length) {
       const lo = pairedBands[0].band[0] - SET_BACK_M;
       const hi = pairedBands.at(-1).band[1] + SET_BACK_M;
@@ -1691,10 +1717,26 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
         const a = centre - DIVIDER_WIDTH_M / 2, b = centre + DIVIDER_WIDTH_M / 2;
         const front = d - MULLION_DEPTH_M;
         const back = backOf(k);
-        frame.prism([offPoint(k, a, front), offPoint(k, b, front), offPoint(k, b, back), offPoint(k, a, back)],
-          [], lo, hi, () => paneFrame, paneFrame, paneFrame);
+        const bar = [offPoint(k, a, front), offPoint(k, b, front), offPoint(k, b, back), offPoint(k, a, back)];
+        bars.push(bar);
+        frame.prism(bar, [], lo, hi, () => paneFrame, paneFrame, paneFrame);
       }
       pairedDrawn = true;
+    }
+    // The frame's upright bars, one pair per column of windows, each a
+    // little inside the pier beside it. In a narrow window or an inner
+    // corner one may cross another bar: the one already there stands for both.
+    if (frames) {
+      const lo = bands[0][0] - SET_BACK_M, hi = bands.at(-1)[1] + SET_BACK_M;
+      for (const o of all) for (const [from, to] of [[o.start - 0.01, o.start + WINDOW_FRAME_M], [o.end - WINDOW_FRAME_M, o.end + 0.01]]) {
+        const [k, middle] = onEdge((from + to) / 2), a = middle - (to - from) / 2, b = middle + (to - from) / 2;
+        const front = d - WINDOW_FRAME_DEPTH_M, back = backOf(k) - SET_BACK_M / 2; // not in the plane of the piers' backs
+        const bar = [offPoint(k, a, front), offPoint(k, b, front), offPoint(k, b, back), offPoint(k, a, back)];
+        if (bars.some((other) => cutEdges({ points: bar, tags: bar }, other).length)) continue;
+        bars.push(bar);
+        frame.prism(bar, [], lo, hi, () => paneFrame, paneFrame, paneFrame);
+      }
+      framesDrawn = true;
     }
     all.forEach((o, i) => {
       const next = all[(i + 1) % all.length];
@@ -2004,6 +2046,10 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
   if (drawnOpenings === 0) say("window_shape", shapePick, shapePick === "none", "no windows are drawn");
   else if (arrangement === "curtain_wall") say("window_shape", shapePick, shapePick === "full_height", "a curtain wall is drawn glass floor to floor");
   else say("window_shape", shapePick, Boolean(SHAPES[shapePick]), shapePick === "none" ? "windows are drawn (the arrangement has them): with upright proportions" : (COVERAGE[`window_shape.${shapePick}`]?.how ?? ""));
+  if (framesDrawn) {
+    mark("window_frame_m", WINDOW_FRAME_M, "guess: width of the frame round a window's glass");
+    mark("window_frame_depth_m", WINDOW_FRAME_DEPTH_M, "guess: how far a frame's upright bars stand in front of the glass");
+  }
   if (sashDrawn) mark("sash_height_m", SASH_HEIGHT_M, "guess: height of the flush horizontal sash division");
   if (pairedDrawn) {
     mark("divider_width_m", DIVIDER_WIDTH_M, "guess: width of the vertical divider between paired panes");
@@ -2014,8 +2060,8 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
   else say("window_panes", panes, panes === "plain" ? drawnOpenings > 0 : panes === "none" && drawnOpenings === 0, panes === "plain" ? "no windows are drawn" : panes === "none" ? "windows are drawn" : (COVERAGE[`window_panes.${panes}`]?.how ?? ""));
   say("relief", reliefPick, drawnOpenings > 0 && Boolean(RELIEF[reliefPick]), "no windows are drawn");
   say("glass_look", glassLook, drawnOpenings > 0 ? palette.glass[glassLook] != null : glassLook === "none", drawnOpenings > 0 ? "windows are drawn but no glass is given: the glass is drawn in the default stone" : "no glass is drawn");
-  if (sashDrawn || pairedDrawn) say("frame_colour", framePick, true, "");
-  else say("frame_colour", framePick, mullioned && drawnOpenings > 0 ? frameSwatch !== null : framePick === "none", mullioned && drawnOpenings > 0 ? `${COVERAGE[`frame_colour.${framePick}`]?.how ?? ""}: the mullions take the wall's swatch` : drawnOpenings > 0 ? `${arrangement} windows have no frame geometry in slice 1` : "no windows are drawn");
+  if (sashDrawn || pairedDrawn || framesDrawn) say("frame_colour", framePick, true, "");
+  else say("frame_colour", framePick, mullioned && drawnOpenings > 0 ? frameSwatch !== null : framePick === "none", mullioned && drawnOpenings > 0 ? `${COVERAGE[`frame_colour.${framePick}`]?.how ?? ""}: the mullions take the wall's swatch` : frameTriangles > WINDOW_FRAME_TRIANGLES ? "the frames are left out: they would take too many triangles" : drawnOpenings > 0 ? `${arrangement} windows have no frame geometry` : "no windows are drawn");
   for (const id of ["ornament", "main_entrance"]) say(id, first(id), false, COVERAGE[`${id}.${first(id)}`]?.how ?? "");
   for (const id of ["rooftop_features", "projections"]) for (const value of picks[id]) {
     if (id === "rooftop_features" && value === "vents") continue;

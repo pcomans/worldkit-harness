@@ -1918,8 +1918,8 @@ function swatchFaces(solid, swatch) {
 test("sash: shared body and top, exactly two common cuts per body row, conserved front area", () => {
   const ring = box(0, 0, 19, 13);
   const build = (overrides) => generate(ring, { height: 16, levels: 4, streets: [streetBy(ring, 0)], overrides }).out;
-  const plain = build({ window_panes: one("plain") });
   for (const pick of ["light", "dark", "cannot_tell"]) {
+    const plain = build({ window_panes: one("plain"), frame_colour: one(pick) });
     const out = build({ frame_colour: one(pick) });
     const swatch = PALETTE.frame[pick === "light" ? "light" : "dark"];
     const r = out.report;
@@ -1927,7 +1927,8 @@ test("sash: shared body and top, exactly two common cuts per body row, conserved
     assert.deepEqual(r.openings, plain.report.openings);
     const core = out.solids.find((s) => s.id === "body-1-core");
     const old = plain.solids.find((s) => s.id === core.id);
-    const faces = swatchFaces(core, swatch);
+    const rail = [7.47, 7.53, 11.47, 11.53];
+    const faces = swatchFaces(core, swatch).filter((f) => f.every((p) => rail.includes(p[2])));
     assert.equal(faces.length, 16);
     assert.deepEqual([...new Set(faces.flat().map((p) => p[2]))].sort((a, b) => a - b), [7.47, 7.53, 11.47, 11.53]);
     assert.equal(core.triangles.length, old.triangles.length + 32);
@@ -1936,19 +1937,41 @@ test("sash: shared body and top, exactly two common cuts per body row, conserved
     // Four runs with half of the width between 0.5 m margins glazed.
     const area = (s, id) => s.far_swatch_mix.find((a) => a.swatch === id)?.area_m2 ?? 0;
     const glass = PALETTE.glass.ordinary;
-    assert.equal(area(core, swatch), 3.6);
-    assert.ok(Math.abs(area(old, glass) - area(core, glass) - area(core, swatch)) < 1e-10);
-    // A dark rail changes the mix even when the final bytes round back.
-    assert.deepEqual(farSurfaces(out, null)[0].colour, pick === "light" ? [147, 122, 109] : [147, 122, 108]);
-    const taller = (overrides) => generate(ring, { height: 18.2, levels: 4, streets: [streetBy(ring, 0)], overrides }).out;
+    // The rail's 3.6 m², less where it meets the frame's upright bars.
+    const rails = area(core, swatch) - area(old, swatch);
+    assert.ok(rails > 3 && rails < 3.6, String(rails));
+    assert.ok(Math.abs(area(old, glass) - area(core, glass) - rails) < 1e-9);
+    assert.deepEqual(farSurfaces(out, null)[0].colour, pick === "light" ? [152, 128, 115] : [147, 121, 108]);
+    const taller = (overrides) => generate(ring, { height: 16.8, levels: 4, streets: [streetBy(ring, 0)], overrides }).out;
     const far = farSurfaces(taller({ frame_colour: one(pick) }), null);
-    assert.notDeepEqual(far, farSurfaces(taller({ window_panes: one("plain") }), null));
-    assert.deepEqual(far[0].colour, pick === "light" ? [147, 122, 109] : [146, 122, 108]);
+    // The frames around the glass already carry a dark rail's tone.
+    if (pick === "light") assert.notDeepEqual(far, farSurfaces(taller({ window_panes: one("plain"), frame_colour: one(pick) }), null));
+    assert.deepEqual(far[0].colour, pick === "light" ? [151, 128, 115] : [147, 121, 108]);
     assert.equal(r.marks.sash_height_m.value, 0.06);
     assert.match(r.marks.sash_height_m.ev, /^guess:/u);
     assert.match(r.honoured.find((h) => h.param === "window_panes").ev, /^seen:/u);
     assert.match(r.honoured.find((h) => h.param === "frame_colour").ev, pick === "cannot_tell" ? /^guess:/u : /^seen:/u);
   }
+});
+
+test("a window's glass is framed on all four sides, in every zone; a storefront and a wall without windows are not", () => {
+  const ring = box(0, 0, 19, 13), light = PALETTE.frame.light;
+  const build = (overrides) => generate(ring, { height: 16, levels: 4, streets: [streetBy(ring, 0)], overrides: { window_panes: one("plain"), ...overrides } }).out;
+  const out = build({});
+  assert.equal(out.report.marks.window_frame_m.value, 0.08);
+  assert.ok(out.report.honoured.some((h) => h.param === "frame_colour"));
+  const bars = swatchFaces(out.solids.find((s) => s.id === "body-1-frame"), light);
+  for (const o of out.report.openings.filter((o) => o.run === 0 && o.storey === 1)) {
+    for (const x of [o.from + 0.08, o.to - 0.08]) assert.ok(bars.some((f) => f.every((p) => Math.abs(p[0] - x) < 1e-6)), `an upright bar's inner side at ${x} m`);
+  }
+  // Below and above the glass the core's face is the frame's.
+  const glass = swatchFaces(out.solids.find((s) => s.id === "body-1-core"), PALETTE.glass.ordinary).flat().map((p) => p[2]);
+  const plain = build({ frame_colour: one("none") });
+  assert.equal(plain.report.marks.window_frame_m, undefined);
+  const [lo, hi] = plain.report.storeys[1].z;
+  const row = glass.filter((z) => z > lo && z < hi);
+  assert.ok(Math.min(...row) > lo + 0.08 && Math.max(...row) < hi - 0.08);
+  for (const id of ["blank_wall", "large_glazing"]) assert.equal(swatchFaces(build({ ground_frontage: one(id) }).solids.find((s) => s.id === "base-0-frame") ?? { ranges: [] }, light).filter((f) => f.every((p) => p[1] < 1)).length, 0, id);
 });
 
 test("sash: omitted with a reason when no punched body glass can take a frame", () => {
@@ -1989,7 +2012,7 @@ test("sash: piers mask skipped bays on a bent half run, party sides stay wall", 
     });
   }
   for (let x = 0.1; x < 24.9; x += 0.1) {
-    if (bays.some((o) => Math.min(Math.abs(x - o.from), Math.abs(x - o.to)) < 0.05)) continue;
+    if (bays.some((o) => Math.min(Math.abs(x - o.from), Math.abs(x - o.to)) < 0.12)) continue; // the frame's upright bars
     const inside = bays.some((o) => x > o.from && x < o.to);
     const first = (z) => hits.map((h) => h(x, z)).filter(Boolean).sort((a, b) => a.y - b.y)[0].swatch;
     assert.equal(first(7.5) === PALETTE.frame.light, inside, String(x));

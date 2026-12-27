@@ -44,7 +44,9 @@ test("paired windows have a centred divider in both rows without changing openin
       .filter(m => m.swatch === id).reduce((sum, m) => sum + m.area_m2, 0);
     const glass = PALETTE.glass.ordinary;
     assert.ok(area(out, swatch) > 0);
-    assert.ok(Math.abs(area(plain, glass) - area(out, glass) - area(out, swatch)) < 0.002);
+    // The divider takes its area from the glass; plain windows have a frame too.
+    assert.ok(area(out, swatch) > area(plain, swatch));
+    assert.ok(Math.abs(area(plain, glass) + area(plain, swatch) - area(out, glass) - area(out, swatch)) < 0.002);
     assert.ok(out.report.honoured.some(h => h.param === "window_panes"));
   }
 });
@@ -56,4 +58,13 @@ test("paired panes stay out of a glazed storefront and report an absent frame", 
   const missing = generate({ frame_colour: one("none") });
   assert.match(missing.report.not_drawn.find(h => h.param === "window_panes").reason, /frame/);
   assert.deepEqual(missing.solids, generate({ frame_colour: one("none"), window_panes: one("plain") }).solids);
+});
+
+test("in a narrow window round a corner the frame's bar and the divider do not overlap", () => {
+  // A made-up rounded bay on a plain front: its corner windows are so
+  // narrow that the divider reaches the bar beside it.
+  const bay = [[0, 0], [4, 0], [4.613, -0.514], [5.365, -0.788], [6.265, -0.788], [7.016, -0.514], [7.629, 0], [11.629, 0], [11.629, 12], [0, 12]];
+  const file = look({ fit: fitRecord(bay), overrides: { relief: one("flat"), window_panes: one("paired") } });
+  const { report } = lookFacade(readLook(file, "made-up/look.json"), massing({ outline: bay, height: 11, streets: [{ id: "s1", line: [[-20, -8], [40, -8]] }] }));
+  assert.ok(report.openings.length);
 });

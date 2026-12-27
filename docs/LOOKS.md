@@ -119,7 +119,12 @@ the answers of a dressed building within 150 m (its middle, from every corner of
 factor of 1.5 and whose outline is within a factor of 4, one of the twelve
 nearest chosen by the building's map key. With none, it gets plain answers by
 its size: a hall, a house or block, or a tower. The donor's roof form and
-second part are not borrowed.
+second part are not borrowed. Nor is its paint as such. Brick and stone keep
+the donor's colour, but a painted building draws from what all painted
+buildings near it wear, together with how often each paint is worn in the
+whole place: `paint_shares` in its `place.json`, counted by
+`node tools/paint-shares.mjs <place.json> --write`. A place with painted
+looks and no shares stops the build. So one orange house does not colour its street.
 
 The build draws it as any look. It is a guess, and listed as one:
 `todo.json` `inferred_looks` (`drawn`, with the donor in `from`; `refused`,
@@ -497,12 +502,18 @@ height and name it when they list. The base's windows over the ground row follow
 `window_arrangement` (below), so a stone podium of punched windows stands
 under a curtain-wall body.
 
+**Window frames.** Glass in a punched or grid opening has a frame on all
+four sides when the frame colour is light or dark (a guess by rule counts):
+`window_frame_m`, 0.08 m wide, standing 0.03 m off the glass. Storefronts and
+glazed zones have none. A building whose frames would take more than 10,000
+triangles is drawn without, and the report lists it.
+
 **Horizontal sash divisions.** An explicit `window_panes.sash` puts one
 flush horizontal division across each surviving punched body opening.
 It uses the resolved light or dark frame swatch (which can be guessed by
 rule). It needs a glass swatch and a frame colour with a known hue. The
 report credits the division and its colour only where drawn, independently
-of mullions and strip spandrels. It makes no claim of a perimeter frame.
+of mullions and strip spandrels.
 An absent body, another arrangement, unavailable swatch or no fitting
 opening leaves the sash listed with the reason.
 
