@@ -199,7 +199,12 @@ maroon brown (#8c7066), is their re-roofed shingle, its maps
 `roof_shingle.7`'s re-dialled to the tone (no call: that shingle's fal maps
 are not on disk). Its first tone, #8c6a70, had more blue than green and drew
 the roofs pink; the photos' shingle is a warm red-brown, red over green over
-blue (2026-12-19).
+blue (2026-12-19). `wood_siding.15`, pale ochre (#d6c394),
+`painted_smooth.19`, ochre (#b7a274), and `painted_smooth.20`, oxblood
+(#7b1d1f), are the siding, relief and red trim of the painted Victorians:
+the colours of 716 Steiner Street's photo, where beige and maroon drew the
+house pink. Their maps are `wood_siding.2`'s, `painted_smooth.3`'s and
+`painted_smooth.7`'s re-dialled to the tone (no call; 2026-12-26).
 
 ## Textures
 

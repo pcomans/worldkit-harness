@@ -47,6 +47,9 @@ export const FIT_BEARING_DEG = 20;
 // overhang inside the true arc).
 export const OVERHANG_M = 1.5;
 export const OVERHANG_AREA_M2 = 1e-3;
+// How far a solid marked `front_steps` may reach instead: a house set back
+// from the sidewalk has its steps in the front garden.
+export const FRONT_STEPS_M = 6;
 // The frame's u edges must run within this of the first one named.
 export const AXIS_SPREAD_DEG = 5;
 // A volume or stage at least this tall; a stage's plan at least this wide.
@@ -261,7 +264,7 @@ export function readBuildingFile(input, label) {
     if (!["prism", "stack", "solid"].includes(volume.kind)) fail(`${path}.kind`, `"${volume.kind}" is not supported by this version: only prism, stack and solid (other named kinds, such as gabled roofs, are NOT YET BUILT; any shape can be given as a solid)`);
     if (volume.kind === "solid") {
       noOwnSurface(volume, path, volume.id);
-      fields(volume, path, ["id", "kind", "vertices", "triangles"], ["far", "made_by", "swatch", "parts", "ev", "ev_by"]);
+      fields(volume, path, ["id", "kind", "vertices", "triangles"], ["far", "made_by", "swatch", "parts", "front_steps", "ev", "ev_by"]);
       id(volume.id, `${path}.id`, ids);
       const label = `${path} (${volume.id})`;
       const { vertices, triangles } = volume;
@@ -288,11 +291,12 @@ export function readBuildingFile(input, label) {
       if (open.length > 0) fail(label, `not a closed solid facing outward: ${open.join("; ")}`);
       const overlaps = coplanarOverlapFaults(mesh);
       if (overlaps.length > 0) fail(label, `overlaps itself: ${overlaps.join("; ")}`);
+      if (volume.front_steps !== undefined && (volume.front_steps !== true || volume.far !== "none")) fail(`${path}.front_steps`, `not true on a solid with far "none"`);
       if (volume.far !== undefined && !SOLID_FAR.includes(volume.far)) fail(`${path}.far`, `"${volume.far}" is not one of ${SOLID_FAR.join(", ")}`);
       paint(volume, path, volume.id);
       if (volume.parts !== undefined) solidParts(volume, path);
       if (volume.made_by !== undefined && !/^\S+ sha256:[0-9a-f]{64}$/u.test(typeof volume.made_by === "string" ? volume.made_by : "")) fail(`${path}.made_by`, `"${volume.made_by}" is not "<the place's script> sha256:<its 64 hex digits>"`);
-      evidenced.push({ object: volume, path, skip: ["triangles", "far", "made_by", "parts"] });
+      evidenced.push({ object: volume, path, skip: ["triangles", "far", "made_by", "parts", "front_steps"] });
       return;
     }
     if (volume.kind === "prism") {
@@ -610,7 +614,7 @@ const oneCornerEach = (ring) => ring.filter((p, k) => {
  * metallic for it; a solid also
  * far, made_by and parts (its named triangle ranges, [] where none) }. Refuses a
  * clip that leaves nothing, a plan reaching more than OVERHANG_M
- * outside the footprint, and a solid at far "plan" whose plan is not one
+ * (FRONT_STEPS_M for front steps) outside the footprint, and a solid at far "plan" whose plan is not one
  * outline (several polygons, or a hole).
  */
 export function buildingPlans(building, fit, frame = buildingFrame(building, fit)) {
@@ -619,7 +623,8 @@ export function buildingPlans(building, fit, frame = buildingFrame(building, fit
   const surfaceOf = ({ swatch, colour, roughness, metallic }) => ({ swatch, colour, roughness, metallic });
   const key = building.key.map_id;
   const footprint = ccw(frame.footprint);
-  const grown = shrunkBy([[footprint]], -OVERHANG_M);
+  const grownBy = new Map();
+  const grown = (reach) => grownBy.getOrInsertComputed(reach, () => shrunkBy([[footprint]], -reach));
   const courts = (fit.courtyards ?? []).map(ring => [ccw(ring.map(frame.toFrame))]);
   const xs = footprint.map((p) => p[0]);
   const ys = footprint.map((p) => p[1]);
@@ -629,13 +634,13 @@ export function buildingPlans(building, fit, frame = buildingFrame(building, fit
   const byVolume = Map.groupBy(building.marks, ([at]) => volumeOf(at));
   const valuesUnder = (path, skip = null) => (byVolume.get(volumeOf(path)) ?? []).filter(([at]) => at.startsWith(`${path}.`) && !(skip && at.startsWith(`${path}.${skip}`)));
   const base = [...building.marks].filter(([at]) => at.startsWith("fit.base."));
-  const part = (id, path, plan, z, values) => {
+  const part = (id, path, plan, z, values, overhang = OVERHANG_M) => {
     if (courts.length && area(intersect(plan, courts)) > 1e-7) throw new Error(`${key}: ${path} (${id}): its plan covers part of a courtyard`);
-    const outside = difference(plan, grown);
+    const outside = difference(plan, grown(overhang));
     const reach = Math.max(0, ...plan.flatMap((polygon) => polygon[0]).filter((p) => !pointInRing(p, footprint)).map((p) => Math.min(...footprint.map((a, k) => toSegment(p, a, footprint[(k + 1) % footprint.length])))));
-    if (reach > OVERHANG_M + 1e-9 || area(outside) > OVERHANG_AREA_M2) {
-      const how = reach > OVERHANG_M + 1e-9 ? `reaches ${round3(reach)} m outside the footprint` : `reaches between its corners (which lie within it) farther outside the footprint`;
-      throw new Error(`${key}: ${path} (${id}): its plan ${how}, more than the ${OVERHANG_M} m overhang (${round3(area(outside))} m² beyond it)`);
+    if (reach > overhang + 1e-9 || area(outside) > OVERHANG_AREA_M2) {
+      const how = reach > overhang + 1e-9 ? `reaches ${round3(reach)} m outside the footprint` : `reaches between its corners (which lie within it) farther outside the footprint`;
+      throw new Error(`${key}: ${path} (${id}): its plan ${how}, more than the ${overhang} m overhang (${round3(area(outside))} m² beyond it)`);
     }
     const plainAdds = values.filter(([, m]) => m.mark === "plain" && m.value !== 0).map(([at, m]) => `${at} = ${m.value}`);
     const invented = values.some(([, m]) => m.mark === "guess") || plainAdds.length > 0;
@@ -655,7 +660,7 @@ export function buildingPlans(building, fit, frame = buildingFrame(building, fit
         const what = plan.length !== 1 ? `${plan.length} separate polygons` : `one polygon with ${plan[0].length - 1} hole${plan[0].length > 2 ? "s" : ""}`;
         throw new Error(`${key}: ${path} (${volume.id}): far "plan" stands it in as its one outline seen from above, but its plan is ${what}: split it into one solid per part, or give it far "footprint" (the whole building) or "none" (a detail)`);
       }
-      parts.push({ ...part(volume.id, path, plan, [Math.min(...heights), Math.max(...heights)], [...base, ...valuesUnder(path)]), kind: "solid", ...surfaceOf(volume), far: volume.far ?? "bounds", made_by: volume.made_by ?? null, parts: volume.parts ?? [] });
+      parts.push({ ...part(volume.id, path, plan, [Math.min(...heights), Math.max(...heights)], [...base, ...valuesUnder(path)], volume.front_steps ? FRONT_STEPS_M : OVERHANG_M), kind: "solid", ...surfaceOf(volume), far: volume.far ?? "bounds", made_by: volume.made_by ?? null, parts: volume.parts ?? [] });
       return;
     }
     if (volume.kind === "prism") {

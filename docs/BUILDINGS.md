@@ -307,7 +307,7 @@ outline). Plans are in (u, v) metres; heights `z` in metres above the base.
   often a compact object, a wheel or a sculpture, that the footprint's
   massing would misrepresent), `"footprint"` (the building's footprint),
   `"plan"` (a prism over the solid's own outline seen from above) or
-  `"none"` (a detail drawn at tile levels T0 and T1 only). Which to use, by
+  `"none"` (a detail drawn at tile level T0 only). Which to use, by
   what the solid is (one choice each, so no two say the same thing):
 
   | The solid is | `far` |
@@ -315,7 +315,7 @@ outline). Plans are in (u, v) metres; heights `z` in metres above the base.
   | the whole building | `footprint`: it follows the map's outline as a footprint clip does |
   | one part of a building made of several (a tower on a podium, a tier of a tower, a round part) | `plan` |
   | a compact object that is not a part of the plan (a wheel, a sculpture, a spire on a roof) | `bounds` |
-  | small detail under a pixel beyond the near ring (window frames, glazing bars, letters, flagpoles, flags, clock hands, finials) | `none` |
+  | small detail under a pixel beyond the near ring (window frames, glazing bars, letters, flagpoles, flags, clock hands, finials), and front steps | `none` |
 
   A solid of scattered pieces left at `bounds` stands in as one box round
   all of them: where that box reaches past the 1.5 m overhang the file is
@@ -341,7 +341,7 @@ outline). Plans are in (u, v) metres; heights `z` in metres above the base.
   no one outline and is refused, naming the file, the path and the solid:
   split it into one solid per part, or give it `footprint` (the whole
   building) or `none` (a detail). Its plan must lie within the 1.5 m
-  overhang of the footprint, as every plan must. One prism a solid: a solid
+  overhang of the footprint. One prism a solid: a solid
   stepping in on the way up stands afar as its widest outline, so a tower
   that steps is given as one solid a tier. Added 2026-11-29 within version
   1, as `none` and the colours were: a file without it reads and draws byte
@@ -402,6 +402,15 @@ Every height is at least 0 and each part at least 0.05 m tall. Every plan
 must lie within 1.5 m of the footprint (eaves, cornices, a gallery), or the
 file is refused, naming the part and how far it reaches (a solid's plan is
 its triangles seen from above).
+
+**Front steps.** A house set back from the sidewalk has its steps in the
+front garden. A solid with `"front_steps": true` may reach 6 m past the
+footprint. It is near detail, so its `far` is `"none"`. Use it for the steps
+and what stands on them. A bay or a cornice keeps the 1.5 m. The ground is
+made from the outline alone and does not change under the steps. The build
+measures the ground along the outline only, so check the bottom step
+yourself: set the building's base low enough for it to end in the sidewalk.
+Beyond the T0 tiles the steps are not drawn.
 
 ### Raised letters and printed signs
 

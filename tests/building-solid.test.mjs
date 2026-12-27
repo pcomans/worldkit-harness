@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { BUILDING_TRIANGLES, SOLID_TRIANGLES, buildingPlans, fitCheck, readBuildingFile } from "../pipeline/lib/building-file.mjs";
+import { BUILDING_TRIANGLES, FRONT_STEPS_M, SOLID_TRIANGLES, buildingPlans, fitCheck, readBuildingFile } from "../pipeline/lib/building-file.mjs";
 import { buildingMassing } from "../pipeline/lib/building-massing.mjs";
 import { closedSolidFaults, coplanarOverlapFaults, coplanarOverlaps, signedVolume } from "../pipeline/lib/solid-checks.mjs";
 import { BLOCK_VOLUME_M3, WHEEL_BOXES, blockNow, blockWithTower, boxesSolid, wheelNow, wheelOnly } from "./fixtures/building-files.mjs";
@@ -165,4 +165,17 @@ test("the cross-volume check only compares faces from different sources", () => 
   const all = coplanarOverlaps(mesh);
   assert.equal(all.length, 3);
   assert.deepEqual(coplanarOverlaps(mesh, ["wall", "wall", "cap"]), all.filter((p) => p.b === 2));
+});
+
+test("a solid of front steps reaches the sidewalk; the same solid unmarked, one reaching farther and one seen from afar are refused", () => {
+  const steps = (reach, extra) => {
+    const file = blockWithTower();
+    file.volumes.push({ id: "steps", kind: "solid", far: "none", ...boxesSolid([[[10, -reach, 0], [12, -0.01, 1.5]]]), ev: "seen: photo p6", ...extra });
+    const building = readBuildingFile(file, "made-up.json");
+    return buildingPlans(building, fitCheck(building, blockNow()));
+  };
+  assert.equal(steps(4.4, { front_steps: true }).at(-1).id, "steps");
+  assert.throws(() => steps(4.4), /\(steps\): its plan reaches 4\.4 m outside the footprint, more than the 1\.5 m overhang/);
+  assert.throws(() => steps(FRONT_STEPS_M + 0.5, { front_steps: true }), /more than the 6 m overhang/);
+  assert.throws(() => steps(4.4, { front_steps: true, far: "bounds" }), /front_steps: not true on a solid with far "none"/);
 });
