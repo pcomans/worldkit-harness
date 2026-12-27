@@ -55,14 +55,15 @@ import { blockIn } from "./main-build.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const DRIVE = "/drive";
-const REGION = "sfo1";
+/** Where new base drives go: the region that has the GPU machines, which look at finished blocks. A copy stays in its base's region. */
+const REGION = "iad1";
 /** Machines in a row that may be lost with nothing more saved before a build is given up. */
 const TRIES = 3;
 const wait = (seconds) => new Promise((done) => setTimeout(done, seconds * 1000));
 const say = (text) => console.log(`${new Date().toTimeString().slice(0, 8)} ${text}`);
 
 /** The Vercel CLI for one team and project. */
-function cloud({ scope, project }) {
+export function cloud({ scope, project }) {
   const where = ["--scope", scope, "--project", project];
   const vercel = (args) => spawnSync("vercel", [...args, ...where], { encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"] });
   const must = (what, args) => {
@@ -82,7 +83,7 @@ function cloud({ scope, project }) {
     /** A new machine with `drive` mounted, for `minutes`, once ready(name) is done with it: its name; null when it was lost before that. */
     async machine(drive, minutes, ready) {
       const name = `${drive}-${Date.now().toString(36)}`;
-      must(`machine ${name}`, ["sandbox", "create", "--name", name, "--architecture", "amd64", "--vcpus", "8", "--timeout", `${minutes}m`, "--region", REGION, "--non-persistent", "--mount", `${drive}:${DRIVE}`]);
+      must(`machine ${name}`, ["sandbox", "create", "--name", name, "--architecture", "amd64", "--vcpus", "8", "--timeout", `${minutes}m`, "--region", this.drive(drive).region, "--non-persistent", "--mount", `${drive}:${DRIVE}`]);
       say(`machine ${name}`);
       try {
         await ready(name);

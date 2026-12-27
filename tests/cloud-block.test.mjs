@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { buildBlock, workOnData } from "../tools/cloud-block.mjs";
+import { buildBlock, cloud, workOnData } from "../tools/cloud-block.mjs";
 import { temporaryDir } from "./helpers.mjs";
 
 const KEY = "a".repeat(64);
@@ -69,6 +69,17 @@ test("every attempt leaves what it said, the last of a lost machine too", async 
   assert.equal(of("m-before.left"), "its last line\n");
   assert.match(of("m0"), /^second look/);
   assert.match(of("m1"), /made up\n {4}at somewhere[^]*exit 1/);
+});
+
+test("a machine starts in the region of the drive it mounts", async (t) => {
+  // A made-up vercel: it lists one drive, and writes down what else it is asked.
+  const dir = temporaryDir(), asked = join(dir, "asked");
+  writeFileSync(join(dir, "vercel"), `#!/bin/sh\n[ "$1 $2" = "drives list" ] && echo '{"drives":[{"name":"base","region":"far1"}]}' || echo "$*" >> ${asked}\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  process.env.PATH = `${dir}:${path}`;
+  t.after(() => { process.env.PATH = path; });
+  await cloud({ scope: "made-up", project: "made-up" }).machine("base", 5, () => {});
+  assert.match(readFileSync(asked, "utf8"), /^sandbox create .*--region far1 /);
 });
 
 /** A base drive, and a machine that says each of `told` in turn, then no longer answers. running: what a machine already
