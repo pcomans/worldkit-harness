@@ -22,7 +22,7 @@ const MAP = [
 
 // Points on a 0.25 m grid along r1, each { z, cls } or null.
 function read(at, d = raisedWays(MAP, findStructures(MAP)).find((w) => w.key === "r1")) {
-  const acc = createDeckAccumulator([{ key: d.key, line: d.feature.line, width_m: d.width_m, inPlace: () => true, terrainAt: () => 4 }]);
+  const acc = createDeckAccumulator([{ key: d.key, line: d.feature.line, width_m: d.width_m, inPlace: () => true, terrainAt: () => 4, openAt: () => true }]);
   for (let x = 19; x <= 61; x += 0.25) for (let y = -0.875; y < 1; y += 0.25) for (const p of [at(x, y)].flat()) if (p) acc.add(x, y, p.z, p.cls);
   const entries = new Map(acc.measure().map((e) => [e.source_key, e]));
   return { entry: entries.get("r1"), unchecked: acc.measure({ unchecked: [{ index: 0, name: "tile" }] })[0].unchecked_sources, drawn: raisedMeasured([d], entries, { decks: deckWays(MAP, findStructures(MAP)), flown: "2024-01-01" }).drawn };
@@ -93,4 +93,36 @@ test("a canopy over part of a walkway is not its level", () => {
   assert.equal(under.drawn.size, 1);
   // Nor one past a stretch with no returns, however far.
   assert.deepEqual([...levels(read((x) => (x > 34 && x < 54 ? null : { z: x >= 54 ? 13.5 : 11, cls: 1 })))], [11]);
+});
+
+// The level around r1 (its deck 2 m wide): each 1 m cell given four points a side of what at(x, y) reads there.
+function around(at, { openAt = () => true, terrainAt = () => 4 } = {}) {
+  const d = raisedWays(MAP, findStructures(MAP)).find((w) => w.key === "r1");
+  const acc = createDeckAccumulator([{ key: d.key, line: d.feature.line, width_m: d.width_m, inPlace: () => true, terrainAt, openAt }]);
+  for (let x = 0.125; x < 80; x += 0.25) for (let y = -29.875; y < 30; y += 0.25) for (const p of [at(x, y)].flat()) if (p) acc.add(x, y, p.z, p.cls);
+  const cells = new Set(acc.measure()[0].level.flatMap(([j, a, b]) => Array.from({ length: b - a + 1 }, (_, k) => `${a + k},${j}`)));
+  return { cells, has: (x, y) => cells.has(`${Math.floor(x)},${Math.floor(y)}`) };
+}
+const FLOOR = { z: 11, cls: 1 }, STREET = { z: 4, cls: 2 };
+
+test("the level a walkway crosses is measured to where it ends", () => {
+  // A terrace 40 by 16 m with a court open to the street in it.
+  const court = (x, y) => x > 30 && x < 36 && y > 3 && y < 7;
+  const terrace = around((x, y) => (x > 20 && x < 60 && Math.abs(y) < 8 && !court(x, y) ? FLOOR : STREET));
+  assert.equal(terrace.cells.size, 40 * 16 - 6 * 4);
+  assert.ok(terrace.has(50, 7.5) && !terrace.has(33, 5) && !terrace.has(50, 8.5));
+  // Another level at the same height, across the street from it, is not this one.
+  const apart = around((x, y) => (x > 20 && x < 60 && (Math.abs(y) < 3 || y > 6 && y < 12) ? FLOOR : STREET));
+  assert.ok(apart.has(40, 2.5) && !apart.has(40, 9));
+  // Nor is a roof a storey over it, or what lies in a building.
+  assert.ok(!around((x, y) => ({ z: y > 3 ? 15 : 11, cls: 1 })).has(40, 5));
+  assert.ok(!around(() => FLOOR, { openAt: ([, y]) => y < 3 }).has(40, 5));
+  // Trees over it, with the floor read between their leaves, hide none of it; too few points to tell are no floor.
+  assert.ok(around((x, y) => (y > 3 ? [FLOOR, { z: 16, cls: 1 }, { z: 17, cls: 1 }] : FLOOR)).has(40, 5));
+  assert.ok(!around((x, y) => (y > 3 && (x % 1 > 0.5 || y % 1 > 0.5) ? null : FLOOR)).has(40, 5));
+  // Nor is the hillside it lands on: the ground there draws itself.
+  const lands = around((x, y) => (x > 50 ? { z: 11, cls: 2 } : Math.abs(y) < 4 ? FLOOR : STREET), { terrainAt: ([x]) => (x > 50 ? 11 : 4) });
+  assert.ok(lands.has(40, 3.5) && !lands.has(55, 0) && !lands.has(55, 10));
+  // A walkway the survey does not show up there has no level.
+  assert.equal(around(() => STREET).cells.size, 0);
 });

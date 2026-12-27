@@ -52,7 +52,7 @@ export const DECKS_FORMAT = "world-harness/decks";
 // walkways the map raises and names no bridge (raisedWays). Only this version is read: a file of any other
 // stops the build, named, with the command that derives the decks again
 // (decksMethodRefused; docs/DECKS.md, The derive step).
-export const DECK_METHOD_VERSION = 8;
+export const DECK_METHOD_VERSION = 9;
 const DERIVE_DECKS_COMMAND = "node pipeline/derive-decks.mjs <place.json> <point-cloud-folder> --survey=<survey.json>";
 
 /** Why a decks file of another method than DECK_METHOD_VERSION is refused (naming it by label), or null. */
@@ -361,12 +361,17 @@ export function raisedWays(features, structures) {
   const joined = new Set(), next = features.filter((f) => f.line && structures.ways.has(f.source_key) && structures.ways.get(f.source_key) !== "tunnel");
   while (next.length) for (const p of next.pop().line) for (const f of at.get(keyOf(p)) ?? []) if (!joined.has(f)) { joined.add(f); next.push(f); }
   if (!joined.size) return [];
-  const buildings = new BoxIndex();
-  for (const f of features) if (f.area && classify(f)?.kind === "building") buildings.add(boxOf(f.area.flat(2), 0), f.area);
-  const inside = (p) => buildings.near([...p, ...p]).some((area) => pointInMultiPolygon(p, area));
+  const inside = insideBuilding(features);
   return [...joined].filter((f) => { const st = stationsOf(f.line); return st.filter(({ p }) => inside(p)).length <= st.length / 2; })
     .map((f) => ({ feature: f, key: f.source_key, reason: "raised", width_m: structureWidth(f.tags).width_m, drawn: true, road_class: classify(f).road_class }))
     .sort((a, b) => (a.key < b.key ? -1 : 1));
+}
+
+/** Whether a plan point lies in a mapped building. */
+export function insideBuilding(features) {
+  const buildings = new BoxIndex();
+  for (const f of features) if (f.area && classify(f)?.kind === "building") buildings.add(boxOf(f.area.flat(2), 0), f.area);
+  return (p) => buildings.near([...p, ...p]).some((area) => pointInMultiPolygon(p, area));
 }
 
 /** Which raised ways a survey shows up there: at a third of their stations or
@@ -671,6 +676,46 @@ function raisedSurface(state, width) {
   return kept.size ? layers.map((layer, k) => (kept.has(k) ? layer : [])) : null;
 }
 
+// The level a raised walkway crosses (docs/DECKS.md, The level around a raised
+// walkway): from its own strip on through the 1 m cells side by side, outside
+// the buildings, where as many points lie within TERRACE_LEVEL_M of its height
+// there as a deck needs, and no fewer than lie under it. Trees over it say
+// nothing. A cell whose terrain it does not stand RAISED_M over is the ground
+// it lands on, which draws itself. TERRACE_REACH_M from its line at most.
+export const TERRACE_REACH_M = 25;
+export const TERRACE_LEVEL_M = 0.5;
+function levelAround(beside, heights, { stations, half, terrainAt }) {
+  const on = new Map(), next = [];
+  const visit = (i, j) => {
+    const key = `${i},${j}`, cell = beside.get(key);
+    if (!cell || on.has(key)) return;
+    const { off, z } = heights([i + 0.5, j + 0.5]);
+    if (off > TERRACE_REACH_M || z - terrainAt([i + 0.5, j + 0.5]) < RAISED_M) return;
+    const level = cell.filter((v) => Math.abs(v - z) <= TERRACE_LEVEL_M).length;
+    if (level < MIN_DECK_DENSITY || level < cell.filter((v) => v < z - TERRACE_LEVEL_M).length) return;
+    on.set(key, [j, i]);
+    next.push([i, j]);
+  };
+  for (const { p } of stations) for (let i = Math.floor(p[0] - half); i <= p[0] + half; i += 1) for (let j = Math.floor(p[1] - half); j <= p[1] + half; j += 1) {
+    if (heights([i + 0.5, j + 0.5]).off <= half) visit(i, j);
+  }
+  while (next.length) {
+    const [i, j] = next.pop();
+    for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) visit(i + a, j + b);
+  }
+  return cellRuns([...on.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]));
+}
+// Cells [j, i] in order as runs [j, i0, i1] along each row.
+export function cellRuns(cells) {
+  const runs = [];
+  for (const [j, i] of cells) {
+    const last = runs.at(-1);
+    if (last && last[0] === j && last[2] === i - 1) last[2] = i;
+    else runs.push([j, i, i]);
+  }
+  return runs;
+}
+
 /**
  * decks: [{ key, line, width_m, inPlace(p), corridor (default true: false
  * for a road read beyond a deck's end) }]. Returns { add(east, north,
@@ -682,6 +727,7 @@ export function createDeckAccumulator(decks, sourceCount = 1) {
   const CELL = STATION_M;
   const strips = new Map(); // "ci,cj" of a 2 m cell -> [[deck, station]]
   const corridor = new Map(); // "i,j" of a 1 m cell -> [[deck, index]]
+  const beside = new Map(); // "i,j" of a 1 m cell near a raised walkway, outside the buildings -> the heights read in it
   const state = decks.map((d, n) => {
     const stations = stationsOf(d.line).filter((st) => d.inPlace(st.p)).map((st) => (d.terrainAt ? { ...st, terrain_m: d.terrainAt(st.p) } : st));
     const half = d.width_m / 2;
@@ -695,6 +741,10 @@ export function createDeckAccumulator(decks, sourceCount = 1) {
         }
       }
     });
+    if (d.terrainAt) for (const { p } of stations) for (let i = Math.floor(p[0] - TERRACE_REACH_M); i <= p[0] + TERRACE_REACH_M; i += 1) for (let j = Math.floor(p[1] - TERRACE_REACH_M); j <= p[1] + TERRACE_REACH_M; j += 1) {
+      const key = `${i},${j}`, middle = [i + 0.5, j + 0.5];
+      if (!beside.has(key) && Math.hypot(middle[0] - p[0], middle[1] - p[1]) <= TERRACE_REACH_M && d.inPlace(middle) && d.openAt(middle)) beside.set(key, []);
+    }
     // A road read beyond a deck's end (corridor: false) has no corridor.
     const cells = stations.length && d.corridor !== false ? corridorCells(d.line, half + SEEN_MARGIN_M) : [];
     cells.forEach(([i, j], k) => {
@@ -718,6 +768,7 @@ export function createDeckAccumulator(decks, sourceCount = 1) {
           state[n].sources[source] = 1;
         }
       }
+      if (beside.size) beside.get(`${Math.floor(east)},${Math.floor(north)}`)?.push(z);
       const owners = strips.get(`${Math.floor(east / CELL)},${Math.floor(north / CELL)}`);
       if (!owners) return;
       for (const [n, k] of owners) {
@@ -749,16 +800,12 @@ export function createDeckAccumulator(decks, sourceCount = 1) {
           return [st.s, deck.length, deck.length ? round3(median(deck)) : null, deck.length ? round3(quantile(deck, 10)) : null, deck.length ? round3(quantile(deck, 90)) : null, ground.length, ground.length ? round3(median(ground)) : null];
         });
         // The corridor's cells with no ground return, as runs along each row.
-        const unseen = [];
-        s.cells.forEach(([i, j], k) => {
-          if (s.seen[k]) return;
-          const last = unseen.at(-1);
-          if (last && last[0] === j && last[2] === i - 1) last[2] = i;
-          else unseen.push([j, i, i]);
-        });
+        const unseen = cellRuns(s.cells.filter((_, k) => !s.seen[k]).map(([i, j]) => [j, i]));
+        const read = stations.flatMap((row, k) => (row[1] ? [{ p: s.stations[k].p, z: row[2] }] : []));
+        const heights = (q) => read.reduce((best, { p, z }) => { const off = Math.hypot(q[0] - p[0], q[1] - p[1]); return off < best.off ? { off, z } : best; }, { off: Infinity, z: null });
         return {
           source_key: d.key, line_digest: lineDigest(d.line), width_m: d.width_m, corridor_m: round3(s.half + SEEN_MARGIN_M),
-          stations, unseen, ...(walk?.some((row, k) => row.length && row !== s.deck[k]) ? { surface_class: 1 } : {}), unchecked_sources: unchecked.filter((u) => s.sources[u.index]).map((u) => u.name),
+          stations, unseen, ...(d.terrainAt ? { level: levelAround(beside, heights, { stations: s.stations, half: s.half, terrainAt: d.terrainAt }) } : {}), ...(walk?.some((row, k) => row.length && row !== s.deck[k]) ? { surface_class: 1 } : {}), unchecked_sources: unchecked.filter((u) => s.sources[u.index]).map((u) => u.name),
         };
       }).filter((entry) => entry.stations.length > 0);
     },
@@ -801,7 +848,7 @@ export function validateDecks(body, label) {
   const sourcesOk = (list, at) => invariant(Array.isArray(list) && list.every((n) => typeof n === "string" && n !== ""), `${at}.unchecked_sources: the names of the sources whose ground could not be checked`);
   body.decks.forEach((d, k) => {
     const at = `${label} decks[${k}]`;
-    const allowed = d?.surface_class === 1 ? [...fields, "surface_class"] : fields;
+    const allowed = [...fields, ...(d?.surface_class === 1 ? ["surface_class"] : []), ...(d?.level ? ["level"] : [])];
     invariant(d != null && typeof d === "object" && Object.keys(d).sort().join() === [...allowed].sort().join(), `${at}: needs exactly ${fields.join(", ")}`);
     invariant(typeof d.source_key === "string" && /^w\d+$/u.test(d.source_key), `${at}.source_key: a way's map key (w123)`);
     invariant(typeof d.line_digest === "string" && /^sha256:[0-9a-f]{32}$/u.test(d.line_digest), `${at}.line_digest`);
@@ -809,6 +856,8 @@ export function validateDecks(body, label) {
     invariant(Array.isArray(d.stations) && d.stations.length > 0, `${at}.stations: at least one`);
     stationsOk(d.stations, at);
     invariant(Array.isArray(d.unseen) && d.unseen.every((r) => Array.isArray(r) && r.length === 3 && r.every(Number.isInteger) && r[1] <= r[2]), `${at}.unseen: runs [j, i0, i1] of cells with no ground return`);
+    const runsOk = (runs) => Array.isArray(runs) && runs.every((r) => Array.isArray(r) && r.length === 3 && r.every(Number.isInteger) && r[1] <= r[2]);
+    invariant(d.level === undefined || runsOk(d.level), `${at}.level: runs [j, i0, i1] of the cells on its level`);
     sourcesOk(d.unchecked_sources, at);
     invariant(Array.isArray(d.beyond) && d.beyond.length <= 2, `${at}.beyond: the readings beyond its two ends, at most two`);
     d.beyond.forEach((b, m) => {

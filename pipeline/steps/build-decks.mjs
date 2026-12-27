@@ -1,3 +1,4 @@
+import { STEPS_WIDTH_M, classify } from "../lib/classify.mjs";
 import { quarterOwner } from "../lib/quarter-owner.mjs";
 import { pierSolids } from "../lib/pier-decks.mjs";
 import { ribbonParts } from "../lib/geometry.mjs";
@@ -9,6 +10,7 @@ import { ABOVE_M as BARRIER_ABOVE_M } from "../lib/barrier-tops.mjs";
 import { squareOfPoints } from "../lib/world-tree.mjs";
 import { listInventory } from "../lib/deck-inventory.mjs";
 import { deckJoints } from "../lib/deck-joints.mjs";
+import { deckTerraces } from "../lib/deck-terraces.mjs";
 import { round3 } from "../lib/util.mjs";
 import { colourOf, slabPieces } from "../lib/structure-file.mjs";
 import { tubeSolids } from "../lib/tube.mjs";
@@ -87,6 +89,18 @@ export function buildDecks({
       (lists.filled_to_street ??= []).push({ beside, length_m: round3(length_m), widest_m: round3(widest_m) });
     }
     console.log(`decks filled between a sidewalk and its street (todo.json decks, each deck's lists.filled_to_street): ${joints.length} strips, the widest ${round3(Math.max(...joints.map((j) => j.widest_m)))} m`);
+  }
+  // The level around a raised walkway (deck-terraces.mjs), beside its slab.
+  const terraces = deckTerraces({
+    plans: drawnDecks.filter((plan) => plan.reason !== "tube" && !structuresPlanned.owners.has(plan.key)),
+    levelOf: (key) => (raisedListed.some((w) => w.way === key && w.drawn) ? decksMeasured.entries.get(key)?.level : null),
+    buildings: [...allBuildings.filter((b) => b.drawn.length).map((b) => b.drawn), ...pieces.map(({ ground }) => ground.footprint)],
+    steps: mapFeatures.filter((f) => f.tags?.highway === "steps" && f.line).map((f) => ({ line: f.line, width_m: classify(f)?.width_m ?? STEPS_WIDTH_M })),
+  });
+  if (terraces.length) {
+    quarterDecks.set("", [...(quarterDecks.get("") ?? []), ...terraces.flatMap(({ key, solids }) => solids.map((solid) => ({ key, ...solid })))]);
+    for (const { key, area_m2, left_out_m2, runs_on } of terraces) Object.assign(raisedListed.find((w) => w.way === key), { around_m2: round3(area_m2), left_out_m2: round3(left_out_m2), ...(runs_on ? { runs_on } : {}) });
+    console.log(`the level around raised walkways (todo.json decks.raised, around_m2): drawn beside ${terraces.length} of them, ${Math.round(terraces.reduce((sum, t) => sum + t.area_m2, 0))} m²; ${terraces.filter((t) => t.runs_on).map((t) => t.key).join(", ") || "none"} running on past where it was read`);
   }
   // Each tube's solids (its shell and stand-in faces), cut with the decks.
   // Each a closed solid, outward, before it is cut (solid-checks.mjs): one

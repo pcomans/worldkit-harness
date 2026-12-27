@@ -206,6 +206,30 @@ no level to compare, and the walkway's own reading stands. All others stay on th
 lists every one in the place, drawn or not, with why. Plazas mapped as areas are
 not raised.
 
+### The level around a raised walkway
+
+The map draws a line across what is often a plaza standing over the street.
+Drawn alone, the walkway is a bridge in the air a few metres from the walls it
+should reach. So the derive step follows its level sideways (`levelAround`):
+from its own strip on through 1 m cells side by side, outside the mapped
+buildings, where as many points as a deck needs lie within 0.5 m of its height,
+and no fewer than lie under it. A court open to the street, the street itself,
+a roof a storey up, a plaza across a gap and the hillside it lands on (less than
+2 m over the terrain) end it. Trees over it do not. It is
+filed with the walkway as `level`, at most 25 m from its line.
+
+The build draws those cells beside each raised walkway it draws, at the
+walkway's height (`deck-terraces.mjs`): closed up to a wall within 1.5 m, gaps
+under 10 m² floored over, its free edges straight to within a cell, less ledges
+narrower than 1.5 m. A mapped flight of steps stays open at its width wherever
+it runs through cells that are not on the level. Where the walkway itself
+goes down stairs (steeper than 1 in 4 over more than 1 m) the terrace ends. `around_m2` in `todo.json` `decks.raised` says how
+much, `left_out_m2` how much of the level is drawn by nothing (pieces too small
+or narrow to stand on), and `runs_on` that the level goes on past those 25 m, undrawn there. Between walkways
+of different height whose levels touch it slopes evenly from one's edge to the
+other's; between two arms of one walkway it takes the nearer arm's height. It has no columns: what holds it up is not measured. A level more than
+0.5 m off its walkway is not drawn.
+
 ## Gangways to floating docks
 
 A mapped pedestrian bridge with an endpoint on a floating dock takes
@@ -302,15 +326,15 @@ the separate ground observations.
 Method 8 reads the walkways the map raises and names no bridge
 (Raised walkways).
 
-Only version 8 is read. A build given a decks file of any other method stops at
+Only version 9 is read. A build given a decks file of any other method stops at
 once, before drawing anything, naming each such file, its method, the
 method needed and the command that derives the decks again ("a decks file
 of another method stops the build: <file>: decks of method version 2;
-this harness reads method version 8 only: derive the decks again (node
+this harness reads method version 9 only: derive the decks again (node
 pipeline/derive-decks.mjs ...)"); it never carries on drawing fewer decks
 from it. Earlier, files of methods 1 and 2 were still read, drawing no
 reading beyond a deck's end or no road between decks from them, said
-only on the console. Every place derived before method 8 must derive its
+only on the console. Every place derived before method 9 must derive its
 decks again before it builds.
 
 A survey without a deck class (decks in the unclassified class) is handled
