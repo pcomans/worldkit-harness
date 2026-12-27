@@ -7,7 +7,7 @@ Each ground is generated from the words below with fal's PATINA (paid; needs FAL
 originals folder has it. The same words and seed need not give the same picture again: keep the
 originals. ground_<layer>_color.webp is colour and height, ground_<layer>_relief.webp the slope along
 x and y, roughness and height. The player numbers the layers in the order below (LAYERS in
-player/src/street.rs, with the mean colours this prints; the cliff's is not used).
+player/src/street.rs, with the mean colours this prints, and litter.mjs for its own; the cliff's is not used).
 """
 import json, os, sys, urllib.request
 from pathlib import Path
@@ -23,7 +23,8 @@ GROUNDS = {
     "sidewalk": "old poured concrete city sidewalk surface seen straight from above, light warm grey, faint broom finish, small stains and dark chewing gum spots, fine sand grain, flat even lighting, no joints, no lines, no cracks",
     "grass": "short city park lawn seen straight from above, dense natural grass blades, mixed muted green and some dry straw blades, flat even lighting, no flowers",
     "bare": "old weathered urban pavement and hard packed fine grit seen straight from above, muted mid grey, evenly mottled with faint soft stains, small sand grain, flat even lighting, no leaves, no twigs, no plants, no stones larger than a pea, no joints, no lines, no cracks",
-    "soil": "dry compacted city dirt with small gravel, dead leaves fragments and sparse dry weeds seen straight from above, muted grey brown, flat even lighting",
+    # Painted by litter.mjs.
+    "litter": None,
     "cliff": "weathered natural sea cliff rock face seen straight on, fractured massive sandstone and greywacke with irregular angular ledges, cracks and small overhangs, mid grey brown with faint ochre stains, large blocky fracture pattern about half a metre, flat even overcast lighting, no plants, no soil, no water, no bricks, no mortar",
 }
 
@@ -44,6 +45,8 @@ def main():
     for folder in (originals, out):
         folder.mkdir(parents=True, exist_ok=True)
     for layer, (name, words) in enumerate(GROUNDS.items()):
+        if words is None:
+            continue
         files = [originals / f"{name}.{m}.png" for m in MAPS]
         if not all(f.exists() for f in files):
             generate(words, name, originals)

@@ -31,6 +31,7 @@ struct Street {
     reach: f32,
     layer: u32,
     // 1: this surface takes paint and wear. 2: it is cut into slabs. 3: it is grass. 4: other open ground.
+    // 5: a rock face. 6: the floor of a wood.
     kind: u32,
     mapped: u32,
 }
@@ -50,19 +51,22 @@ const SLAB = 0.914;
 // One repeat of the rock face.
 const ROCK_M = 4.5;
 
-// After Dave Hoskins' "Hash without Sine", MIT: see LICENSE-ASSETS.md.
-fn hash(p: vec2<f32>) -> f32 {
-    let q = fract(p * vec2<f32>(0.1031, 0.1137));
-    let r = q + dot(q, q.yx + 33.33);
-    return fract((r.x + r.y) * r.x);
+// From 0 to 1, by chance. In whole numbers, which every machine works out alike: the same sum as `hash`
+// in verge.rs, so that what grows there grows where the ground is green.
+fn hash(cell: vec2<i32>) -> f32 {
+    let c = vec2<u32>(cell);
+    var h = (c.x * 0x9e3779b1u) ^ (c.y * 0x85ebca77u);
+    h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
+    h = (h ^ (h >> 12u)) * 0x297a2d39u;
+    return f32((h ^ (h >> 15u)) >> 8u) / 16777216.0;
 }
 
 // Smooth noise, from 0 to 1, one bump to the unit.
 fn noise(p: vec2<f32>) -> f32 {
-    let i = floor(p);
-    let f = p - i;
+    let f = fract(p);
+    let i = vec2<i32>(floor(p));
     let u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+    return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
 }
 
 // Patchy at several sizes at once.
@@ -73,6 +77,11 @@ fn stains(p: vec2<f32>) -> f32 {
 // Bare and trodden places in grass. The same sum as `worn` in verge.rs.
 fn worn_ground(p: vec2<f32>) -> f32 {
     return smoothstep(0.64, 0.78, stains(p / 7.0));
+}
+
+// Where ivy and shrubs grow on the floor of a wood. The same sum as `overgrown` in verge.rs.
+fn overgrown(p: vec2<f32>) -> f32 {
+    return smoothstep(0.34, 0.50, stains(p / 11.0 + 60.0));
 }
 
 // How much of a line of this half-width covers the pixel, by distance from it.
@@ -192,9 +201,19 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         colour *= mix(0.82, 1.0, grime);
     } else if street.kind == 3u {
         // Soil shows where the grass is worn. It is dug, so its own height decides the ragged edge.
-        let soil = textureSampleGrad(colour_layers, ground_sampler, plan / 2.6, 4u, dx / 2.6, dy / 2.6);
-        let bare = smoothstep(0.35, 0.65, worn_ground(plan) + (soil.a - 0.55) * 1.6);
-        colour = mix(colour, soil.rgb * vec3<f32>(0.30, 0.25, 0.19), bare);
+        let soil = textureSampleGrad(colour_layers, ground_sampler, plan / 2.6, 3u, dx / 2.6, dy / 2.6);
+        let bare = smoothstep(0.35, 0.65, worn_ground(plan) + (soil.a - 0.65) * 3.5);
+        colour = mix(colour, soil.rgb * vec3<f32>(0.157, 0.128, 0.095), bare);
+    } else if street.kind == 6u {
+        // Leaves lie deeper in some places, and elsewhere the dark earth shows between them.
+        colour *= mix(0.62, 1.12, smoothstep(0.30, 0.62, stains(plan / 3.1 + 11.0)));
+        // Under the ivy, and in its place where the leaves are too far off to be drawn.
+        let green = textureSampleGrad(colour_layers, ground_sampler, turned * plan / 1.9, 2u, turned * dx / 1.9, turned * dy / 1.9);
+        let grown = smoothstep(0.35, 0.65, overgrown(plan) + (0.5 - near.a) * 0.5);
+        // From afar it is dark, with lighter humps, and no lawn.
+        let humps = smoothstep(0.32, 0.68, stains(plan / 1.3 + 23.0));
+        let leafy = green.rgb * vec3<f32>(0.115, 0.145, 0.115) * mix(0.45, 1.4, humps);
+        colour = mix(colour, leafy, grown * 0.85);
     }
 
     if known > 0.0 && pixel < 0.18 {

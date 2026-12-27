@@ -42,7 +42,7 @@ use crate::{
     rocks::{Heap, Rocks, Stone, heap},
     stream::{RETRY_S, World_},
     tile::{INFERRED_CONCRETE, INFERRED_WALK, Surface, Tile},
-    verge::{Cover, Lawn, Triangle, Verge, grow, stakes, well_edge, well_soil},
+    verge::{Cover, Lawn, Triangle, UNDERGROWTH, Verge, grow, plant, stakes, well_edge, well_soil},
     water::Water,
 };
 
@@ -108,7 +108,8 @@ impl MaterialExtension for Street {
 }
 
 /// What a surface is made of: a layer of the ground textures, its average linear colour and roughness,
-/// and whether it takes paint (1), is cut into slabs (2) is grass that wears through (3) or is other open ground (4).
+/// and whether it takes paint (1), is cut into slabs (2), is grass that wears through (3), other open ground (4),
+/// a rock face (5) or the floor of a wood (6).
 fn made_of(name: &str) -> Option<(u32, [f32; 4], u32)> {
     Some(match name {
         "road_vehicle" => (0, [0.062, 0.062, 0.063, 0.88], 1),
@@ -121,7 +122,7 @@ fn made_of(name: &str) -> Option<(u32, [f32; 4], u32)> {
         INFERRED_CLIFF => (3, [0.125, 0.119, 0.107, 0.93], 5),
         "area_grass" | "area_park" | "area_leisure" => (2, [0.055, 0.072, 0.024, 0.94], 3),
         "area_landuse" | "area_basin" => (2, [0.072, 0.068, 0.034, 0.95], 3),
-        "area_wood" => (4, [0.060, 0.050, 0.036, 0.95], 4),
+        "area_wood" => (4, [0.078, 0.057, 0.037, 0.95], 6),
         "area_sand" => (3, [0.36, 0.30, 0.21, 0.95], 4),
         _ => return None,
     })
@@ -139,7 +140,8 @@ pub fn cover(name: &str) -> Option<Cover> {
         "road_pedestrian" | "area_paved" | INFERRED_WALK => Cover::Paved,
         "area_grass" | "area_park" | "area_leisure" => Cover::Lawn,
         "area_landuse" | "area_basin" => Cover::Rough,
-        "area_wood" | "area_sand" => Cover::Soil,
+        "area_wood" => Cover::Wood,
+        "area_sand" => Cover::Soil,
         "terrain" | SHORE | INFERRED_CLIFF => Cover::Unknown,
         _ => return None,
     })
@@ -160,7 +162,7 @@ const LAYERS: [[f32; 4]; 6] = [
     [0.8079, 0.7952, 0.7198, 3.0],
     [0.1516, 0.2253, 0.0752, 3.0],
     [0.5600, 0.5794, 0.5782, 4.0],
-    [0.2938, 0.2977, 0.2890, 2.6],
+    [0.1432, 0.0879, 0.0439, 1.8],
     [0.2, 0.2, 0.2, 4.5],
 ];
 
@@ -455,7 +457,7 @@ pub fn plugin(app: &mut App) {
         .add_systems(Startup, open)
         .add_systems(
             Update,
-            (lay, arrive, stand, grow, heap, dress)
+            (lay, arrive, stand, plant, grow, heap, dress)
                 .chain()
                 .run_if(resource_exists::<Study>),
         )
@@ -689,6 +691,10 @@ impl Study {
     ) -> Self {
         let mut things: HashMap<TileId, Vec<Thing>> = default();
         let mut models: HashMap<String, Model> = default();
+        models.insert(
+            UNDERGROWTH.into(),
+            Model::load(server, format!("streets://models/{UNDERGROWTH}.glb")),
+        );
         for part in ["body", "wheel"] {
             let name = format!("{}-{part}", crate::car::DEFAULT_KIND);
             models.insert(

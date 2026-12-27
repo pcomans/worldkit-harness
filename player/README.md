@@ -50,8 +50,8 @@ HTTPS address ending in `/channels/v1.json`. Either can be set as
 `WK_WORLD_CHANNEL` instead. Downloaded files are checked and kept in the
 system's cache folder, 4 GB at most.
 
-The player carries ground textures and the basic car and street furniture
-models in `player/streets/`. The world supplies paint and object placement
+The player carries ground textures, the undergrowth of woods and the basic
+car and street furniture models in `player/streets/`. The world supplies paint and object placement
 in `assets/streets/`, material maps in `assets/textures/swatches/`, and
 close car bodies and wheels in `assets/models/cars/`. The player requests
 a kind of car within 25 m, switches the whole car to full detail within

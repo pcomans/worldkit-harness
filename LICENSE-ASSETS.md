@@ -30,22 +30,23 @@ The app carries the other files under `streets/`. See
 | --- | --- | --- |
 | `streets/models/car-*.glb` and `models/cars/*.glb` | the street car kit of `pcomans/treasure-island`, written out by `tools/street-study/cars.mjs` | CC BY 4.0, see below |
 | `boulder.webp` | `boulder_albedo.png` of `pcomans/treasure-island`, generated there from a text prompt with Codex image generation; compressed | CC BY 4.0, see below |
+| `models/undergrowth.glb` | leaves from `shrub_foliage_atlas.png` of `pcomans/treasure-island`, generated there from text prompts with Codex image generation; cut out, compressed and laid as cards by `tools/street-study/undergrowth.py` | CC BY 4.0, see below |
 | other `models/*.glb` | street furniture written by our own scripts, with the mesh helpers of that car kit | © 2026 Philipp Comans, CC BY 4.0 |
-| `ground_*.webp` | generated from text prompts with fal's PATINA by `tools/street-study/ground.py`. fal marks the model for commercial use and claims no rights in what it makes | CC BY 4.0, to the extent we hold rights in them |
+| `ground_4_*.webp` | painted by `tools/street-study/litter.mjs`, which follows the wood chips of `pcomans/treasure-island` (MIT) | CC BY 4.0 |
+| other `ground_*.webp` | generated from text prompts with fal's PATINA by `tools/street-study/ground.py`. fal marks the model for commercial use and claims no rights in what it makes | CC BY 4.0, to the extent we hold rights in them |
 | `<level>_<x>_<y>.webp`, `.dir.png`, `.detail.png`, `objects.json`, `rocks.json`, `index.json` | drawn from map data, with inferred wear, parking and stones | © OpenStreetMap contributors, ODbL, <https://www.openstreetmap.org/copyright> |
 | `waves.webp` | computed by `tools/street-study/waves.mjs` | MIT, as this repository |
 
 Credit for the files from `pcomans/treasure-island`: "Grand Treasure Island by Philipp Comans
 (<https://grandtreasureisland.vercel.app/>), licensed under CC BY 4.0
 (<https://creativecommons.org/licenses/by/4.0/>)". We changed the car kit's
-output format.
+output format and made the leaves into plants.
 
 ## Code by others in the Bevy player
 
 `water.wesl` is ported from the bay water shader of
 `pcomans/treasure-island` (MIT, © 2026 Philipp Comans). Its `hash` is Dave
-Hoskins' "Hash without Sine", and the `hash` of `street.wesl` and `verge.rs`
-is adapted from it:
+Hoskins' "Hash without Sine":
 
 > Copyright (c) 2014 David Hoskins. MIT License: the permission and
 > warranty text of [LICENSE](LICENSE) applies to it under this copyright

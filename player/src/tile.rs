@@ -99,7 +99,7 @@ pub struct Tile {
     pub shore: Arc<Vec<[Vec3; 3]>>,
     /// Of each object, where a street tree there would have its square of soil. Only in the finest tiles.
     pub wells: Vec<Option<Transform>>,
-    /// The grass that can grow on it.
+    /// The grass, ivy and shrubs that can grow on it.
     pub grass: Vec<crate::verge::Patch>,
     /// The height of its lowest point.
     pub floor: f32,
@@ -130,8 +130,8 @@ impl AssetLoader for TileLoader {
         let ground: Vec<Triangle> = tile.ground.into_iter().zip(tile.covers).collect();
         let (mut grass, mut wells) = default();
         if self.streets && id.level == FINEST {
-            grass = crate::verge::patches(&ground, crate::street::offset(id));
             let size = id.size_m().as_vec2();
+            grass = crate::verge::patches(&ground, size, crate::street::offset(id));
             wells = tile
                 .objects
                 .iter()
@@ -304,7 +304,7 @@ pub const INFERRED_WALK: &str = "inferred_walk";
 /// Other concrete the build inferred: kerb faces, barriers, columns and girders.
 pub const INFERRED_CONCRETE: &str = "inferred_concrete";
 /// The build marks what it inferred in this orange (255, 128, 0), here in linear light.
-const INFERRED: [f32; 3] = [1.0, 0.21586, 0.0];
+pub const INFERRED: [f32; 3] = [1.0, 0.21586, 0.0];
 /// A walk is at most this far above the ground it lies on.
 const WALK_M: f32 = 0.5;
 
@@ -358,9 +358,10 @@ fn inferred(parts: &mut HashMap<Surface, Part>, ground: &[Triangle]) {
     }
 }
 
-/// Gives what was inferred its orange back, under a name that no material claims.
+/// Gives what was inferred its orange back, under a name that no material claims. Of a wood only its
+/// outline is known, and all that lies and grows on its floor is inferred.
 pub fn mark(surface: &mut Surface) {
-    if [INFERRED_WALK, INFERRED_CONCRETE, INFERRED_CLIFF].contains(&surface.name.as_str()) {
+    if [INFERRED_WALK, INFERRED_CONCRETE, INFERRED_CLIFF, "area_wood"].contains(&surface.name.as_str()) {
         let [r, g, b] = INFERRED;
         *surface = Surface {
             name: "inferred".into(),
@@ -374,7 +375,7 @@ fn cliffs(parts: &mut Vec<(Surface, Part)>, id: TileId) {
     let open = |s: &Surface| {
         matches!(
             crate::street::cover(&s.name),
-            Some(Cover::Unknown | Cover::Soil | Cover::Rough | Cover::Lawn)
+            Some(Cover::Unknown | Cover::Soil | Cover::Wood | Cover::Rough | Cover::Lawn)
         )
     };
     // Whatever was built: roads and paving, and also decks, walls and buildings. To two metres.
@@ -398,7 +399,8 @@ fn cliffs(parts: &mut Vec<(Surface, Part)>, id: TileId) {
         })
         .collect();
     let mut faces = Part::default();
-    for (_, part) in parts.iter_mut().filter(|(s, _)| open(s)) {
+    // Roots hold the soil of a wood, however steep: the map says what grows there, and it is not rock.
+    for (_, part) in parts.iter_mut().filter(|(s, _)| open(s) && s.name != "area_wood") {
         let (offset, size) = (crate::street::offset(id), id.size_m().as_vec2());
         let (rest, rock) = crate::cliffs::carve(
             &part.positions,
@@ -840,6 +842,41 @@ mod tests {
     }
 
     #[test]
+    fn a_tall_steep_bank_is_rock_unless_trees_hold_its_soil() {
+        // Sixteen metres up over eight, in the middle of open ground.
+        let height = |z: f32| ((z - 24.0) / 8.0).clamp(0.0, 1.0) * 16.0;
+        let bank = || {
+            let mut part = Part::default();
+            for (z, x) in (0..=28u32).flat_map(|z| (0..=28u32).map(move |x| (z, x))) {
+                let (x, z) = (x as f32 * 2.0, z as f32 * 2.0);
+                part.positions.push(Vec3::new(x, height(z), z));
+            }
+            for (z, x) in (0..28).flat_map(|z| (0..28).map(move |x| (z, x))) {
+                let a = z * 29 + x;
+                part.indices.extend([a, a + 29, a + 1, a + 1, a + 29, a + 30]);
+            }
+            part
+        };
+        let rock = |name: &str| {
+            let surface = Surface {
+                name: name.into(),
+                values: [9000; 5],
+            };
+            let mut parts = vec![(surface, bank())];
+            let id = TileId {
+                level: FINEST,
+                x: 0,
+                y: 0,
+            };
+            cliffs(&mut parts, id);
+            parts.iter().any(|(s, _)| s.name == INFERRED_CLIFF)
+        };
+        assert!(rock("terrain"));
+        assert!(rock("area_park"));
+        assert!(!rock("area_wood"));
+    }
+
+    #[test]
     fn a_mesh_is_half_its_size_and_every_corner_stays_put() {
         let corners = [
             Vec3::new(0.1, 0.2, 0.3),
@@ -867,7 +904,7 @@ mod tests {
             name: name.into(),
             values: [9000; 5],
         };
-        for name in [INFERRED_WALK, INFERRED_CONCRETE, INFERRED_CLIFF] {
+        for name in [INFERRED_WALK, INFERRED_CONCRETE, INFERRED_CLIFF, "area_wood"] {
             let mut surface = named(name);
             mark(&mut surface);
             assert_eq!(surface.values[..3], [65535, 14146, 0]);
