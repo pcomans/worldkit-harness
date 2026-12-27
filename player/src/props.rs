@@ -24,7 +24,7 @@ use crate::{
     release::{Error, Release, object},
     stream::RETRY_S,
     street::within,
-    tile::Tile,
+    tile::{Tile, pack},
 };
 
 /// Full bark is tens of thousands of triangles; a textured cylinder stands in beyond this.
@@ -204,10 +204,10 @@ pub fn arrive(
                 // From here on it is only drawn: the graphics card's copy is enough.
                 (trunk.asset_usage, crown.asset_usage) = (DRAWN, DRAWN);
                 for (handle, (one_in, _)) in crowns[1..].iter().zip(THINNED) {
-                    meshes.insert(handle, thinned(&crown, one_in)?)?;
+                    meshes.insert(handle, pack(thinned(&crown, one_in)?))?;
                 }
-                meshes.insert(&*bark, trunk)?;
-                meshes.insert(&crowns[0], crown)?;
+                meshes.insert(&*bark, pack(trunk))?;
+                meshes.insert(&crowns[0], pack(crown))?;
                 for (i, colour) in colours.iter().enumerate().filter(|_| *known) {
                     let mut material = server
                         .get_handle(format!("{file}#Material{}/std", i % 2))
@@ -853,6 +853,9 @@ mod tests {
             (squares(&bark), crowns.each_ref().map(squares)),
             (1024, [1024, 256, 64])
         );
+        for h in [&bark].into_iter().chain(&crowns) {
+            assert_eq!(meshes.get(h).unwrap().get_vertex_size(), 16, "12 bytes of position, 4 of normal");
+        }
         assert_eq!(app.world().resource::<Props>().coming(), 0);
     }
 }
