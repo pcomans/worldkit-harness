@@ -1130,7 +1130,7 @@ impl Streets<'_> {
         let mut placed = Vec::new();
         for thing in things {
             let at = (DVec2::new(thing.lon - corner.x, corner.y - thing.lat) / tile.id.side_deg() * size).as_vec2();
-            let Some((height, up, _)) = ground_at(&tile.ground, at) else {
+            let Some((height, up, _)) = ground_at(&*tile.ground, at) else {
                 warn!("no ground under a {} at {}, {}", thing.kind, thing.lat, thing.lon);
                 continue;
             };
@@ -1220,9 +1220,9 @@ pub fn well_at(ground: &[Triangle], at: Vec2) -> Option<Transform> {
 }
 
 /// Height and upward normal of the topmost ground under a point of the plan.
-pub fn ground_at(ground: &[Triangle], at: Vec2) -> Option<(f32, Vec3, Cover)> {
+pub fn ground_at<'a>(ground: impl IntoIterator<Item = &'a Triangle>, at: Vec2) -> Option<(f32, Vec3, Cover)> {
     ground
-        .iter()
+        .into_iter()
         .filter_map(|([a, b, c], cover)| {
             let n = (b - a).cross(c - a);
             if n.y.abs() < 1e-6 {
@@ -1237,6 +1237,39 @@ pub fn ground_at(ground: &[Triangle], at: Vec2) -> Option<(f32, Vec3, Cover)> {
             Some((y, (n * n.y.signum()).normalize(), *cover))
         })
         .max_by(|p, q| p.0.total_cmp(&q.0))
+}
+
+/// The ground of a tile by the squares it lies over, for whoever asks about many places.
+pub struct GroundGrid<'a>(HashMap<IVec2, Vec<&'a Triangle>>);
+
+impl<'a> GroundGrid<'a> {
+    const SQUARE_M: f32 = 4.0;
+
+    fn square(at: Vec2) -> IVec2 {
+        (at / Self::SQUARE_M).floor().as_ivec2()
+    }
+
+    pub fn new(ground: &'a [Triangle]) -> Self {
+        let mut squares: HashMap<IVec2, Vec<&Triangle>> = default();
+        for triangle in ground {
+            let [a, b, c] = triangle.0.map(|p| p.xz());
+            // A little more than its outline: a place on its edge is on it.
+            let (from, to) = (a.min(b).min(c) - 0.1, a.max(b).max(c) + 0.1);
+            let (from, to) = (Self::square(from), Self::square(to));
+            for x in from.x..=to.x {
+                for y in from.y..=to.y {
+                    squares.entry(IVec2::new(x, y)).or_default().push(triangle);
+                }
+            }
+        }
+        Self(squares)
+    }
+
+    /// The same as `ground_at` over all of it, but for how far that reaches past an edge shorter than a
+    /// centimetre.
+    pub fn at(&self, at: Vec2) -> Option<(f32, Vec3, Cover)> {
+        ground_at(self.0.get(&Self::square(at))?.iter().copied(), at)
+    }
 }
 
 #[cfg(test)]
@@ -1508,6 +1541,29 @@ mod tests {
             );
         }
         assert!(ground_at(&ground, Vec2::new(11.0, 5.0)).is_none());
+    }
+
+    #[test]
+    fn the_grid_finds_the_ground_that_a_search_through_all_of_it_finds() {
+        // Slopes of two metres, a wide floor over a part of them, and places on, between and beside them.
+        let p = |x: f32, z: f32| Vec3::new(x, (x * 0.7).sin() + z / 9.0, z);
+        let mut ground = vec![(
+            [[-9.0, 9.0], [-9.0, -30.0], [20.0, 9.0]].map(|[x, z]| Vec3::new(x, 1.0, z)),
+            Cover::Road,
+        )];
+        for x in (-20..20).step_by(2).map(|x| x as f32) {
+            for z in (-20..20).step_by(2).map(|z| z as f32) {
+                ground.push(([p(x, z), p(x, z + 2.0), p(x + 2.0, z)], Cover::Paved));
+                ground.push(([p(x + 2.0, z + 2.0), p(x + 2.0, z), p(x, z + 2.0)], Cover::Paved));
+            }
+        }
+        let grid = GroundGrid::new(&ground);
+        for x in -50..=50 {
+            for z in -50..=50 {
+                let at = Vec2::new(x as f32, z as f32) * 0.5;
+                assert_eq!(grid.at(at), ground_at(&ground, at), "{at}");
+            }
+        }
     }
 
     #[test]

@@ -319,6 +319,8 @@ const WALK_M: f32 = 0.5;
 /// Takes the inferred solids out of the coloured ones, so that they are drawn as the concrete they
 /// stand for and things can stand on the walks.
 fn inferred(parts: &mut HashMap<Surface, Part>, ground: &[Triangle]) {
+    // Most tiles have nothing inferred, and a wide one has many squares.
+    let ground = std::cell::LazyCell::new(|| crate::street::GroundGrid::new(ground));
     let mut taken = [Part::default(), Part::default()];
     for part in parts.values_mut().filter(|p| !p.colours.is_empty()) {
         let marked = |i: &u32| {
@@ -338,8 +340,7 @@ fn inferred(parts: &mut HashMap<Surface, Part>, ground: &[Triangle]) {
             let at = corners.map(|i| part.positions[i as usize]);
             let middle = (at[0] + at[1] + at[2]) / 3.0;
             let level = corners.iter().all(|i| part.normals[*i as usize].y > 0.8);
-            let walk =
-                level && crate::street::ground_at(ground, middle.xz()).is_some_and(|g| (middle.y - g.0).abs() < WALK_M);
+            let walk = level && ground.at(middle.xz()).is_some_and(|g| (middle.y - g.0).abs() < WALK_M);
             let to = &mut taken[usize::from(!walk)];
             for i in corners.map(|i| i as usize) {
                 to.indices.push(to.positions.len() as u32);
