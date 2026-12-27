@@ -27,7 +27,7 @@ use crate::{
     tile::{Tile, pack},
 };
 
-/// Full bark is tens of thousands of triangles; a textured cylinder stands in beyond this.
+/// Full bark is tens of thousands of triangles. Beyond this use the fitted stem.
 const BARK_REACH: f32 = 25.0;
 /// Every leaf up close. Beyond, one in so many, each as much larger, drawn as far as given.
 const LEAF_REACH: f32 = 30.0;
@@ -134,6 +134,7 @@ enum Source {
         asked: bool,
         /// Filled when the file arrives: the bark, and the crown with fewer leaves each time.
         bark: Handle<Mesh>,
+        stem: Handle<Mesh>,
         crowns: [Handle<Mesh>; 3],
         /// A tree of unknown kind has plain colours, which claim no species.
         /// Those of the bark, the leaves, and the simplified trunk farther off.
@@ -154,8 +155,8 @@ const GENERIC: &str = "brisbane_box/";
 #[derive(Resource, Default)]
 pub struct Props(
     HashMap<(usize, usize, usize), Source>,
-    /// The plain trunk of a tree farther off.
-    Handle<Mesh>,
+    /// The same low-poly profile, fitted once per model when its crown arrives.
+    bevy::mesh::CylinderMeshBuilder,
     /// Tree files on their way, and when the last try failed. Those that arrive stay: all are in use
     /// within minutes, and together they take a third of a gigabyte.
     Vec<((usize, usize, usize), Handle<Gltf>, Option<f32>)>,
@@ -179,12 +180,14 @@ pub fn arrive(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) -> Result {
-    let Props(sources, _, coming, ..) = &mut *props;
+    let Props(sources, profile, coming, ..) = &mut *props;
     let mut result = Ok(());
     coming.retain_mut(|(key, handle, failed)| {
         let Some(Source::Tree {
             file,
             bark,
+            stem,
+            collision,
             crowns,
             colours,
             known,
@@ -203,6 +206,9 @@ pub fn arrive(
                 let (mut trunk, mut crown) = (mesh(0).ok_or("it has no bark")?, mesh(1).ok_or("it has no leaves")?);
                 // From here on it is only drawn: the graphics card's copy is enough.
                 (trunk.asset_usage, crown.asset_usage) = (DRAWN, DRAWN);
+                if let Some(Shape::Cylinder { radius_m, .. }) = collision {
+                    meshes.insert(&*stem, pack(far_trunk(*profile, &crown, *radius_m)?))?;
+                }
                 for (handle, (one_in, _)) in crowns[1..].iter().zip(THINNED) {
                     meshes.insert(handle, pack(thinned(&crown, one_in)?))?;
                 }
@@ -313,6 +319,41 @@ fn mean_colour(image: &Image) -> Result<Color> {
     }
     let [r, g, b] = (sum / f32::max(n, 1.0)).to_array();
     Ok(Color::linear_rgb(r, g, b))
+}
+
+fn trunk_profile() -> bevy::mesh::CylinderMeshBuilder {
+    Cylinder::new(1.0, 1.0)
+        .mesh()
+        .resolution(6)
+        .segments(2)
+        .anchor(bevy::mesh::CylinderAnchor::Bottom)
+}
+
+/// Reach inside the crown even when the lowest leaves hang far below the
+/// branches. Fit in model space so heading and scale apply to both parts.
+fn far_trunk(profile: bevy::mesh::CylinderMeshBuilder, crown: &Mesh, radius: f32) -> Result<Mesh> {
+    let Some(VertexAttributeValues::Float32x3(leaves)) = crown.attribute(Mesh::ATTRIBUTE_POSITION) else {
+        return Err("a crown has no positions".into());
+    };
+    if leaves.is_empty() {
+        return Err("a crown is empty".into());
+    }
+    let centre = leaves.iter().map(|&p| Vec3::from(p)).sum::<Vec3>() / leaves.len() as f32;
+    let top = leaves.iter().map(|p| p[1]).fold(centre.y, f32::max);
+    let mut stem = profile.build();
+    let Some(VertexAttributeValues::Float32x3(points)) = stem.attribute_mut(Mesh::ATTRIBUTE_POSITION) else {
+        return Err("a trunk has no positions".into());
+    };
+    for [x, y, z] in points {
+        let t = *y;
+        let r = radius * (1.0 - 0.65 * t * t);
+        *x = *x * r + centre.x * t;
+        *z = *z * r + centre.z * t;
+        *y = t * centre.y.midpoint(top);
+    }
+    stem.compute_normals();
+    stem.asset_usage = DRAWN;
+    Ok(stem)
 }
 
 /// Keeps one leaf in so many, each enlarged to cover for those left out.
@@ -460,6 +501,7 @@ impl Props {
                             file: object(&hash, "glb"),
                             asked: false,
                             bark: meshes.reserve_handle(),
+                            stem: meshes.reserve_handle(),
                             crowns: std::array::from_fn(|_| meshes.reserve_handle()),
                             colours: if known {
                                 [
@@ -480,16 +522,10 @@ impl Props {
                 }
             }
         }
-        let trunk = meshes.add(
-            Cylinder::new(1.0, 1.0)
-                .mesh()
-                .resolution(6)
-                .anchor(bevy::mesh::CylinderAnchor::Bottom),
-        );
         if any_unknown && generic.is_empty() && !show_unknown {
             return Err(format!("the release has no {GENERIC} tree to show for trees of unknown kind").into());
         }
-        Ok(Self(out, trunk, default(), generic, show_unknown, reaches))
+        Ok(Self(out, trunk_profile(), default(), generic, show_unknown, reaches))
     }
 
     /// How tall a placed object is if it is a tree.
@@ -574,10 +610,11 @@ impl Props {
                     file,
                     asked,
                     bark,
+                    stem,
                     crowns,
                     colours: [brown, leaves, trunk],
                     known: _,
-                    height_m,
+                    height_m: _,
                     draw_m,
                     shadow,
                     collision,
@@ -601,10 +638,8 @@ impl Props {
                         }
                         from = to;
                     }
-                    if let Some(Shape::Cylinder { radius_m, .. }) = collision {
-                        let stem =
-                            place.with_scale(Vec3::new(*radius_m * scale, *height_m * 0.4 * scale, *radius_m * scale));
-                        part(commands, &self.1, trunk, within(BARK_REACH, *draw_m), stem, *shadow);
+                    if let Some(Shape::Cylinder { .. }) = collision {
+                        part(commands, stem, trunk, within(BARK_REACH, *draw_m), place, *shadow);
                     }
                     collision
                 }
@@ -650,6 +685,28 @@ mod tests {
         render::{RenderPlugin, settings::WgpuSettings},
     };
     use serde_json::json;
+
+    #[test]
+    fn distant_wood_reaches_a_high_offset_crown_and_keeps_its_foot() {
+        let crown = Mesh::new(PrimitiveTopology::TriangleList, DRAWN).with_inserted_attribute(
+            Mesh::ATTRIBUTE_POSITION,
+            vec![[1.5f32, 8., -1.], [2.5, 8., -1.], [2., 10., -1.]],
+        );
+        let stem = far_trunk(trunk_profile(), &crown, 0.2).unwrap();
+        let Some(VertexAttributeValues::Float32x3(p)) = stem.attribute(Mesh::ATTRIBUTE_POSITION) else {
+            panic!()
+        };
+        let top = p.iter().map(|v| v[1]).fold(0., f32::max);
+        assert_eq!(p.iter().map(|v| v[1]).fold(top, f32::min), 0.);
+        assert!((8.0..10.0).contains(&top));
+        for &[x, y, z] in p {
+            if y == 0.0 {
+                assert!((x.hypot(z) - 0.2).abs() < 1e-5);
+            } else if y == top {
+                assert!((x - 2.).hypot(z + 1.) < 0.2);
+            }
+        }
+    }
 
     #[test]
     fn a_far_crown_has_a_quarter_of_the_leaves_and_the_same_cover() {
@@ -777,7 +834,8 @@ mod tests {
 
         let handle = app.world().resource::<AssetServer>().load("tree.glb");
         let meshes = app.world().resource::<Assets<Mesh>>();
-        let (bark, crowns) = (
+        let (bark, stem, crowns) = (
+            meshes.reserve_handle(),
             meshes.reserve_handle(),
             std::array::from_fn(|_| meshes.reserve_handle()),
         );
@@ -795,15 +853,21 @@ mod tests {
             file: "tree.glb".into(),
             asked: true,
             bark: bark.clone(),
+            stem: stem.clone(),
             crowns: Clone::clone(&crowns),
             colours: colours.clone(),
             known: true,
             height_m: 8.0,
             draw_m: 100.0,
             shadow: true,
-            collision: None,
+            collision: Some(Shape::Cylinder {
+                radius_m: 0.2,
+                height_m: 3.2,
+                centre_m: Vec3::Y * 1.6,
+            }),
         };
         let mut props = app.world_mut().resource_mut::<Props>();
+        props.1 = trunk_profile();
         props.0.insert((0, 0, 0), tree);
         props.2.push(((0, 0, 0), handle, None));
 
@@ -848,6 +912,7 @@ mod tests {
         assert_ne!(trunk.base_color_texture, detailed.base_color_texture);
         assert_eq!(trunk.base_color.to_srgba().to_u8_array(), [40, 80, 20, 255]);
         let meshes = app.world().resource::<Assets<Mesh>>();
+        assert!(meshes.get(&stem).unwrap().indices().unwrap().len() < 40 * 3);
         let squares = |h| meshes.get(h).unwrap().indices().unwrap().len() / 6;
         assert_eq!(
             (squares(&bark), crowns.each_ref().map(squares)),

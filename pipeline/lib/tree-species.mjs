@@ -57,6 +57,7 @@ const streetTrees = [
   ["chinese_pistache", "pistacia chinensis"],
   ["brush_cherry", "syzygium paniculatum"],
   ["japanese_maple", "acer palmatum"],
+  ["blue_gum", "eucalyptus globulus"],
 ].map(([variant, ...taxa]) => ({ variant, study: "studies/street-trees", taxa }));
 
 export const TREE_ASSETS = Object.freeze([

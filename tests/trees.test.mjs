@@ -48,6 +48,8 @@ test("a species name by one rule: genus and epithet, a hybrid's x, cultivars and
   assert.equal(variant("Platanus × acerifolia 'Bloodgood'"), "london_plane");
   assert.equal(variant("Corymbia ficifolia :: Red Flowering Gum"), "red_flowering_gum");
   assert.equal(variant("Eucalyptus ficifolia"), "red_flowering_gum");
+  assert.equal(variant("Eucalyptus globulus :: Blue Gum"), "blue_gum");
+  assert.notEqual(variant("Eucalyptus saligna :: Sydney Blue Gum"), "blue_gum");
   assert.equal(variant("Ficus nitida :: Laurel Fig"), "indian_laurel_fig");
   for (const text of ["Cupressus macrocarpa", "Hesperocyparis macrocarpa"]) assert.equal(variant(text), "monterey_cypress");
   assert.equal(variant("Arbutus ‘Marina’ :: Hybrid Strawberry Tree"), "marina_strawberry_tree");

@@ -61,3 +61,8 @@ include [flowering cherry](https://plants.ces.ncsu.edu/plants/prunus-serrulata/)
 [queen palm](https://hort.ifas.ufl.edu/trees/SYAROMA.pdf) and
 [fan and date palms](https://arboretum.arizona.edu/palms).
 All geometry and textures are procedural.
+
+For blue gum, [VicFlora](https://vicflora.rbg.vic.gov.au/flora/taxon/1dfdd922-7fa3-4fc4-bb6e-96cfa112337a)
+describes the narrow curved adult leaves and shedding bark above the rough
+base. The study depicts established trees. The blue-grey paired leaves
+of young saplings give way to hanging green foliage.

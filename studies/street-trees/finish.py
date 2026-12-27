@@ -9,7 +9,7 @@ def colour(hexcode, factor=1.):
 
 def bark(s):
     peeling = s.variant in ('marina_strawberry_tree', 'strawberry_tree', 'chinese_elm',
-                            'silver_dollar_gum', 'broad_leaved_paperbark', 'trident_maple')
+                            'silver_dollar_gum', 'blue_gum', 'broad_leaved_paperbark', 'trident_maple')
     cherry = s.variant in ('cherry_plum', 'japanese_flowering_cherry')
     ringed = s.habit in ('tuft', 'palm')
     if not (peeling or cherry or ringed):
@@ -32,12 +32,21 @@ def bark(s):
         else:
             flake = g.smooth(grain, .58, .73)
     else:
-        scale = (1., 1., .18 if s.variant == 'broad_leaved_paperbark' else .67)
+        scale = (1., 1., .18 if s.variant in ('broad_leaved_paperbark', 'blue_gum') else .67)
         grain = g.noise(g.scale3(q, scale), 3.7, 5, .62)
         flake = g.smooth(grain, .48, .50)
     tone = g.mix(fine, flake, .64)
     col = g.ramp(tone, [(.05, colour(s.bark, .56)), (.48, colour(s.bark)),
                         (.91, colour(s.bark, 1.69))])
+    if s.variant == 'blue_gum':
+        # Old bark persists at the foot. Long strips shed at uneven heights.
+        pos = g.node('ShaderNodeSeparateXYZ')
+        g.put(pos.inputs[0], g.node('ShaderNodeNewGeometry').outputs['Position'])
+        height = g.math('SUBTRACT', pos.outputs[2], g.math('MULTIPLY', grain, 4.5))
+        exposed = g.smooth(height, -.6, .55)
+        dark = g.ramp(tone, [(.1, colour('40352d')), (.9, colour('90745a'))])
+        col = g.mix(dark, col, exposed)
+        tone = g.mix(tone, fine, exposed)
     g.put(g.bsdf.inputs['Base Color'], g.mix(col, (.21, .16, .1), g.attr('cut')))
     g.put(g.bsdf.inputs['Roughness'], .79)
     g.bump(tone, .004, .8)
@@ -68,7 +77,7 @@ def leaves(s):
     silver = s.variant in ('olive', 'karo', 'primrose_tree')
     col = g.mix(col, (.41, .43, .32), g.math('MULTIPLY', back, .38 if silver else .085))
     g.put(g.bsdf.inputs['Base Color'], col)
-    g.put(g.bsdf.inputs['Roughness'], .35 if s.leaf in ('oval', 'bronze') else .52)
+    g.put(g.bsdf.inputs['Roughness'], .35 if s.leaf in ('oval', 'bronze', 'falcate') else .52)
     g.bump(relief, .00045)
     translucent = g.node('ShaderNodeBsdfTranslucent')
     g.put(translucent.inputs['Color'], col)

@@ -46,6 +46,12 @@ class Species:
         height = 2.7 + (self.height_m - 2.7) * size ** .72 * rng.uniform(.96, 1.04)
         width = self.width_m * size ** .78 * rng.uniform(.91, 1.09)
         base = min(height - 1.15, 2.75 + (height - 4) * rng.uniform(.02, .12))
+        if self.variant == 'blue_gum':
+            # A long clean bole, opening into several high limbs as it ages.
+            base = height * rng.uniform(.37, .45)
+            dominance = .75 - .32 * q
+            if q == 0:
+                habit = 'leader'
         t.update(dbh_m=cm / 100, dbh_in=round(cm / 2.54, 2), q=q,
                  habit=habit, dominance=dominance, young=False, staked=cm < 10,
                  height_m=height, spread_m=width, crown_base_m=base,

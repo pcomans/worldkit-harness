@@ -167,8 +167,9 @@ says what the trunk asked. The player scales the model and its collision.
 - **Levels of detail.** Full leaves to 30 m, then one card in 4 to 80 m and
   one in 16 beyond. The cards kept grow so that they cover what the whole
   crown did, but no leaf grows past two fifths of the crown, and a crown of
-  under 1,000 cards is never thinned. The full bark is drawn to 25 m, and
-  beyond it a plain trunk in the bark's mean colour.
+  under 1,000 cards is never thinned. Beyond 25 m a tapered trunk replaces
+  the full wood. The player fits it once per model, from the foot into the
+  crown, so it follows the tree's lean. Collision stays the same.
 - **Far leaves.** Each smaller size of a leaf texture raises its alpha
   (`player/src/mips.rs`), so a far crown does not thin to bare branches.
 - **Collision.** Each tree has its trunk cylinder from the library at its

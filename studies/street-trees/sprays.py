@@ -37,6 +37,9 @@ def blade(m, p, d, w, length, width, form, age, rng, slot=0):
                 edge *= (1 + .22*t) * np.where(np.arange(len(t))[:, None] % 2, .92, 1.)
         half = width * (.5 if lobes == 1 else (.70 if form == 'star' else .98)/lobes)
         x = half * (.015 + .985*edge) * across
+        if form == 'falcate':
+            # Sweep the whole midrib sideways, keeping the blade narrow.
+            x += length * rng.choice([-1., 1.]) * rng.uniform(.16, .31) * t**2
         z = length * t * (1 - .83*abs(offset))
         if form == 'fan':
             z = z * (1 - .09 * t**4 * (1-abs(across)))
@@ -100,6 +103,8 @@ def spray(s, index):
             angle = az + k * (pi if s.variant in ('olive', 'glossy_privet', 'brush_cherry') else 2.4)
             out = cos(angle)*x + sin(angle)*y
             ld = unit(d*.65 + out*.87 + UP*rng.uniform(-.2, .35))
+            if s.leaf == 'falcate':
+                ld = unit(ld + .25*AXIS - .55*UP)
             side = unit(np.cross(UP, ld) + .24 * rng.normal(size=3))
             l = length * rng.uniform(.74, 1.03)
             age = float(np.clip(1.3 - .6*u[k+1] - .55*j/branches, 0, 1))
