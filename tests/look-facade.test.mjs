@@ -2102,3 +2102,28 @@ test("an upper member with its own courtyard retains the opening over the podium
   assert.ok(out.report.listed.some(l => /piece of r51 .*has a hole \(a courtyard\)/.test(l.reason)));
   assert.equal(out.report.parts.filter(p => p.z[0] === 12).length, 2);
 });
+
+test("window frames are left out where they alone would take the building over its triangles, counted over all its pieces", () => {
+  // A row of towers with gaps between them, each piece's frames well under the limit of an outline.
+  const build = (count, frame) => {
+    const looks = { window_panes: one("plain"), frame_colour: one(frame) };
+    const ring = rect(0, 0, 40 * count - 5, 40);
+    const towers = Array.from({ length: count }, (_, i) => ({ id: `t${i}`, covers: `w9003${10 + i}`, ring: rect(40 * i, 0, 40 * i + 35, 40) }));
+    return generateParts({
+      outline: SHIFT(ring), height: 60, whole: looks,
+      members: towers.map((t) => flatMem(t.covers, t.ring, 0, 60, 20)),
+      parts: towers.map((t) => flatPart(t.id, t.covers, t.ring, looks)),
+    }).out;
+  };
+  const framed = (out) => out.report.parts.filter((p) => p.report.marks.window_frame_m).length;
+  const left = (out) => out.report.listed.filter((l) => l.what === "window frames");
+  const low = build(4, "light");
+  assert.ok(framed(low) >= 4);
+  assert.deepEqual(left(low), []);
+  const row = build(15, "light");
+  assert.equal(framed(row), 0, "all of the building's pieces or none");
+  assert.ok(left(row).length >= 15);
+  assert.match(left(row)[0].reason, /^left out: with them the building would take \d+ triangles, over 31000$/u);
+  const shapes = (out) => out.solids.map(({ id, vertices, triangles }) => ({ id, vertices, triangles }));
+  assert.deepEqual(shapes(row), shapes(build(15, "none")), "nothing else changes");
+});

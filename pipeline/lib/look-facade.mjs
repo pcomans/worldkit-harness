@@ -287,8 +287,9 @@ const DIVIDER_WIDTH_M = 0.06;
 // upright bars stand in front of the glass. Guesses.
 const WINDOW_FRAME_M = 0.08;
 const WINDOW_FRAME_DEPTH_M = 0.03;
-// A building whose frames would take more triangles than this (a large round
-// tower) is drawn without them.
+// An outline whose frames would take more triangles than this (a large round
+// tower) is drawn without them, and so is a building they alone would take
+// over its limit (generateFacade).
 const WINDOW_FRAME_TRIANGLES = 10000;
 const MULLION_M = 0.08;
 const RIBBON_MULLION_M = 0.06;
@@ -802,7 +803,19 @@ export function prepareLook(look, massing, options = {}) {
   return { generated, ...geometry };
 }
 
-function generateFacade(look, massing, { palette = PALETTE, frame = null, gable = null, groundAt = null }) {
+// The building drawn, with window frames where they fit: a building that is
+// over its limit with them is drawn again without.
+function generateFacade(look, massing, options) {
+  const framed = (out) => (out.report.parts?.map((p) => p.report) ?? [out.report]).some((r) => r.marks.window_frame_m);
+  let out = drawFacade(look, massing, options);
+  if (out.report.triangles > BUILDING_TRIANGLES && framed(out)) out = drawFacade(look, massing, { ...options, noFrames: `with them the building would take ${out.report.triangles} triangles, over ${BUILDING_TRIANGLES}` });
+  const { triangles } = out.report;
+  if (triangles > BUILDING_TRIANGLES) throw new Error(`${look.key.map_id}: ${triangles} triangles, over the ${BUILDING_TRIANGLES} a building may have (PROVISIONAL): ${out.solids.map((s) => `${s.id} ${s.triangles.length}`).join(", ")}`);
+  return out;
+}
+
+// `noFrames`: why the building goes without window frames, or null.
+function drawFacade(look, massing, { palette = PALETTE, frame = null, gable = null, groundAt = null, noFrames = null }) {
   const key = look.key.map_id;
   const fail = (message) => {
     throw new Error(`${key}: ${message}`);
@@ -818,7 +831,7 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
   if (!Array.isArray(massing.members)) fail("the massing's members is not a list");
   if ((massing.courtyards?.length || look.fit.courtyards?.length) && (gable || massing.members.length)) fail("a courtyard requires a flat roof without building parts");
   if (gable && massing.members.length > 0) fail("a gable requires a single outline");
-  if (massing.members.length > 0) return partsFacade(look, massing, palette, groundAt);
+  if (massing.members.length > 0) return partsFacade(look, massing, { palette, groundAt, noFrames });
   const bottom = massing.bottom_m ?? 0;
   const peak = massing.height?.m;
   if (!(Number.isFinite(peak) && peak > 0)) fail(`the massing's height ${JSON.stringify(massing.height)} is not a positive number of metres`);
@@ -1467,8 +1480,9 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
   })();
   // About what the frames cost: the rings follow `keep`.
   const frameTriangles = tiers.filter(canFrame).reduce((sum, { storeys: rows }) => sum + 4 * rows.length * keep.length + 24 * plan2[rows[0]].runs.flat().length, 0);
-  const framed = (tier) => frameTriangles <= WINDOW_FRAME_TRIANGLES && canFrame(tier);
-  if (frameTriangles > WINDOW_FRAME_TRIANGLES) listed.push({ what: "window frames", reason: `left out: they would take ${frameTriangles} triangles, over ${WINDOW_FRAME_TRIANGLES}` });
+  const framesLeftOut = frameTriangles === 0 ? null : noFrames ?? (frameTriangles > WINDOW_FRAME_TRIANGLES ? `they would take ${frameTriangles} triangles, over ${WINDOW_FRAME_TRIANGLES}` : null);
+  const framed = (tier) => !framesLeftOut && canFrame(tier);
+  if (framesLeftOut) listed.push({ what: "window frames", reason: `left out: ${framesLeftOut}` });
   mark("ring_simplify_m", RING_SIMPLIFY_M, "guess: the frame's rings and the core follow the outline within this along runs of short facets, never outside it");
   const simplified = keep.length < n;
   // A loop of the kept vertices, each chord offset as the edge it starts.
@@ -2012,7 +2026,6 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
     }
     say("rooftop_features", "vents", !reason, reason);
   }
-  if (total > BUILDING_TRIANGLES) fail(`${total} triangles, over the ${BUILDING_TRIANGLES} a building may have (PROVISIONAL): ${solids.map((s) => `${s.id} ${s.triangles.length}`).join(", ")}`);
 
   // ---- the report, from what was drawn ----
   const drawnOpenings = openingsReport.length;
@@ -2061,7 +2074,7 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
   say("relief", reliefPick, drawnOpenings > 0 && Boolean(RELIEF[reliefPick]), "no windows are drawn");
   say("glass_look", glassLook, drawnOpenings > 0 ? palette.glass[glassLook] != null : glassLook === "none", drawnOpenings > 0 ? "windows are drawn but no glass is given: the glass is drawn in the default stone" : "no glass is drawn");
   if (sashDrawn || pairedDrawn || framesDrawn) say("frame_colour", framePick, true, "");
-  else say("frame_colour", framePick, mullioned && drawnOpenings > 0 ? frameSwatch !== null : framePick === "none", mullioned && drawnOpenings > 0 ? `${COVERAGE[`frame_colour.${framePick}`]?.how ?? ""}: the mullions take the wall's swatch` : frameTriangles > WINDOW_FRAME_TRIANGLES ? "the frames are left out: they would take too many triangles" : drawnOpenings > 0 ? `${arrangement} windows have no frame geometry` : "no windows are drawn");
+  else say("frame_colour", framePick, mullioned && drawnOpenings > 0 ? frameSwatch !== null : framePick === "none", mullioned && drawnOpenings > 0 ? `${COVERAGE[`frame_colour.${framePick}`]?.how ?? ""}: the mullions take the wall's swatch` : framesLeftOut ? "the frames are left out: they would take too many triangles" : drawnOpenings > 0 ? `${arrangement} windows have no frame geometry` : "no windows are drawn");
   for (const id of ["ornament", "main_entrance"]) say(id, first(id), false, COVERAGE[`${id}.${first(id)}`]?.how ?? "");
   for (const id of ["rooftop_features", "projections"]) for (const value of picks[id]) {
     if (id === "rooftop_features" && value === "vents") continue;
@@ -2161,7 +2174,7 @@ function generateFacade(look, massing, { palette = PALETTE, frame = null, gable 
  * dressed in the building's frame. Checked whole (checkGenerated, near
  * only: from afar the building is its record's boxes, farSurfaces).
  */
-function partsFacade(look, massing, palette, groundAt) {
+function partsFacade(look, massing, { palette, groundAt, noFrames }) {
   const key = look.key.map_id;
   const fail = (message) => {
     throw new Error(`${key}: ${message}`);
@@ -2423,7 +2436,7 @@ function partsFacade(look, massing, palette, groundAt) {
       const pieceMassing = { map_id: key, snapshot: massing.snapshot, outline: record.ring, base: massing.base, height: { m: piece.hi, ev: member.ev }, bottom_m: piece.lo, grid_from_m: member.lo_m, grid_top_m: member.hi_m, levels: member.levels ?? null, levels_over_m: member.hi_m - member.lo_m, members: [], stands_on: massing.stands_on, neighbours: [...massing.neighbours, ...siblings], streets: massing.streets };
       const placedDoors = placedByPart.get(part.id) ?? new Set();
       pieceLook.placedDoors = placedDoors;
-      const out = generateFacade(pieceLook, pieceMassing, { palette, frame, groundAt });
+      const out = drawFacade(pieceLook, pieceMassing, { palette, frame, groundAt, noFrames });
       for (const s of out.solids) if (s.id === "vehicle_entry" || s.id === "service_doors") placedDoors.add(s.id);
       placedByPart.set(part.id, placedDoors);
       for (const s of out.solids) solids.push({ ...s, id: `${id}-${s.id}` });
@@ -2446,8 +2459,7 @@ function partsFacade(look, massing, palette, groundAt) {
     const [i, j] = pair.split(",").map(Number);
     listed.push({ what: "slit", reason: `the pieces ${reports[i].part} and ${reports[j].part} stand side by side with a ${2 * SET_BACK_M * 1000} mm slit between their walls (${SET_BACK_M * 1000} mm each), until the pieces are cut from one outline (PHP-222)` });
   }
-  let total = solids.reduce((sum, s) => sum + s.triangles.length, 0);
-  if (total > BUILDING_TRIANGLES) fail(`${total} triangles, over the ${BUILDING_TRIANGLES} a building may have (PROVISIONAL): ${solids.map((s) => `${s.id} ${s.triangles.length}`).join(", ")}`);
+  const total = solids.reduce((sum, s) => sum + s.triangles.length, 0);
   const tag = (list, part) => list.map((x) => ({ ...x, part }));
   const result = {
     key,

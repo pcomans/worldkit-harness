@@ -384,7 +384,9 @@ absolute elevations in metres:
   Throws, naming the building, on a stale look, a building in map parts, a
   massing field missing or unmarked, a neighbour reaching into the outline,
   an outline too narrow for the depth, more than 31,000 triangles (the
-  building file's limit), and a file its own checks refuse.
+  building file's limit), and a file its own checks refuse. A building that
+  only its window frames would take over that limit is drawn without them,
+  in all its pieces, and the report lists it.
 
 **Vertical strips** (window_arrangement `vertical_strips`, catalogue 1.2,
 PHP-331): the family's bays, each a strip of glass between piers 1 m wide
@@ -505,8 +507,9 @@ under a curtain-wall body.
 **Window frames.** Glass in a punched or grid opening has a frame on all
 four sides when the frame colour is light or dark (a guess by rule counts):
 `window_frame_m`, 0.08 m wide, standing 0.03 m off the glass. Storefronts and
-glazed zones have none. A building whose frames would take more than 10,000
-triangles is drawn without, and the report lists it.
+glazed zones have none. An outline whose frames would take more than 10,000
+triangles is drawn without, and so is a building they alone would take over
+its 31,000, in all its pieces. The report lists both.
 
 **Horizontal sash divisions.** An explicit `window_panes.sash` puts one
 flush horizontal division across each surviving punched body opening.
