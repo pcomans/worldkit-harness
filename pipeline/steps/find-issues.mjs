@@ -41,7 +41,7 @@ export function issueQueries({ features, nearSurface, nearGridM, groundHeight })
 
 /** Locate suspect structures, grade changes and discontinuities. */
 export function findIssues({
-  site: { place, water, inPlace, groundSeen },
+  site: { place, water, inPlace, groundSeen, unmappedWalls },
   world: { decksMeasured, pieces },
   layers: { all, allBuildings, surveyHeight, features, structures, replaced },
   terrain: { walls, nearSurface, graded },
@@ -74,13 +74,15 @@ export function findIssues({
   noteRoadMouths(structureItems, roadMouths, onPiece);
   noteFootUnderpasses(structureItems, footUnderpasses);
   // One item per wall (ways joined at their ends are one wall).
+  const lacking = new Set(unmappedWalls.map((w) => w.source_key));
   const omittedKeys = new Set(omittedBarriers.map((span) => span.source_key));
   const wallItems = wallGroups(walls, wallLines).map(({ ways: keys, walls: parts }) => {
     const w = parts.reduce((best, x) => (x.step_m > best.step_m ? x : best), parts[0]);
     const length = parts.reduce((sum, x) => sum + x.length_m, 0);
     const retaining = parts.reduce((sum, x) => sum + x.retaining_m, 0);
     const cls = w.barrier_class.replace("_", " ");
-    const what = parts.some((x) => x.barrier_class === "retaining_wall") ? (parts.some((x) => x.suspected) ? "a mapped retaining wall" : "a mapped retaining wall (the survey shows no step across it)")
+    const what = keys.every((k) => lacking.has(k)) ? "a wall the map lacks, invented where the survey shows a vertical face"
+      : parts.some((x) => x.barrier_class === "retaining_wall") ? (parts.some((x) => x.suspected) ? "a mapped retaining wall" : "a mapped retaining wall (the survey shows no step across it)")
       : ["fence", "hedge", "guard_rail"].includes(w.barrier_class) ? `a suspected wall under a ${cls}` : "a suspected retaining wall";
     // A piece that replaces one of its ways (docs/PIECES.md) removes the
     // map's line in its footprint; what the piece builds there is its own.

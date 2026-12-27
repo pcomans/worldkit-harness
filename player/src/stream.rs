@@ -87,6 +87,7 @@ enum State {
         root: Entity,
         visual: Entity,
         floor: f32,
+        top: f32,
         /// Whether it is known, and dealt with, that the tile lies on the edge of the world.
         edged: bool,
     },
@@ -110,6 +111,14 @@ impl Node {
     /// Whether it can take the place of the coarser tile around it.
     fn complete(&self) -> bool {
         matches!(self.state, State::Ready { .. }) && !self.undressed
+    }
+
+    /// The height of its highest point, once it is loaded.
+    fn top(&self) -> Option<f32> {
+        match self.state {
+            State::Ready { top, .. } => Some(top),
+            _ => None,
+        }
     }
 }
 
@@ -279,15 +288,17 @@ fn rebase(
     }
 }
 
-/// Distance from the path the viewer is on to a tile, treating it as flat ground.
-fn distance(id: TileId, frame: &Frame, viewer: &Viewer) -> f32 {
+/// Distance from the path the viewer is on to a tile, treating it as a block up to its `top`.
+fn distance(id: TileId, frame: &Frame, viewer: &Viewer, top: Option<f32>) -> f32 {
     let corner = frame.to_scene(id.corner(), 0.0);
     let size = id.size_m().as_vec2();
     let (min, max) = (corner.xz(), corner.xz() + size);
+    // Heights are not known before a tile loads; below 100 m the plan distance decides.
+    let low = viewer.floor + 100.0;
+    let top = top.unwrap_or(low).max(low);
     let to = |p: Vec3| {
         let near = p.xz().clamp(min, max);
-        // Heights are not known before a tile loads; below 100 m the plan distance decides.
-        Vec3::new(p.x - near.x, (p.y - viewer.floor - 100.0).max(0.0), p.z - near.y).length()
+        Vec3::new(p.x - near.x, (p.y - top).max(0.0), p.z - near.y).length()
     };
     let ahead = viewer.velocity * LOOK_AHEAD_S;
     let steps = (ahead.length() / 100.0).ceil().clamp(1.0, 24.0) as u32;
@@ -342,8 +353,8 @@ struct Cut<'a> {
 impl Cut<'_> {
     fn visit(&mut self, nodes: &mut HashMap<TileId, Node>, id: TileId, draw: bool) {
         let Some(content) = self.tiles.get(&id) else { return };
-        let d = distance(id, self.frame, self.viewer);
         let node = nodes.entry(id).or_default();
+        let d = distance(id, self.frame, self.viewer, node.top());
         node.used = self.now;
         if !matches!(node.state, State::Ready { .. }) {
             self.wanted
@@ -426,7 +437,7 @@ fn stream(
                 x: x.rem_euclid(columns) as u32,
                 y: y as u32,
             };
-            let far = distance(block, &frame, &viewer);
+            let far = distance(block, &frame, &viewer, None);
             if far > REACH + size.length() {
                 continue;
             }
@@ -475,7 +486,7 @@ fn stream(
     wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
     streaming.missing = wanted.len();
     // A tile is drawn once the four of its square are there, so what is nearby needs those beside it.
-    let first = |id: TileId| distance(id.ancestor((id.level - 1).max(COARSEST)), &frame, &viewer) < NEARBY;
+    let first = |id: TileId| distance(id.ancestor((id.level - 1).max(COARSEST)), &frame, &viewer, None) < NEARBY;
     if !streaming.around && !streaming.pages_pending {
         let (stand, all) = standing(&streaming.nodes, now, first);
         streaming.near = Some((stand, all));
@@ -523,6 +534,7 @@ fn stream(
                     root,
                     visual,
                     floor: level,
+                    top: level,
                     edged: false,
                 }
             }
@@ -582,6 +594,7 @@ fn stream(
                             root,
                             visual,
                             floor: tile.floor,
+                            top: tile.top,
                             edged: false,
                         }
                     }
@@ -608,6 +621,7 @@ fn stream(
             visual,
             floor,
             edged,
+            ..
         } = &mut node.state
         {
             if drawn.contains(id) && below.ancestor(id.level) == *id {
@@ -721,6 +735,7 @@ mod tests {
                 root: Entity::PLACEHOLDER,
                 visual: Entity::PLACEHOLDER,
                 floor: 0.0,
+                top: 0.0,
                 edged: true,
             },
             undressed,
@@ -765,6 +780,7 @@ fn a_cached_tile_alone_does_not_cover_the_current_view() {
                 root: Entity::PLACEHOLDER,
                 visual: Entity::PLACEHOLDER,
                 floor: 0.,
+                top: 0.,
                 edged: true,
             },
             ..default()
@@ -772,6 +788,21 @@ fn a_cached_tile_alone_does_not_cover_the_current_view() {
     );
     assert_eq!(streaming.loaded(), 1);
     assert!(!streaming.has_view());
+}
+
+#[test]
+fn a_viewer_on_a_tall_roof_is_at_it() {
+    let place = DVec2::new(10.0, 20.0);
+    let frame = Frame::at(place);
+    let id = TileId::containing(FINEST, place);
+    let viewer = Viewer {
+        position: frame.to_scene(id.corner(), 0.0) + Vec3::new(1.0, 350.0, 1.0),
+        ..default()
+    };
+    let away = |top| distance(id, &frame, &viewer, top).round();
+    assert_eq!(away(Some(330.0)), 20.0);
+    assert_eq!(away(Some(8.0)), 250.0, "a low one is as far as one not loaded yet");
+    assert_eq!(away(None), 250.0);
 }
 
 #[test]

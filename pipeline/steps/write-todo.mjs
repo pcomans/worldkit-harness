@@ -11,7 +11,7 @@ import { buildIdentity } from "../lib/suspects.mjs";
 
 /** Write the build inventory and mark earlier suspect lists stale. */
 export function writeTodo({
-  site: { option, out, water, projection, clip, seaArea, inPlace, codes },
+  site: { option, out, water, projection, clip, seaArea, inPlace, codes, unmappedWalls },
   world: { tree, heights, roofShapes, decksMeasured, decksSurveyDiffers, pieces, noDataOutside },
   layers: { all, belowGround, roadTypes, buildingsOverWater, allBuildings, piersListed },
   files: { fileBuildings },
@@ -113,6 +113,11 @@ export function writeTodo({
     ...(roadMouths.fronts.length || roadMouths.refused.length ? { road_tunnels: { fronts: roadMouths.fronts.map((front) => front.report), refused: roadMouths.refused } } : {}),
     ...(footUnderpasses.underpasses.length || footUnderpasses.refused.length ? { foot_underpasses: { built: footUnderpasses.underpasses.map((u) => u.report), refused: footUnderpasses.refused } } : {}),
     ...(railRamps.mouths.length || railRamps.refused.length ? { rail_ramps: { mouths: railRamps.mouths.map((mouth) => mouth.report), refused: railRamps.refused } } : {}),
+    // Walls the map lacks (docs/MAPPED_WALLS.md): the step is measured, the wall is invented. Fitted with the mapped ones (walls.json).
+    ...(unmappedWalls.length ? { unmapped_walls: unmappedWalls.filter(({ line }) => line.some(inPlace)).map(({ source_key, line, found }) => {
+      const [a, b] = line.slice((line.length >> 1) - 1), middle = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      return { way: source_key, invented: true, at: [round3(middle[0]), round3(-middle[1])], location: locationOfPlan(projection, middle), ...found };
+    }) } : {}),
     ...(bankWalls.length ? { bank_walls: bankWalls.map((wall) => wall.report) } : {}),
     ...(entrances.length ? { subway_entrances: entrances.map(well => well.report) } : {}),
     // The structure files (structuresListing, above).

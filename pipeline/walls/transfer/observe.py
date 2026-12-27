@@ -297,6 +297,15 @@ def raw(file, origin, scale, surface_ways):
     return ways
 
 
+def unmapped(lines):
+    """The walls the map lacks (pipeline/lib/unmapped-walls.mjs), as raw() gives
+    the map's own: in the plan already, a point that two share named by its place."""
+    return {
+        k: (np.array(line), {"barrier": "retaining_wall"}, [f"{x},{y}" for x, y in line])
+        for k, line in lines.items()
+    }
+
+
 def near_walls(source, cells):
     """The walls a block fits: of each, the segments within NEAR_M of the cells
     the block holds and what lies between them, cut at the map's own points. A
@@ -947,11 +956,13 @@ def cloud(here, folder, sources, scale, origin):
     )
 
 
-def plan(place, here, *cells):
+def plan(place, here, found, *cells):
     """Write what the fit takes from the map: of the whole place, or of the
-    walls near the cells a block holds. Return the digest of each file."""
+    walls near the cells a block holds. found: the lines of the walls the map
+    lacks, by key. Return the digest of each file."""
     field = here / "field"
     field.mkdir(parents=True)
+    write(field / "unmapped.json", found)
     sp.run(
         ["node", Path(__file__).with_name("survey-plan.mjs"), place, field, *cells],
         check=True,
@@ -990,6 +1001,7 @@ def prepare(base, here, groups, development):
         raise ValueError("Every map area must belong to one survey group")
     ctx = read(field / "context.json")
     source = raw(osm, origin, scale, set(ctx.pop("wallKeys")))
+    source |= unmapped(read(field / "unmapped.json"))
     inventory = census(source, zones, ctx, read(field / "cells.json"))
     write(field / "inventory.json", inventory)
     if not inventory and development is None:
@@ -1044,5 +1056,5 @@ if __name__ == "__main__":
     parser.add_argument("--train-count", type=int, required=True)
     args = parser.parse_args()
     place = args.place / "place.json" if args.place.is_dir() else args.place
-    plan(place.resolve(), args.output.resolve())
+    plan(place.resolve(), args.output.resolve(), {})
     prepare(args.place, args.output, read(args.groups), args.train_count)

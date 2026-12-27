@@ -659,3 +659,5 @@ it ends inside the slab. The same goes for a railway in a cutting.
 The wall is inferred: the survey shows the drop, not what holds it. Each is
 listed in `todo.json` (`bank_walls`: its way, the side of it, where, its
 length, height and depth). Neither the road nor the ground is changed.
+Where the survey's laser hit level ground on both sides of the drop, the wall is
+[one the map lacks](MAPPED_WALLS.md#a-wall-the-map-lacks) instead, which takes the place of one here as a mapped wall does.

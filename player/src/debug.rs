@@ -86,6 +86,8 @@ fn setup(
     commands.spawn((
         Words,
         Text::default(),
+        // The line for the camera is one long word.
+        TextLayout::linebreak(LineBreak::WordOrCharacter),
         TextFont {
             font_size: FontSize::Px(15.0),
             ..default()
@@ -94,7 +96,8 @@ fn setup(
             position_type: PositionType::Absolute,
             top: px(12),
             left: px(12),
-            max_width: percent(80),
+            // Beside a phone's Menu button.
+            max_width: percent(75),
             padding: UiRect::axes(px(10), px(7)),
             border_radius: BorderRadius::all(px(5)),
             ..default()

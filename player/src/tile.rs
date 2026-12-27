@@ -7,12 +7,14 @@ use std::sync::Arc;
 use bevy::{
     asset::{AssetLoader, LoadContext, RenderAssetUsages, io::Reader},
     camera::primitives::Aabb,
+    math::Vec3A,
     mesh::{
         AttributeQuantization, Indices, MeshAttributeCompressionFlags, MeshCompressionArgs, MeshVertexAttribute,
         PrimitiveTopology, VertexAttributeValues,
     },
     platform::collections::{HashMap, HashSet},
     prelude::*,
+    shape::{Aabb2d, Aabb3d},
 };
 use bevy_3d_tiles_prepare::meshopt::decode_buffer_view;
 use bevy_rapier3d::prelude::Collider;
@@ -101,8 +103,9 @@ pub struct Tile {
     pub wells: Vec<Option<Transform>>,
     /// The grass, ivy and shrubs that can grow on it.
     pub grass: Vec<crate::verge::Patch>,
-    /// The height of its lowest point.
+    /// The heights of its lowest point and its highest.
     pub floor: f32,
+    pub top: f32,
 }
 
 #[derive(Default, TypePath)]
@@ -144,7 +147,7 @@ impl AssetLoader for TileLoader {
                 let near = p.mesh.near.iter().map(|i| u32::from(*i));
                 (
                     &p.surface,
-                    bytemuck::cast_slice(&p.mesh.positions),
+                    p.mesh.points(),
                     near.chain(p.mesh.far.iter().copied()).collect(),
                 )
             }))
@@ -159,6 +162,7 @@ impl AssetLoader for TileLoader {
             })
             .collect();
         let floor = parts.iter().map(|(_, bounds, _)| bounds.min().y).reduce(f32::min);
+        let top = parts.iter().map(|(_, bounds, _)| bounds.max().y).reduce(f32::max);
         Ok(Tile {
             id,
             #[cfg(not(target_arch = "wasm32"))]
@@ -168,6 +172,7 @@ impl AssetLoader for TileLoader {
             grass,
             wells,
             floor: floor.unwrap_or_default(),
+            top: top.unwrap_or_default(),
             parts,
             colliders: tile.colliders.into_iter().map(Collider::from).collect(),
             fixtures: tile.fixtures,
@@ -264,6 +269,9 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
         }
         let (ground, covers) = ground.into_iter().unzip();
         // Each lets go of its corners as it is packed, before the solids take their room.
+        let all = parts.iter().flat_map(|(_, part)| &part.positions);
+        let tile = Aabb::enclosing(all).unwrap_or_default();
+        let tile = [tile.min().into(), tile.max().into()];
         let parts = parts
             .into_iter()
             .map(|(surface, part)| {
@@ -271,7 +279,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
                 Drawn {
                     surface,
                     bounds: [bounds.min().into(), bounds.max().into()],
-                    mesh: Packed::of(part.mesh()),
+                    mesh: Packed::of(part.mesh(tile)),
                 }
             })
             .collect();
@@ -490,7 +498,17 @@ impl Part {
         self.tangents.fill(Vec4::new(1.0, 0.0, 0.0, 1.0));
     }
 
-    fn mesh(self) -> Mesh {
+    /// Positions are rounded within the box of a mesh. Two corners that no triangle uses give all surfaces
+    /// of a tile the same box: rounded differently, their edges would no longer meet.
+    fn mesh(mut self, tile: [Vec3; 2]) -> Mesh {
+        let uv = self.uvs[0];
+        self.positions.extend(tile);
+        self.normals.extend([Vec3::Y; 2]);
+        self.uvs.extend([uv; 2]);
+        self.tangents.extend([Vec4::X; 2]);
+        if !self.colours.is_empty() {
+            self.colours.extend([[1.0; 4]; 2]);
+        }
         let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.normals)
@@ -504,30 +522,56 @@ impl Part {
     }
 }
 
-/// Half the size for nothing that shows. Positions keep every digit: rounded, the edges of two surfaces
-/// would no longer meet.
+/// Less than half the size for nothing that shows.
 pub fn pack(mut mesh: Mesh) -> Mesh {
     let small = MeshCompressionArgs {
         compress_indices: true,
         // As fine as a tile has them.
         quantize_attributes: (&[(Mesh::ATTRIBUTE_COLOR.id, AttributeQuantization::Unorm16)]).into(),
-        compress_attributes: MeshAttributeCompressionFlags::COMPRESS_NORMAL
-            | MeshAttributeCompressionFlags::COMPRESS_TANGENT,
+        compress_attributes: MeshAttributeCompressionFlags::COMPRESS_POSITION
+            | MeshAttributeCompressionFlags::COMPRESS_NORMAL
+            | MeshAttributeCompressionFlags::COMPRESS_TANGENT
+            | MeshAttributeCompressionFlags::COMPRESS_UV0,
     };
     mesh.compress_mesh(&small)
         .expect("a mesh has the numbers it was made with");
     mesh
 }
 
+/// Where the corners of a mesh that `pack` made are.
+#[cfg(test)]
+pub fn unpacked(mesh: &Mesh) -> Vec<Vec3> {
+    let Some(VertexAttributeValues::Snorm16x4(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+        panic!("its positions are not packed")
+    };
+    let Aabb3d { min, max } = mesh.final_aabb.unwrap();
+    placed(points, [min.into(), max.into()])
+}
+
+/// Positions as Bevy packs them, back in metres.
+#[cfg(not(target_arch = "wasm32"))]
+fn placed(points: &[[i16; 4]], [min, max]: [Vec3; 2]) -> Vec<Vec3> {
+    points
+        .iter()
+        .map(|p| {
+            let at = Vec3::from([p[0], p[1], p[2]].map(|v| v as f32 / 32767.0));
+            (min + max) / 2.0 + at * (max - min) / 2.0
+        })
+        .collect()
+}
+
 /// The numbers of a mesh that `pack` made, on their way from a worker.
 #[derive(Default, Serialize, Deserialize)]
 struct Packed {
+    /// What the positions and the texture coordinates are fractions of.
+    corners: [Vec3; 2],
+    uv_range: [Vec2; 2],
     #[serde(with = "plain")]
-    positions: Vec<[f32; 3]>,
+    positions: Vec<[i16; 4]>,
     #[serde(with = "plain")]
     normals: Vec<[i16; 2]>,
     #[serde(with = "plain")]
-    uvs: Vec<[f32; 2]>,
+    uvs: Vec<[u16; 2]>,
     #[serde(with = "plain")]
     tangents: Vec<[i16; 2]>,
     #[serde(with = "plain")]
@@ -540,22 +584,33 @@ struct Packed {
 }
 
 impl Packed {
+    /// Where the corners of its triangles are, without the two that only tell the box.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn points(&self) -> Vec<Vec3> {
+        placed(&self.positions[..self.positions.len() - 2], self.corners)
+    }
+
     fn of(mut mesh: Mesh) -> Self {
         use VertexAttributeValues::*;
-        let mut packed = Self::default();
+        let (corners, uvs) = (mesh.final_aabb.unwrap(), mesh.final_uv_ranges[0].unwrap());
+        let mut packed = Self {
+            corners: [corners.min.into(), corners.max.into()],
+            uv_range: [uvs.min, uvs.max],
+            ..default()
+        };
         match mesh.remove_indices() {
             Some(Indices::U16(i)) => packed.near = i,
             Some(Indices::U32(i)) => packed.far = i,
             None => unreachable!("a tile's mesh has indices"),
         }
         let mut take = |a: MeshVertexAttribute| mesh.remove_attribute(a);
-        if let Some(Float32x3(v)) = take(Mesh::ATTRIBUTE_POSITION) {
+        if let Some(Snorm16x4(v)) = take(Mesh::ATTRIBUTE_POSITION) {
             packed.positions = v;
         }
         if let Some(Snorm16x2(v)) = take(Mesh::ATTRIBUTE_NORMAL) {
             packed.normals = v;
         }
-        if let Some(Float32x2(v)) = take(Mesh::ATTRIBUTE_UV_0) {
+        if let Some(Unorm16x2(v)) = take(Mesh::ATTRIBUTE_UV_0) {
             packed.uvs = v;
         }
         if let Some(Snorm16x2(v)) = take(Mesh::ATTRIBUTE_TANGENT) {
@@ -569,15 +624,26 @@ impl Packed {
 
     fn mesh(self) -> Mesh {
         use VertexAttributeValues::*;
-        // Bevy marks a mesh as packed only where it packs one, so an empty one is.
-        let mut mesh = Part::default().mesh();
+        // Bevy marks a mesh as packed only where it packs one, so one without a triangle is.
+        let mut mesh = Part {
+            uvs: vec![Vec2::ZERO],
+            positions: vec![Vec3::ZERO],
+            normals: vec![Vec3::Y],
+            tangents: vec![Vec4::X],
+            ..default()
+        }
+        .mesh(self.corners);
+        let [min, max] = self.corners.map(Vec3A::from);
+        mesh.final_aabb = Some(Aabb3d { min, max });
+        let [min, max] = self.uv_range;
+        mesh.final_uv_ranges[0] = Some(Aabb2d { min, max });
         let mut put = |attribute, values: VertexAttributeValues| {
             let format = (&values).into();
             mesh.insert_attribute(MeshVertexAttribute { format, ..attribute }, values);
         };
-        put(Mesh::ATTRIBUTE_POSITION, Float32x3(self.positions));
+        put(Mesh::ATTRIBUTE_POSITION, Snorm16x4(self.positions));
         put(Mesh::ATTRIBUTE_NORMAL, Snorm16x2(self.normals));
-        put(Mesh::ATTRIBUTE_UV_0, Float32x2(self.uvs));
+        put(Mesh::ATTRIBUTE_UV_0, Unorm16x2(self.uvs));
         put(Mesh::ATTRIBUTE_TANGENT, Snorm16x2(self.tangents));
         if !self.colours.is_empty() {
             put(Mesh::ATTRIBUTE_COLOR, Unorm16x4(self.colours));
@@ -902,7 +968,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mesh_is_half_its_size_and_every_corner_stays_put() {
+    fn a_mesh_is_less_than_half_its_size_and_surfaces_still_meet() {
         let corners = [
             Vec3::new(0.1, 0.2, 0.3),
             Vec3::new(511.7, 3.0, 0.7),
@@ -916,11 +982,28 @@ mod tests {
             colours: vec![[0.25, 0.5, 0.75, 1.0]; 3],
             indices: vec![0, 1, 2],
         };
-        let mesh = part.mesh();
-        assert_eq!(mesh.get_vertex_size(), 36, "it was 64");
+        let beside = Part {
+            positions: vec![corners[1], corners[2], Vec3::new(900.0, 40.0, 5.0)],
+            uvs: vec![Vec2::ZERO; 3],
+            normals: vec![Vec3::Y; 3],
+            tangents: vec![Vec4::X; 3],
+            colours: vec![],
+            indices: vec![0, 1, 2],
+        };
+        let tile = [Vec3::new(0.0, -5.0, 0.0), Vec3::new(1024.0, 120.0, 1024.0)];
+        let (mesh, beside) = (part.mesh(tile), beside.mesh(tile));
+        assert_eq!(mesh.get_vertex_size(), 28, "it was 64");
         assert!(matches!(mesh.indices(), Some(Indices::U16(_))));
-        let kept = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
-        assert_eq!(kept, corners.map(|c| c.to_array()));
+        let kept = unpacked(&mesh);
+        for (k, c) in kept.iter().zip(corners) {
+            assert!((*k - c).length() < 0.02, "{k} was {c}");
+        }
+        assert_eq!(kept[1..3], unpacked(&beside)[..2], "the edge they share is one");
+        assert_eq!(
+            Packed::of(mesh).points(),
+            kept[..3],
+            "a film measures from the same corners"
+        );
     }
 
     #[test]
@@ -1027,8 +1110,10 @@ mod tests {
             {"at":[-0.1, 3.0, 1.2], "rgb":[230, 200, 125], "energy":2, "range_m":4},
             {"at":[0.5, 1.0, 0.4], "rgb":[220, 150, 100], "energy":1.5, "range_m":6, "cone_deg":35}
         ]});
+        // Off the origin: a box that got lost on the way would reach there.
+        let corners = [Vec3::ONE, Vec3::splat(2.0)];
         let part = || Part {
-            positions: points.clone(),
+            positions: points.iter().map(|p| *p + Vec3::ONE).collect(),
             normals: vec![Vec3::Y; 4],
             uvs: vec![Vec2::X; 4],
             tangents: vec![Vec4::X; 4],
@@ -1044,7 +1129,7 @@ mod tests {
                     values: [1, 2, 3, 4, 5],
                 },
                 bounds: [Vec3::ZERO, Vec3::ONE],
-                mesh: Packed::of(part().mesh()),
+                mesh: Packed::of(part().mesh(corners)),
             }],
             ground: vec![[Vec3::ZERO, Vec3::Z, Vec3::X]],
             covers: vec![Cover::Lawn],
@@ -1071,7 +1156,7 @@ mod tests {
         );
         extras["lights"][1]["cone_deg"] = 90.into();
         assert!(fixtures(&extras, id).is_err());
-        let (mesh, was) = (drawn.mesh.mesh(), part().mesh());
+        let (mesh, was) = (drawn.mesh.mesh(), part().mesh(corners));
         assert!(mesh == was, "it is drawn as it would have been without a worker");
         let (a, b) = (
             back.colliders[0].as_trimesh().unwrap(),

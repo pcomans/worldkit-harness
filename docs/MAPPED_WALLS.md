@@ -109,6 +109,46 @@ produce comparisons.
 Reference geometry, scores, inspection tools and highlight colours stay
 out of the regular player.
 
+## A wall the map lacks
+
+A survey's bare-earth grid smears a vertical face into a bank of earth. Where
+the map has the wall, the fit above puts the face back. Where it has none, the
+build looks for the face in the survey itself (`pipeline/lib/unmapped-walls.mjs`)
+and adds it as a line, `barrier=retaining_wall`. From there it is fitted, placed
+and checked with the map's own walls: one way to shape the ground at a wall.
+
+The grid only says where to look, and where the line runs. What counts is where
+the laser hit the ground. Round a spot, 3 m each way, the ground hits must part
+into two levels:
+
+- at least 1.5 m apart, with no hit in at least half of that;
+- each no steeper than 35° (a slope of 0.7) and no rougher than 0.35 m;
+- at most 1.3 m apart in plan.
+
+A run of such spots shorter than 3 m is left as it is. So are a bank of earth
+or rock, whose hits go on all the way up; a cliff with steep ground over or
+under it; a quay, where no ground was hit below; and a spot with too few hits.
+The build's log counts the spots left, by reason. The map's own word goes
+first: no wall is added within 3 m of a mapped wall, pier, bridge, cliff,
+shore, water or [hand-made piece](PIECES.md), in a building, or in a vehicle road, which gets
+[its own wall at its edge](STRUCTURES.md#a-wall-beside-a-road). None stands across a
+path or a flight of steps; along one it does, since a path's width is a guess.
+
+A building's own deck is not the ground beside it, so its hits are left out
+first ([the survey beside a building](GRADING.md)). Walls are only
+looked for in a graded build (`--grade`) of a place with a fetched point cloud.
+The log says when they are not.
+
+**The step is measured, the wall is invented.** Each is listed in `todo.json`
+(`unmapped_walls`: where, its height and length, `invented`), and its key is
+negative (`w-123`), as OSM numbers what is not in the map.
+
+**Blocks agree.** A spot is judged by what lies round it. The spots lie half a
+metre apart at the same places in every block, and a line is cut at the borders
+of fixed squares of 32 m, inside which its bends are chosen. All of it, the fit
+included, looks less than the 150 m a block sees past what it draws
+([building in blocks](WORLD.md)).
+
 ## Reusing a wall solution
 
 The [build cache](REFINING.md#repeating-a-graded-build) stores verified

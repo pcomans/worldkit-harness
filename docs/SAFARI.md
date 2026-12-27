@@ -54,8 +54,9 @@ otherwise it was **measured** on an iPhone 17 Pro with iOS 27.2, with Bevy
 
 ## The graphics process fills by itself
 
-Found on 2026-12-26 with iOS 27.3.1. **The player does not avoid it yet**: a
-fix is built and being tried.
+Found on 2026-12-26 with iOS 27.3.1. The player avoids it by binding textures
+themselves, through our [`wgpu`](BEVY.md). That build has not been watched
+for long on an iPhone yet.
 
 Safari keeps its graphics in a process of its own (`com.apple.WebKit.GPU`),
 and that one can end too. The page then has no graphics, and
@@ -106,6 +107,8 @@ last seen at 2,411 MB of graphics and lost its graphics seconds later.
 | 400 MB of buffers that page and workers had both finished with | `heap` on a page stopped at its peak | `buffer.transfer(0)` frees one at once |
 | One shore of rock armour, 450 MB | every mesh over 4 MB named as it is made | shared corners, packed numbers, a coarser ball by touch |
 | Large textures | counted by format and size | largest level left out by touch: of what the player unpacks in [mips.rs](../player/src/mips.rs), of building surfaces when the world is [published](PUBLISHING.md) |
+| Every size of every tree species: a world with 53 species in 160 models ended the page while it loaded, before anyone moved | the same player held the world before it, which had fewer | by touch the middle size of a species stands for all, scaled ([props.rs](../player/src/props.rs)): 1,659 to 1,860 MB at most over four loads on the iPhone |
+| Positions and texture coordinates with every digit | buffers counted: 520 MB of 1,586 on the iPhone | packed, 28 bytes a corner where it was 36 ([tile.rs](../player/src/tile.rs)): on a Mac 434 MB of buffers where it was 539, and 1,356 MB at most where it was 1,444; not measured on an iPhone yet |
 | Main-memory copies of models already uploaded | reading what Bevy keeps | dropped after upload |
 
 Bevy does not return the memory of a place that is left, so the largest
@@ -117,6 +120,17 @@ loads, 1,406 MB over eight places, and 1,529 MB over six reloads in one tab,
 sampled every 3 s. iOS itself noted 1,657 MB for a moment in five minutes of
 walking, driving and flying: samples miss the short peaks.
 The player before it peaked between 1,600 and 1,976 MB on the same phone.
+
+**Moving while the city still loads is the worst case**, measured on
+2026-12-26. Before positions were packed, iOS ended three of five such starts,
+where all four that stood still held. On a Mac the same start peaks 300 to
+450 MB above standing still, for a second or two: a tile whose building has
+547,000 triangles of collision is unpacked. A triangle of collision takes some
+90 bytes for as long as its tile is near. The median tile has 11,000 of them.
+
+What did not help: one or two workers in place of three (the peak stays, the
+load takes longer), coarser tiles (some 40 MB, since a phone starts coarse) and
+a nearer horizon (under 30 MB).
 
 ## How long it takes to show the world
 
@@ -281,6 +295,12 @@ local server, sending a line of JSON a few times a second with
 
 ### Look inside on a Mac
 
+- **A Mac is good for comparing two builds, not for the limit.** A
+  `WKWebView` in a small window, told that it is played by touch, runs
+  Safari's engine with the phone's settings, and `proc_pid_rusage` gives the
+  memory of its page and graphics processes. It needs some 275 MB less than the
+  iPhone for the same view, and nothing ends it at 2,048 MB. The iOS Simulator
+  does not run the player.
 - Safari on a Mac: `footprint <pid>` for the kinds, `heap <pid>` for who holds
   what, `sample <pid>` during a freeze. New page processes are those that were
   not there before you opened the page. Stop the page at its peak first.

@@ -1,6 +1,6 @@
 # Bevy: what we build on, and our fork
 
-The [player](../player/README.md) is built on a Bevy release, with two of its
+The [player](../player/README.md) is built on a Bevy release, with three of its
 crates taken from our fork. This page says how that fits together, what has
 to stay true, and what we have already found out. Checked on 2026-12-25 with
 Bevy 0.20.1.
@@ -8,14 +8,15 @@ Bevy 0.20.1.
 ## How it fits together
 
 [`player/Cargo.toml`](../player/Cargo.toml) takes Bevy from crates.io. Its
-`[patch.crates-io]` section replaces `bevy_pbr` and `bevy_render` with those
-of [pcomans/bevy](https://github.com/pcomans/bevy), at one exact commit. The
+`[patch.crates-io]` section replaces `bevy_pbr`, `bevy_render` and `bevy_mesh` with
+those of [pcomans/bevy](https://github.com/pcomans/bevy), at one exact commit. The
 comment above each patch says what it is for.
 
 | Crate | Fix | Whose | Until |
 |---|---|---|---|
 | `bevy_pbr` | The buffers of the lights are reused, not made anew for every frame | Bevy's, [bevyengine/bevy#25869](https://github.com/bevyengine/bevy/pull/25869), merged after 0.20 was split off | a release has it |
 | `bevy_render` | No 4 MB of books for every block of meshes | ours; Bevy's `main` does not have it | Bevy changes that code itself |
+| `bevy_mesh` | A mesh with packed positions keeps the box they are fractions of when it goes to the graphics card. Without it nothing packed is drawn | ours; Bevy's `main` does not have it | Bevy mends it |
 
 `wesl`, which Bevy uses to put shaders together, is patched there too,
 straight from its own repository.
@@ -25,8 +26,11 @@ So is `wgpu`, through which Bevy draws, from branch `worldkit-30.0.2` of
 release with a fix that frees dropped buffers and textures in browsers at
 once. It is [gfx-rs/wgpu#11527](https://github.com/gfx-rs/wgpu/pull/11527)
 with our addition, [gfx-rs/wgpu#11576](https://github.com/gfx-rs/wgpu/pull/11576).
-The code is for browsers only. The patch goes with the first `wgpu` that has
-both and that Bevy asks for. As in the Bevy fork, the branch takes the other
+It also binds a texture itself in place of a view of all of it, because of
+[a leak in Safari](SAFARI.md#the-graphics-process-fills-by-itself); that part is
+not offered to wgpu yet. The code is for browsers only. The patch goes with
+the first `wgpu` that has the first two and that Bevy asks for, once no Safari
+in use needs the third. As in the Bevy fork, the branch takes the other
 `wgpu` crates from crates.io.
 
 The fork has:

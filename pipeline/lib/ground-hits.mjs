@@ -1,6 +1,6 @@
-// Where a place's survey hit the ground round its buildings: the point
+// Where a place's survey hit the ground round its buildings and on steep ground: the point
 // cloud's ground points (class 2), which the bare-earth terrain was drawn
-// between (docs/GRADING.md, The survey beside a building).
+// between (docs/GRADING.md, The survey beside a building; docs/MAPPED_WALLS.md, A wall the map lacks).
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileDigest } from "./file-inventory.mjs";
@@ -9,6 +9,7 @@ import { eptDatumOf, eptNodeBounds, findSources, planTransform, readEpt, readEpt
 import { placeSources } from "./place.mjs";
 import { createProjection } from "./projection.mjs";
 import { checkSurveyNodes } from "./shared-cache.mjs";
+import { STEEP_M } from "./unmapped-walls.mjs";
 import { BoxIndex, boxOf } from "./way-geometry.mjs";
 import { workerPool } from "./worker-pool.mjs";
 
@@ -42,35 +43,37 @@ export function declaredCloud(placePath) {
 }
 
 /** A thread's own reader of the cloud (tile-worker.mjs readGround). */
-export function openCloud({ path, datum, origin, footprints }) {
-  const ept = readEpt(path);
-  return { ept, toWall: wallDistance(footprints, AT_BUILDINGS.from_m),
+export function openCloud({ path, datum, origin, footprints, steep }) {
+  const ept = readEpt(path), squares = new Set(Array.from({ length: steep.length / 2 }, (_, k) => `${steep[2 * k]},${steep[2 * k + 1]}`));
+  const toWall = wallDistance(footprints, AT_BUILDINGS.from_m);
+  return { ept, asked: (x, y) => squares.has(`${Math.floor(x / STEEP_M)},${Math.floor(y / STEEP_M)}`) || toWall(x, y) !== Infinity,
     toPlan: planTransform(ept.srs.wkt, datum, createProjection(origin), { min: ept.bounds.slice(0, 2), max: ept.bounds.slice(3, 5) }, path).toPlan };
 }
 
-/** One node's ground hits near a wall: { hits: [x, y, z, ...], sha }. */
-export async function nodeHits({ ept, toWall, toPlan }, path) {
+/** One node's ground hits where they are asked for: { hits: [x, y, z, ...], sha }. */
+export async function nodeHits({ ept, asked, toPlan }, path) {
   const hits = [], at = [0, 0];
   const visit = (p) => {
     if (p.cls !== GROUND || p.withheld) return;
     toPlan(p.x, p.y, at);
-    if (toWall(at[0], at[1]) !== Infinity) hits.push(at[0], at[1], p.z);
+    if (asked(at[0], at[1])) hits.push(at[0], at[1], p.z);
   };
   if (path.endsWith(".bin")) readEptBinary(path, ept, visit); else await readLas(path, () => visit);
   return { hits: Float32Array.from(hits), sha: fileDigest(path) };
 }
 
-/** The ground hits round some buildings (footprints: multipolygons, plan metres), [x, y, z, ...] in `hits`, or the `reason` there are none. */
-export async function groundHits({ placePath, downloadId, origin, footprints }) {
+/** The ground hits round some buildings (footprints: multipolygons, plan metres) and on steep ground (steep: unmapped-walls.mjs steepSquares()), [x, y, z, ...] in `hits`, or the `reason` there are none. */
+export async function groundHits({ placePath, downloadId, origin, footprints, steep = [] }) {
   const { folder, reason } = declaredCloud(placePath);
   if (reason) return { reason };
   const { ept: source } = findSources(folder);
   if (!source) return { reason: "the point cloud is no EPT" };
-  const cloud = { path: source.path, datum: eptDatumOf(placePath, folder).horizontal, origin, footprints };
-  const { ept, toPlan } = openCloud({ ...cloud, footprints: [] });
+  const cloud = { path: source.path, datum: eptDatumOf(placePath, folder).horizontal, origin, footprints, steep };
+  const { ept, toPlan } = openCloud({ ...cloud, footprints: [], steep: [] });
   const [west, south, east] = ept.bounds, [a, b] = [toPlan(west, south, []), toPlan(east, south, [])], side = Math.hypot(b[0] - a[0], b[1] - a[1]);
   const index = new BoxIndex(), far = AT_BUILDINGS.from_m;
   for (const area of footprints) { const [w, s, e, n] = boxOf(area.flat(2)); index.add([w - far, s - far, e + far, n + far], area); }
+  for (let k = 0; k < steep.length; k += 2) index.add([steep[k], steep[k + 1], steep[k] + 1, steep[k + 1] + 1].map((v) => v * STEEP_M), null);
   const nodes = source.nodes.filter(({ key }) => {
     const depth = Number(key.split("-")[0]);
     if (depth > 0 && side / ept.span / 2 ** (depth - 1) <= SPACING_M) return false;

@@ -10,7 +10,7 @@ import shapely as sh
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pipeline/walls"))
 from fit_cache import solve_key
-from transfer.observe import census, centers, planned, wall_heights
+from transfer.observe import census, centers, planned, unmapped, wall_heights
 
 
 class WallPlan(unittest.TestCase):
@@ -56,6 +56,13 @@ class WallPlan(unittest.TestCase):
             for cells in (None, [[0, 0, 100, 100]]):
                 rows = census(source, zones, {"buildings": []}, cells)
                 self.assertEqual({k: (r["network"], r["members"]) for k, r in rows.items()}, {names[0]: (names[0], [names[0]])})
+
+    def test_the_walls_the_map_lacks_are_fitted_with_its_own_and_joined_where_they_share_a_point(self):
+        source = {"w1": (np.array([[10.0, 10.0], [40.0, 10.0]]), {"barrier": "wall"}, ["7", "8"])}
+        source |= unmapped({"w-1": [[50.125, 20], [60, 20]], "w-2": [[60, 20], [70, 25.5]]})
+        rows = census(source, {"place": sh.box(0, 0, 100, 100)}, {"buildings": []})
+        self.assertEqual({k: (r["kind"], sorted(r["members"])) for k, r in rows.items()},
+                         {"w1": ("wall", ["w1"]), "w-1": ("retaining_wall", ["w-1", "w-2"]), "w-2": ("retaining_wall", ["w-1", "w-2"])})
 
     def test_a_wall_reads_every_survey_cell_its_ground_reaches(self):
         # Cells of 1,200 m. The ground between two is blended 15 m past their side.

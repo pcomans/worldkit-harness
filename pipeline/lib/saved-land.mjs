@@ -28,7 +28,7 @@ import { siteQueries } from "../steps/read-site.mjs";
 import { readTree } from "../steps/read-world.mjs";
 
 const HANDED = {
-  site: ["place", "water", "surveyBases", "clip", "wholeLand", "mapFeatures", "piers", "seaArea", "seaCodes", "placeCodes", "gridCells", "builtIds", "codes"],
+  site: ["place", "water", "surveyBases", "clip", "wholeLand", "mapFeatures", "piers", "seaArea", "seaCodes", "placeCodes", "gridCells", "builtIds", "codes", "unmappedWalls"],
   world: [
     "heightsRead", "heights", "roofsRead", "roofShapes", "roofChoices", "decksMeasured", "decksSurveyDiffers", "pieces", "piecesElsewhere", "kindOf",
     "fullCodes", "quarters", "noDataOutside",

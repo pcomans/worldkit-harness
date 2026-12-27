@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempDisposableSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempDisposableSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { declaredCloud } from "../lib/ground-hits.mjs";
 import { checkSurveyNodes, publishSolution, restoreSolution } from "../lib/shared-cache.mjs";
@@ -17,7 +17,7 @@ import { capture } from "../walls/transfer/scene.mjs";
 export function wallSurvey({ placePath, mapFeatures }, graded) {
   if (!graded) return { reason: "ungraded build" };
   if (!mapFeatures.some(isSurfaceWall))
-    return { reason: "no mapped walls" };
+    return { reason: "no mapped walls, and none the map lacks" };
   const { reason } = declaredCloud(placePath);
   if (reason) return { reason };
   return { place: resolve(placePath) };
@@ -28,6 +28,7 @@ function runFit(place, work, site) {
   const code = solverVersion("walls");
   // A block fits the walls near the cells it holds, no others.
   const cells = site.option("block") == null ? [] : [site.gridCells.map((cell) => cell.id).join(",")];
+  writeFileSync(join(work, "unmapped.json"), JSON.stringify(Object.fromEntries(site.unmappedWalls.map((wall) => [wall.source_key, wall.line]))));
   const expected = execFileSync("python3", ["-IB", script, "--plan", place, work, code, ...cells], {encoding:"utf8", stdio: ["ignore", "pipe", "inherit"]}).trim().split("\n").at(-1);
   const address = digest(JSON.stringify([expected,site.downloadId]));
   const file = solveFile(site.place, "walls", address);

@@ -259,7 +259,9 @@ resolves, and every spot its footprint touches is acknowledged, by such a
 decision or in the piece's `touches`; the barriers and buildings it holds
 it lists in `replaces`, and only those are left out.
 
-- **Retaining walls.** Not built (owner, 2026-11-13). Every wall is the
+- **Retaining walls.** Not built where the place has no point cloud (owner,
+  2026-11-13); with one, [they are fitted, and added where the map lacks
+  them](MAPPED_WALLS.md). Without, every wall is the
   map's thin line on the ground with an even top; the step it holds is the
   survey's 1 m smear. Every mapped retaining wall, and every barrier line
   the survey steps across, is listed once per wall (`retaining_wall:<way>`),
@@ -1723,6 +1725,9 @@ are the drawn ground matching the survey, so neither is listed here (the
 wall/cliff finder's study, 2026-12-04, and PHP-24, PHP-298).
 
 ## Walls
+
+This is a place without a point cloud. With one, a graded build fits the map's
+walls and adds [the walls the map lacks](MAPPED_WALLS.md#a-wall-the-map-lacks).
 
 Owner decision (2026-11-13, after round F): the pipeline does not build
 retaining walls. "Flag the suspected wall and let a future artist handle

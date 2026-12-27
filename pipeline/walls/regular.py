@@ -64,7 +64,8 @@ if __name__ == "__main__":
     if sys.argv[1] == "--plan":
         # Prepare the map in the private working directory. Print the fit's key alone.
         place, work = (Path(p).resolve() for p in sys.argv[2:4])
-        files = plan(place, work / "observations", *sys.argv[5:])
+        found = json.loads((work / "unmapped.json").read_bytes())
+        files = plan(place, work / "observations", found, *sys.argv[5:])
         print(fit_cache.solve_key(source_info("identity", place), files, sys.argv[4]))
         sys.exit()
     place, work, cache = map(Path, sys.argv[1:4])

@@ -47,13 +47,16 @@ const MARGIN_M = 1.5;
 // The grid and the hits are one survey: half of all pixels lie this near the hits on them.
 const AGREE_M = 0.2;
 
+// From a pixel to a hit, along that hit's surface to what tells whose it is, and from there to a wall.
+export const AT_BUILDINGS_REACH_M = AT_BUILDINGS.from_m + MARGIN_M + SPREAD_M + AT_BUILDINGS.round_m + END_M + AT_BUILDINGS.from_m;
+
 /** The buildings that hide the ground under them from a survey: drawn, and not open beneath. */
 export const hidesGround = ({ area, tags }) => area != null && tags.building != null && tags.building !== "no" && !openBeneath(tags) && !belowGround(tags)?.underground;
 
 /** Corrects a place's loaded survey (terrain-raster.mjs loadPlaceTerrain) in place; hits: where it hit
  * the ground round the buildings that hide theirs (ground-hits.mjs), or null: { written: each grid's corrected
  * pixels, [column, row, height, ...] (writeCorrections()), beside (their moves beside buildings: { moved, most_m }),
- * ground (the hits on the ground), raised (groundBehindDoors()), atFoot (doorsAtFoot()) }. */
+ * ground (the hits on the ground round buildings), open (those and the ones far from any), raised (groundBehindDoors()), atFoot (doorsAtFoot()) }. */
 export function correctSurvey({ raster, projection, mapFeatures: mapped, hits }) {
   const { toPlan, toLonLat } = projection, footprints = mapped.filter(hidesGround).map((f) => f.area);
   const written = raster.grids.map(() => new Map()), beside = { moved: 0, most_m: 0 };
@@ -72,8 +75,9 @@ export function correctSurvey({ raster, projection, mapFeatures: mapped, hits })
   if (doors.length) for (const area of [...footprints, ...wet]) index.add(boxOf(area.flat(2)), area);
   const built = (p) => index.near([p[0], p[1], p[0], p[1]]).some((area) => pointInMultiPolygon(p, area));
   const raised = grids.flatMap((grid) => groundBehindDoors({ raster: grid, toPlan, toLonLat, doors, roads, built }));
+  const only = (list) => Float32Array.from(list.flatMap((k) => [hits[3 * k], hits[3 * k + 1], hits[3 * k + 2]]));
   return { written: written.map((pixels) => [...pixels.values()].flat()), beside, raised, atFoot,
-    ground: parted && Float32Array.from(parted.ground.flatMap((k) => [hits[3 * k], hits[3 * k + 1], hits[3 * k + 2]])) };
+    ground: parted && only(parted.ground), open: parted && only([...parted.ground, ...parted.away].sort((a, b) => a - b)) };
 }
 
 const FILE = "survey-corrected.json";
@@ -153,15 +157,16 @@ export function hitIndex(hits, kept) {
 
 /**
  * Parts the ground hits round some buildings: { ground (hits on the ground),
- * wrong (a building's own, and those under it on another level) }, indices of
+ * wrong (a building's own, and those under it on another level), away (farther
+ * from every wall than toWall() looks) }, indices of
  * hits ([x, y, z, ...], plan metres). A hit outside a wall is the
  * building's own when it lies on a surface that goes on inside at the same
  * height, ends in a step, and does not go on past what an outline is off by.
  */
 export function partHits(hits, toWall) {
   const { outline_m, within_m, same_m, round_m, steepest } = AT_BUILDINGS;
-  const count = hits.length / 3, off = new Float32Array(count), all = [];
-  for (let k = 0; k < count; k += 1) { off[k] = toWall(hits[3 * k], hits[3 * k + 1]); if (off[k] !== FAR) all.push(k); }
+  const count = hits.length / 3, off = new Float32Array(count), all = [], away = [];
+  for (let k = 0; k < count; k += 1) { off[k] = toWall(hits[3 * k], hits[3 * k + 1]); (off[k] === FAR ? away : all).push(k); }
   const z = (k) => hits[3 * k + 2], spot = (k) => [hits[3 * k], hits[3 * k + 1]];
   const index = hitIndex(hits, all);
   // Where a surface ends: a much lower hit just farther out.
@@ -191,7 +196,7 @@ export function partHits(hits, toWall) {
     if (Math.abs(z(k) - z(beside[0])) > same_m + steepest * beside[1]) wrong.push(k);
     else if (off[k] >= -within_m) ground.push(k);
   }
-  return { ground, wrong };
+  return { ground, wrong, away };
 }
 
 /**
@@ -202,9 +207,8 @@ export function partHits(hits, toWall) {
  * corrected heights into the raster and returns { moved (pixels, over 0.1 m), most_m }.
  */
 export function groundAtBuildings({ raster, toPlan, toLonLat, toWall, hits, parted }) {
-  const { outside_m, inside_m, from_m, round_m } = AT_BUILDINGS, { ground, wrong } = parted;
-  // From a pixel to a hit, along that hit's surface to what tells whose it is, and from there to a wall.
-  reach(from_m + MARGIN_M + SPREAD_M + round_m + END_M + from_m, "the survey beside a building");
+  const { outside_m, inside_m, from_m } = AT_BUILDINGS, { ground, wrong } = parted;
+  reach(AT_BUILDINGS_REACH_M, "the survey beside a building");
   const good = hitIndex(hits, ground), bad = hitIndex(hits, wrong);
   const pixelOf = (x, y) => { const [lon, lat] = toLonLat([x, y]); return [Math.floor((lon - raster.left) / raster.dx), Math.floor((raster.top - lat) / raster.dy)]; };
   const at = (c, r) => toPlan([raster.left + (c + 0.5) * raster.dx, raster.top - (r + 0.5) * raster.dy]);

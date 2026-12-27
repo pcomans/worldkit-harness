@@ -6,7 +6,6 @@ import { createTerrainSurface } from "../lib/terrain-surface.mjs";
 import { levelsOutlineShiftM, surveyGaps, surveyGapsText } from "../lib/survey-gaps.mjs";
 import { loadPlaceTerrain } from "../lib/terrain-raster.mjs";
 import { compareSourceKeys } from "../lib/util.mjs";
-import { checkFootprints, pieceGround, pieceMesh, readPiece } from "../lib/pieces.mjs";
 import { readDecks, readRoofShapes, loadWorldTree, readHeights } from "../lib/world-tree.mjs";
 
 /** The world tree (docs/WORLD.md): the place's decisions, pieces and buildings,
@@ -21,12 +20,9 @@ export function readTree({ option, place, placeCodes, seaCodes }) {
 export function readWorld({
   site: {
     gradeTolerance, option, place, water, projection, surface, cellIndex, terrainClip: clip, placeCodes, lattice, seaCodes, seaRects, isSea,
-    keepOffOf, gridCells, codes, startable,
+    keepOffOf, gridCells, codes, startable, tree, everyPiece,
   },
 }) {
-  // The land is made without the buildings' folders: none of them can change it.
-  const { buildingFolders: _, buildingFiles: __, lookFiles: ___, memberFiles: ____, ...land } = readTree({ option, place, placeCodes, seaCodes }) ?? {};
-  const tree = land.root ? land : null;
   const decisions = tree?.decisions ?? {};
   const wallPurposes = tree ? readWallPurposes(tree.root, place, [...placeCodes,...seaCodes]) : [];
   // The measured roof heights (docs/HEIGHTS.md): the tree's heights files,
@@ -51,15 +47,6 @@ export function readWorld({
   const decksSurveyDiffers = decksMeasured && heights && JSON.stringify(decksMeasured.survey) !== JSON.stringify(heights.survey)
     ? { decks: decksMeasured.survey, heights: heights.survey } : null;
   if (decksSurveyDiffers) console.log(`decks: measured on the survey ${decksSurveyDiffers.decks.id} (flown ${decksSurveyDiffers.decks.flown}), the roof heights on ${decksSurveyDiffers.heights.id} (flown ${decksSurveyDiffers.heights.flown}): two surveys`);
-  // The place's hand-made pieces (docs/PIECES.md): each owns the ground in
-  // its footprint (the graded field takes its ground there) and ships its
-  // solids in the tile of the quarter holding its footprint's centroid.
-  const everyPiece = Object.entries(tree?.pieceFiles ?? {}).map(([id, file]) => {
-    const piece = readPiece(file, projection);
-    if (piece.id !== id) throw new Error(`${tree.pieceFolders.get(id).folder}: its piece.json is the piece "${piece.id}" (a piece's folder is named by its id)`);
-    return { piece, ground: pieceGround(piece), mesh: pieceMesh(piece) };
-  });
-  checkFootprints(everyPiece.map((p) => p.piece));
   // A block (read-site.mjs) takes the pieces on its own land; the others are known for the spots they touch.
   const here = (p) => option("block") == null || area(intersect(p.ground.footprint, clip)) > 0;
   const [pieces, piecesElsewhere] = [everyPiece.filter(here), everyPiece.filter((p) => !here(p))];

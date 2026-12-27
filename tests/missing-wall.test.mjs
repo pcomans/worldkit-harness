@@ -15,7 +15,7 @@ const field = { reach_m: 1, gridM: 1, vertexElevation: survey, movedPatches: () 
 
 function issues({ coverage = {}, footprint = null, steps = [], stairs = [] } = {}) {
   return findIssues({
-    site: { place: {}, inPlace: () => true },
+    site: { place: {}, inPlace: () => true, unmappedWalls: [] },
     world: { decksMeasured: null, pieces: [] },
     layers: { allBuildings: [], all: { barriers: [{ feature }], areas: [] }, surveyHeight: survey, features: [feature, ...steps], structures: { ways: new Map() }, replaced: { barriers: new Map(footprint ? [["w900200", footprint]] : []) } },
     terrain: { walls, nearSurface: { vertexElevation: survey }, graded: { moveLimit: 2, covered: [], report: { covered: [] }, lines: {}, ways: [], overLimit: [], field } },

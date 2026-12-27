@@ -16,8 +16,11 @@ import { deckWays } from "../lib/decks.mjs";
 import { aboutBlock } from "../lib/reach.mjs";
 import { findStructures } from "../lib/structures.mjs";
 import { loadPlaceTerrain } from "../lib/terrain-raster.mjs";
+import { findUnmappedWalls, steepSpots, steepSquares, takenByMap } from "../lib/unmapped-walls.mjs";
 import { compareSourceKeys } from "../lib/util.mjs";
 import { readPlaceInventory } from "../lib/deck-inventory.mjs";
+import { checkFootprints, pieceGround, pieceMesh, readPiece } from "../lib/pieces.mjs";
+import { readTree } from "./read-world.mjs";
 import { placeLockRefusal } from "../../tools/machine-lock.mjs";
 
 export class UsageError extends Error {
@@ -234,16 +237,35 @@ export async function readSite({ run: { args, given, gradeTolerance, recipe, out
     const held = gridCells.flatMap((cell) => rectM(cell.rect));
     [clip, terrainClip] = [intersect(clip, held), intersect(terrainClip, held)];
   }
-  const about = given("block") == null ? mapFeatures : aboutBlock(mapFeatures, gridCells.map((cell) => cell.rect.map((v) => v / 1000)), deckWays(mapFeatures, findStructures(mapFeatures)).map((d) => d.feature));
+  const decks = deckWays(mapFeatures, findStructures(mapFeatures));
+  const about = given("block") == null ? mapFeatures : aboutBlock(mapFeatures, gridCells.map((cell) => cell.rect.map((v) => v / 1000)), decks.map((d) => d.feature));
   // Each building's lowest ground as the survey reads it: what a roof was measured over (roof-heights.mjs).
   const surveyBases = new Map(about.filter(hidesGround).map((f) => [f.source_key, lowestAlong(f.area, raster, projection)]));
   // The buildings' own part of the survey, kept from the ground beside them. What is saved from it is another survey's.
-  const { hits = null, reason } = await groundHits({ placePath, downloadId, origin: place.origin, footprints: about.filter(hidesGround).map((f) => f.area) });
-  const corrected = correctSurvey({ raster, projection, mapFeatures: about, hits });
+  // The land is made without the buildings' folders: none of them can change it.
+  const { buildingFolders: _, buildingFiles: __, lookFiles: ___, memberFiles: ____, ...land } = readTree({ option, place, placeCodes, seaCodes }) ?? {};
+  const tree = land.root ? land : null;
+  // The place's hand-made pieces (docs/PIECES.md): each owns the ground in
+  // its footprint (the graded field takes its ground there) and ships its
+  // solids in the tile of the quarter holding its footprint's centroid.
+  const everyPiece = Object.entries(tree?.pieceFiles ?? {}).map(([id, file]) => {
+    const piece = readPiece(file, projection);
+    if (piece.id !== id) throw new Error(`${tree.pieceFolders.get(id).folder}: its piece.json is the piece "${piece.id}" (a piece's folder is named by its id)`);
+    return { piece, ground: pieceGround(piece), mesh: pieceMesh(piece) };
+  });
+  checkFootprints(everyPiece.map((p) => p.piece));
+  // Walls the map lacks are looked for where they are fitted: in a graded build.
+  const surveyAt = (x, y) => raster.sampleLonLat(...projection.toLonLat([x, y]));
+  const steep = gradeTolerance == null ? null : steepSpots(gridCells.filter((cell) => !isSea.has(cell.id)).map((cell) => cell.rect.map((v) => v / 1000)), surveyAt);
+  const { hits = null, reason } = await groundHits({ placePath, downloadId, origin: place.origin, footprints: about.filter(hidesGround).map((f) => f.area), steep: steepSquares(steep ?? []) });
+  const { open, ...corrected } = correctSurvey({ raster, projection, mapFeatures: about, hits });
   if (corrected.atFoot.size) mapFeatures = mapFeatures.map((f) => corrected.atFoot.get(f.source_key) ?? f);
   for (const [key, { line }] of corrected.atFoot) if (line) console.log(`the garage door at the end of ${key} (docs/GRADING.md): set at its ramp's foot, up to 2 m in front of its mapped place`);
   console.log(`the survey beside buildings (docs/GRADING.md): ${hits ? `${corrected.beside.moved} of its pixels moved over 0.1 m, the most ${round3(corrected.beside.most_m)} m, by ${hits.length / 3} ground hits` : `left as it is (${reason})`}`);
   for (const { way, level_m, most_m } of corrected.raised) console.log(`the survey behind the garage door of ${way} (docs/GRADING.md): ${most_m ? `raised to ${round3(level_m)} m, by ${round3(most_m)} m at most` : `stands at ${round3(level_m)} m, nothing raised`}`);
+  const unmapped = hits && steep ? findUnmappedWalls({ spots: steep, heightAt: surveyAt, hits: open, taken: takenByMap(about, decks, everyPiece.map(({ ground }) => ground.footprint)) }) : { walls: [], left: {} };
+  mapFeatures.push(...unmapped.walls);
+  console.log(`walls the map lacks (docs/MAPPED_WALLS.md; todo.json unmapped_walls): ${hits && steep ? `${unmapped.walls.length} lines, ${round3(unmapped.walls.reduce((sum, w) => sum + w.found.length_m, 0))} m, INVENTED on measured steps; steep spots left as they are: ${Object.entries(unmapped.left).map(([why, n]) => `${n} ${why}`).join(", ") || "none"}` : `not looked for (${reason ?? "not a graded build"})`}`);
   if (observe) terrainHashes.push(createHash("sha256").update(JSON.stringify([corrected.written, [...corrected.atFoot]])).digest("hex"));
   const { inPlace, elsewhere } = siteQueries({ clip, wholeLand });
   // A plan point (metres) in a grid cell built: by the lattice's lines.
@@ -259,8 +281,8 @@ export async function readSite({ run: { args, given, gradeTolerance, recipe, out
   const startable = codes;
 
   return {
-    assets, downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, surveyBases, garageEnds: corrected.raised.map((r) => r.end), surveyCorrected: corrected, groundSeen: corrected.ground, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
+    assets, downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, surveyBases, garageEnds: corrected.raised.map((r) => r.end), surveyCorrected: corrected, groundSeen: corrected.ground, unmappedWalls: unmapped.walls, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
     elsewhere, wholeLand, outline, terrainClip, piers, placeCodes, lattice, seaArea, seaCodes, seaRects, gridIdAt, deckInPlace, isSea, keepOffOf, rectM, gridCells, builtIds,
-    inBuilt, inPlace, codes, startable,
+    inBuilt, inPlace, codes, startable, tree, everyPiece,
   };
 }

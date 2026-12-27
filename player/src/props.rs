@@ -157,8 +157,8 @@ pub struct Props(
     HashMap<(usize, usize, usize), Source>,
     /// The same low-poly profile, fitted once per model when its crown arrives.
     bevy::mesh::CylinderMeshBuilder,
-    /// Tree files on their way, and when the last try failed. Those that arrive stay: all are in use
-    /// within minutes, and together they take a third of a gigabyte.
+    /// Tree files on their way, and when the last try failed. Those that arrive stay: most are in use
+    /// within minutes.
     Vec<((usize, usize, usize), Handle<Gltf>, Option<f32>)>,
     /// The trees shown for those of unknown kind; none to show the plain stand-in.
     Vec<(usize, usize, usize)>,
@@ -166,6 +166,9 @@ pub struct Props(
     pub bool,
     /// For each kind, the coarsest tile level that carries it and how far it is drawn, in metres.
     pub Vec<(u8, f32)>,
+    /// By touch, the one size that stands for all of its species: 145 models take more memory than a
+    /// phone gives a page.
+    HashMap<(usize, usize), usize>,
 );
 
 /// Fills in a tree when its file arrives. The parts are taken out of the file, and the file let go:
@@ -443,6 +446,7 @@ impl Props {
         let mut out = HashMap::default();
         let mut generic = Vec::new();
         let mut any_unknown = false;
+        let mut one_size = HashMap::new();
         let mut reaches = Vec::new();
         for kind in library.kinds {
             let last = kind.levels.iter().max().ok_or("a kind of object is in no tile level")?;
@@ -485,6 +489,13 @@ impl Props {
                         }),
                     );
                 }
+                if crate::touch::fingers() {
+                    let models = variant.models.iter().enumerate();
+                    let published = models.filter(|(_, m)| release.tree_hashes.contains_key(&m.file));
+                    if let Some(i) = middle(published.map(|(i, m)| (i, m.height_m)).collect()) {
+                        one_size.insert((kind.index, variant.index), i);
+                    }
+                }
                 for (i, model) in variant.models.into_iter().enumerate() {
                     // A release publishes only the models it places; placing another is reported below.
                     let Some(hash) = release.tree_hashes.get(&model.file).cloned() else {
@@ -525,7 +536,15 @@ impl Props {
         if any_unknown && generic.is_empty() && !show_unknown {
             return Err(format!("the release has no {GENERIC} tree to show for trees of unknown kind").into());
         }
-        Ok(Self(out, trunk_profile(), default(), generic, show_unknown, reaches))
+        Ok(Self(
+            out,
+            trunk_profile(),
+            default(),
+            generic,
+            show_unknown,
+            reaches,
+            one_size,
+        ))
     }
 
     /// How tall a placed object is if it is a tree.
@@ -534,6 +553,25 @@ impl Props {
             Source::Tree { height_m, .. } => Some(height_m * o.scale),
             Source::Solid(_) => None,
         }
+    }
+
+    /// The model shown for a placed one, and how many times its size.
+    fn shown(&self, placed: (usize, usize, usize), heading: usize) -> ((usize, usize, usize), f32) {
+        let height = |key| match self.0.get(&key) {
+            Some(Source::Tree { height_m, known, .. }) => Some((*height_m, *known)),
+            _ => None,
+        };
+        let Some((wanted, known)) = height(placed) else {
+            return (placed, 1.0);
+        };
+        let mut key = placed;
+        if !known && !self.3.is_empty() {
+            key = self.3[heading % self.3.len()];
+        }
+        if let Some(one) = self.6.get(&(key.0, key.1)) {
+            key.2 = *one;
+        }
+        (key, wanted / height(key).expect("a tree file gives a tree").0)
     }
 
     /// How many tree files are still on their way.
@@ -554,18 +592,8 @@ impl Props {
         let within = |near: f32, far: f32| within(near * farther, far * farther);
         let size = tile.id.size_m().as_vec2();
         for o in &tile.objects {
-            let (mut key, mut scale) = ((o.kind, o.variant, o.model), o.scale);
-            if let Some(Source::Tree {
-                known: false, height_m, ..
-            }) = self.0.get(&key)
-                && !self.3.is_empty()
-            {
-                key = self.3[o.heading as usize % self.3.len()];
-                let Source::Tree { height_m: own, .. } = &self.0[&key] else {
-                    unreachable!("a tree file gives a tree")
-                };
-                scale *= height_m / own;
-            }
+            let (key, larger) = self.shown((o.kind, o.variant, o.model), o.heading as usize);
+            let scale = o.scale * larger;
             let Some(source) = self.0.get_mut(&key) else {
                 error!(
                     "tile {:?} places object {}/{}/{}, which the release does not have",
@@ -658,6 +686,12 @@ impl Props {
     }
 }
 
+/// The one of middle height.
+fn middle(mut heights: Vec<(usize, f32)>) -> Option<usize> {
+    heights.sort_by(|a, b| a.1.total_cmp(&b.1));
+    heights.get(heights.len() / 2).map(|(i, _)| *i)
+}
+
 fn solid_mesh(positions: &[[f32; 3]], group: &Group) -> Mesh {
     let corners: Vec<_> = group.triangles.iter().flatten().map(|i| positions[*i]).collect();
     let indices = (0..corners.len() as u32).collect();
@@ -738,6 +772,43 @@ mod tests {
         assert_eq!(area(&far).0, 1000);
         assert!((area(&far).1 - area(&near).1).abs() < 1.0);
         assert_eq!(far.count_vertices(), 2000, "the points of the leaves left out go too");
+    }
+
+    #[test]
+    fn the_middle_size_goes_by_height_not_by_place_in_the_list() {
+        assert_eq!(middle(vec![(0, 4.4), (1, 10.1), (2, 3.9)]), Some(0));
+        assert_eq!(middle(vec![(1, 6.0)]), Some(1));
+        assert_eq!(middle(vec![]), None);
+    }
+
+    #[test]
+    fn by_touch_one_size_stands_for_all_of_its_species() {
+        let tree = |height_m, known| Source::Tree {
+            file: default(),
+            asked: false,
+            bark: default(),
+            stem: default(),
+            crowns: default(),
+            colours: default(),
+            known,
+            height_m,
+            draw_m: 400.0,
+            shadow: true,
+            collision: None,
+        };
+        let mut props = Props::default();
+        props.0.extend([
+            ((16, 1, 0), tree(5.0, true)),
+            ((16, 1, 1), tree(10.0, true)),
+            ((16, 1, 2), tree(20.0, true)),
+            ((16, 2, 0), tree(8.0, false)),
+        ]);
+        props.3 = vec![(16, 1, 0), (16, 1, 2)];
+        assert_eq!(props.shown((16, 1, 2), 0), ((16, 1, 2), 1.0));
+        assert_eq!(props.shown((16, 2, 0), 3), ((16, 1, 2), 0.4));
+        props.6.insert((16, 1), 1);
+        assert_eq!(props.shown((16, 1, 2), 0), ((16, 1, 1), 2.0));
+        assert_eq!(props.shown((16, 2, 0), 3), ((16, 1, 1), 0.8));
     }
 
     /// Trees of unknown kind are a plain ball of flat panels.
@@ -919,7 +990,11 @@ mod tests {
             (1024, [1024, 256, 64])
         );
         for h in [&bark].into_iter().chain(&crowns) {
-            assert_eq!(meshes.get(h).unwrap().get_vertex_size(), 16, "12 bytes of position, 4 of normal");
+            assert_eq!(
+                meshes.get(h).unwrap().get_vertex_size(),
+                12,
+                "8 bytes of position, 4 of normal"
+            );
         }
         assert_eq!(app.world().resource::<Props>().coming(), 0);
     }

@@ -295,8 +295,8 @@ mod tests {
             ([p(10.0, 10.0), p(10.0, 0.0), p(0.0, 10.0)], Cover::Unknown),
         ];
         let mesh = pile(&[(Vec2::new(4.0, 5.0), 1.4)], &ground, &[], 2).unwrap();
-        let points = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap();
-        let over = |p: &[f32; 3]| p[1] - (5.0 - p[0] / 2.0);
+        let points = crate::tile::unpacked(&mesh);
+        let over = |p: &Vec3| p[1] - (5.0 - p[0] / 2.0);
         assert!(points.iter().any(|p| over(p) < 0.0), "it is sunk in the bank");
         assert!(points.iter().any(|p| over(p) > 0.4), "it stands out of the bank");
         assert!(
