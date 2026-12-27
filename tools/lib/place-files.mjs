@@ -10,7 +10,7 @@
 // built again, and a rule that reads one farther off fails for want of it. Of
 // every tree list it is given all but the trees: without them it could not
 // tell a tree the list lacks from a place with no list. The assets pin (models
-// and textures) and the recipe's object_palette say how they look. Every other
+// and textures) and the recipe's object_palette and paint_shares say how they look. Every other
 // file is the land's, and given to every block: a bridge's or a road's may
 // matter past the cells it covers.
 
@@ -40,8 +40,8 @@ export function placeFiles(repo, commit, place, block) {
   const recipe = JSON.parse(git(["show", `${commit}:${place}/place.json`]));
   const world = recipe.world == null ? null : posix.join(place, recipe.world);
   const paths = [...new Set([place, ...(world ? [world] : []), ASSETS])].filter((path) => git(["ls-tree", "--name-only", commit, path]).length);
-  const { object_palette: palette = null, structures, ...grounds } = recipe;
-  const shared = [], look = [["object_palette", JSON.stringify(palette)]];
+  const { object_palette: palette = null, paint_shares: paint = null, structures, ...grounds } = recipe;
+  const shared = [], look = [["object_palette", JSON.stringify(palette)], ["paint_shares", JSON.stringify(paint)]];
   // Only the map features reserved before massing change the ground.
   // A new finish, configuration or orientation reuses it.
   if (structures) {

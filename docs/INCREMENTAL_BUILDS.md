@@ -22,7 +22,7 @@ reads it back from there, whether it made the land or an earlier one did, so
 there is one path and both give the same bytes.
 [main-build](../tools/main-build.mjs) keeps the land with the checkpoints,
 keyed by everything but the buildings, the tree lists, the assets pin (models
-and textures) and the recipe's `object_palette`. A change to the code, the map,
+and textures) and the recipe's `object_palette` and `paint_shares`. A change to the code, the map,
 the survey or a decision makes the land again. So a lamp the map adds or a new
 kind of object still does.
 

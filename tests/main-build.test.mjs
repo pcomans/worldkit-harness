@@ -619,7 +619,8 @@ test("a stopped run leaves its checkpoints, and a complete one its land, to runs
     // Other trees on it too, and other lamps by the recipe.
     const recipe = JSON.parse(readFileSync(join(w.placesUp, "made-up-place/place.json"), "utf8"));
     let last = swapped.key;
-    for (const [path, text] of [[trees, treeList("16/54614/47331", ["oak"])], ["made-up-place/place.json", JSON.stringify({ ...recipe, object_palette: [{ name: "made up" }] })]]) {
+    for (const [path, text] of [[trees, treeList("16/54614/47331", ["oak"])], ["made-up-place/place.json", JSON.stringify({ ...recipe, object_palette: [{ name: "made up" }] })],
+      ["made-up-place/place.json", JSON.stringify({ ...recipe, object_palette: [{ name: "made up" }], paint_shares: { white: 3 } })]]) {
       w.commit(w.placesUp, path, text);
       const { key } = await w.run("ok", { command, start: "MADEUP23+" });
       assert.notEqual(key, last, path);

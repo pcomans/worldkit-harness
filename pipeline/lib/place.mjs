@@ -13,7 +13,7 @@ import { OBJECT_KINDS } from "./object-kinds.mjs";
 import { canonicalMultiPolygon } from "./geometry.mjs";
 import { invariant } from "./util.mjs";
 
-const FIELDS = ["id", "display_name", "origin", "clip_polygon", "areas", "osm", "terrain", "terrain_grid_m", "chunk_size_m", "terrain_survey", "survey_heights", "water_level_m", "survey_water_level_m", "sea_area", "far_levels", "graded_road_classes", "grading", "world", "road_limits", "road_surveys", "structure_inventory", "structures", "object_palette"];
+const FIELDS = ["id", "display_name", "origin", "clip_polygon", "areas", "osm", "terrain", "terrain_grid_m", "chunk_size_m", "terrain_survey", "survey_heights", "water_level_m", "survey_water_level_m", "sea_area", "far_levels", "graded_road_classes", "grading", "world", "road_limits", "road_surveys", "structure_inventory", "structures", "object_palette", "paint_shares"];
 // The grading settings a place may set (docs/PLACE.md, grading), each a
 // positive number: the check's change-of-grade and cross-fall limits
 // (pavement-ways.mjs, DEFAULT_LIMITS), the farthest grading may move a
@@ -209,6 +209,13 @@ function checkPlace(place, files) {
         invariant(kind.variants.some((v) => v.name === area[key]), `${label}.${key} "${area[key]}" is not one of its variants (${kind.variants.map((v) => v.name).join(", ")})`);
       }
     });
+  }
+  // paint_shares (docs/PLACE.md; docs/LOOKS.md, Inferred looks): how many of the
+  // place's painted buildings wear each colour. The colours are the buildings' to
+  // check: the land does not read the catalogue.
+  if (place.paint_shares !== undefined) {
+    invariant(place.paint_shares != null && typeof place.paint_shares === "object" && !Array.isArray(place.paint_shares) && Object.keys(place.paint_shares).length > 0, "place.paint_shares must be a non-empty object: a colour and how many buildings wear it");
+    for (const [colour, count] of Object.entries(place.paint_shares)) invariant(Number.isInteger(count) && count > 0, `place.paint_shares.${colour} must be a whole number above 0`);
   }
   invariant(!files || place.world === undefined || existsSync(place.world), `place.world not found: ${place.world}`);
   for (const key of ["osm", "terrain"]) {

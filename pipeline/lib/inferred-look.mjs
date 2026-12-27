@@ -77,6 +77,9 @@ export function donorOf(building, ring, dressed, rule = INFERRED_LOOK) {
   return near.length ? near[keyNumber(building.key) % near.length].d : null;
 }
 
+/** The wall materials that are painted: their colour is one owner's choice. */
+export const PAINTED = new Set(["painted_smooth", "wood_siding", "metal_sheet"]);
+
 /** The look of one building: { look, from }; `from` is the donor's key, or null for plain answers. */
 export function inferredLook(building, { ring, courtyards = [], stands_on }, dressed) {
   const donor = donorOf(building, ring, dressed);
