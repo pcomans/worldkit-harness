@@ -14,6 +14,7 @@ import { measureTiles } from "./steps/measure-tiles.mjs";
 import { writeWorldTree } from "./steps/write-world-tree.mjs";
 import { reviewIssues } from "./steps/review-issues.mjs";
 import { checkDrive } from "./steps/check-drive.mjs";
+import { checkStairs } from "./steps/check-stairs.mjs";
 import { writeTodo } from "./steps/write-todo.mjs";
 import { writeStats } from "./steps/write-stats.mjs";
 import { buildResult } from "./steps/build-result.mjs";
@@ -64,7 +65,8 @@ export async function buildWorld(args, observer, command) {
   took("the tiles measured");
   const treeOutput = writeWorldTree({ site, starts, layers, writer, nearTiles, objects });
   took("the world tree written");
-  const review = reviewIssues({ site, world, layers, terrain, plans, decks, buildings, buildingLists, objects, issues });
+  const { blockedItems } = checkStairs({ site, layers, plans });
+  const review = reviewIssues({ site, world, layers, terrain, plans, decks, buildings, buildingLists, objects, issues, blockedItems });
   const drive = checkDrive({ site, layers, plans, decks });
   took("issues reviewed and the drive checked");
   writeTodo({ site, world, layers, files, plans, walls, decks, pieces, buildings, buildingLists, objects, issues, review, drive });

@@ -1910,6 +1910,10 @@ build computes elsewhere. Eleven kinds, for now:
   `ground_on_stairs:<flight>`. Read after the mapped walls have reshaped the
   ground, on a graded build; earth against the flight's sides and ends does
   not count. It always fails.
+- `solid_on_stairs`: a flight built with a wall, a deck, a building or anything
+  else the game collides with standing on its treads, or less than 2 m over
+  them, on 0.5 m² or more, id `solid_on_stairs:<flight>`. Read off the finished
+  tiles, a cut-down build's own alone. Size: how much of those 2 m is taken. It always fails.
 - `stairs_too_low`: a flight whose ground climbs less than 6 cm for each step
   the map counts (`step_count`), id `stairs_too_low:<flight>`, built or left
   out as too flat (read as the 0.3 m it may climb at most), or too steep for
@@ -1937,7 +1941,7 @@ largest vertical step across one field cell in it).
 **What fails the build.** Until the place accepts it: every
 `road_moved_too_far` and `ground_moved_too_far`; a `tunnel_mouth`,
 `bridge_end`, `retaining_wall` or `road_under_structure` whose size is
-past `max_move_m`; a `sidewalk_in_hole` deeper than that, or a `ground_on_wall` past it; every `ground_on_stairs` and `stairs_too_low`; a `retaining_wall` whose `missing_wall_m` is
+past `max_move_m`; a `sidewalk_in_hole` deeper than that, or a `ground_on_wall` past it; every `ground_on_stairs`, `solid_on_stairs` and `stairs_too_low`; a `retaining_wall` whose `missing_wall_m` is
 `max_move_m` or more (a drop with nothing built to hold it; its accept
 states that step as `step_m`, and fails again when the step grows past it
 by more than 0.1 m); and any item with a `problem` (a covered stretch longer

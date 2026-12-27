@@ -99,14 +99,15 @@ function nearTiles(out) {
   return tiles;
 }
 
-/** All that the car collides with in a build, in plan (road-flood.mjs obstacleIndex). */
-export function readBuildCollision(out, projection) {
+/** All that the car collides with in a build, in plan (road-flood.mjs obstacleIndex): of some tiles (their names) alone, or without the ground. */
+export function readBuildCollision(out, projection, { tiles = null, ground = true } = {}) {
   const [faces, solids] = [[], []];
   for (const { x, y, path } of nearTiles(out)) {
+    if (tiles && !tiles.has(tileId(18, x, y))) continue;
     const lonLat = tileLonLat(18, x, y);
     const plan = (p) => [...projection.toPlan(lonLat(p[0], p[2])), p[1]];
     for (const shape of readTile(readFileSync(path), { L: 18, x, y }).collision()) {
-      if (shape.layer !== "world") continue;
+      if (shape.layer !== "world" || (!ground && shape.kind === "ground")) continue;
       if (shape.shape === "convex") {
         const points = shape.points.map(plan);
         const heights = points.map((p) => p[2]);

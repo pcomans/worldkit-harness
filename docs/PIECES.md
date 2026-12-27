@@ -98,7 +98,7 @@ Some kinds a piece cannot resolve, or resolves only in part:
 - `odd_water`: the piece owns the ground under the water's part in its
   footprint; the water is still drawn as the map's area on that ground.
   Resolve one only where the piece's ground is the water's bed or bank.
-- `ground_on_stairs` and `stairs_too_low`: a piece over the flight has it
+- `ground_on_stairs`, `solid_on_stairs` and `stairs_too_low`: a piece over the flight has it
   left out, so the spot is gone and a decision naming it is stale. One at
   its end alone leaves the flight as low as it was, and the decision fails.
 

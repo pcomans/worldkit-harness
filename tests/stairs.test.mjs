@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { RISER_M, groundOnStairs, stairsTooLow, planStairs } from "../pipeline/lib/stairs.mjs";
+import { RISER_M, groundOnStairs, solidsOnStairs, stairsTooLow, planStairs } from "../pipeline/lib/stairs.mjs";
 import { area, bounds, distanceToLine, pointInMultiPolygon } from "../pipeline/lib/geometry.mjs";
 import { closedSolidFaults } from "../pipeline/lib/solid-checks.mjs";
 
@@ -477,4 +477,40 @@ test("a flight cut short of its deck, or folded over itself on the way up, is no
   assert.match(up(line, { obstacles: road }).left[0].why, /between it and the deck/u);
   assert.equal(up(line, { obstacles: road, deckOver: () => 5 }).stairs.length, 1);
   assert.match(up([[0, 0], [8, 0], [8, 1.5], [0, 1.5]]).left[0].why, /bends lie too close/u);
+});
+
+test("a solid that stands on a flight's treads, or hangs too low over them, is found; one beside it, under it or high over it is not", () => {
+  const { stairs } = plan(hill);
+  // A box's faces, seen from outside, over x0..x1, y0..y1.
+  const box = (x0, x1, y0, y1, low, high) => {
+    const p = [low, high].map((z) => [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]]), [a, b] = p, quad = (q, r, s, t) => [[q, r, s], [q, s, t]];
+    return [quad(...b), quad(...a.toReversed()), ...[0, 1, 2, 3].map((k) => quad(a[k], a[(k + 1) % 4], b[(k + 1) % 4], b[k]))].flat();
+  };
+  const found = (...boxes) => solidsOnStairs(stairs, { faces: boxes.flat(), solids: [] });
+  // The tread at x = 6 lies at about 2.4.
+  const [wall] = found(box(5.5, 6.5, -2, 2, -1, 9));
+  assert.deepEqual([wall.way, wall.over_m], ["w1", 2]);
+  assert.ok(wall.area_m2 > 1 && wall.area_m2 < 2, `${wall.area_m2}`);
+  const [slab] = found(box(5, 7, -2, 2, 4, 4.3));
+  assert.ok(slab.over_m > 0.3 && slab.over_m < 1.1, `${slab.over_m}`);
+  assert.deepEqual(found(box(5, 7, 1, 3, -1, 9), box(5, 7, -2, 2, 7, 7.3), box(5, 7, -2, 2, -2, 1)), []);
+  assert.deepEqual(found(stairs[0].solid.groups.flatMap((g) => g.triangles.map((t) => t.map((v) => { const [x, y, z] = stairs[0].solid.positions[v]; return [x, -z, y]; })))), [], "its own treads");
+  // A convex shape: the same, by its outline and its height.
+  const convex = (y0, y1, base_m, top_m) => solidsOnStairs(stairs, { faces: [], solids: [{ rings: [[[5, y0], [7, y0], [7, y1], [5, y1]]], base_m, top_m }] }).length;
+  assert.deepEqual([convex(-2, 2, 0, 9), convex(-2, 2, 7, 9), convex(-2, 2, 0, 1), convex(1, 3, 0, 9)], [1, 0, 0, 0]);
+});
+
+test("a wall that runs up into a deck still blocks the flight; a flight that meets it at a corner does not", () => {
+  const { stairs } = plan(hill);
+  const box = (x0, x1, y0, y1, low, high) => {
+    const p = [low, high].map((z) => [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]]), [a, b] = p, quad = (q, r, s, t) => [[q, r, s], [q, s, t]];
+    return [quad(...b), quad(...a.toReversed()), ...[0, 1, 2, 3].map((k) => quad(a[k], a[(k + 1) % 4], b[(k + 1) % 4], b[k]))].flat();
+  };
+  const [found] = solidsOnStairs(stairs, { faces: [...box(5.5, 6.5, -2, 2, -1, 7.8), ...box(3, 9, -3, 3, 7.4, 8)], solids: [] });
+  assert.equal(found?.over_m, 2);
+  const slope = (x, y) => 0.24 * (x + y);
+  const { stairs: two } = planStairs({ flights: [[[0, 0], [6, 0]], [[6, 0], [6, 6]]].map((line, k) => ({ feature: { ...flight(line).feature, source_key: `w${k + 1}` }, width_m: 2.5 })), height: slope, inPlace: () => true, obstacles: [] });
+  assert.equal(two.length, 2);
+  const own = two.flatMap(({ solid, walls }) => [solid, ...walls]).flatMap(({ positions, groups }) => groups.flatMap((g) => g.triangles.map((t) => t.map((v) => [positions[v][0], -positions[v][2], positions[v][1]]))));
+  assert.deepEqual(solidsOnStairs(two, { faces: own, solids: [] }), []);
 });

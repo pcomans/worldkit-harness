@@ -23,6 +23,7 @@ export function reviewIssues({
     viewField, outlineRange, maxMove, structureItems, wallItems, mapGeometryOf, coveredItems, movedItems, groundItems, holeItems, climbItems, stairItems, groundOf,
     sizeBeforeOf, patchGround,
   },
+  blockedItems,
 }) {
   // An accept is held against a patch's own ground, not its box.
   for (const [patch, xy] of patchGround) withCovers(patch, xy, ([x, z]) => [x, -z]);
@@ -41,6 +42,7 @@ export function reviewIssues({
     ...holeItems,
     ...climbItems,
     ...stairItems,
+    ...blockedItems,
     ...(graded?.field.waters ?? []).filter((w) => !w.flattened).map((w) => ({ id: `odd_water:${w.source_key}`, kind: "odd_water", at: w.at, line: all.areas.find((a) => a.feature.source_key === w.source_key).shape[0][0],
       did: "kept the ground (not flattened): its outline's ground varies too much for a water's level, and the survey shows no still water inside", size_m: w.edge_range_m, size: "the ground's range along its outline" })),
     ...all.areas.filter((a) => a.material === "area_basin" && inPlace(centroid(a.shape))).map((a) => ({ id: `odd_water:${a.feature.source_key}`, kind: "odd_water", at: centroid(a.shape), line: a.shape[0][0],

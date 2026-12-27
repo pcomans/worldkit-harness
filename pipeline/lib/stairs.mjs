@@ -7,7 +7,7 @@ import { belowGround } from "./classify.mjs";
 import { intersect } from "./booleans.mjs";
 import { area, bounds, boundsOverlap, clipLine, distanceToLine, lineCrossings, pointInMultiPolygon, ribbonParts, signedRingArea } from "./geometry.mjs";
 import { closedSolidFaults } from "./solid-checks.mjs";
-import { BoxIndex } from "./way-geometry.mjs";
+import { BoxIndex, boxOf } from "./way-geometry.mjs";
 import { round3 } from "./util.mjs";
 
 // The subway entrances' flights use the same riser (plan-entrances.mjs).
@@ -43,6 +43,8 @@ const DUG_M = 0.15, WALL_M = 0.15, LIP_M = 0.05;
 const MEET_M = 0.15, UNDER_M = 0.02, IN_DECK_M = 0.1;
 // Finished ground this far over a tread, on this much of the flight, buries it.
 const BURIED_M = 0.3, BURIED_M2 = 0.5;
+// The room a walker needs over a tread.
+const HEADROOM_M = 2;
 const COLOURS = { wood: [139, 111, 78], brick: [150, 90, 74] };
 const CONCRETE = [186, 181, 171];
 
@@ -404,12 +406,8 @@ function flightOf(feature, width, height, inPlace, even, deckOver, tops) {
   };
 }
 
-/**
- * The flights with ground left on their treads, read off the finished ground
- * (triangles, an array or a TriangleStore: { corners: [[x, y, height] × 3] }), the walls' reshaping of it
- * included: [{ way, at, over_m (the most over a tread), area_m2 }].
- */
-export function groundOnStairs(stairs, triangles) {
+/** Spots all over the flights' treads: { index (a BoxIndex of them, plan), spots: [{ way, at, tread (its height), area, over: 0 }] }. */
+function treadSpots(stairs) {
   const index = new BoxIndex(), spots = [];
   const step = SAMPLE_M / 2;
   for (const { report: { way }, bays, heights } of stairs) bays.forEach(([r0, r1, l1, l0], k) => {
@@ -420,27 +418,71 @@ export function groundOnStairs(stairs, triangles) {
       // Earth against a side or an end, or in a wall there, is not on the treads.
       if (Math.min(u, 1 - u) * wide < WALL_M || (k === 0 && t * long < WALL_M) || (k === bays.length - 1 && (1 - t) * long < WALL_M)) continue;
       const at = [0, 1].map((c) => (1 - u) * (r0[c] + t * (r1[c] - r0[c])) + u * (l0[c] + t * (l1[c] - l0[c])));
-      const spot = { way, at, tread: heights[k], over: 0, area: (area([[bays[k]]]) / (n * m)) };
+      const spot = { way, at, tread: heights[k], over: 0, area: area([[bays[k]]]) / (n * m) };
       spots.push(spot);
       index.add([at[0], at[1], at[0], at[1]], spot);
     }
   });
-  for (let k = 0; k < triangles.length; k += 1) {
-    const [a, b, c] = triangles.at(k).corners;
-    const box = [Math.min(a[0], b[0], c[0]), Math.min(a[1], b[1], c[1]), Math.max(a[0], b[0], c[0]), Math.max(a[1], b[1], c[1])];
-    const d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
-    if (Math.abs(d) < 1e-12) continue;
-    for (const spot of index.near(box)) {
-      const [x, y] = spot.at;
-      const u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / d, v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / d;
-      if (u >= 0 && v >= 0 && u + v <= 1) spot.over = Math.max(spot.over, u * a[2] + v * b[2] + (1 - u - v) * c[2] - spot.tread);
-    }
-  }
-  const buried = Map.groupBy(spots.filter((s) => s.over > BURIED_M), (s) => s.way);
-  return [...buried].map(([way, on]) => {
+  return { index, spots };
+}
+
+/** Where some spots' trouble (over, metres) is, by flight: [{ way, at (the worst), over_m, area_m2 }], without the specks. */
+function byFlight(spots) {
+  return [...Map.groupBy(spots, (s) => s.way)].map(([way, on]) => {
     const most = on.reduce((p, q) => (q.over > p.over ? q : p));
     return { way, at: most.at, over_m: round3(most.over), area_m2: round3(on.reduce((sum, s) => sum + s.area, 0)) };
   }).filter((f) => f.area_m2 >= BURIED_M2);
+}
+
+/** The height of a triangle ([[x, y, height] x 3]) over a plan point, and whether it faces up; null beside it or where it stands upright. */
+function heightOver([a, b, c], [x, y]) {
+  const d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+  if (Math.abs(d) < 1e-12) return null;
+  const u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / d, v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / d;
+  return u >= 0 && v >= 0 && u + v <= 1 ? { z: u * a[2] + v * b[2] + (1 - u - v) * c[2], up: d > 0 } : null;
+}
+
+/**
+ * The flights with ground left on their treads, read off the finished ground
+ * (triangles, an array or a TriangleStore: { corners: [[x, y, height] × 3] }), the walls' reshaping of it
+ * included: [{ way, at, over_m (the most over a tread), area_m2 }].
+ */
+export function groundOnStairs(stairs, triangles) {
+  const { index, spots } = treadSpots(stairs);
+  for (let k = 0; k < triangles.length; k += 1) {
+    const { corners } = triangles.at(k);
+    for (const spot of index.near(boxOf(corners))) spot.over = Math.max(spot.over, (heightOver(corners, spot.at)?.z ?? -Infinity) - spot.tread);
+  }
+  return byFlight(spots.filter((s) => s.over > BURIED_M));
+}
+
+/**
+ * The flights a walker cannot use for what else is drawn there: a solid that
+ * stands on the treads, or hangs over them lower than HEADROOM_M. Read off
+ * what a build collides with, without its ground (drive-routes.mjs
+ * readBuildCollision): [{ way, at, over_m (the most of the headroom taken), area_m2 }].
+ * More faces looking up than down over a tread: it lies inside a solid, whose
+ * underside is below it. The flights' own treads lie under all this.
+ */
+export function solidsOnStairs(stairs, { faces, solids }) {
+  const { index, spots } = treadSpots(stairs), hits = new Map();
+  // Where flights meet, the higher tread is the one walked on.
+  for (const { bays, heights } of stairs) bays.forEach((bay, k) => {
+    for (const spot of index.near(boxOf(bay))) if (heights[k] > spot.tread && pointInMultiPolygon(spot.at, [[bay]])) spot.tread = heights[k];
+  });
+  for (const face of faces) for (const spot of index.near(boxOf(face))) {
+    const hit = heightOver(face, spot.at);
+    // By height and side: on an edge two triangles share, one hit.
+    if (hit && hit.z > spot.tread + BURIED_M) hits.set(spot, (hits.get(spot) ?? new Map()).set(`${hit.z.toFixed(3)} ${hit.up}`, hit));
+  }
+  for (const [spot, over] of hits) {
+    const all = [...over.values()], inside = all.filter((h) => h.up).length * 2 > all.length;
+    spot.over = inside ? HEADROOM_M : HEADROOM_M - (Math.min(...all.map((h) => h.z)) - spot.tread);
+  }
+  for (const { rings, base_m, top_m } of solids) for (const spot of index.near(boxOf(rings[0]))) {
+    if (top_m > spot.tread + BURIED_M && pointInMultiPolygon(spot.at, [rings])) spot.over = Math.max(spot.over, HEADROOM_M - Math.max(0, base_m - spot.tread));
+  }
+  return byFlight(spots.filter((s) => s.over > 0));
 }
 
 // The ground cut out along a flight that a hillside stands over, and the walls
