@@ -5,6 +5,7 @@ import { placeSources } from "../lib/place.mjs";
 import { eptDatumOf } from "../lib/point-cloud.mjs";
 import { checkSurveyNodes, publishSolution, restoreSolution } from "../lib/shared-cache.mjs";
 import { digest } from "../lib/file-inventory.mjs";
+import { limitWalls, useWalls } from "../lib/saved-walls.mjs";
 import { scratchFolder } from "../lib/scratch.mjs";
 import { solveFile, solverVersion } from "../lib/solve-cache.mjs";
 import { workerCount } from "../lib/worker-pool.mjs";
@@ -52,7 +53,7 @@ function runFit(place, work, site) {
   const file = solveFile(site.place, "walls", address);
   using transaction = mkdtempDisposableSync(join(dirname(file), ".walls-"));
   const incoming = join(transaction.path, "incoming");
-  const remoteHit = site.downloadId && !existsSync(file) && restoreSolution("walls", address, incoming);
+  const remoteHit = !useWalls(file) && site.downloadId && restoreSolution("walls", address, incoming);
   const cache = remoteHit ? incoming : file;
   try {
     execFileSync("python3", ["-IBu", script, place, work, cache, code], {
@@ -71,6 +72,8 @@ function runFit(place, work, site) {
       renameSync(incoming, file);
     } else if (remoteHit) renameSync(incoming, file);
     if (site.downloadId && !remoteHit) publishSolution("walls", address, file);
+    useWalls(file);
+    limitWalls(dirname(file));
   }
   if (survey.ways) console.log(`${reused ? "Reused" : "Saved"} walls solution ${key.slice(0, 12)}`);
   return survey;

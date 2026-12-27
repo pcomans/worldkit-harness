@@ -197,6 +197,9 @@ objects. Checksums detect damage and cannot authenticate an untrusted writer.
   Private synchronization skips them. Verified [public imports](CONTRIBUTOR_CACHE_PLAN.md)
   stay separate in `public-windows/<verification-key-digest>/` and are never promoted
   to local producer results. Entries accumulate across revisions without automatic eviction.
+- Saved wall solutions take at most 10 GiB: after a wall fit, the build removes
+  [those used longest ago](../pipeline/lib/saved-walls.mjs). Each holds up to
+  a gigabyte. Nothing else in `solutions/` is removed.
 - On a regional solver miss, try `solutions/<stage>/<fingerprint>` remotely.
   A missing result triggers computation. Offer local results without
   replacing an existing remote key. Corrupt entries fail by name.

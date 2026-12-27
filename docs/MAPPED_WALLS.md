@@ -124,7 +124,8 @@ from this checkout in a fresh workspace, recompiles its native kernels
 and verifies the material and prediction records. It loads no programs
 from the archive and takes no prior fit from the place. Every build
 captures its own scene and places the walls again, including the ground
-edits and collision checks. Removing the archive costs one new solve.
+edits and collision checks. Removing the archive costs one new solve. The
+machine [keeps 10 GiB of archives](WORLD_STORAGE.md), those used last.
 
 ## Reading the result
 
