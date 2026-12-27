@@ -2,7 +2,8 @@
 //! Bevy shares their handles, and frees a level when its last instance leaves.
 use crate::stream::RETRY_S;
 use bevy::{
-    gltf::{Gltf, GltfMesh},
+    asset::RenderAssetUsages,
+    gltf::{Gltf, GltfLoaderSettings, GltfMesh},
     prelude::*,
 };
 use serde::Deserialize;
@@ -66,6 +67,10 @@ pub fn select(
     time: Res<Time>,
 ) -> Result {
     for (parent, at, mut instance) in &mut placed {
+        // Its place in the world is worked out at the end of the frame it was made in.
+        if instance.is_added() {
+            continue;
+        }
         let distance = cameras
             .iter()
             .map(|c| instance.distance(at, c.translation()))
@@ -83,7 +88,15 @@ pub fn select(
         }
         let path = instance.levels[i].1.clone();
         if instance.pending.as_ref().is_none_or(|(asking, _, _)| *asking != i) {
-            instance.pending = Some((i, server.load(path.clone()), None));
+            let file = server
+                .load_builder()
+                .with_settings(|s: &mut GltfLoaderSettings| {
+                    // The main memory keeps no copy of what is drawn.
+                    s.load_meshes = RenderAssetUsages::RENDER_WORLD;
+                    s.load_materials = RenderAssetUsages::RENDER_WORLD;
+                })
+                .load(path.clone());
+            instance.pending = Some((i, file, None));
         }
         let (_, handle, failed) = instance.pending.as_mut().unwrap();
         if !server.is_loaded_with_dependencies(&*handle) {
@@ -149,5 +162,26 @@ mod tests {
         assert!((seen(75.0, 370.0, -30.0) - 100.0).abs() < 1e-3);
         let kiosk = Instance::new(&levels, default(), 1.0);
         assert!((kiosk.distance(&at, Vec3::new(130.0, 10.0, 0.0)) - 30.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_landmark_just_placed_asks_for_the_level_of_where_it_stands() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), TransformPlugin))
+            .init_asset::<Gltf>()
+            .init_asset::<GltfMesh>()
+            .add_systems(Update, select);
+        app.world_mut().spawn((Camera3d::default(), Transform::default()));
+        app.update();
+        let levels = [(40.0, "near.glb".to_owned()), (2000.0, "far.glb".to_owned())];
+        let tower = app
+            .world_mut()
+            .spawn((Instance::new(&levels, default(), 1.0), Transform::from_xyz(500.0, 0.0, 0.0)))
+            .id();
+        let asked = [(); 3].map(|()| {
+            app.update();
+            app.world().get::<Instance>(tower).unwrap().pending.as_ref().map(|(i, ..)| *i)
+        });
+        assert_eq!(asked, [None, Some(1), Some(1)]);
     }
 }
