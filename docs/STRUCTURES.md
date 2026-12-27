@@ -548,12 +548,16 @@ corner. A leg within half the width is left out and listed. Where a leg
 cannot be built, the line stays whole. A
 bend too tight for walls leaves the flight as it was (`not_dug_in`). Which
 way is up is
-the ground's, not the map's `incline`. A flight mapped on to a road's centre
+the ground's, not the map's `incline`. A flight that ends on a node of a
+deck drawn more than 0.5 m over the ground climbs to it in even treads, solid
+down to the ground (`to_deck`). Of stairs mapped as several ways only the one
+that meets the deck does; the others stay on the ground. A flight mapped on to a road's centre
 line or a building's door ends at the edge.
 
 `todo.json` lists every flight built (`stairs`) and every one left out, with
 why (`stairs_left_out`): indoors, in a tunnel, on a bridge or another layer,
-an escalator, ground climbing under 0.3 m, too steep for stairs or falling
+an escalator, ground climbing under 0.3 m, up to a way the map raises that is
+not drawn over the ground where it would climb no more than a ramp (1 in 12), too steep for stairs or falling
 more than 1 m again (a flight over a crest), bends too close together for
 its width, or a building, road, water,
 piece or opening in its way, by name. The treads are inferred:

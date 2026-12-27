@@ -15,7 +15,7 @@ import { DECK_SPOT } from "../lib/world-tree.mjs";
 import { checkPlanned } from "../lib/structure-file.mjs";
 import { faceFootprint, piecesInShells, planTubes } from "../lib/tube.mjs";
 import { deckJoints, jointTopAt } from "../lib/deck-joints.mjs";
-import { clearanceOf, deckTopAt, maxheightOf, planDecks, roadNetwork } from "../lib/decks.mjs";
+import { clearanceOf, deckTopAt, maxheightOf, planDecks, roadNetwork, END_ABOVE_M } from "../lib/decks.mjs";
 
 /** A pinned view of a point on a way (docs/GRADING.md, The gate on the
  * shipped road): world [x, height, z] of the point, the way's direction
@@ -175,10 +175,18 @@ export function planStructures({
       pieces: pieces.map((p) => p.ground.footprint), openings: [...tubeOpenings.map((o) => o.polygon), ...[...entrances, ...railRamps.mouths, ...roadMouths.fronts].map((e) => e.footprint), ...vehicleEntrances.map((e) => e.footprint)] }),
   });
   if (bankWalls.length) console.log(`walls beside roads (todo.json bank_walls): ${bankWalls.length}, ${round3(bankWalls.reduce((sum, w) => sum + w.report.length_m, 0))} m, the highest ${Math.max(...bankWalls.map((w) => w.report.height_m))} m`);
+  // The nodes of the decks drawn over the ground, and of the ways the map raises: what a flight leads up to.
+  const deckNodes = new Map(), raised = new Map();
+  for (const plan of deckPlan.decks) for (const p of plan.line) {
+    const top = inPlace(p) ? deckTopAt([plan])(p) : null;
+    if (top != null && top - groundHeight(...p) > END_ABOVE_M) deckNodes.set(String(p), Math.max(top, deckNodes.get(String(p)) ?? -Infinity));
+  }
+  for (const f of features) if (f.line && f.tags.highway && f.tags.highway !== "steps" && (Number(f.tags.layer) > 0 || (f.tags.bridge && f.tags.bridge !== "no"))) for (const p of f.line) raised.set(String(p), f.source_key);
   // The map's open flights on the ground (stairs.mjs).
   const { stairs, left: stairsLeft } = planStairs({
     flights: features.filter((f) => f.tags.highway === "steps" && f.line?.length >= 2 && f.line.some(inPlace)).map((feature) => ({ feature, width_m: classify(feature)?.width_m ?? STEPS_WIDTH_M })),
     height: groundHeight, inPlace, walls: mappedWalls(features), deckOver: (p) => deckTop(p) ?? stripTop(p),
+    deckEnd: (p) => deckNodes.get(String(p)) ?? null, raisedAt: (p) => raised.get(String(p)) ?? null,
     obstacles: [
       ...allBuildings.map((b) => ({ what: `the building ${b.feature.source_key}`, shape: b.drawn, building: true })),
       ...all.areas.filter((a) => a.material === "area_water").map((a) => ({ what: `the water ${a.feature.source_key}`, shape: a.shape })),

@@ -421,3 +421,37 @@ test("a flight far lower than the steps the map counts is found; so is one left 
   assert.deepEqual(stairsTooLow([a, b], [built("w2", 4.9)], why), []);
   assert.deepEqual(stairsTooLow([a], [], [{ way: "w1", why: "indoors" }]), []);
 });
+
+test("a flight that meets the end of a drawn deck climbs to it, whichever way it is drawn", () => {
+  const deck = (p) => (p[0] === 12 ? 5 : null), bank = (x) => (x < 8 ? 1 : 1.2);
+  for (const line of [[[0, 0], [12, 0]], [[12, 0], [0, 0]], [[0, 6], [0, 0], [12, 0]]]) {
+    const { stairs: [stair, ...more], left } = planStairs({ flights: [flight(line)], height: bank, inPlace: () => true, obstacles: [], deckEnd: deck });
+    assert.deepEqual([left, more], [[], []]);
+    assert.deepEqual(closed(stair.solid), []);
+    assert.ok(stair.report.to_deck && Math.abs(stair.report.rise_m - 4) < 0.01 && stair.report.longest_tread_m < 1.2, JSON.stringify(stair.report));
+    assert.ok(Math.abs(topAt(stair.solid, 12) - 5) < 0.05 && Math.min(...stair.heights) < 1.3);
+  }
+  const { stairs, left } = planStairs({ flights: [flight([[0, 0], [12, 0]])], height: () => 1, inPlace: () => true, obstacles: [], deckEnd: (p) => (p[0] === 12 ? 11 : null) });
+  assert.equal(stairs.length, 0);
+  assert.match(left[0].why, /the deck it leads to stands 10 m over its foot/u);
+});
+
+test("a flight up to a raised way that is not drawn is left out where it would lie almost flat", () => {
+  const to = (height) => planStairs({ flights: [flight([[0, 0], [12, 0]])], height, inPlace: () => true, obstacles: [], raisedAt: (p) => (p[0] === 12 ? "w9" : null) });
+  const flat = to((x) => x * 0.04);
+  assert.equal(flat.stairs.length, 0);
+  assert.match(flat.left[0].why, /w9/u);
+  // It still counts as lower than its mapped steps.
+  assert.equal(stairsTooLow([flight([[0, 0], [12, 0]], { step_count: "40" }).feature], flat.stairs, flat.left).length, 1);
+  assert.equal(to((x) => 1 - x * 0.04).stairs.length, 1, "it climbs away from the raised way");
+  assert.equal(to(hill).stairs.length, 1);
+  assert.equal(plan((x) => x * 0.04).stairs.length, 1);
+});
+
+test("a flight cut short of its deck, or folded over itself on the way up, is not built", () => {
+  const up = (line, more = {}) => planStairs({ flights: [flight(line)], height: () => 1, inPlace: () => true, obstacles: [], deckEnd: (p) => (String(p) === String(line.at(-1)) ? 5 : null), ...more });
+  const road = [{ what: "the road w2", shape: [[[[8, -4], [13, -4], [13, 4], [8, 4]]]] }], line = [[0, 0], [12, 0]];
+  assert.match(up(line, { obstacles: road }).left[0].why, /between it and the deck/u);
+  assert.equal(up(line, { obstacles: road, deckOver: () => 5 }).stairs.length, 1);
+  assert.match(up([[0, 0], [8, 0], [8, 1.5], [0, 1.5]]).left[0].why, /bends lie too close/u);
+});

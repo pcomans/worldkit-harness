@@ -23,6 +23,8 @@ const ON_M = 2.5, WALK = 0.3;
 // Ground this far under the way up is a crest crossed or a pit, not a landing.
 const DIP_M = 1;
 const TOO_FLAT = "the ground climbs less than two steps along it";
+// A flight up to something raised that is not drawn, no steeper than a ramp, only lies on the ground.
+const RAMP = 1 / 12;
 const LEAST_RISE_M = 0.3, SAMPLE_M = 0.25, FOOT_M = 0.4, OVER_M = 0.02;
 // A flight with no width in the map gives way to a building or a mapped wall
 // beside it, down to this. The room is measured in steps.
@@ -117,12 +119,15 @@ function roomBeside(line, width, beside) {
  * walls: the lines of the mapped walls on the ground, which such a flight
  * makes room for too where they run beside it. deckOver(p): the top of the
  * deck drawn over a point, or null: no side wall of a flight rises through it.
+ * deckEnd(p): the top of a deck drawn over the ground through a mapped
+ * node, or null: a flight that ends there climbs to it. raisedAt(p): the way the
+ * map raises over the ground at a node, or null.
  * Returns { stairs: [{ id, report, footprint, solid, walls, opening }], left:
  * [{ way, why }] } (opening: the ground cut out for a flight dug in):
  * every flight, or leg of one split at a sharp turn (report.leg), is in one of
  * the two.
  */
-export function planStairs({ flights, height, inPlace, obstacles, walls = [], deckOver = () => null }) {
+export function planStairs({ flights, height, inPlace, obstacles, walls = [], deckOver = () => null, deckEnd = () => null, raisedAt = () => null }) {
   const stairs = [], left = [];
   const walled = walls.map((line) => ({ line, box: bounds([[line]]), shape: ribbonParts(line, BESIDE_WALL_M).flat() }));
   const boxed = obstacles.filter(({ shape }) => shape.length).map((o) => ({ ...o, box: bounds(o.shape) }));
@@ -130,11 +135,14 @@ export function planStairs({ flights, height, inPlace, obstacles, walls = [], de
     const { min_x, min_y, max_x, max_y } = bounds([[line]]);
     return { min_x: min_x - by, min_y: min_y - by, max_x: max_x + by, max_y: max_y + by };
   };
+  const topsOf = (feature) => [feature.line[0], feature.line.at(-1)].map(deckEnd);
   // The flight along a line, or why there is none.
   const along = (feature, line, width, even) => {
     const reach = grown(line, width);
     const free = trimmed(line, width, boxed.filter((o) => boundsOverlap(o.box, reach)));
-    const stair = notOutdoors(feature.tags) ?? (free.line ? flightOf({ ...feature, line: free.line }, width, height, inPlace, even, deckOver) : `${free.by.what} is in its way`);
+    // Cut short of its deck, it would end in the air.
+    const short = free.line && topsOf(feature).some((top, k) => { const p = free.line.at(-k), q = feature.line.at(-k); return top != null && Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-3 && deckOver(p) == null; });
+    const stair = notOutdoors(feature.tags) ?? (short ? "something stands between it and the deck it leads to" : free.line ? flightOf({ ...feature, line: free.line }, width, height, inPlace, even, deckOver, topsOf(feature)) : `${free.by.what} is in its way`);
     if (typeof stair === "string") return stair;
     const box = bounds([stair.footprint]);
     const hit = boxed.find((o) => boundsOverlap(o.box, box) && stair.bays.some((ring) => area(intersect([[ring]], o.shape)) > SLIVER_M2));
@@ -157,6 +165,11 @@ export function planStairs({ flights, height, inPlace, obstacles, walls = [], de
   };
   // A flight, or its legs, along a line: { built, short }, or why there is none.
   const standing = (feature, line, width, even) => {
+    // One up to a deck meets no ground on its way.
+    if (topsOf(feature).some((top) => top != null)) {
+      const whole = along(feature, line, width, even);
+      return typeof whole === "string" ? whole : { built: [whole], short: [] };
+    }
     const { legs, short } = legsOf(line, width), built = legs.map((leg) => along(feature, leg, width, even));
     // Split only where every leg stands as a flight of its own.
     if (legs.length && legs.length + short.length > 1 && built.every((leg) => typeof leg !== "string")) return { built, short };
@@ -196,7 +209,9 @@ export function planStairs({ flights, height, inPlace, obstacles, walls = [], de
       if (typeof evenly !== "string") stand = evenly;
     }
     if (typeof stand === "string") { left.push({ way, why: stand }); continue; }
-    const { built, short } = stand;
+    const { built, short } = stand, sum = (of) => built.reduce((total, { report }) => total + report[of], 0);
+    const [, head] = [feature.line[0], feature.line.at(-1)].sort((a, b) => height(...a) - height(...b)), raised = raisedAt(head);
+    if (raised && topsOf(feature).every((top) => top == null) && sum("rise_m") < RAMP * sum("length_m")) { left.push({ way, why: `it leads up to ${raised}, which is not drawn over the ground there`, rise_m: round3(sum("rise_m")) }); continue; }
     stairs.push(...built.map((leg, k) => ({ id: k ? `${way}:${k + 1}` : way, ...leg, report: { ...leg.report, ...(built.length > 1 && { leg: k + 1 }) } })));
     left.push(...short.map((length) => ({ way, why: `a leg of ${round3(length)} m lies within half the flight's width, at a turn too sharp for its treads` })));
   }
@@ -246,8 +261,9 @@ function legsOf(points, width) {
 }
 
 // One flight, its line turned to run uphill, or why there is none.
-function flightOf(feature, width, height, inPlace, even, deckOver) {
-  const ends = [feature.line[0], feature.line.at(-1)].map((p) => (inPlace(p) ? height(...p) : null));
+function flightOf(feature, width, height, inPlace, even, deckOver, tops) {
+  const toDeck = tops.some((top) => top != null);
+  const ends = [feature.line[0], feature.line.at(-1)].map((p, k) => (inPlace(p) ? tops[k] ?? height(...p) : null));
   if (ends.some((h) => !Number.isFinite(h))) return "an end lies outside the place or on no ground";
   const line = (ends[0] <= ends[1] ? feature.line : feature.line.toReversed()).filter((p, k, all) => k === 0 || Math.hypot(p[0] - all[k - 1][0], p[1] - all[k - 1][1]) > 1e-3);
   if (Math.abs(ends[1] - ends[0]) < LEAST_RISE_M) return TOO_FLAT;
@@ -294,14 +310,14 @@ function flightOf(feature, width, height, inPlace, even, deckOver) {
     samples.push({ s, high: Math.min(Math.max(...across), across[1] + RISER_M), low: Math.min(...across) });
   }
   for (let k = 1; k <= count; k += 1) {
-    if (samples[k - 1].high - samples[k].high > DIP_M) return `the ground falls more than ${DIP_M} m again on its way up`;
+    if (!toDeck && samples[k - 1].high - samples[k].high > DIP_M) return `the ground falls more than ${DIP_M} m again on its way up`;
     samples[k].high = Math.max(samples[k].high, samples[k - 1].high);
   }
   for (let k = count - 1; k >= 0; k -= 1) samples[k].high = Math.max(samples[k].high, samples[k + 1].high - (STEEPEST * total) / count);
-  const base = Math.min(...ends), evenly = samples[0].high - base > 2 * RISER_M + 0.1;
+  const base = Math.min(...ends), evenly = toDeck || samples[0].high - base > 2 * RISER_M + 0.1;
   // Even treads end on the ground at the head, whatever stands higher on the way.
   const rise = (evenly ? Math.max(...ends) : samples[count].high) - base;
-  if (evenly && (!even || rise > EVENLY * total)) return `the ground climbs ${round3(rise)} m, too steep for stairs over its ${round3(total)} m`;
+  if (evenly && ((!even && !toDeck) || rise > EVENLY * total)) return `${toDeck ? "the deck it leads to stands" : "the ground climbs"} ${round3(rise)} m${toDeck ? " over its foot" : ""}, too steep for stairs over its ${round3(total)} m`;
   if (evenly) for (const sample of samples) sample.high = base + (rise * sample.s) / total;
   const steps = Math.max(1, Math.round(rise / RISER_M)), riser = rise / steps;
   // Each tread starts where the ground reaches the tread below it.
@@ -348,14 +364,15 @@ function flightOf(feature, width, height, inPlace, even, deckOver) {
   quad(r.foot, l.foot, l.lower, r.lower);
   const bays = rows.slice(1).map((row, k) => [rows[k].sides[0], row.sides[0], row.sides[1], rows[k].sides[1]]);
   // Two bends inside each other's reach can fold a tread over the next.
-  if (bays.some((ring) => signedRingArea(ring) <= 0) || closedSolidFaults({ positions, triangles }).length) return "its bends lie too close together for its width";
+  const folded = () => bays.some((a, k) => bays.slice(k + 2).some((b) => area(intersect([[a]], [[b]])) > SLIVER_M2));
+  if (bays.some((ring) => signedRingArea(ring) <= 0) || (toDeck && folded()) || closedSolidFaults({ positions, triangles }).length) return "its bends lie too close together for its width";
   const longest = Math.max(...treads.map((t) => t.to - t.from));
   return {
     bays,
     heights: cuts.map((c) => c.h),
     dig: (anyway) => dugIn({ anyway, treads, corners: S, total, width, sidesAt, lowAt, height, deckOver }),
     footprint: [[...rows.map((row) => row.sides[0]), ...rows.map((row) => row.sides[1]).toReversed()]],
-    report: { way: feature.source_key, steps, riser_m: round3(riser), rise_m: round3(rise), length_m: round3(total), width_m: round3(width), longest_tread_m: round3(longest), ...(evenly ? { evenly } : {}), invented: "its treads: the map gives the flight's line, the ground its height" },
+    report: { way: feature.source_key, steps, riser_m: round3(riser), rise_m: round3(rise), length_m: round3(total), width_m: round3(width), longest_tread_m: round3(longest), ...(evenly ? { evenly } : {}), ...(toDeck ? { to_deck: true } : {}), invented: "its treads: the map gives the flight's line, the ground its height" },
     solid: { positions, groups: [{ colour: COLOURS[feature.tags.surface] ?? CONCRETE, triangles }] },
   };
 }
@@ -502,7 +519,7 @@ const LOWEST_RISER_M = 0.06;
  */
 export function stairsTooLow(flights, stairs, left) {
   // One too flat to build climbs this at most.
-  const climbs = new Map(left.filter((l) => l.why === TOO_FLAT).map((l) => [l.way, LEAST_RISE_M]));
+  const climbs = new Map(left.filter((l) => l.why === TOO_FLAT || l.rise_m != null).map((l) => [l.way, l.rise_m ?? LEAST_RISE_M]));
   for (const { report } of stairs) climbs.set(report.way, (climbs.get(report.way) ?? 0) + report.rise_m);
   const counted = flights.filter((f) => /^[1-9]\d*$/u.test(f.tags.step_count ?? "")), seen = new Set(), low = [];
   const ends = (f) => [f.line[0], f.line.at(-1)];
