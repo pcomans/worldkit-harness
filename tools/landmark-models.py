@@ -106,6 +106,7 @@ def landmark(library, palette, swatches, name, source):
             far="none",
             materials={m.name: m.name for m in obj.data.materials},
             to_frame=lambda p: tuple(np.asarray(p) + move),
+            front_steps=bool(obj.get("front_steps")),
         )
         for i, obj in enumerate(body)
     ]

@@ -39,6 +39,8 @@ test("a landmark model needs its bounds, and leaves collision to its building fi
     until_m,file:"tower-"+i+".glb",sha256:"a".repeat(64),bytes:256,triangles:100-i
   })) };
   validateVariant(v);
+  validateVariant({...v,name:"12-made-up-street",lods:v.lods.map((m,i)=>({...m,file:"12-made-up-street-"+i+".glb"}))});
+  assert.throws(() => validateVariant({...v,name:"-tower"}), /Invalid structure/);
   assert.throws(() => validateVariant({...v,bounds_m:undefined}), /bounds/);
   assert.throws(() => validateVariant({...v,colliders:[{shape:"box",centre_m:[0,1,0],size_m:[1,2,1]}]}), /collision/);
   assert.throws(() => placeStructures([roof], [{...members[0],variant:"tower"}], [v]), /variant/);

@@ -27,6 +27,11 @@ test("both made-up files are read; every number carries its mark", () => {
   assert.equal(marks.get("fit.base.elevation_m").mark, "measured");
 });
 
+test("a landmark's model may be named after a street number, and is refused with any other sign", () => {
+  assert.equal(readBuildingFile({ ...blockWithTower(), model: "12-made-up-street" }, "a").model, "12-made-up-street");
+  for (const model of ["-made-up", "Made-up", "made/up"]) refused({ ...blockWithTower(), model }, /model: expected the name/);
+});
+
 test("refused: a number with no evidence mark, naming its path", () => {
   const file = blockWithTower();
   delete file.volumes[2].stages[1].ev;

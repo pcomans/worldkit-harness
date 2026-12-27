@@ -38,7 +38,7 @@ const outline = {
 
 export function validateVariant({ name, config, lods, colliders, bounds_m }) {
   const landmark = config?.family === "landmark";
-  if (typeof name !== "string" || !/^[a-z][a-z0-9-]*$/u.test(name) || !(landmark || (Object.hasOwn(outline, config?.family) &&
+  if (typeof name !== "string" || !/^[a-z0-9][a-z0-9-]*$/u.test(name) || !(landmark || (Object.hasOwn(outline, config?.family) &&
       positive(config.width ?? config.length) && positive(config.depth)))) throw Error("Invalid structure " + name);
   if (lods?.length !== 4 || !lods.every((m, i) => m.file === name + "-" + i + ".glb" &&
       /^[0-9a-f]{64}$/u.test(m.sha256) && positive(m.bytes) && positive(m.triangles) &&

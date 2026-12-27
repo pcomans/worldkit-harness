@@ -188,7 +188,7 @@ export function readBuildingFile(input, label) {
   const file = structuredClone(input);
   fields(file, "", ["format", "version", "key", "written", "fit", "frame", "volumes"], ["lights", "geometry_budget", "model"]);
   if ("geometry_budget" in file && file.geometry_budget !== "unlimited") fail("geometry_budget", 'expected "unlimited" or omit the field for the default limits');
-  if ("model" in file && !/^[a-z][a-z0-9-]*$/u.test(file.model)) fail("model", "expected the name of a landmark model in the asset library");
+  if ("model" in file && !/^[a-z0-9][a-z0-9-]*$/u.test(file.model)) fail("model", "expected the name of a landmark model in the asset library");
   if (file.format !== BUILDING_FORMAT) fail("format", `"${file.format}" is not "${BUILDING_FORMAT}"`);
   if (file.version !== BUILDING_VERSION) fail("version", `${file.version} is not read: this harness reads version ${BUILDING_VERSION} only`);
   fields(file.key, "key", ["map_id", "snapshot"]);

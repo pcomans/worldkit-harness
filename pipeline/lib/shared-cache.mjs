@@ -126,6 +126,17 @@ function checkFile(path,hash) {
   if (!lstatSync(path).isFile() || fileDigest(path) !== hash) throw Error("Changed download: " + path);
 }
 
+/** Objects are named by their content. All are read, many at a time. */
+function checkObjects(paths) {
+  if (!paths.length) return;
+  const run = spawnSync(process.execPath,[join(import.meta.dirname,"file-digests.mjs")],
+    {input: JSON.stringify(paths), encoding: "utf8", maxBuffer: 1 << 30, env: {...process.env, UV_THREADPOOL_SIZE: "64"}});
+  if (run.status !== 0) throw Error("Could not read the downloads: " + (run.error?.message ?? run.stderr));
+  const digests = JSON.parse(run.stdout);
+  for (const [i,path] of paths.entries())
+    if (!lstatSync(path).isFile() || digests[i] !== basename(path)) throw Error("Changed download: " + path);
+}
+
 function install(source,target,hash) {
   mkdirSync(dirname(target),{recursive:true});
   try { linkSync(source,target); }
@@ -164,10 +175,11 @@ function materialize(place,pin,source) {
   const unique = new Map(files.map(([name,hash]) => [hash,name]));
   const missing = [];
   using work = mkdtempDisposableSync(join(cacheRoot(),".objects-"));
+  checkObjects([...unique.keys()].map((hash) => member(objects,hash)).filter((obj) => existsSync(obj)));
   for (const [hash,name] of unique) {
     const obj = member(objects,hash);
-    if (existsSync(obj)) checkFile(obj,hash);
-    else if (existsSync(member(data,name))) {
+    if (existsSync(obj)) continue;
+    if (existsSync(member(data,name))) {
       const surviving = member(data,name);
       checkFile(surviving,hash);
       install(surviving,obj,hash);
