@@ -2562,10 +2562,12 @@ function listPlan(plan, { groundAt, under, landmark }) {
   };
 }
 
-const interpolate = (stations, s) => {
+// slack: how far past its stations a line may still be read. Stations lie on
+// whole millimetres, so a line can end up to half a millimetre past its last.
+const interpolate = (stations, s, slack = 1e-9) => {
   for (let k = 1; k < stations.length; k += 1) {
     const [a, b] = [stations[k - 1], stations[k]];
-    if (s >= a.s - 1e-9 && s <= b.s + 1e-9 && a.z != null && b.z != null) return a.z + ((b.z - a.z) * (s - a.s)) / Math.max(1e-9, b.s - a.s);
+    if (s >= a.s - slack && s <= b.s + slack && a.z != null && b.z != null) return a.z + ((b.z - a.z) * (s - a.s)) / Math.max(1e-9, b.s - a.s);
   }
   return null;
 };
@@ -2844,7 +2846,7 @@ export function deckTopAt(plans) {
       if (p[0] < box[0] || p[0] > box[2] || p[1] < box[1] || p[1] > box[3]) continue;
       const at = projectOn(line, S, p);
       if (at.d > plan.width_m / 2) continue;
-      const z = interpolate(plan.stations.filter((x) => x.in && x.z != null), at.s - offset);
+      const z = interpolate(plan.stations.filter((x) => x.in && x.z != null), at.s - offset, 0.001);
       if (z != null && (top == null || z > top)) top = z;
     }
     return top;

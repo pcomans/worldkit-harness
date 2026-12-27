@@ -6,7 +6,8 @@ import { inTheWay, mappedWalls, planBankWalls } from "../lib/bank-walls.mjs";
 import { cuttingRoads, planRailRamps } from "./plan-rail-ramps.mjs";
 import { planFootUnderpasses } from "./plan-foot-underpasses.mjs";
 import { planRoadMouths } from "./plan-road-mouths.mjs";
-import { lineCrossings } from "../lib/geometry.mjs";
+import { shapeMasses } from "./mass-buildings.mjs";
+import { clipLine, distanceToLine, lineCrossings, lineLength, pointInMultiPolygon } from "../lib/geometry.mjs";
 import { compareSourceKeys, round3 } from "../lib/util.mjs";
 import { project } from "../lib/ground-moves.mjs";
 import { surveyHeightOf } from "../lib/road-ground.mjs";
@@ -16,6 +17,9 @@ import { checkPlanned } from "../lib/structure-file.mjs";
 import { faceFootprint, piecesInShells, planTubes } from "../lib/tube.mjs";
 import { deckJoints, jointTopAt } from "../lib/deck-joints.mjs";
 import { clearanceOf, deckTopAt, maxheightOf, planDecks, roadNetwork, END_ABOVE_M } from "../lib/decks.mjs";
+
+// A node this close outside a building's outline is on its roof.
+const ROOF_EDGE_M = 0.5;
 
 /** A pinned view of a point on a way (docs/GRADING.md, The gate on the
  * shipped road): world [x, height, z] of the point, the way's direction
@@ -46,15 +50,14 @@ export function viewIn(projection) {
 }
 
 /** Reconcile the ground, decks, hand-built structures and tunnel portals. */
-export function planStructures({
-  site: { place, projection, raster, deckInPlace, piers, water, inPlace },
-  world: { tree, decksMeasured, pieces },
-  layers: {
+export function planStructures({ site, world, layers, terrain }) {
+  const { place, projection, raster, deckInPlace, piers, water, inPlace } = site;
+  const { tree, decksMeasured, pieces } = world;
+  const {
     all, allBuildings, surveyHeight, passagePlan, features, structureFiles, deckNewer, deckEntries, carried, decksOverPassages, measuredDecks,
     structures, deckPlanned, deckAsGround, areas,
-  },
-  terrain: { nearSurface, graded },
-}) {
+  } = layers;
+  const { nearSurface, graded } = terrain;
   const viewOf = viewIn(projection);
   const materialOf = (key) => (key === "terrain" ? "terrain" : key.startsWith("sea") ? "water" : key === "skirt" ? "skirt" : key.startsWith("road:") ? `road_${key.slice(5)}` : areas.find((entry) => `area:${entry.feature.source_key}` === key).material);
   const nearGridM = nearSurface.gridM ?? place.terrain_grid_m;
@@ -182,14 +185,31 @@ export function planStructures({
     const top = inPlace(p) ? deckTopAt([plan])(p) : null;
     if (top != null && top - groundHeight(...p) > END_ABOVE_M) deckNodes.set(String(p), Math.max(top, deckNodes.get(String(p)) ?? -Infinity));
   }
-  for (const f of features) if (f.line && f.tags.highway && f.tags.highway !== "steps" && (Number(f.tags.layer) > 0 || (f.tags.bridge && f.tags.bridge !== "no"))) for (const p of f.line) raised.set(String(p), f.source_key);
-  // The map's open flights on the ground (stairs.mjs).
+  const raises = (f) => f.line && f.tags.highway && f.tags.highway !== "steps" && (Number(f.tags.layer) > 0 || (f.tags.bridge && f.tags.bridge !== "no"));
+  for (const f of features) if (raises(f)) for (const p of f.line) raised.set(String(p), f.source_key);
+  // The roofs the map leads such a way onto: a flight that ends there leads up to the roof as drawn.
+  // A sloped roof has no single height to climb to, and where a part of the building stands the height is the part's.
+  const partsOf = Map.groupBy(layers.partsNotDrawn, ([, { host }]) => host);
+  const meets = (p, shape) => shape.some((polygon) => pointInMultiPolygon(p, [polygon]) || distanceToLine(p, [...polygon[0], polygon[0][0]]) <= ROOF_EDGE_M);
+  const flat = (p, { feature: f }) => [undefined, "flat"].includes(f.tags["roof:shape"]) && !(partsOf.get(f.source_key) ?? []).some(([key]) => meets(p, layers.partShapes.get(key)?.footprint ?? []));
+  const runsOn = (p, drawn) => features.some((f) => raises(f) && f.line.some((q, k) => String(q) === String(p) && [f.line[k - 1], f.line[k + 1]].some((next) => next && clipLine([q, next], drawn).some((piece) => lineLength(piece) > ROOF_EDGE_M))));
+  const flights = features.filter((f) => f.tags.highway === "steps" && f.line?.length >= 2 && f.line.some(inPlace));
+  const onRoof = new Map(flights.flatMap((f) => [f.line[0], f.line.at(-1)]).filter((p) => raised.has(String(p)) && inPlace(p)).flatMap((p) => {
+    const on = allBuildings.filter((b) => meets(p, b.drawn));
+    return on.length === 1 && flat(p, on[0]) && runsOn(p, on[0].drawn) ? [[String(p), on[0]]] : [];
+  }));
+  const { boxOf } = shapeMasses({ site, world: { ...world, roofChoices: new Map() }, layers: { ...layers, allBuildings: [...new Set(onRoof.values())] }, terrain, plans: { nearGridM, groundHeight } });
+  const roofAt = (p) => {
+    const key = onRoof.get(String(p))?.feature.source_key, box = boxOf.get(key);
+    return box ? { key, top_m: box.base_elevation_m + box.height_m } : null;
+  };
+  // The map's open flights on the ground, and between its raised levels (stairs.mjs).
   const { stairs, left: stairsLeft } = planStairs({
-    flights: features.filter((f) => f.tags.highway === "steps" && f.line?.length >= 2 && f.line.some(inPlace)).map((feature) => ({ feature, width_m: classify(feature)?.width_m ?? STEPS_WIDTH_M })),
+    flights: flights.map((feature) => ({ feature, width_m: classify(feature)?.width_m ?? STEPS_WIDTH_M })),
     height: groundHeight, inPlace, walls: mappedWalls(features), deckOver: (p) => deckTop(p) ?? stripTop(p),
-    deckEnd: (p) => deckNodes.get(String(p)) ?? null, raisedAt: (p) => raised.get(String(p)) ?? null,
+    deckEnd: (p) => deckNodes.get(String(p)) ?? null, raisedAt: (p) => raised.get(String(p)) ?? null, roofAt,
     obstacles: [
-      ...allBuildings.map((b) => ({ what: `the building ${b.feature.source_key}`, shape: b.drawn, building: true })),
+      ...allBuildings.map((b) => ({ key: b.feature.source_key, what: `the building ${b.feature.source_key}`, shape: b.drawn, building: true })),
       ...all.areas.filter((a) => a.material === "area_water").map((a) => ({ what: `the water ${a.feature.source_key}`, shape: a.shape })),
       ...pieces.map((p) => ({ what: `the piece ${p.piece.id}`, shape: p.ground.footprint })),
       ...all.roads.filter((r) => r.road_class === "vehicle" && !structures.ways.has(r.feature.source_key)).flatMap((r) => r.parts.map((shape) => ({ what: `the road ${r.feature.source_key}`, shape }))),

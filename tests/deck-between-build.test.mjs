@@ -56,8 +56,11 @@ test("between two decks end to end: derived, drawn as a measured deck, listed, i
 
   const out = join(dir, "out");
   const b = await run("build-slice.mjs", [place, out, "--grade"]);
-  assert.equal(b.code, 0, b.output.slice(-4000));
   const todo = readJson(join(out, "todo.json"));
+  // w96 stays on the ground, so the decks on both sides of it end in mid-air: nothing else fails the build.
+  assert.notEqual(b.code, 0);
+  assert.deepEqual(todo.items.filter((i) => i.failing).map((i) => i.id), ["bridge_end:w95", "bridge_end:w97"], b.output.slice(-4000));
+  for (const i of todo.items.filter((x) => x.failing)) assert.match(i.failing, /ends in mid-air at .*, 2\.\d+ m over the ground/u);
   const deck = deckOf(todo, "w92");
   assert.deepEqual([deck.structure, deck.status], ["between", "measured"]);
   assert.match(deck.why, /^no bridge tag in the map, but the survey \(flown 2024-05-02\) measures one deck along the whole of it \(16 stations, .* over the survey's ground\) between the decks w91 and w93: drawn as a measured deck$/u);

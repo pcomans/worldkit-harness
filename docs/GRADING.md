@@ -1912,7 +1912,8 @@ build computes elsewhere. Eleven kinds, for now:
   not count. It always fails.
 - `stairs_too_low`: a flight whose ground climbs less than 6 cm for each step
   the map counts (`step_count`), id `stairs_too_low:<flight>`, built or left
-  out as too flat (read as the 0.3 m it may climb at most): an end of it
+  out as too flat (read as the 0.3 m it may climb at most), or too steep for
+  the level it leads to: an end of it
   belongs on something the survey does not show, a terrace or a floor. Joined
   flights with the same count share it, and are read together. Size, how much
   more its steps would climb. It always fails.

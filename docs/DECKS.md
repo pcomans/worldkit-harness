@@ -1116,6 +1116,9 @@ ground is judged against, not the field.
 - **The bridge spots** (`bridge_end`) say how their ways are drawn, and
   at how many ends the deck takes the road's height, how many are carried
   on along the road and how many are not joined.
+- **An end in mid-air** (`ends-in-air.mjs`): a drawn deck's end more than 1.5 m
+  over dry ground where the map goes on, with no building, flight of stairs, piece or other deck
+  within 1 m to go on to, and no structure file that draws it. Its `bridge_end` spot fails the build until accepted.
 - **The finder** (docs/SUSPECTS.md, Decks): one entry per deck, and one
   `deck_end` per end carried or not joined (not joined on a measured deck
   a measured fault ranked by how far apart they stand; carried, measured

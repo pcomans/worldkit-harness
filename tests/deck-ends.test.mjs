@@ -106,6 +106,11 @@ test("map only: a deck end over its road by more than the join tolerance is carr
   assert.equal(top([40 + end.length_m + 4, 0]), null);
 });
 
+test("a deck's top is known at the last node of a line that ends between two millimetres", () => {
+  const plan = { width_m: 2, line: [[0, 0], [2.1183, 0]], parts: [[0, 1, 2]], stations: [0, 2, 2.118].map((s) => ({ s, in: true, z: 8 })) };
+  assert.equal(deckTopAt([plan])([2.1183, 0]), 8);
+});
+
 test("the transition's grade is the stricter class's; a road rising to meet it shortens it", () => {
   // A ramp (7 %): the deck carried farther.
   near(setup({ deck: 3, highway: "motorway_link" }).end.length_m, 3 / G("motorway_link"), 0.01, "a ramp");

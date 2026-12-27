@@ -6,6 +6,7 @@ import { round3 } from "../lib/util.mjs";
 import { MAX_MOVE_M } from "../lib/way-check.mjs";
 import { ATTACH_M, attributeMoves, project } from "../lib/ground-moves.mjs";
 import { structureSpots } from "../lib/unsolved.mjs";
+import { endsInAir, noteEndsInAir } from "../lib/ends-in-air.mjs";
 import { fittedDescription } from "../walls/diagnostics.mjs";
 import { wallGroups } from "../lib/wall-steps.mjs";
 import { openBeneath } from "../lib/building-parts.mjs";
@@ -45,7 +46,7 @@ export function findIssues({
   world: { decksMeasured, pieces },
   layers: { all, allBuildings, surveyHeight, features, structures, replaced },
   terrain: { walls, nearSurface, graded },
-  plans: { nearGridM, groundHeight, railRamps, roadMouths, footUnderpasses, stairs, stairsLeft },
+  plans: { nearGridM, groundHeight, structuresPlanned, railRamps, roadMouths, footUnderpasses, stairs, stairsLeft },
   walls: { omittedBarriers, coverage },
   decks: { drawnDecks },
   stairsBuried,
@@ -73,6 +74,14 @@ export function findIssues({
     new Map(drawnDecks.flatMap((plan) => (plan.lists.joins ?? []).map((j) => [`${j.at[0]},${-j.at[1]}`, j.status])))), ...railSpots(railRamps, features, onPiece)];
   noteRoadMouths(structureItems, roadMouths, onPiece);
   noteFootUnderpasses(structureItems, footUnderpasses);
+  // A quay's edge at a wall drops into the water, and is no ground.
+  const dryGround = (x, y) => { const h = groundHeight(x, y); return h != null && (water == null || h > water + 0.5) ? h : null; };
+  const waysAt = Map.groupBy(features.filter((f) => f.line && f.tags.highway).flatMap((f) => [...new Set(f.line.map(String))].map((node) => ({ node, key: f.source_key }))), ({ node }) => node);
+  // A list writes a node to the millimetre.
+  const lineOf = new Map(drawnDecks.map((plan) => [plan.key, plan.line]));
+  const onward = (key, p) => lineOf.get(key).filter((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.002).flatMap((q) => (waysAt.get(String(q)) ?? []).map((w) => w.key)).filter((k) => k !== key);
+  noteEndsInAir(structureItems, endsInAir({ onward, decks: drawnDecks.filter((plan) => !structuresPlanned.owners.has(plan.key)), stairs, onPiece, dry: (p) => inPlace(p) && dryGround(...p) != null, buildings: allBuildings.map((b) => b.drawn).filter((shape) => shape.length),
+    topAt: (key) => deckTopAt(drawnDecks.filter((plan) => plan.key !== key)) }));
   // One item per wall (ways joined at their ends are one wall).
   const lacking = new Set(unmappedWalls.map((w) => w.source_key));
   const omittedKeys = new Set(omittedBarriers.map((span) => span.source_key));
@@ -126,8 +135,6 @@ export function findIssues({
   const footprints = new BoxIndex();
   for (const { footprint } of standing) footprints.add(boxOf(footprint.flat(2)), footprint);
   const built = (x, y) => footprints.near([x, y, x, y]).some((shape) => pointInMultiPolygon([x, y], shape));
-  // A quay's edge at a wall drops into the water, and is no ground.
-  const dryGround = (x, y) => { const h = groundHeight(x, y); return h != null && (water == null || h > water + 0.5) ? h : null; };
   const offSeen = groundSeen ? offHits(groundSeen, hitIndex(groundSeen, Array.from({ length: groundSeen.length / 3 }, (_, k) => k))) : undefined;
   const climbFrom = { off: "where the survey hit it", none: "where the ground a few metres out leads (the survey hit no ground there)",
     hit: "where the ground a few metres out leads (the survey hit it at that height: a terrace, or the building's own dock taken for ground)" };

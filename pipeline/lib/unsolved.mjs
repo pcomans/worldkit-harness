@@ -58,7 +58,7 @@
 // steps across by the move limit or more where the build put no wall
 // (`missing_wall_m`; its accept states that step as `step_m`); or the build found a problem with
 // it (`problem`: a rail ramp left without its tunnel mouth
-// (plan-rail-ramps.mjs), a covered stretch longer than COVER_LIMIT_M, or one with
+// (plan-rail-ramps.mjs), a deck that ends in mid-air (ends-in-air.mjs), a covered stretch longer than COVER_LIMIT_M, or one with
 // an end on no open ground); or it is a ground_on_stairs or a stairs_too_low.
 //
 // An item's patches (`patches`: each patch of the ground past the move

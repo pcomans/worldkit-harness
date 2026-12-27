@@ -5,7 +5,7 @@
 // low wall at each side holds the bank.
 import { belowGround } from "./classify.mjs";
 import { intersect } from "./booleans.mjs";
-import { area, bounds, boundsOverlap, distanceToLine, lineCrossings, pointInMultiPolygon, ribbonParts, signedRingArea } from "./geometry.mjs";
+import { area, bounds, boundsOverlap, clipLine, distanceToLine, lineCrossings, pointInMultiPolygon, ribbonParts, signedRingArea } from "./geometry.mjs";
 import { closedSolidFaults } from "./solid-checks.mjs";
 import { BoxIndex } from "./way-geometry.mjs";
 import { round3 } from "./util.mjs";
@@ -23,6 +23,7 @@ const ON_M = 2.5, WALK = 0.3;
 // Ground this far under the way up is a crest crossed or a pit, not a landing.
 const DIP_M = 1;
 const TOO_FLAT = "the ground climbs less than two steps along it";
+const TOO_HIGH = "the level it leads to stands";
 // A flight up to something raised that is not drawn, no steeper than a ramp, only lies on the ground.
 const RAMP = 1 / 12;
 const LEAST_RISE_M = 0.3, SAMPLE_M = 0.25, FOOT_M = 0.4, OVER_M = 0.02;
@@ -45,14 +46,17 @@ const BURIED_M = 0.3, BURIED_M2 = 0.5;
 const COLOURS = { wood: [139, 111, 78], brick: [150, 90, 74] };
 const CONCRETE = [186, 181, 171];
 
-// Why a mapped flight is not an open one on the ground, or null.
-function notOutdoors(tags) {
+// The slab of a flight that hangs between two raised levels, under its treads.
+const SLAB_M = 0.35;
+
+// Why a mapped flight is not an open one on the ground (or up to a raised level that is drawn), or null.
+function notOutdoors(tags, raised) {
   const below = belowGround(tags);
   if (below) return below.why;
   if (tags.indoor != null && tags.indoor !== "no") return `indoor=${tags.indoor}`;
-  if (tags.bridge != null && tags.bridge !== "no") return `bridge=${tags.bridge}`;
+  if (!raised && tags.bridge != null && tags.bridge !== "no") return `bridge=${tags.bridge}`;
   if (tags.conveying != null && tags.conveying !== "no") return `an escalator (conveying=${tags.conveying})`;
-  if (tags.layer != null && Number(tags.layer) !== 0) return `layer=${tags.layer}`;
+  if (tags.layer != null && !(raised ? Number(tags.layer) >= 0 : Number(tags.layer) === 0)) return `layer=${tags.layer}`;
   // A list ("0;-1") or a range ("-2--1"): its minus signs after a number are dashes.
   if (/(?:^|[;,\s-])-\d/u.test(tags.level ?? "")) return `level=${tags.level}`;
   return null;
@@ -121,13 +125,15 @@ function roomBeside(line, width, beside) {
  * deck drawn over a point, or null: no side wall of a flight rises through it.
  * deckEnd(p): the top of a deck drawn over the ground through a mapped
  * node, or null: a flight that ends there climbs to it. raisedAt(p): the way the
- * map raises over the ground at a node, or null.
+ * map raises over the ground at a node, or null. roofAt(p): { key, top_m } of the
+ * building on whose roof such a way runs at a node, or null: a flight that ends
+ * there climbs to the roof, where it can.
  * Returns { stairs: [{ id, report, footprint, solid, walls, opening }], left:
  * [{ way, why }] } (opening: the ground cut out for a flight dug in):
  * every flight, or leg of one split at a sharp turn (report.leg), is in one of
  * the two.
  */
-export function planStairs({ flights, height, inPlace, obstacles, walls = [], deckOver = () => null, deckEnd = () => null, raisedAt = () => null }) {
+export function planStairs({ flights, height, inPlace, obstacles, walls = [], deckOver = () => null, deckEnd = () => null, raisedAt = () => null, roofAt = () => null }) {
   const stairs = [], left = [];
   const walled = walls.map((line) => ({ line, box: bounds([[line]]), shape: ribbonParts(line, BESIDE_WALL_M).flat() }));
   const boxed = obstacles.filter(({ shape }) => shape.length).map((o) => ({ ...o, box: bounds(o.shape) }));
@@ -135,17 +141,22 @@ export function planStairs({ flights, height, inPlace, obstacles, walls = [], de
     const { min_x, min_y, max_x, max_y } = bounds([[line]]);
     return { min_x: min_x - by, min_y: min_y - by, max_x: max_x + by, max_y: max_y + by };
   };
-  const topsOf = (feature) => [feature.line[0], feature.line.at(-1)].map(deckEnd);
+  // The raised level at each end: a deck's top, or a roof's (feature.roofs), or null on the ground.
+  const topsOf = (feature) => [feature.line[0], feature.line.at(-1)].map((p, k) => deckEnd(p) ?? feature.roofs?.[k]?.top_m ?? null);
+  // Up to a level that is drawn, and no end at one that is not.
+  const leadsUp = (feature) => topsOf(feature).some((top) => top != null) && topsOf(feature).every((top, k) => top != null || !raisedAt(feature.line.at(-k)));
   // The flight along a line, or why there is none.
   const along = (feature, line, width, even) => {
     const reach = grown(line, width);
-    const free = trimmed(line, width, boxed.filter((o) => boundsOverlap(o.box, reach)));
+    // The building whose roof it leads to is not in its way.
+    const inWay = boxed.filter((o) => boundsOverlap(o.box, reach) && !feature.roofs?.some((roof) => roof && roof.key === o.key));
+    const free = trimmed(line, width, inWay);
     // Cut short of its deck, it would end in the air.
     const short = free.line && topsOf(feature).some((top, k) => { const p = free.line.at(-k), q = feature.line.at(-k); return top != null && Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-3 && deckOver(p) == null; });
-    const stair = notOutdoors(feature.tags) ?? (short ? "something stands between it and the deck it leads to" : free.line ? flightOf({ ...feature, line: free.line }, width, height, inPlace, even, deckOver, topsOf(feature)) : `${free.by.what} is in its way`);
+    const stair = notOutdoors(feature.tags, leadsUp(feature)) ?? (short ? "something stands between it and the deck it leads to" : free.line ? flightOf({ ...feature, line: free.line }, width, height, inPlace, even, deckOver, topsOf(feature)) : `${free.by.what} is in its way`);
     if (typeof stair === "string") return stair;
     const box = bounds([stair.footprint]);
-    const hit = boxed.find((o) => boundsOverlap(o.box, box) && stair.bays.some((ring) => area(intersect([[ring]], o.shape)) > SLIVER_M2));
+    const hit = inWay.find((o) => boundsOverlap(o.box, box) && stair.bays.some((ring) => area(intersect([[ring]], o.shape)) > SLIVER_M2));
     return hit ? `${hit.what} is in its way` : stair;
   };
   // The line carried on past its ends over the bank it climbs, up to another
@@ -200,15 +211,31 @@ export function planStairs({ flights, height, inPlace, obstacles, walls = [], de
     }
     return stand;
   };
+  // The flight up to a building's roof: it meets the roof at the outside of its
+  // wall, since buildings are solid. One down onto a roof runs on over it.
+  const toRoofs = (feature, roofs) => {
+    const ends = [feature.line[0], feature.line.at(-1)], tops = topsOf({ ...feature, roofs });
+    let line = feature.line;
+    for (const [k, roof] of roofs.entries()) {
+      const building = roof && boxed.find((o) => o.key === roof.key);
+      if (!building || (tops[1 - k] ?? height(...ends[1 - k])) >= roof.top_m) continue;
+      line = clipLine(line, building.shape, { outside: true }).find((piece) => piece.at(k - 1).every((v, m) => v === ends[1 - k][m]));
+      if (!line) return `it runs inside ${building.what}`;
+    }
+    return { ...feature, line, roofs };
+  };
   for (const { feature, width_m } of flights) {
     const way = feature.source_key;
-    // Even treads only where it stands in no other way.
-    let stand = placed(feature, width_m, false);
+    // Up to a roof where it can; even treads only where it stands in no other way.
+    const roofs = [feature.line[0], feature.line.at(-1)].map((p) => (deckEnd(p) == null ? roofAt(p) : null));
+    const up = roofs.some(Boolean) ? toRoofs(feature, roofs) : null, onto = typeof up === "string" || !up ? up : placed(up, width_m, false);
+    let stand = onto ?? "";
+    if (typeof stand === "string") stand = placed(feature, width_m, false);
     if (typeof stand === "string") {
       const evenly = placed(feature, width_m, true);
       if (typeof evenly !== "string") stand = evenly;
     }
-    if (typeof stand === "string") { left.push({ way, why: stand }); continue; }
+    if (typeof stand === "string") { left.push({ way, why: onto ?? stand }); continue; }
     const { built, short } = stand, sum = (of) => built.reduce((total, { report }) => total + report[of], 0);
     const [, head] = [feature.line[0], feature.line.at(-1)].sort((a, b) => height(...a) - height(...b)), raised = raisedAt(head);
     if (raised && topsOf(feature).every((top) => top == null) && sum("rise_m") < RAMP * sum("length_m")) { left.push({ way, why: `it leads up to ${raised}, which is not drawn over the ground there`, rise_m: round3(sum("rise_m")) }); continue; }
@@ -262,7 +289,7 @@ function legsOf(points, width) {
 
 // One flight, its line turned to run uphill, or why there is none.
 function flightOf(feature, width, height, inPlace, even, deckOver, tops) {
-  const toDeck = tops.some((top) => top != null);
+  const toDeck = tops.some((top) => top != null), hung = tops.every((top) => top != null);
   const ends = [feature.line[0], feature.line.at(-1)].map((p, k) => (inPlace(p) ? tops[k] ?? height(...p) : null));
   if (ends.some((h) => !Number.isFinite(h))) return "an end lies outside the place or on no ground";
   const line = (ends[0] <= ends[1] ? feature.line : feature.line.toReversed()).filter((p, k, all) => k === 0 || Math.hypot(p[0] - all[k - 1][0], p[1] - all[k - 1][1]) > 1e-3);
@@ -317,7 +344,7 @@ function flightOf(feature, width, height, inPlace, even, deckOver, tops) {
   const base = Math.min(...ends), evenly = toDeck || samples[0].high - base > 2 * RISER_M + 0.1;
   // Even treads end on the ground at the head, whatever stands higher on the way.
   const rise = (evenly ? Math.max(...ends) : samples[count].high) - base;
-  if (evenly && ((!even && !toDeck) || rise > EVENLY * total)) return `${toDeck ? "the deck it leads to stands" : "the ground climbs"} ${round3(rise)} m${toDeck ? " over its foot" : ""}, too steep for stairs over its ${round3(total)} m`;
+  if (evenly && ((!even && !toDeck) || rise > EVENLY * total)) return `${toDeck ? TOO_HIGH : "the ground climbs"} ${round3(rise)} m${toDeck ? " over its foot" : ""}, too steep for stairs over its ${round3(total)} m`;
   if (evenly) for (const sample of samples) sample.high = base + (rise * sample.s) / total;
   const steps = Math.max(1, Math.round(rise / RISER_M)), riser = rise / steps;
   // Each tread starts where the ground reaches the tread below it.
@@ -335,7 +362,7 @@ function flightOf(feature, width, height, inPlace, even, deckOver, tops) {
     const inner = S.filter((s) => s > t.from + 1e-3 && s < t.to - 1e-3);
     return [t.from, ...inner].map((a, k) => ({ from: a, to: [...inner, t.to][k], h: t.h }));
   });
-  const lowAt = (s) => Math.min(...samples.filter((x) => Math.abs(x.s - s) <= 2 * SAMPLE_M).map((x) => x.low), base) - FOOT_M;
+  const lowAt = (s) => hung ? Math.min(...cuts.filter((c) => c.from <= s + 1e-6 && c.to >= s - 1e-6).map((c) => c.h)) - SLAB_M : Math.min(...samples.filter((x) => Math.abs(x.s - s) <= 2 * SAMPLE_M).map((x) => x.low), base) - FOOT_M;
   const rows = [...cuts.map((c) => c.from), total].map((s) => ({ sides: sidesAt(s), foot: lowAt(s) }));
   const positions = [], triangles = [];
   const vertex = ([x, y], h) => positions.push([x, h + OVER_M, -y].map((v) => Math.round(v * 10000) / 10000)) - 1;
@@ -372,7 +399,7 @@ function flightOf(feature, width, height, inPlace, even, deckOver, tops) {
     heights: cuts.map((c) => c.h),
     dig: (anyway) => dugIn({ anyway, treads, corners: S, total, width, sidesAt, lowAt, height, deckOver }),
     footprint: [[...rows.map((row) => row.sides[0]), ...rows.map((row) => row.sides[1]).toReversed()]],
-    report: { way: feature.source_key, steps, riser_m: round3(riser), rise_m: round3(rise), length_m: round3(total), width_m: round3(width), longest_tread_m: round3(longest), ...(evenly ? { evenly } : {}), ...(toDeck ? { to_deck: true } : {}), invented: "its treads: the map gives the flight's line, the ground its height" },
+    report: { way: feature.source_key, steps, riser_m: round3(riser), rise_m: round3(rise), length_m: round3(total), width_m: round3(width), longest_tread_m: round3(longest), ...(evenly ? { evenly } : {}), ...(hung ? { hung: true } : {}), ...(toDeck ? { to_deck: true } : {}), invented: "its treads: the map gives the flight's line, the ground its height" },
     solid: { positions, groups: [{ colour: COLOURS[feature.tags.surface] ?? CONCRETE, triangles }] },
   };
 }
@@ -511,15 +538,16 @@ const LOWEST_RISER_M = 0.06;
 
 /**
  * The flights whose ground climbs far too little for the number of steps the
- * map gives them (`step_count`), built or left out as too flat: one of their
- * ends is not on the ground the survey shows. Mapped flights joined end to
+ * map gives them (`step_count`), built or left out as too flat or too steep
+ * for the level they lead to: one of their ends is not on the ground the
+ * survey shows, or that level is wrong. Mapped flights joined end to
  * end with the same count share it, so it is read against what they climb
  * together, and not at all where one of them was left out for another
  * reason. flights: the mapped ones; stairs, left: planStairs'.
  */
 export function stairsTooLow(flights, stairs, left) {
   // One too flat to build climbs this at most.
-  const climbs = new Map(left.filter((l) => l.why === TOO_FLAT || l.rise_m != null).map((l) => [l.way, l.rise_m ?? LEAST_RISE_M]));
+  const climbs = new Map(left.filter((l) => l.why === TOO_FLAT || l.why.startsWith(TOO_HIGH) || l.rise_m != null).map((l) => [l.way, l.rise_m ?? LEAST_RISE_M]));
   for (const { report } of stairs) climbs.set(report.way, (climbs.get(report.way) ?? 0) + report.rise_m);
   const counted = flights.filter((f) => /^[1-9]\d*$/u.test(f.tags.step_count ?? "")), seen = new Set(), low = [];
   const ends = (f) => [f.line[0], f.line.at(-1)];

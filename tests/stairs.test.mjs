@@ -420,6 +420,8 @@ test("a flight far lower than the steps the map counts is found; so is one left 
   assert.deepEqual(stairsTooLow([steps("w1", a.line, "4")], [], why), [], "four low steps may be 0.3 m");
   assert.deepEqual(stairsTooLow([a, b], [built("w2", 4.9)], why), []);
   assert.deepEqual(stairsTooLow([a], [], [{ way: "w1", why: "indoors" }]), []);
+  const high = planStairs({ flights: [{ feature: a, width_m: 2 }], height: () => 0, inPlace: () => true, obstacles: [], deckEnd: (p) => (p[0] === 0 ? 10 : null) }).left;
+  assert.equal(stairsTooLow([a], [], high).length, 1, high[0].why);
 });
 
 test("a flight that meets the end of a drawn deck climbs to it, whichever way it is drawn", () => {
@@ -433,7 +435,28 @@ test("a flight that meets the end of a drawn deck climbs to it, whichever way it
   }
   const { stairs, left } = planStairs({ flights: [flight([[0, 0], [12, 0]])], height: () => 1, inPlace: () => true, obstacles: [], deckEnd: (p) => (p[0] === 12 ? 11 : null) });
   assert.equal(stairs.length, 0);
-  assert.match(left[0].why, /the deck it leads to stands 10 m over its foot/u);
+  assert.match(left[0].why, /the level it leads to stands 10 m over its foot/u);
+});
+
+test("a flight hangs between a deck and the roof a raised way runs on, and climbs from the ground to such a roof", () => {
+  const roof = { key: "w5", top_m: 4 }, podium = [{ key: "w5", what: "the building w5", building: true, shape: [[[[-20, -5], [2, -5], [2, 5], [-20, 5]]]] }];
+  const line = [[0, 0], [6, 0]], up = (tags, more) => planStairs({ flights: [flight(line, tags)], height: () => 0, inPlace: () => true, obstacles: podium, roofAt: (p) => (p[0] === 0 ? roof : null), ...more });
+  const { stairs: [stair], left } = up({ bridge: "yes", layer: "1" }, { deckEnd: (p) => (p[0] === 6 ? 7 : null) });
+  assert.deepEqual(left, []);
+  assert.deepEqual(closed(stair.solid), []);
+  assert.ok(stair.report.hung && Math.abs(stair.report.rise_m - 3) < 0.01, JSON.stringify(stair.report));
+  const heights = stair.solid.positions.map((p) => p[1]);
+  assert.ok(Math.min(...heights) > 3.5 && Math.abs(Math.max(...heights) - 7) < 0.05, "a slab under its treads, not down to the ground");
+  const { stairs: [ground] } = up({ layer: "1" }, { obstacles: [{ ...podium[0], shape: [[[[-20, -5], [0.05, -5], [0.05, 5], [-20, 5]]]] }] });
+  assert.ok(Math.max(...ground.solid.positions.filter(([x]) => Math.abs(x) < 0.1).map((p) => p[1])) > 3.9, "at the roof where it meets the wall");
+  assert.ok(!ground.report.hung && Math.abs(ground.report.rise_m - 4) < 0.01 && Math.min(...ground.solid.positions.map((p) => p[1])) < 0);
+  assert.match(up({ layer: "-1" }).left[0].why, /layer=-1/u);
+  const walled = (x, more) => up({ layer: "1" }, { obstacles: [{ ...podium[0], shape: [[[[-20, -5], [x, -5], [x, 5], [-20, 5]]]] }], ...more });
+  assert.match(walled(4).left[0].why, /too steep/u);
+  assert.match(walled(7).left[0].why, /runs inside the building w5/u, "a stairwell in the solid building");
+  // Nothing drawn at its upper end, or a roof out of reach: as it was.
+  assert.match(up({ bridge: "yes" }, { raisedAt: (p) => (p[0] === 6 ? "w9" : null) }).left[0].why, /bridge=yes/u);
+  assert.match(up({}, { roofAt: (p) => (p[0] === 0 ? { ...roof, top_m: 40 } : null) }).left[0].why, /too steep/u);
 });
 
 test("a flight up to a raised way that is not drawn is left out where it would lie almost flat", () => {

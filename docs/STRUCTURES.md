@@ -534,39 +534,46 @@ reading a structure's clearance (`clearance_m` is read and listed only).
 
 Each open flight the map draws on the ground (`highway=steps`) is built as
 one closed solid (`pipeline/lib/stairs.mjs`). The map gives its line, its
-width where tagged and its surface; the ground at its ends and along it gives
-the heights. The risers are even, about 0.18 m, and each tread starts where
-the ground reaches the one below, so level ground along a flight becomes a
-landing. Where the survey shows a bank too steep for that, but the flight
-climbs no more than 0.7 m a metre from end to end, its treads are even
-(`evenly`) and it is dug into the bank. Where that bank runs on past an end,
-the whole flight is carried straight on over it, up to 2.5 m
+width where tagged and its surface; the ground at its ends and along it
+gives the heights. The risers are even, about 0.18 m, and each tread starts
+where the ground reaches the one below, so level ground along a flight
+becomes a landing. Where the survey shows a bank too steep for that, but the
+flight climbs no more than 0.7 m a metre from end to end, its treads are
+even (`evenly`) and it is dug into the bank. Where that bank runs on past an
+end, the whole flight is carried straight on over it, up to 2.5 m
 (`carried_on_m`), but not onto another flight or a mapped wall. The bank can
-stand metres over such a flight's treads; its side walls are as high. A flight with no `width` tag is 2 m wide. Where that finds no place
-beside a building, its line moves to the middle of the room the buildings
-leave, and the flight is as wide as that room at its tightest, down to about
-0.9 m (`width_m`). It makes room in the same way for a mapped wall that runs
+stand metres over such a flight's treads; its side walls are as high. A
+flight with no `width` tag is 2 m wide. Where that finds no place beside a
+building, its line moves to the middle of the room the buildings leave, and
+the flight is as wide as that room at its tightest, down to about 0.9 m
+(`width_m`). It makes room in the same way for a mapped wall that runs
 beside its line, inside those 2 m; where too little is left, it keeps its
-width. A wall that meets its line is opened for it instead. The flight covers the ground. Where a hillside beside it stands more
-than 0.15 m over a tread, the flight is dug in (`dug_in`): the ground is
-opened along it, and a low wall at each side, inside its width, holds the
-bank. Where two dug flights meet, their cuts join: a wall passes under the
-other's treads and holds the bank everywhere else. A
-path that joins a dug flight midway from uphill steps down over its wall. A
-flight that turns by more than 60° with no room for its treads to fan is
-split there: each leg is a flight (`leg`), and they meet on the ground at the
-corner. A leg within half the width is left out and listed. Where a leg
-cannot be built, the line stays whole. A
+width. A wall that meets its line is opened for it instead. The flight
+covers the ground. Where a hillside beside it stands more than 0.15 m over a
+tread, the flight is dug in (`dug_in`): the ground is opened along it, and a
+low wall at each side, inside its width, holds the bank. Where two dug
+flights meet, their cuts join: a wall passes under the other's treads and
+holds the bank everywhere else. A path that joins a dug flight midway from
+uphill steps down over its wall. A flight that turns by more than 60° with
+no room for its treads to fan is split there: each leg is a flight (`leg`),
+and they meet on the ground at the corner. A leg within half the width is
+left out and listed. Where a leg cannot be built, the line stays whole. A
 bend too tight for walls leaves the flight as it was (`not_dug_in`). Which
-way is up is
-the ground's, not the map's `incline`. A flight that ends on a node of a
-deck drawn more than 0.5 m over the ground climbs to it in even treads, solid
-down to the ground (`to_deck`). Of stairs mapped as several ways only the one
-that meets the deck does; the others stay on the ground. A flight mapped on to a road's centre
-line or a building's door ends at the edge.
+way is up is the ground's, not the map's `incline`. A flight that ends on a
+node of a deck drawn more than 0.5 m over the ground climbs to it in even
+treads, solid down to the ground (`to_deck`). So does one that ends on a
+building's roof where a way the map raises runs on it, where that is no
+steeper than stairs. It meets the roof at the outside of the wall, so a
+flight inside the outline is left out. A flight between two such levels
+hangs between them as a slab (`hung`). The `bridge` or `layer` tag of a
+flight up to one is no reason to leave it out, unless its other end is at a
+raised way that is not drawn. Of stairs mapped as several ways only the one
+that meets the deck does; the others stay on the ground. A flight mapped on
+to a road's centre line or a building's door ends at the edge.
 
 `todo.json` lists every flight built (`stairs`) and every one left out, with
-why (`stairs_left_out`): indoors, in a tunnel, on a bridge or another layer,
+why (`stairs_left_out`): indoors, in a tunnel, on a bridge or another
+layer (but for one up to a raised level that is drawn),
 an escalator, ground climbing under 0.3 m, up to a way the map raises that is
 not drawn over the ground where it would climb no more than a ramp (1 in 12), too steep for stairs or falling
 more than 1 m again (a flight over a crest), bends too close together for
