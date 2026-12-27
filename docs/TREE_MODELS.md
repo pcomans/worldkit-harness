@@ -84,6 +84,10 @@ scikit-image, which some studies use; paths.example.sh), each run under
 the machine lock, three at once. Scenes and exports stay in
 `$WK_SCRATCH/tree-models/`.
 
+Watch each changed specimen recede through the player's wood and foliage
+detail levels from several angles. The trunk should stay rooted and meet
+the crown without a gap or a sudden change in silhouette.
+
 Exporting again after a study changes is the one way to bring a new form
 into the game: the models' hashes change, and the game refuses a world
 whose library names other content. A finished world is given the new models
