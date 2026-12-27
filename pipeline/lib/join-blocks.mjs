@@ -8,6 +8,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { digest, inventory, verify } from "./file-inventory.mjs";
 import { readSubtree } from "./glb-read.mjs";
 import { OBJECT_LIBRARY_FILE } from "./object-models.mjs";
 import { createProjection } from "./projection.mjs";
@@ -78,24 +79,31 @@ function refuseDifferingCopies(blocks, sea, built, near_m, bare) {
 }
 
 /** The blocks main-build.mjs built in `dirs`: { builds: Map block -> its output,
- * failing: [[block, verdict]] of those that fail their own checks }. Each must have been built from the same code, place, data and tools, and from the
+ * failing: [[block, verdict]] of those that fail their own checks, record: what
+ * joinedRecord() keeps of them }. Refused: tiles changed since the block was built. Each must have been built from the same code, place, data and tools, and from the
  * same files of every building and tree that both hold (tools/lib/place-files.mjs): one
  * edited since asks for the blocks that hold it to be built again, no others. */
 export function builtBlocks(dirs) {
   const blocks = new Map();
   const given = new Map();
   const failing = [];
+  const joined = [];
   let first;
   for (const dir of dirs) {
-    const { flags, harness, place, shared, look, onLand, data, toolchain, verdict } = JSON.parse(readFileSync(join(dir, "complete.json"), "utf8"));
+    const { key, places, flags, harness, place, shared, look, onLand, data, toolchain, verdict, release, previewInputs } = JSON.parse(readFileSync(join(dir, "complete.json"), "utf8"));
     const block = flags.find((flag) => flag.startsWith("--block="))?.slice(8);
     if (!block) throw new Error(`${dir} is not the build of a block (main-build.mjs --block)`);
     if (blocks.has(block)) throw new Error(`block ${block} is given twice`);
-    const from = { harness, place, shared, look, data, toolchain, flags: flags.filter((flag) => !flag.startsWith("--block=")) };
+    const shipped = release ?? previewInputs;
+    if (!shipped) throw new Error(`block ${block}: its build names no assets, so what it draws with is not known (main-build.mjs)`);
+    verify(join(dir, "out", "tiles"), shipped.files.tiles);
+    const assets = { commit: shipped.assets, downloads: shipped.downloads, files: shipped.files.assets };
+    const from = { harness, place, shared, look, data, toolchain, assets, flags: flags.filter((flag) => !flag.startsWith("--block=")) };
     first ??= { block, from };
     for (const [what, value] of Object.entries(from)) {
-      if (JSON.stringify(value) !== JSON.stringify(first.from[what])) throw new Error(`blocks ${first.block} and ${block} were built with a different ${what}: ${JSON.stringify(first.from[what])} and ${JSON.stringify(value)}`);
+      if (JSON.stringify(value) !== JSON.stringify(first.from[what])) throw new Error(`blocks ${first.block} and ${block} were built with a different ${what}: ${JSON.stringify(first.from[what]).slice(0, 300)} and ${JSON.stringify(value).slice(0, 300)}`);
     }
+    joined.push({ block, key, places, verdict });
     blocks.set(block, join(dir, "out"));
     given.set(block, { onLand, holds: new Set(JSON.parse(readFileSync(join(dir, "out", "world.json"), "utf8")).grid_cells) });
     if (verdict) failing.push([block, verdict]);
@@ -103,8 +111,23 @@ export function builtBlocks(dirs) {
   for (const [block, { onLand }] of given) for (const [other, there] of given) for (const [path, { cells, sha256 }] of Object.entries(onLand)) {
     if (there.onLand[path]?.sha256 !== sha256 && cells.some((cell) => there.holds.has(cell))) throw new Error(`blocks ${block} and ${other} were built with different files in ${path}: build the older one again`);
   }
-  return { builds: blocks, failing };
+  const { shared, look, assets, ...from } = first.from;
+  return { builds: blocks, failing, record: { joined, ...from, assets } };
 }
+
+/** A joined world's complete.json: the blocks it was made of and every file it
+ * ships, so that world-release.mjs can pack it as it packs one build. */
+export function joinedRecord(out, { assets: { commit, downloads, files }, ...record }) {
+  const failed = record.joined.filter(({ verdict }) => verdict).length;
+  const content = {
+    ...record, verdict: failed ? `${failed} of ${record.joined.length} blocks fail their own checks` : "",
+    release: { assets: commit, downloads, files: { assets: files, tiles: inventory(join(out, "tiles")) } },
+  };
+  return { key: joinedKey(content), ...content };
+}
+
+/** What names a joined world: all of its record but the name itself. */
+export const joinedKey = ({ key, ...content }) => digest(JSON.stringify(content));
 
 /**
  * builds: Map block ("14/<x>/<y>") -> the folder build-slice.mjs wrote.

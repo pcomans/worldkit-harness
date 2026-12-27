@@ -16,6 +16,7 @@ import { gridX } from "../pipeline/lib/quad-grid.mjs";
 import { waterRecipe } from "../pipeline/lib/open-water.mjs";
 import { FORMAT_VERSION } from "../pipeline/lib/tiles3d-write.mjs";
 import { OBJECT_LIBRARY_VERSION } from "../pipeline/lib/object-models.mjs";
+import { joinedKey } from "../pipeline/lib/join-blocks.mjs";
 import { shipped } from "./world-assets.mjs";
 import { buildResult } from "./compare-builds.mjs";
 import { inputKey } from "./main-build.mjs";
@@ -96,8 +97,13 @@ export function validate(root, files, observer) {
 
 }
 
-function completed(directory) {
+export function completed(directory) {
   const receipt = json(member(directory,"complete.json"));
+  // Blocks joined as one world (join-blocks.mjs): its folder may have any name.
+  if (receipt.joined) {
+    if (joinedKey(receipt) !== receipt.key) throw Error("Changed joined world");
+    return receipt;
+  }
   if (receipt.key !== basename(resolve(directory)) || inputKey(receipt) !== receipt.key)
     throw Error("Wrong joined build identity");
   return receipt;
@@ -145,11 +151,24 @@ function previewCandidate(directory,receipt) {
 }
 
 export function previewId(directory) {
-  return previewCandidate(directory,completed(directory)).preview.id;
+  const receipt = completed(directory);
+  return receipt.joined ? receipt.key : previewCandidate(directory,receipt).preview.id;
+}
+
+// Each block's build checked its own data and assets, and the join that they
+// were the same for all. The joined world's own files are checked as they are packed.
+// trees: the commits its trees are of, once they were updated (update-trees.mjs).
+function packJoined(directory, store, option, {key,joined,trees,harness,data,toolchain,flags,verdict,release}) {
+  if (option !== (verdict ? "--preview="+key : undefined))
+    throw Error(verdict ? "Not a successful world ("+verdict+"): give --preview="+key : "A successful world is no preview");
+  const {assets,files,downloads} = release;
+  return publish(directory, store, {harness,world:[...new Set(joined.map(({places}) => places))],assets,downloads,dataDigest:data.sha256,toolchain,flags,files,
+    preview:verdict ? {id:key,verdict} : undefined,joined,trees});
 }
 
 export function pack(directory, store, option) {
   const receipt = completed(directory);
+  if (receipt.joined) return packJoined(directory,store,option,receipt);
   let {release} = receipt, preview;
   if (option !== undefined) {
     ({release,preview} = previewCandidate(directory,receipt));
@@ -164,7 +183,7 @@ export function pack(directory, store, option) {
 
 export function publish(build, store, provenance) {
   const {harness, world, assets, downloads, toolchain, flags} = provenance;
-  if (![harness,world,assets].every(v => /^[a-f0-9]{40}$/u.test(v)) ||
+  if (![harness,world,assets].flat().every(v => /^[a-f0-9]{40}$/u.test(v)) ||
       !/^[a-f0-9]{64}$/u.test(downloads) || !toolchain?.node || !Array.isArray(flags))
     throw Error("Missing release provenance");
   if (resolve(store) === resolve(build) || resolve(store).startsWith(resolve(build)+"/"))
@@ -181,7 +200,7 @@ export function publish(build, store, provenance) {
     verify(dest,files[name]);
   }
   validate(root,files);
-  const manifest = JSON.stringify({version:2,harness,world,assets,downloads,dataDigest:provenance.dataDigest,toolchain,flags,files,preview:provenance.preview})+"\n";
+  const manifest = JSON.stringify({version:2,harness,world,assets,downloads,dataDigest:provenance.dataDigest,toolchain,flags,files,preview:provenance.preview,joined:provenance.joined,trees:provenance.trees})+"\n";
   const id = digest(manifest);
   writeFileSync(join(root,"release.json"),manifest);
   if (!existsSync(join(store,id))) renameSync(root,join(store,id));

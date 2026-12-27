@@ -4,18 +4,22 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { readSubtree, readTile } from "../pipeline/lib/glb-read.mjs";
+import { digest, fileDigest, inventory } from "../pipeline/lib/file-inventory.mjs";
 import { builtBlocks, halfNextTo, joinBlocks } from "../pipeline/lib/join-blocks.mjs";
+import { OBJECT_LIBRARY_VERSION } from "../pipeline/lib/object-models.mjs";
 import { blockCells } from "../pipeline/lib/place-cells.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
 import { contentUri, createPlanLattice, subtreeUri, tileBounds, tileId } from "../pipeline/lib/quad-grid.mjs";
 import { tileApart } from "../pipeline/lib/tile-apart.mjs";
 import { tileGlb, writeWorld } from "../pipeline/lib/tiles3d-write.mjs";
+import { pinOf } from "../tools/world-assets.mjs";
+import { pack, previewId } from "../tools/world-release.mjs";
 import { temporaryDir } from "./helpers.mjs";
 
 const MATERIALS = JSON.parse(readFileSync(new URL("../assets/materials.json", import.meta.url), "utf8")).materials;
@@ -56,7 +60,7 @@ function build(dir, block, { deck = 0, besideDeck = 0, besideRise, height = WATE
   const metadata = { water_level_m: WATER, level_vertical_tolerance_m: [0.03, 1, 1, 1, 1], level_skirt_m: [1, 1, 1, 1, 1], draw_hysteresis_m: 1, starts: starts.map(start) };
   mkdirSync(dir, { recursive: true });
   writeWorld({ out: join(dir, "tiles"), tiles, metadata });
-  writeFileSync(join(dir, "tiles", "library.json"), "{}\n");
+  writeFileSync(join(dir, "tiles", "library.json"), JSON.stringify({ format: "world-harness/object-library", version: OBJECT_LIBRARY_VERSION, kinds: [{ index: 0, draw_m: 1, variants: [{ index: 0, name: "made-up", solid: { groups: [{}] } }] }] }));
   const grid_cells = addresses.filter(([L]) => L === 16).map((t) => tileId(...t));
   const car_starts = starts.map((cell) => ({ cell }));
   writeFileSync(join(dir, "todo.json"), JSON.stringify(sea ? { sea_area: { sea, shore_built: [], standing } } : {}));
@@ -70,19 +74,31 @@ const east = build(join(root, "east"), EAST);
 let count = 0;
 const eastAs = (options) => new Map([[WEST, west], [EAST, build(join(root, `east${count += 1}`), EAST, options)]]);
 
+const COMMIT = "a".repeat(40);
+// The made-up world the blocks are of, and the repository of the assets it pins.
+const [WORLD, ASSETS] = ["made-up-world", "made-up-assets"].map((name) => join(root, name));
+mkdirSync(WORLD);
+mkdirSync(join(ASSETS, "trees/made-up"), { recursive: true });
+writeFileSync(join(ASSETS, "trees/made-up/0.glb"), "tree");
+for (const args of [["init", "-q"], ["add", "."], ["-c", "user.name=made up", "-c", "user.email=made@up.test", "commit", "-qm", "made up"]]) execFileSync("git", args, { cwd: ASSETS });
+const pin = pinOf(ASSETS);
+writeFileSync(join(WORLD, "assets.lock.json"), JSON.stringify(pin));
+const JOIN = fileURLToPath(new URL("../pipeline/join-blocks.mjs", import.meta.url));
+const joinAs = (out, ...dirs) => execFileSync(process.execPath, [JOIN, out, ...dirs], { encoding: "utf8", env: { ...process.env, WK_WORLD_ROOT: WORLD, WK_ASSETS: ASSETS } });
+
 /** The folder main-build.mjs leaves in its store for the build `out` of a block. */
 function stored(name, block, out, changed = {}) {
   const dir = join(root, name);
   mkdirSync(dir);
   cpSync(out, join(dir, "out"), { recursive: true });
-  const inputs = { harness: "a", place: "made-up", shared: "b", look: "d", onLand: {}, data: { files: 1, sha256: "c" }, toolchain: { node: "v0" }, flags: ["--grade", ...(block ? [`--block=${block}`] : []), "--start=made-up"] };
+  const inputs = { harness: COMMIT, places: COMMIT, release: { assets: pin.commit, downloads: digest("downloads"), files: { assets: { "materials.json": fileDigest(fileURLToPath(new URL("../assets/materials.json", import.meta.url))), "trees/made-up/0.glb": digest("tree") }, tiles: inventory(join(dir, "out/tiles")) } }, place: "made-up", shared: "b", look: "d", onLand: {}, data: { files: 1, sha256: "c" }, toolchain: { node: "v0" }, flags: ["--grade", ...(block ? [`--block=${block}`] : []), "--start=made-up"] };
   writeFileSync(join(dir, "complete.json"), JSON.stringify({ key: name, ...inputs, ...changed }));
   return dir;
 }
 
 test("two blocks become one world: each cell from its own block's build, once", () => {
   const out = join(root, "joined");
-  const said = execFileSync(process.execPath, [fileURLToPath(new URL("../pipeline/join-blocks.mjs", import.meta.url)), out, stored("east-build", EAST, east), stored("west-build", WEST, west, { verdict: "2 made-up checks failed" })], { encoding: "utf8" });
+  const said = joinAs(out, stored("east-build", EAST, east), stored("west-build", WEST, west, { verdict: "2 made-up checks failed" }));
   assert.doesNotMatch(said, /the world ends at/);
   assert.deepEqual(said.match(/^.*FAILS.*$/gm), [`block ${WEST} FAILS ITS OWN CHECKS: 2 made-up checks failed`]);
   const world = JSON.parse(readFileSync(join(out, "world.json"), "utf8"));
@@ -97,6 +113,36 @@ test("two blocks become one world: each cell from its own block's build, once", 
   const ground = [18, 16 * X + 17, 16 * Y + 8];
   const [L, x, y] = ground;
   assert.equal(readTile(readFileSync(join(out, "tiles", contentUri(...ground))), { L, x, y }).meshes()[0].kind, "ground");
+});
+
+test("a block whose tiles changed after its build is not joined, nor one built with other assets than the world pins", () => {
+  const edited = stored("edited", WEST, west);
+  writeFileSync(join(edited, "out/tiles", contentUri(18, 16 * X + 15, 16 * Y + 8)), "edited");
+  assert.throws(() => builtBlocks([edited]), /Changed file/);
+  const { release } = JSON.parse(readFileSync(join(stored("as-built", WEST, west), "complete.json"), "utf8"));
+  assert.throws(() => joinAs(join(root, "other-assets"), stored("other", WEST, west, { release: { ...release, assets: COMMIT } })), /pins the assets of/);
+});
+
+test("a joined world is packed for publishing, one with failing blocks by the name of its record alone", () => {
+  const releases = join(root, "releases");
+  const good = join(root, "good"), poor = join(root, "poor");
+  joinAs(good, stored("good-west", WEST, west), stored("good-east", EAST, east, { places: "b".repeat(40) }));
+  const release = pack(good, releases);
+  const manifest = JSON.parse(readFileSync(join(release, "release.json"), "utf8"));
+  assert.deepEqual(manifest.joined.map(({ block, key }) => [block, key]), [[WEST, "good-west"], [EAST, "good-east"]]);
+  assert.deepEqual(manifest.world, [COMMIT, "b".repeat(40)]);
+  assert.deepEqual(readdirSync(join(release, "assets")), ["materials.json", "trees"]);
+
+  joinAs(poor, stored("poor-west", WEST, west, { verdict: "2 made-up checks failed" }), stored("poor-east", EAST, east));
+  assert.throws(() => pack(poor, releases), /1 of 2 blocks fail their own checks/);
+  const shown = pack(poor, releases, `--preview=${previewId(poor)}`);
+  assert.equal(JSON.parse(readFileSync(join(shown, "release.json"), "utf8")).preview.verdict, "1 of 2 blocks fail their own checks");
+
+  writeFileSync(join(good, "assets/materials.json"), "[]");
+  assert.throws(() => pack(good, releases), /Changed file/);
+  const record = JSON.parse(readFileSync(join(poor, "complete.json"), "utf8"));
+  writeFileSync(join(poor, "complete.json"), JSON.stringify({ ...record, verdict: "" }));
+  assert.throws(() => pack(poor, releases), /Changed joined world/);
 });
 
 test("the place's sea where no block is given is made by the join, up to the blocks' own sides", () => {
@@ -127,7 +173,7 @@ test("a join names the sea it makes bare of a bridge the map has, not of a cable
 
 test("a join refuses builds of other code or data, a build of no block, and a block given twice", () => {
   const first = stored("first", WEST, west);
-  assert.throws(() => builtBlocks([first, stored("other-code", EAST, east, { harness: "d" })]), new RegExp(`blocks ${WEST} and ${EAST} were built with a different harness: "a" and "d"`));
+  assert.throws(() => builtBlocks([first, stored("other-code", EAST, east, { harness: "d" })]), new RegExp(`blocks ${WEST} and ${EAST} were built with a different harness: "${COMMIT}" and "d"`));
   assert.throws(() => builtBlocks([first, stored("other-data", EAST, east, { data: { files: 1, sha256: "e" } })]), /a different data/);
   assert.throws(() => builtBlocks([first, stored("whole", null, east)]), /whole is not the build of a block/);
   assert.throws(() => builtBlocks([first, first]), new RegExp(`block ${WEST} is given twice`));

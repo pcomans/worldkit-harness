@@ -4,13 +4,13 @@
 // count. One kind table (object-kinds.mjs OBJECT_KINDS, which replaced classify.mjs's
 // FURNITURE_CLASSES), the variant each tag or the place's palette picks,
 // the position checks in their order, and the heading rules with their
-// evidence. Pure: the build (build-slice.mjs) gives the geometry and adds
+// evidence. The build (build-slice.mjs) gives the geometry and adds
 // each object's height from the ground it draws; nothing is moved.
 
 import { bounds, distanceToLine, pointInMultiPolygon } from "./geometry.mjs";
-import { KIND_INDEX, objectKind } from "./object-kinds.mjs";
+import { KIND_INDEX, OBJECT_KINDS, objectKind } from "./object-kinds.mjs";
 import { assetOfTaxon, taxonOf } from "./tree-species.mjs";
-import { chooseTreeModel, treeHeading } from "./tree-models.mjs";
+import { chooseTreeModel, readTreeModels, treeHeading } from "./tree-models.mjs";
 import { round3 } from "./util.mjs";
 
 // The evidence flags of an object in the tile (docs/CHUNK_FORMAT.md, Tiles,
@@ -142,6 +142,46 @@ function headingOf(kind, tags, p, world, id) {
 // Why an object is indoors, or null: indoor=yes or any level tag.
 const indoorWhy = (tags) => (tags.indoor === "yes" ? "indoor=yes" : tags.level != null ? `level=${tags.level}` : null);
 
+/** What says how a place's objects look: its palette (docs/PLACE.md,
+ * object_palette) in plan metres and the tree models in `dir` (left out: this
+ * checkout's), every file's content checked. */
+export function objectLooks(place, projection, dir) {
+  return {
+    treeModels: readTreeModels(OBJECT_KINDS.find((k) => k.kind === "tree").variants.map((v) => v.name), dir ? { dir, checkHashes: true } : undefined).byVariant,
+    palette: (place.object_palette ?? []).map(({ name, outline, ...choices }) => ({ name, shape: [[outline.map((p) => projection.toPlan(p))]], choices })),
+  };
+}
+
+/**
+ * How a point of a kind with a model is drawn, wherever it stands: its fields
+ * in judgeObjects's `drawn` but `at`, `quarter` and `cell`. Of `world` a tree
+ * reads the palette and the tree models alone, so its kind, model and size can
+ * be chosen again in a finished world (update-trees.mjs).
+ */
+export function drawnAs(kind, p, world) {
+  const area = world.palette.find((a) => a.choices[kind.kind] != null && pointInMultiPolygon(p.at, a.shape));
+  const variant = chooseVariant(kind, p.tags, area ? area.choices[kind.kind] : null);
+  const heading = headingOf(kind, p.tags, p.at, world, p.id);
+  // A tree's model: one of its variant's (docs/TREE_MODELS.md) by its trunk's size.
+  let model = { index: 0, scale: 1, size: null, from: null };
+  if (kind.kind === "tree") {
+    const models = world.treeModels?.get(variant.variant);
+    if (!models) throw new Error(`tree ${p.id}: no models of ${variant.variant} given (tree-models.mjs readTreeModels)`);
+    model = chooseTreeModel(models, p.tree?.dbh_cm ?? null, p.id, [...world.treeModels.values()].flat());
+  }
+  const notRead = [...(p.tags.direction != null && readDirection(p.tags.direction) == null ? [`direction=${p.tags.direction}`] : []), ...variant.not_read];
+  const flags = (heading.guess ? FLAGS.heading_guess : 0) | (variant.form === "guess" ? FLAGS.form_guess : 0) | (model.size === "guess" ? FLAGS.size_guess : 0);
+  return {
+    id: p.id, kind: kind.kind, kind_index: KIND_INDEX.get(kind.kind), variant: variant.variant, variant_index: variant.index, model_index: model.index, scale: model.scale,
+    heading_deg: heading.deg, heading_from: heading.from, form_from: area && variant.form === "palette" ? `${variant.why} (area ${area.name})` : variant.why, flags,
+    ...(model.from ? { model_from: model.from } : {}),
+    evidence: { position: "measured", height: "the drawn ground", heading: heading.guess ? "guess" : "measured", form: variant.form, ...(model.size ? { size: model.size } : {}) },
+    ...(notRead.length ? { tags_not_read: notRead } : {}),
+    // A tree's size and where its position and species came from (the tree list).
+    ...(p.tree ? { tree: p.tree } : {}),
+  };
+}
+
 /**
  * The street objects of a build: points [{ id (map id), at: [x, y] plan
  * metres, tags }] judged against the world as built: { quarterAt(p) ->
@@ -221,27 +261,7 @@ export function judgeObjects(points, world) {
       list(p, kind, "on_carriageway", `within ${r} m of the vehicle road ${road.key}'s ribbon`);
       continue;
     }
-    const area = world.palette.find((a) => a.choices[kind.kind] != null && pointInMultiPolygon(p.at, a.shape));
-    const variant = chooseVariant(kind, p.tags, area ? area.choices[kind.kind] : null);
-    const heading = headingOf(kind, p.tags, p.at, world, p.id);
-    // A tree's model: one of its variant's (docs/TREE_MODELS.md) by its trunk's size.
-    let model = { index: 0, scale: 1, size: null, from: null };
-    if (kind.kind === "tree") {
-      const models = world.treeModels?.get(variant.variant);
-      if (!models) throw new Error(`tree ${p.id}: no models of ${variant.variant} given (tree-models.mjs readTreeModels)`);
-      model = chooseTreeModel(models, p.tree?.dbh_cm ?? null, p.id, [...world.treeModels.values()].flat());
-    }
-    const notRead = [...(p.tags.direction != null && readDirection(p.tags.direction) == null ? [`direction=${p.tags.direction}`] : []), ...variant.not_read];
-    const flags = (heading.guess ? FLAGS.heading_guess : 0) | (variant.form === "guess" ? FLAGS.form_guess : 0) | (model.size === "guess" ? FLAGS.size_guess : 0);
-    drawn.push({
-      id: p.id, kind: kind.kind, kind_index: KIND_INDEX.get(kind.kind), variant: variant.variant, variant_index: variant.index, model_index: model.index, scale: model.scale, at: p.at.map(round3), quarter: quarter.name, cell: quarter.cell,
-      heading_deg: heading.deg, heading_from: heading.from, form_from: area && variant.form === "palette" ? `${variant.why} (area ${area.name})` : variant.why, flags,
-      ...(model.from ? { model_from: model.from } : {}),
-      evidence: { position: "measured", height: "the drawn ground", heading: heading.guess ? "guess" : "measured", form: variant.form, ...(model.size ? { size: model.size } : {}) },
-      ...(notRead.length ? { tags_not_read: notRead } : {}),
-      // A tree's size and where its position and species came from (the tree list).
-      ...(p.tree ? { tree: p.tree } : {}),
-    });
+    drawn.push({ ...drawnAs(kind, p, world), at: p.at.map(round3), quarter: quarter.name, cell: quarter.cell });
     count(kind.kind).drawn += 1;
   }
   return { drawn, listed, counts };

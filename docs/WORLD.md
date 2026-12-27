@@ -292,7 +292,7 @@ and the finished builds put together:
 
 ```sh
 node tools/cloud-block.mjs "${WK_CLOUD_ARGS[@]}" --block=14/<x>/<y> --budget-min=<minutes> --to=<folder>
-node pipeline/join-blocks.mjs <output-dir> <folder>/<key> ...
+WK_WORLD_ROOT=<world checkout> node pipeline/join-blocks.mjs <output-dir> <folder>/<key> ...
 ```
 
 [The first command](../tools/cloud-block.mjs) rents a cloud machine and runs
@@ -369,6 +369,11 @@ to. (Ground:
 in the half of the tile next to the block. A road is graded a little
 differently at the ring's outer side, and that fades on the way in.) It names neighbouring blocks that
 were not given: the world ends there.
+
+A joined world is whole: its tiles, the assets the world pins (staged from
+`WK_ASSETS`, and refused if the blocks were built with others) and a
+`complete.json` that names every block and file. [Publish](PUBLISHING.md) it
+as you would one build.
 
 Blocks with land are built, and blocks of sea that something is drawn in, a
 bridge say: the join names those it lacks. It makes the rest of the place's sea

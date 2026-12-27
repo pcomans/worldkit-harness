@@ -85,8 +85,51 @@ the machine lock, three at once. Scenes and exports stay in
 `$WK_SCRATCH/tree-models/`.
 
 Exporting again after a study changes is the one way to bring a new form
-into the game: the models' hashes change, so every place is built again
-(the game refuses a world whose library names other content).
+into the game: the models' hashes change, and the game refuses a world
+whose library names other content. A finished world is given the new models
+as below, without building it again.
+
+## New trees in a finished world
+
+New kinds, new models and new sizes need no build. Commit the kinds
+([tree-species.mjs](../pipeline/lib/tree-species.mjs)) here, and in the
+places repository the new `assets.lock.json` and any corrected species or
+trunk sizes. Then:
+
+```
+WK_WORLD_ROOT=<places checkout> node pipeline/update-trees.mjs <finished world> <output-dir>
+```
+
+A tree's spot and heading come from the place's tree list and its id, not
+from its kind. So the [update](../pipeline/lib/update-trees.mjs) finds each
+tree of the tiles again in the list and chooses its kind, model and size
+with the function the build uses (`drawnAs` in
+[street-objects.mjs](../pipeline/lib/street-objects.mjs)). Where only the
+trees changed since the build, the result is, file for file, the world a new
+build gives. Only these files change:
+
+- the trees' entries in the finest two levels of tiles, where a tree changed
+- `tiles/library.json`
+- `assets/trees/`
+
+Ground, buildings and all other assets stay as they were built. Where the
+places repository has newer ones, the command names them at the end: they
+wait for the next build. `complete.json` keeps the record of the build and
+names in `trees` the commits the trees are from. The finished world is
+[blocks joined as one](WORLD.md#building-in-blocks). [Publish](PUBLISHING.md) it
+as you would the build. A world can be updated again and again.
+
+It stops, naming the reason, at what only a build can answer:
+
+- A tree was added, taken out or moved: the build decides which of those are
+  drawn and how high they stand.
+- Another kind of street object differs from the world's, or how far off
+  trees are drawn and how much room they need.
+- The world's tiles are of another format than this checkout writes. Run the
+  update from a checkout that writes the world's format and has the new kinds.
+
+It takes minutes for a whole city, most of it copying files and unpacking
+the pinned models. The trees themselves take seconds.
 
 ## Choosing a model
 

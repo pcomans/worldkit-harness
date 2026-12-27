@@ -2,9 +2,8 @@ import { join } from "node:path";
 import { distanceToLine, pointInMultiPolygon, ribbonParts } from "../lib/geometry.mjs";
 import { OBJECT_KINDS } from "../lib/object-kinds.mjs";
 import { parentTile, parseTileId, tileId } from "../lib/quad-grid.mjs";
-import { compareIds, headingUnits, judgeObjects } from "../lib/street-objects.mjs";
+import { compareIds, headingUnits, judgeObjects, objectLooks } from "../lib/street-objects.mjs";
 import { treePoints } from "../lib/derive-trees.mjs";
-import { readTreeModels } from "../lib/tree-models.mjs";
 import { round3 } from "../lib/util.mjs";
 import { readTrees } from "../lib/world-tree.mjs";
 
@@ -41,10 +40,8 @@ export async function placeObjects({
     carriageways: drawnRoads.filter((r) => r.road_class === "vehicle").flatMap((r) => r.parts.map((shape) => ({ key: r.feature.source_key, shape }))),
     ways: drawnRoads.map((r) => ({ key: r.feature.source_key, line: r.feature.line, vehicle: r.road_class === "vehicle" })),
     shores: water == null ? [] : clip.flatMap((polygon) => polygon.map((ring) => ({ key: "the sea", line: [...ring, ring[0]] }))),
-    // The game's tree models (docs/TREE_MODELS.md), each tree drawn as one of its variant's.
-    treeModels: readTreeModels(OBJECT_KINDS.find((k) => k.kind === "tree").variants.map((v) => v.name),
-      assets ? { dir: join(assets, "trees"), checkHashes: true } : undefined).byVariant,
-    palette: (place.object_palette ?? []).map((a) => ({ name: a.name, shape: [[a.outline.map((p) => projection.toPlan(p))]], choices: Object.fromEntries(Object.entries(a).filter(([k]) => k !== "name" && k !== "outline")) })),
+    // The palette, and the game's tree models (docs/TREE_MODELS.md): each tree is drawn as one of its variant's.
+    ...objectLooks(place, projection, assets && join(assets, "trees")),
   };
   // The map's trees are placed from the place's tree list (treePoints), not
   // from its points: the list says which are drawn and of what species. Files

@@ -153,7 +153,7 @@ export function hostedPlan(root,textures,validate) {
   const assets = {trees,streets,swatches:swatches([...used].sort(),join(root,"assets"),textures,packed.files.assets,objects)};
   return planWorld(objects,pages,{
     tileset:file("tiles","tileset.json"),library:file("tiles","library.json"),assets:add(objects,encode(assets)),
-    harness:packed.harness,world:packed.world,assetRevision:packed.assets,preview:packed.preview
+    harness:packed.harness,world:packed.world,assetRevision:packed.assets,trees:packed.trees,preview:packed.preview
   });
 }
 

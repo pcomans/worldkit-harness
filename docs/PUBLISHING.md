@@ -56,6 +56,12 @@ flowchart TD
 Use the [joined build and local release requirements](WORLD_STORAGE.md#local-releases).
 A normal publication requires a successful `complete.json`, pinned
 assets and an acquisition receipt. Keep the release store outside the build.
+[Blocks joined as one world](WORLD.md#building-in-blocks) are packed the same
+way. If any block fails its own checks the joined world is an early preview:
+its `preview-id` names the blocks and every file.
+New tree kinds, models or sizes need no build: [update the trees of the
+finished world](TREE_MODELS.md#new-trees-in-a-finished-world) and pack the result. Players
+then download only the tiles with changed trees and the models they meet.
 
 Before publishing, play the packed world in the player that will open it
 and compare the weight of its tiles with the live release. Every session

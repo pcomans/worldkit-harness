@@ -79,9 +79,9 @@ function checkSource(repo, { commit, files }) {
 }
 
 /** Puts the pinned files a world ships into the new folder `dest`, or checks that they are there. */
-export function stageAssets(repo, dest, pin) {
+export function stageAssets(repo, dest, pin, wanted = () => true) {
   checkSource(repo, pin);
-  const files = shipped(pin);
+  const files = Object.fromEntries(Object.entries(shipped(pin)).filter(([name]) => wanted(name)));
   const names = Object.keys(files);
   if (existsSync(dest)) {
     for (const dir of [...ASSET_DIRS, STREETS]) {

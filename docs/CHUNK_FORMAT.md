@@ -442,7 +442,9 @@ on steeper ground a gap can appear under the footing farthest downhill.
 
 **Replacing a model.** A model can be replaced in the library without
 rebuilding the tiles when its kind's footprint radius (`radius_m`) and its
-`collision` stay the same: a rebuild then changes only `tiles/library.json`. A
+`collision` stay the same: a rebuild then changes only `tiles/library.json`.
+New tree kinds and models need no rebuild ([New trees in a finished
+world](TREE_MODELS.md#new-trees-in-a-finished-world)). For the others, a
 wider model needs `radius_m` raised and the place rebuilt (the position
 checks read the radius), and its `collision` updated: the position
 checks' radius and the collision shape are two separate numbers, and

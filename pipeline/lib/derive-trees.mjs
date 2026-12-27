@@ -157,6 +157,12 @@ export function validateTrees(body, label) {
 // was derived.
 export const MOVED_M = 0.05;
 
+/** A listed tree, at `plan`, as judgeObjects takes a point. */
+export const treePoint = (t, plan) => ({
+  id: t.source_key, at: plan, tags: { natural: "tree", ...(t.species != null ? { species: t.species } : {}) },
+  tree: { dbh_cm: t.dbh_cm, position_from: t.position_from, species_from: t.species_from, ...(t.inventory_id != null ? { inventory_id: t.inventory_id } : {}) },
+});
+
 /**
  * The build's trees from the place's tree list (readTrees; null without
  * one): mapTrees, the map's natural=tree points [{ source_key, point (plan
@@ -197,10 +203,7 @@ export function treePoints(mapTrees, treesRead, projection, inBuild) {
       listed.push({ id: t.source_key, plan, reason: "position_unknown", why: `the inventory writes this tree at one spot with others (${t.inventory_id}): where each stands is not known` });
       continue;
     }
-    points.push({
-      id: t.source_key, at: plan, tags: { natural: "tree", ...(t.species != null ? { species: t.species } : {}) },
-      tree: { dbh_cm: t.dbh_cm, position_from: t.position_from, species_from: t.species_from, ...(t.inventory_id != null ? { inventory_id: t.inventory_id } : {}) },
-    });
+    points.push(treePoint(t, plan));
   }
   const inList = new Set(entries.map((t) => t.map_key).filter((k) => k != null));
   const missing = mapTrees.filter((f) => !inList.has(f.source_key) && inBuild(f.point));
