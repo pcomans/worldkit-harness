@@ -72,10 +72,12 @@ function cloud({ scope, project }) {
   };
   const onMachine = (name, script, seconds = 0) => spawnSync("vercel", ["sandbox", "exec", ...where, name, "--", "bash", "-c", script], { encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"], timeout: seconds * 1000 });
   const stop = (name) => must(`machine ${name} could not be stopped`, ["sandbox", "stop", name]);
-  const drives = () => JSON.parse(must("the drives could not be listed", ["drives", "list", "--json"])).drives;
+  // A list holds 50 drives at most. Those whose names begin with this one come sorted, and it is the first.
+  const drives = (name) => JSON.parse(must("the drives could not be listed", ["drives", "list", "--json", "--name-prefix", name, "--sort-order", "asc"])).drives;
   return {
-    drive: (name) => drives().find((d) => d.name === name),
-    makeDrive: (name) => must(`drive ${name}`, ["drives", "get-or-create", name, "--region", REGION, "--max-size", "40GiB"]),
+    drive: (name) => drives(name).find((d) => d.name === name),
+    /** Only for a name no drive has: one of another size is refused. */
+    makeDrive: (name) => must(`drive ${name}`, ["drives", "get-or-create", name, "--region", REGION, "--max-size", "100GiB"]),
     forkDrive: (from, name) => must(`drive ${name}`, ["drives", "fork", from, name]),
     /** A new machine with `drive` mounted, for `minutes`, once ready(name) is done with it: its name; null when it was lost before that. */
     async machine(drive, minutes, ready) {
@@ -351,11 +353,11 @@ async function main() {
       o.commits = mains(o);
       o.commit = o.commits[1][2] = git("-C", o.places, "rev-parse", "HEAD");
       say(`${o.task} for ${o.place} at ${o.commit}`);
-      box.makeDrive(o.drive);
+      if (!box.drive(o.drive)) box.makeDrive(o.drive);
       await workOnData(box, o);
       say(`base drive ${o.drive} is ready`);
     } else if (o.base) {
-      box.makeDrive(o.drive);
+      if (!box.drive(o.drive)) box.makeDrive(o.drive);
       const left = box.drive(o.drive).currentSandboxName;
       if (left) box.stop(left);
       const machine = await box.machine(o.drive, 60, (name) => prepare(box, name, mains(o), o.place));
