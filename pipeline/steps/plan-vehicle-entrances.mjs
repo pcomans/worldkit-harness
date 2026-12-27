@@ -1,14 +1,11 @@
 import { intersect } from "../lib/booleans.mjs";
 import { belowGround } from "../lib/classify.mjs";
+import { FACING_M, RAMP_CLIMB_M, RAMP_DROP_M, RAMP_MIN_M, RAMP_WIDTH_M } from "../lib/ground-behind-doors.mjs";
 import { pieceMesh } from "../lib/pieces.mjs";
 import { round3 } from "../lib/util.mjs";
 
-// How far along the road from its door a ramp is measured, and the least of it.
-const RAMP_MAX_M = 60, RAMP_MIN_M = 8;
-const RAMP_DROP_M = 1.5;
-const RAMP_CLIMB_M = [6, 30]; // how far along the road it first stands RAMP_DROP_M over the door
-// The door faces the road's direction this far out: past the frame's own depth.
-const FACING_M = 2;
+// How far along the road from its door a ramp is measured.
+const RAMP_MAX_M = 60;
 
 // The point `s` metres along `line` from its first point.
 function pointAlong(line, s) {
@@ -39,7 +36,7 @@ export function planVehicleEntrances({ features, roads, buildings, openings, hei
   for (const road of roads) {
     const { feature: f, width_m: width } = road;
     if (road.road_class !== "vehicle" || f.tags.highway !== "service" || f.passage || belowGround(f.tags) ||
-        (f.tags.bridge && f.tags.bridge !== "no") || width < 3 || width > 9) continue;
+        (f.tags.bridge && f.tags.bridge !== "no") || width < RAMP_WIDTH_M[0] || width > RAMP_WIDTH_M[1]) continue;
     for (const path of [f.line, f.line.toReversed()]) {
       const a = path[0];
       const end = ends.get(String(a));

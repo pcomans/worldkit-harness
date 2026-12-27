@@ -39,10 +39,10 @@ const surveyOf = (height) => (x, y) => {
   return [a, b, c].reduce((sum, [w, p, q]) => sum + (w ? w * height(p, q) : 0), 0);
 };
 // A place's inputs as the grading step gives them, and the ground of them.
-function place({ ways = roads, height = hills, buildings = [[rect(-60, 8, -40, 20)]], water = [{ source_key: "w7", shape: pond }], clip = [rect(-280, -150, 480, 150)], stamp = "survey", pieces = [], elevation = surveyOf(height), groundOf = () => null } = {}) {
+function place({ ways = roads, height = hills, buildings = [[rect(-60, 8, -40, 20)]], water = [{ source_key: "w7", shape: pond }], clip = [rect(-280, -150, 480, 150)], stamp = "survey", pieces = [], ends = [], elevation = surveyOf(height), groundOf = () => null } = {}) {
   const inputs = {
     ways, settings, origin: [10, 20], groundOf, terrainHashes: [stamp], surface: { vertexElevation: height }, lattice, buildings, pieces,
-    fieldArgs: { gridM: 1, clip, sea: [], water, roads: ways.flatMap(({ line, width_m, source_key }) => ribbonParts(line, width_m, source_key).flat()), lines: Object.fromEntries(ways.map((way) => [way.source_key, way.line])) },
+    fieldArgs: { gridM: 1, clip, sea: [], water, ends, roads: ways.flatMap(({ line, width_m, source_key }) => ribbonParts(line, width_m, source_key).flat()), lines: Object.fromEntries(ways.map((way) => [way.source_key, way.line])) },
   };
   const ground = () => gradedField({ ...inputs.fieldArgs, buildings, surface: inputs.surface, fit: fitWays(ways, elevation, settings) });
   return { inputs, ground };
@@ -72,6 +72,7 @@ const edits = {
   "a road taken away": place({ ways: without("w2") }),
   "a road added": place({ ways: [...roads, { source_key: "w4", road_class: "residential", width_m: 6, line: [[-200, 1], [-200, -120]] }] }),
   "the road on the ridge taken away": place({ ways: without("w5") }),
+  "a garage's door at a road's end": place({ ends: [{ way: "w5", polygon: rect(299, -70, 317, -50) }] }),
   "a building in the ridge road's bank": place({ buildings: [[rect(-60, 8, -40, 20)], [rect(310, -70, 312, -50)]] }),
   "a building beside a road": place({ buildings: [[rect(-60, 8, -40, 20)], [rect(-160, 5, -140, 30)]] }),
   "the survey lowered at one end of a pond": place({ stamp: "lowered", height: (i, j) => hills(i, j) - (Math.hypot(i - 330, j - 75) < 4 ? 0.3 : 0) }),

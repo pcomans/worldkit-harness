@@ -59,6 +59,7 @@ export function groundScope(before, after) {
     ...changed(before.pieces, after.pieces, ({ footprint }) => boxOfShape(footprint)),
     ...(fingerprint(f0.clip) === fingerprint(f1.clip) ? [] : apart(f0.clip, f1.clip)),
     ...changed(f0.sea, f1.sea, (polygon) => boxOfShape([polygon])),
+    ...changed(f0.ends, f1.ends, ({ polygon }) => boxOfShape([polygon])),
   ];
   const widest = Math.max(0, ...[...before.ways, ...after.ways].map(({ width_m }) => width_m));
   const reach = fieldReach(gridM, widest);

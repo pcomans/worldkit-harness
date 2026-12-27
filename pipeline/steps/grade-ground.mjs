@@ -39,7 +39,7 @@ function seaOf({ place, water, surface, terrainClip: clip, outline }, whole, are
  * and the field's polygons. What an edit can change is read off two of
  * these (lib/ground-scope.mjs). */
 export function groundInputs({
-  site: { place, water, surface, terrainClip: clip },
+  site: { place, water, surface, terrainClip: clip, garageEnds },
   layers: { all, surveyHeight, features, passageGround, deckEntries, decksOverPassages, structures, aboveGroundKeys },
 }, sea) {
   // The survey the fit and its checks read: surveyHeight (the mesher's
@@ -104,6 +104,7 @@ export function groundInputs({
     // (A graded run of a ground road with a hand profile is road to the field too, its ribbon's outline: none is drawn.)
     roads: [...all.roads.filter((road) => road.road_class === "vehicle").flatMap((road) => road.parts.flat()), ...profiledRuns.flatMap((r) => ribbonParts(r.way.line, r.way.width_m, r.way.source_key, { caps: r.caps }).flat())],
     water: all.areas.filter((entry) => entry.material === "area_water").map((entry) => ({ source_key: entry.feature.source_key, shape: entry.shape })),
+    ends: garageEnds,
   };
   return { ways, skipped, settings, drivable, moveLimit, survey, ground, groundOf: (key) => own.get(key) ?? null, covered, profiledRuns, profiledKeys, fieldArgs };
 }
@@ -123,7 +124,7 @@ export function scopeInputs({ site, world, layers }) {
 
 /** Measure the survey and construct the elevation field read by every level. */
 export function gradeGround({
-  site: { gradeTolerance: tolerance, out, place, water, surface, terrainClip: clip, outline, terrainHashes },
+  site: { gradeTolerance: tolerance, out, place, water, surface, terrainClip: clip, outline, terrainHashes, garageEnds },
   world: { pieces, near, whole },
   layers: {
     all, surveyHeight, features, passageGround, deckEntries, decksOverPassages, structures, aboveGroundKeys, replaced,
@@ -149,7 +150,7 @@ export function gradeGround({
   const tolerances = {};
   let graded = null; // { fit, field, settings, report } with --grade
   if (tolerance != null) {
-    const { ways, skipped, settings, drivable, moveLimit, survey, ground, groundOf, covered, profiledRuns, profiledKeys, fieldArgs } = groundInputs({ site: { place, water, surface, terrainClip: clip }, layers: { all, surveyHeight, features, passageGround, deckEntries, decksOverPassages, structures, aboveGroundKeys } }, allSea);
+    const { ways, skipped, settings, drivable, moveLimit, survey, ground, groundOf, covered, profiledRuns, profiledKeys, fieldArgs } = groundInputs({ site: { place, water, surface, terrainClip: clip, garageEnds }, layers: { all, surveyHeight, features, passageGround, deckEntries, decksOverPassages, structures, aboveGroundKeys } }, allSea);
     const fitStarted = performance.now();
     // These are the inputs to the elevation functions above. A measured
     // passage or authored profile can change without moving a road in plan.

@@ -1,0 +1,148 @@
+// The survey behind an underground garage's door (docs/GRADING.md, The survey
+// behind a garage's door). A ramp dug below the street ends at its door, and
+// the ground over the garage starts right behind it. A survey's bare-earth
+// grid smears that drop over the first metres, and the ground sinks into a
+// hollow behind the door. Here it is raised to the level it settles at.
+import { belowGround, classify } from "./classify.mjs";
+import { distanceToLine } from "./geometry.mjs";
+import { BoxIndex } from "./way-geometry.mjs";
+import { reach } from "./reach.mjs";
+
+export const BEHIND_DOORS = Object.freeze({
+  // The survey's smear is over this far behind the door,
+  smear_m: 4,
+  // and the level is read from there to here.
+  level_m: 8,
+  // Ground still this far under its level by then climbs on its own.
+  settled_m: 0.2,
+  // A hollow is at least this deep, and the smear has climbed as much halfway: a yard lies level.
+  hollow_m: 0.5,
+  // Raised this far past the road's edges, and eased out over as much again.
+  side_m: 1,
+});
+// Raised from here and a pixel back, so the road still reads its own height at the door.
+const BEHIND_M = 0.3;
+// The road's end this near its door is held low by the ramp, and moves no ground behind it.
+const END_M = 1.5;
+// Only the end itself lies there: the same road may loop round behind its door.
+const PAST_M = 1;
+
+/** A garage's ramp (plan-vehicle-entrances.mjs): this wide, at least this long,
+ * and it first stands DROP_M over its door CLIMB_M along the road from it. */
+export const RAMP_WIDTH_M = [3, 9], RAMP_MIN_M = 8, RAMP_DROP_M = 1.5, RAMP_CLIMB_M = [6, 30];
+
+/** The door faces the road's direction this far out: past the frame's own depth. */
+export const FACING_M = 2;
+
+const PATH_HALF_M = 1.5;
+const onGround = (f) => f.line && (f.tags.highway || f.tags.railway) && !belowGround(f.tags);
+const halfOf = (f) => (classify(f)?.width_m ?? 2 * PATH_HALF_M) / 2;
+
+const lengthOf = (line) => line.slice(1).reduce((sum, p, k) => sum + Math.hypot(p[0] - line[k][0], p[1] - line[k][1]), 0);
+/** The line from `from` metres along it on, or null. */
+function after(line, from) {
+  let gone = 0;
+  for (let k = 1; k < line.length; k += 1) {
+    const [a, b] = [line[k - 1], line[k]], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (gone + length > from) { const t = (from - gone) / length; return [[a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], ...line.slice(k)]; }
+    gone += length;
+  }
+  return null;
+}
+
+/** The mapped entrances where a service road on the ground ends:
+ * [{ way, at, out: the unit vector along the road from the door, half_m, line }]. */
+export function doorsOf(mapFeatures) {
+  const ends = new Map();
+  for (const { point, tags } of mapFeatures) if (point && (tags.amenity === "parking_entrance" || (tags.entrance === "service" && tags.level === "-1"))) ends.set(String(point), []);
+  if (!ends.size) return [];
+  for (const f of mapFeatures) if (f.line && f.tags.highway) for (const p of f.line) ends.get(String(p))?.push(f);
+  return [...ends.values()].flatMap((ways) => {
+    const [f] = ways;
+    if (ways.length !== 1 || f.tags.highway !== "service" || !onGround(f) || classify(f)?.road_class !== "vehicle" || (f.tags.bridge && f.tags.bridge !== "no")) return [];
+    if (2 * halfOf(f) < RAMP_WIDTH_M[0] || 2 * halfOf(f) > RAMP_WIDTH_M[1] || lengthOf(f.line) < RAMP_MIN_M) return [];
+    return [f.line, f.line.toReversed()].filter(([p]) => ends.get(String(p)) === ways).map((line) => {
+      const [a] = line, [b] = after(line, FACING_M), length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      return { way: f.source_key, at: a, out: [(b[0] - a[0]) / length, (b[1] - a[1]) / length], half_m: halfOf(f), line };
+    });
+  });
+}
+
+/** Raises one survey's grid (terrain-raster.mjs gridAt()) behind the doors;
+ * roads: the ways and rails on the ground, { way, line, half_m }, never raised;
+ * built(p): whether a building or water is there. Returns [{ way, level_m, most_m (0: nothing raised),
+ * end: { way, polygon }, where that road's end moves no ground (ground-field.mjs) }]. */
+export function groundBehindDoors({ raster, toPlan, toLonLat, doors, roads, built, settings = BEHIND_DOORS }) {
+  const { smear_m, level_m, settled_m, hollow_m, side_m } = settings;
+  reach(level_m + RAMP_CLIMB_M[1], "the survey behind a garage's door");
+  const pixelOf = (p) => { const [lon, lat] = toLonLat(p); return [Math.floor((lon - raster.left) / raster.dx), Math.floor((raster.top - lat) / raster.dy)]; };
+  const survey = (p) => raster.value(...pixelOf(p));
+  const [p0, p1] = [[0.5, 0.5], [1.5, 1.5]].map(([c, r]) => toPlan([raster.left + c * raster.dx, raster.top - r * raster.dy]));
+  const behind_m = BEHIND_M + Math.max(Math.abs(p1[0] - p0[0]), Math.abs(p1[1] - p0[1]));
+  const index = new BoxIndex();
+  for (const road of roads) {
+    const [xs, ys] = [0, 1].map((axis) => road.line.map((p) => p[axis])), out = road.half_m + 1;
+    index.add([Math.min(...xs) - out, Math.min(...ys) - out, Math.max(...xs) + out, Math.max(...ys) + out], road);
+  }
+  // Two ramps side by side: a road is not behind its own door, but where it turned back before it.
+  const loopOf = ({ line, half_m }) => after(line, half_m + smear_m + 2);
+  const onLoop = (d, p) => { const loop = loopOf(d); return loop != null && distanceToLine(p, loop) < d.half_m + 1; };
+  const behindDoor = (way, p) => doors.some((d) => d.way === way && (p[0] - d.at[0]) * d.out[0] + (p[1] - d.at[1]) * d.out[1] < 0 && !onLoop(d, p));
+  const raised = [], writes = new Map();
+  for (const door of doors) {
+    const { way, at, out, half_m, line } = door;
+    const spot = (back, u) => [at[0] - back * out[0] - u * out[1], at[1] - back * out[1] + u * out[0]];
+    // The mapped door may lie on the smeared step itself: the ramp's foot is then just in front of it.
+    const front = [0, 0.5, 1, 1.5, 2].map((s) => survey(spot(-s, 0))).filter((h) => h != null);
+    const sill = front.length ? Math.min(...front) : null;
+    if (sill == null) continue;
+    let climbed = null;
+    for (let m = 1; m <= RAMP_CLIMB_M[1] && climbed == null; m += 1) {
+      const rest = after(line, m);
+      if (!rest) break;
+      if ((survey(rest[0]) ?? -Infinity) >= sill + RAMP_DROP_M) climbed = m;
+    }
+    if (climbed == null || climbed < RAMP_CLIMB_M[0]) continue;
+    const middle = (from, to, left = -half_m, right = half_m) => {
+      const z = [];
+      for (let back = from; back <= to; back += 0.5) for (let u = left; u <= right; u += 0.5) { const p = spot(back, u), h = survey(p); if (h != null && !built(p)) z.push(h); }
+      return z.length < 6 ? null : z.sort((a, b) => a - b)[z.length >> 1];
+    };
+    // Across a slope each strip of a metre or two has its own level.
+    const levels = new Map();
+    const levelAt = (u) => { const k = Math.round(u); if (!levels.has(k)) levels.set(k, middle(smear_m + 1, level_m, k - 1, k + 1)); return levels.get(k); };
+    const [half, by, level] = [middle(smear_m / 2 - 0.5, smear_m / 2 + 0.5), middle(smear_m - 0.5, smear_m + 0.5), middle(smear_m + 1, level_m)];
+    if (half == null || by == null || level == null || level < sill + RAMP_DROP_M || half < sill + hollow_m || by < level - settled_m) continue;
+    // Halfway, a smear is still climbing. Level ground there is a yard.
+    const near = middle(0.5, 1);
+    if (near != null && half < level - settled_m && half - near < hollow_m / 2) continue;
+    const wide = half_m + 2 * side_m, corners = [[0, -wide], [0, wide], [smear_m + 1, -wide], [smear_m + 1, wide]].map(([s, u]) => pixelOf(spot(s, u)));
+    const [cs, rs] = [0, 1].map((axis) => corners.map((c) => c[axis]));
+    let most = 0;
+    const own = [];
+    for (let r = Math.min(...rs); r <= Math.max(...rs); r += 1) for (let c = Math.min(...cs); c <= Math.max(...cs); c += 1) {
+      const p = toPlan([raster.left + (c + 0.5) * raster.dx, raster.top - (r + 0.5) * raster.dy]), h = raster.value(c, r);
+      const back = -((p[0] - at[0]) * out[0] + (p[1] - at[1]) * out[1]), u = (p[1] - at[1]) * out[0] - (p[0] - at[0]) * out[1], aside = Math.abs(u);
+      if (h == null || back < behind_m || back > smear_m + 1 || aside >= wide || built(p)) continue;
+      if (onLoop(door, p)) continue;
+      if (index.near([p[0], p[1], p[0], p[1]]).some((road) => road.way !== way && !behindDoor(road.way, p) && distanceToLine(p, road.line) < road.half_m + 1)) continue;
+      const top = levelAt(u);
+      if (top == null || h >= top) continue;
+      const to = h + (top - h) * Math.min(1, (wide - aside) / side_m, smear_m + 1 - back);
+      own.push([c, r, to]);
+      most = Math.max(most, to - h);
+    }
+    // Where the survey is sharp there is no hollow to fill, and the road's end is held all the same.
+    if (most < hollow_m) [own.length, most] = [0, 0];
+    for (const [c, r, to] of own) { const key = `${c},${r}`; if (!(writes.get(key)?.[2] >= to)) writes.set(key, [c, r, to]); }
+    raised.push({ way, level_m: level, most_m: most, end: { way, polygon: [[spot(-END_M, -wide), spot(PAST_M, -wide), spot(PAST_M, wide), spot(-END_M, wide)]] } });
+  }
+  for (const [c, r, to] of writes.values()) raster.correct(c, r, to);
+  return raised;
+}
+
+/** What groundBehindDoors() reads of the map: the doors, and the ways it leaves alone. */
+export const doorsAndRoads = (mapFeatures) => {
+  const doors = doorsOf(mapFeatures);
+  return { doors, roads: !doors.length ? [] : mapFeatures.filter(onGround).map((f) => ({ way: f.source_key, line: f.line, half_m: halfOf(f) })) };
+};

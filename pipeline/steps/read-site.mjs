@@ -11,6 +11,7 @@ import { createProjection } from "../lib/projection.mjs";
 import { round3 } from "../lib/util.mjs";
 import { AT_BUILDINGS, correctSurvey, hidesGround, lowestAlong } from "../lib/ground-at-buildings.mjs";
 import { createTerrainSurface } from "../lib/terrain-surface.mjs";
+import { BEHIND_DOORS } from "../lib/ground-behind-doors.mjs";
 import { deckWays } from "../lib/decks.mjs";
 import { aboutBlock } from "../lib/reach.mjs";
 import { findStructures } from "../lib/structures.mjs";
@@ -239,7 +240,8 @@ export function readSite({ run: { args, given, gradeTolerance, recipe, out, star
   // The survey's guess under the buildings, kept from the ground beside them. What is saved from it is another survey's.
   const corrected = correctSurvey({ raster, projection, mapFeatures: about, water });
   console.log(`the survey beside buildings (docs/GRADING.md): ${corrected.moved} of its pixels moved over 0.1 m, the most ${round3(corrected.most_m)} m`);
-  if (observe) terrainHashes.push(createHash("sha256").update(JSON.stringify([AT_BUILDINGS, water, corrected.hiding.map((f) => f.area)])).digest("hex"));
+  for (const { way, level_m, most_m } of corrected.raised) console.log(`the survey behind the garage door of ${way} (docs/GRADING.md): ${most_m ? `raised to ${round3(level_m)} m, by ${round3(most_m)} m at most` : `stands at ${round3(level_m)} m, nothing raised`}`);
+  if (observe) terrainHashes.push(createHash("sha256").update(JSON.stringify([AT_BUILDINGS, water, corrected.hiding.map((f) => f.area), ...(corrected.doors.length ? [BEHIND_DOORS, corrected.doors, corrected.roads, corrected.wet] : [])])).digest("hex"));
   const { inPlace, elsewhere } = siteQueries({ clip, wholeLand });
   // A plan point (metres) in a grid cell built: by the lattice's lines.
   const builtIds = new Set(gridCells.map((cell) => cell.id));
@@ -254,7 +256,7 @@ export function readSite({ run: { args, given, gradeTolerance, recipe, out, star
   const startable = codes;
 
   return {
-    assets, downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, surveyBases, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
+    assets, downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, surveyBases, garageEnds: corrected.raised.map((r) => r.end), terrainHashes, cellRect, cellIndex, mapFeatures, clip,
     elsewhere, wholeLand, outline, terrainClip, piers, placeCodes, lattice, seaArea, seaCodes, seaRects, gridIdAt, deckInPlace, isSea, keepOffOf, rectM, gridCells, builtIds,
     inBuilt, inPlace, codes, startable,
   };

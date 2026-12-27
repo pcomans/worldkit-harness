@@ -231,7 +231,7 @@ export function surveyOnGrid(surface, k) {
  * with level 0), kindAt(p),
  * moveAt(p), pieces (each piece's join with the ground round it) and stats.
  */
-export function gradedField({ surface, gridM, fit, lines = {}, roads, clip, sea = [], buildings = [], water = [], pieces = [], settings = {} }, read = solve => solve()) {
+export function gradedField({ surface, gridM, fit, lines = {}, roads, clip, sea = [], buildings = [], water = [], pieces = [], ends = [], settings = {} }, read = solve => solve()) {
   const { subdivision: k, max_slope: maxSlope, least_reach_m: least, most_reach_m: most } = { ...FIELD_DEFAULTS, ...settings };
   const g = gridM / k;
   // The brush's slope per unit of grid step, so a field triangle's is at most maxSlope.
@@ -302,7 +302,7 @@ export function gradedField({ surface, gridM, fit, lines = {}, roads, clip, sea 
   // grid and run the piece, movement and shipped-surface checks as usual.
   const grid = { box, g, k, slope, least, most, i0, j0, nx, ny, count, inBox, at, ij, surveyAt };
   const state = read(() =>
-    solveField(grid, { fit, lines, roads, clip, sea, buildings, water, pieces }), count);
+    solveField(grid, { fit, lines, roads, clip, sea, buildings, water, pieces, ends }), count);
   // The moves in memory every thread that meshes reads (openField).
   const moves = new Float32Array(new SharedArrayBuffer(state.D.byteLength));
   moves.set(state.D);
@@ -346,7 +346,7 @@ export function openField({ kind, box, D, k, gridM }, surface) {
     : { gridM: gridM / k, subdivision: k, vertexElevation: ground.vertexElevation };
 }
 
-function solveField(grid, { fit, lines, roads, clip, sea, buildings, water, pieces }) {
+function solveField(grid, { fit, lines, roads, clip, sea, buildings, water, pieces, ends }) {
   const { g, k, slope, least, most, i0, j0, nx, ny, count, inBox, at, ij, surveyAt } = grid;
   const widthOf = new Map(fit.ways.map((w) => [w.source_key, w.width_m]));
   const widest = Math.max(0, ...widthOf.values());
@@ -743,6 +743,10 @@ function solveField(grid, { fit, lines, roads, clip, sea, buildings, water, piec
     if (reach > most) stats.reach_capped += 1;
     return Math.min(most, reach);
   };
+  // The road's end at a garage's door lies a storey under the ground right
+  // behind it (ground-behind-doors.mjs): the door holds that step, not a bank.
+  const atDoor = new Uint8Array(count);
+  for (const { way, polygon } of ends) fill(polygon, (i, j) => { if (inBox(i, j) && owners[owner[at(i, j)]] === way) atDoor[at(i, j)] = 1; });
   const brush = (sign) => {
     const value = new Float32Array(count);
     const source = new Float32Array(count); // |move| of the anchor a vertex's value comes from
@@ -753,7 +757,7 @@ function solveField(grid, { fit, lines, roads, clip, sea, buildings, water, piec
     const done = new Uint8Array(count);
     const heap = maxHeap();
     for (let c = 0; c < count; c += 1) {
-      if (kind[c] !== ANCHOR || Math.sign(D[c]) !== sign) continue;
+      if (kind[c] !== ANCHOR || atDoor[c] || Math.sign(D[c]) !== sign) continue;
       const [i, j] = ij(c);
       if (!steps.some(([di, dj]) => free(i + di, j + dj))) continue;
       [value[c], source[c], reach[c], dist[c], origin[c]] = [Math.abs(D[c]), Math.abs(D[c]), reachOf(D[c]), 0, c];
