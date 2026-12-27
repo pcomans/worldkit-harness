@@ -20,6 +20,7 @@ pub struct Scene<'w, 's> {
     pub props: Res<'w, Props>,
     study: Option<Res<'w, Study>>,
     verge: Option<Res<'w, Verge>>,
+    structures: Query<'w, 's, &'static crate::structures::Instance>,
     heaps: Query<'w, 's, (), With<Heap>>,
     server: Res<'w, AssetServer>,
     materials: Res<'w, Assets<StandardMaterial>>,
@@ -37,6 +38,7 @@ pub struct Scene<'w, 's> {
 impl Scene<'_, '_> {
     pub fn arriving(&self) -> bool {
         self.props.coming() > 0
+            || self.structures.iter().any(|s| s.loading())
             || self.study.as_ref().is_some_and(|s| s.coming())
             || self.verge.as_ref().is_some_and(|v| v.pending)
             || !self.heaps.is_empty()

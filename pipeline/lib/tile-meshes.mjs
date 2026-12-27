@@ -747,7 +747,13 @@ export function triangulate(rings, where) {
     for (const [x, z] of ring) coords.push(x, z);
   }
   const roof = earcut(coords, holes);
-  const ringArea = (ring) => Math.abs(signedArea(ring.flat(), 0, ring.length));
+  // Measure from a vertex. Products of world coordinates lose the area of
+  // millimetre-sized paint clips when the tile is far from the origin.
+  const ringArea = (ring) => {
+    let twice = 0;
+    for (let k = 2; k < ring.length; k += 1) twice += orient(ring[0], ring[k - 1], ring[k]);
+    return Math.abs(twice) / 2;
+  };
   const want = ringArea(rings[0]) - rings.slice(1).reduce((s, r) => s + ringArea(r), 0);
   let got = 0;
   for (let t = 0; t < roof.length; t += 3) got += Math.abs(triArea(coords, roof[t], roof[t + 1], roof[t + 2]));
@@ -755,14 +761,6 @@ export function triangulate(rings, where) {
   return { coords, roof };
 }
 
-const signedArea = (flatXZ, from, n) => {
-  let s = 0;
-  for (let k = 0; k < n; k += 1) {
-    const [i, j] = [from + 2 * k, from + 2 * ((k + 1) % n)];
-    s += flatXZ[i] * flatXZ[j + 1] - flatXZ[j] * flatXZ[i + 1];
-  }
-  return s / 2;
-};
 const triArea = (c, a, b, d) => ((c[2 * b] - c[2 * a]) * (c[2 * d + 1] - c[2 * a + 1]) - (c[2 * d] - c[2 * a]) * (c[2 * b + 1] - c[2 * a + 1])) / 2;
 
 /**

@@ -14,6 +14,7 @@ paths.local.sh
 
 # Installed from worldkit-assets at assets.lock.json (node tools/world-assets.mjs install)
 /assets/models/cars/
+/assets/models/structures/
 /assets/trees/
 /assets/textures/swatches/
 /player/streets/

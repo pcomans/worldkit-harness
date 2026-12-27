@@ -28,7 +28,7 @@ import { siteQueries } from "../steps/read-site.mjs";
 import { readTree } from "../steps/read-world.mjs";
 
 const HANDED = {
-  site: ["place", "water", "surveyBases", "clip", "wholeLand", "mapFeatures", "piers", "seaArea", "seaCodes", "placeCodes", "gridCells", "builtIds", "codes", "unmappedWalls"],
+  site: ["place", "water", "surveyBases", "clip", "wholeLand", "structureFeatures", "mapFeatures", "piers", "seaArea", "seaCodes", "placeCodes", "gridCells", "builtIds", "codes", "unmappedWalls"],
   world: [
     "heightsRead", "heights", "roofsRead", "roofShapes", "roofChoices", "decksMeasured", "decksSurveyDiffers", "pieces", "piecesElsewhere", "kindOf",
     "fullCodes", "quarters", "noDataOutside",
@@ -132,8 +132,8 @@ export function landFolder(checkpoints = process.env.WK_CHECKPOINTS) {
       if (made) for (const name of WRITTEN) if (existsSync(join(dir, name))) copyFileSync(join(dir, name), join(out, name));
       const { site, world, layers, plans, decks, issues, ground } = land;
       // What the land does not depend on, as the recipe has it now.
-      const { world: root, object_palette } = loadPlace(recipe);
-      Object.assign(site.place, { world: root, object_palette });
+      const { world: root, object_palette, structures } = loadPlace(recipe);
+      Object.assign(site.place, { world: root, object_palette, structures });
       const projection = createProjection(site.place.origin), lattice = createPlanLattice(projection);
       const option = (name) => (name === "cells" ? site.cells : given(name));
       const gridIdAt = (p) => {

@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+import { readStructures } from "../pipeline/lib/structure-models.mjs";
 import { objectLibrary } from "../pipeline/lib/object-models.mjs";
 import { OBJECT_KINDS } from "../pipeline/lib/object-kinds.mjs";
 import { readTreeModels } from "../pipeline/lib/tree-models.mjs";
@@ -128,7 +129,7 @@ test("street objects end to end: drawn where mapped on the drawn ground, listed 
   // The library: written once beside the tiles, the one the generators and
   // the game's tree models make.
   const treeModels = readTreeModels(OBJECT_KINDS.find((k) => k.kind === "tree").variants.map((v) => v.name)).byVariant;
-  assert.equal(readFileSync(join(out, "tiles", "library.json"), "utf8"), `${JSON.stringify(objectLibrary(treeModels))}\n`);
+  assert.equal(readFileSync(join(out, "tiles", "library.json"), "utf8"), `${JSON.stringify(objectLibrary(treeModels, readStructures()))}\n`);
 
   // The same input, the same bytes.
   const second = await build(place, again);

@@ -35,7 +35,7 @@ function build(change, swatches = () => ({}), streets = { streets: {} }, format)
     pages.get(side+"/s/14/0/0.subtree").tiles[side+"/t/14/0/0.glb"] =
       add(side === "e" ? change : "unchanged");
   }
-  return planWorld(objects,pages,{tileset:add(tileset(format)),library:add("library"),assets:add(JSON.stringify({trees:{},swatches:swatches(add),...streets}))});
+  return planWorld(objects,pages,{tileset:add(tileset(format)),library:add("library"),assets:add(JSON.stringify({models:{},swatches:swatches(add),...streets}))});
 }
 
 test("a changed tile writes only its branch, release and channel. Rollback reuses all bytes", async()=>{
@@ -155,6 +155,13 @@ test("a world is published with its streets, each map on the page of its tile, a
   const hero = "models/cars/car-example-hero.glb";
   const wheel = "models/cars/car-example-hero-wheel.glb";
   put("assets", hero);
+  const tree = "trees/example/0.glb";
+  const lods = [0,1,2,3].map(i => ({file:"shelter-" + i + ".glb"}));
+  const levels = lods.map(m => "models/structures/" + m.file);
+  const unused = "models/structures/other-0.glb";
+  for (const path of [tree, ...levels, unused]) put("assets", path);
+  const kinds = new Map([[1,[{models:[{file:"example/0.glb"}]}]], [2,[{lods},{lods:[{file:"other-0.glb"}]}]]]);
+  const objects = [1,2].map(kind => ({kind,variant:0,model:0}));
   const map = "streets/18_262149_6";
   for (const name of [map + ".webp", map + ".dir.png", map + ".detail.png", "streets/18_1_1.webp"]) put("assets", name);
   put("assets", "streets/objects.json", JSON.stringify([{kind:"car-example"}, {kind:"bench"}]));
@@ -164,7 +171,7 @@ test("a world is published with its streets, each map on the page of its tile, a
   writeFileSync(join(root, "release.json"), JSON.stringify({ files }));
   const prepare = () => hostedPlan(root, temporaryDir(), (_root, _files, observer) => {
     for (const side of ["w", "e"]) for (const level of [0, 7, 14]) observer.page(`${side}/s/${level}/0/0.subtree`, Buffer.from(side + level));
-    for (const tile of tiles) observer.tile("e/s/14/0/0.subtree", tile, { asset: {} }, new Map());
+    for (const tile of tiles) observer.tile("e/s/14/0/0.subtree", tile, { asset: { extras: { objects } } }, kinds);
   });
   assert.throws(prepare, /car-example-hero-wheel.glb/u);
   put("assets", wheel);
@@ -183,6 +190,8 @@ test("a world is published with its streets, each map on the page of its tile, a
   const down = id => { const page = read(id); return Object.values(page.children).length ? down(Object.values(page.children)[0]) : page; };
   const sha = name => files.assets[name];
   assert.deepEqual(down(manifest.roots["e/s/0/0/0.subtree"]).streets, { [tiles[0]]: { paint: sha(map + ".webp"), direction: sha(map + ".dir.png"), detail: sha(map + ".detail.png") } });
+  assert.deepEqual(read(manifest.assets).models, Object.fromEntries([tree,...levels].map(path => [path,sha(path)])));
+  assert.ok(!plan.objects.has(sha(unused)));
   assert.deepEqual(read(manifest.assets).streets, { objects: sha("streets/objects.json"), models: {
     "car-example-hero.glb": sha(hero), "car-example-hero-wheel.glb": sha(wheel),
     ...Object.fromEntries(fallback.map(file => [file, sha("models/cars/" + file)])),
@@ -191,7 +200,7 @@ test("a world is published with its streets, each map on the page of its tile, a
   const store = memory(), next = build("next");
   await upload(store, plan, "new");
   await upload(store, next, plan.id);
-  for (const name of [map + ".dir.png", map + ".detail.png", "streets/objects.json", hero, wheel]) {
+  for (const name of [map + ".dir.png", map + ".detail.png", "streets/objects.json", hero, wheel, tree, ...levels]) {
     const key = "objects/" + sha(name), bytes = store.data.get(key);
     store.data.delete(key);
     await assert.rejects(rollback(store, plan.id, next.id), /missing/, name);

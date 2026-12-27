@@ -4,6 +4,7 @@
 // heading, and its kind, model and size are chosen again as the build chooses
 // them (street-objects.mjs drawnAs). Nothing else in a tile is touched.
 
+import { readStructures } from "./structure-models.mjs";
 import { execFileSync } from "node:child_process";
 import { constants, cpSync, existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
@@ -129,7 +130,7 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
     renameSync(join(work.path, "pinned/trees"), join(out, "assets/trees"));
   }
   const looks = objectLooks(place, projection, join(out, "assets/trees"));
-  const library = `${JSON.stringify(objectLibrary(looks.treeModels))}\n`;
+  const library = `${JSON.stringify(objectLibrary(looks.treeModels, readStructures(join(out,"assets"))))}\n`;
   const before = json(join(from, "tiles", OBJECT_LIBRARY_FILE)), after = JSON.parse(library);
   refuseOtherKinds(before, after);
 

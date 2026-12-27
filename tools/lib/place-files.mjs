@@ -40,8 +40,14 @@ export function placeFiles(repo, commit, place, block) {
   const recipe = JSON.parse(git(["show", `${commit}:${place}/place.json`]));
   const world = recipe.world == null ? null : posix.join(place, recipe.world);
   const paths = [...new Set([place, ...(world ? [world] : []), ASSETS])].filter((path) => git(["ls-tree", "--name-only", commit, path]).length);
-  const { object_palette: palette = null, ...grounds } = recipe;
+  const { object_palette: palette = null, structures, ...grounds } = recipe;
   const shared = [], look = [["object_palette", JSON.stringify(palette)]];
+  // Only the map features reserved before massing change the ground.
+  // A new finish, configuration or orientation reuses it.
+  if (structures) {
+    grounds.structures = structures.flatMap(({ id, bench }) => bench === undefined ? [id] : [id, bench]).sort();
+    look.push(["structures", JSON.stringify(structures)]);
+  }
   const folders = new Map(); // folder -> { cell or null, files: [[path, blob]] }
   for (const line of git(["ls-tree", "-r", "-z", commit, "--", ...paths]).toString().split("\0").filter(Boolean)) {
     const [head, path] = line.split("\t");

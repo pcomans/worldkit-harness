@@ -456,7 +456,7 @@ pub struct Release {
     pub starts: Vec<Start>,
     pub roots: HashMap<TileId, String>,
     pub swatches: HashMap<String, Swatch>,
-    pub tree_hashes: HashMap<String, String>,
+    pub model_hashes: HashMap<String, String>,
     pub library: serde_json::Value,
     pub streets: StreetLists,
 }
@@ -464,7 +464,7 @@ pub struct Release {
 /// The models, materials and street lists a release names.
 #[derive(Deserialize)]
 struct Assets {
-    trees: HashMap<String, String>,
+    models: HashMap<String, String>,
     swatches: HashMap<String, Swatch>,
     streets: StreetLists,
 }
@@ -534,17 +534,25 @@ impl AssetLoader for ReleaseLoader {
         }
         let tileset: serde_json::Value =
             serde_json::from_slice(&ctx.read_asset_bytes(object(&manifest.tileset, "json")).await?)?;
+        let world: World = serde_json::from_value(tileset["metadata"]["properties"].clone())?;
+        if world.format_version != 11 {
+            return Err(format!(
+                "the world is format {}: this player reads format 11",
+                world.format_version
+            )
+            .into());
+        }
         let mut assets: Assets =
             serde_json::from_slice(&ctx.read_asset_bytes(object(&manifest.assets, "json")).await?)?;
         if crate::touch::fingers() {
             shrink(&mut assets.swatches)?;
         }
-        let library = serde_json::from_slice(&ctx.read_asset_bytes(object(&manifest.library, "json")).await?)?;
-        let world: World = serde_json::from_value(tileset["metadata"]["properties"].clone())?;
-        if world.format_version != 10 {
+        let library: serde_json::Value =
+            serde_json::from_slice(&ctx.read_asset_bytes(object(&manifest.library, "json")).await?)?;
+        if library["format"] != "world-harness/object-library" || library["version"] != 3 {
             return Err(format!(
-                "the world is format {}: this player reads format 10",
-                world.format_version
+                "unsupported object library {}, expected world-harness/object-library version 3",
+                library["version"]
             )
             .into());
         }
@@ -564,7 +572,7 @@ impl AssetLoader for ReleaseLoader {
             starts,
             roots: addressed(manifest.roots)?,
             swatches: assets.swatches,
-            tree_hashes: assets.trees,
+            model_hashes: assets.models,
             library,
             streets: assets.streets,
         })
@@ -886,7 +894,7 @@ mod tests {
         let root = TileId { level: 21, x: 0, y: 0 };
         let page = Page::parse(root, br#"{ "subtree": "", "tiles": {} }"#).err().unwrap();
         assert!(page.to_string().contains("streets"), "{page}");
-        let assets = serde_json::from_str::<Assets>(r#"{ "trees": {}, "swatches": {} }"#)
+        let assets = serde_json::from_str::<Assets>(r#"{ "models": {}, "swatches": {} }"#)
             .err()
             .unwrap();
         assert!(assets.to_string().contains("streets"), "{assets}");

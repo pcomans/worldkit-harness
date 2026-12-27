@@ -56,6 +56,10 @@ struct Variant {
     collision: Option<Shape>,
     #[serde(default)]
     models: Vec<TreeModel>,
+    #[serde(default)]
+    lods: Vec<crate::structures::Level>,
+    #[serde(default)]
+    colliders: Vec<Shape>,
 }
 
 #[derive(Deserialize)]
@@ -128,6 +132,7 @@ struct Model {
 
 enum Source {
     Solid(Model),
+    Structure(Vec<(f32, String)>, Vec<Shape>),
     /// A tree file, fetched when the first one is placed.
     Tree {
         file: String,
@@ -489,16 +494,40 @@ impl Props {
                         }),
                     );
                 }
+                if !variant.lods.is_empty() {
+                    let mut levels = Vec::new();
+                    let mut last = 0.;
+                    for level in &variant.lods {
+                        if level.until_m <= last || level.until_m > kind.draw_m {
+                            return Err(format!("invalid distance levels for {}", variant.name).into());
+                        }
+                        last = level.until_m;
+                        if let Some(hash) = release.model_hashes.get(&format!("models/structures/{}", level.file)) {
+                            levels.push((level.until_m, object(hash, "glb")));
+                        }
+                    }
+                    // As for trees, the hosted index omits unplaced variants.
+                    if !levels.is_empty() {
+                        if levels.len() != variant.lods.len() || variant.colliders.is_empty() {
+                            return Err(format!("incomplete structure {}", variant.name).into());
+                        }
+                        out.insert(
+                            (kind.index, variant.index, 0),
+                            Source::Structure(levels, variant.colliders),
+                        );
+                    }
+                }
                 if crate::touch::fingers() {
                     let models = variant.models.iter().enumerate();
-                    let published = models.filter(|(_, m)| release.tree_hashes.contains_key(&m.file));
+                    let published =
+                        models.filter(|(_, m)| release.model_hashes.contains_key(&format!("trees/{}", m.file)));
                     if let Some(i) = middle(published.map(|(i, m)| (i, m.height_m)).collect()) {
                         one_size.insert((kind.index, variant.index), i);
                     }
                 }
                 for (i, model) in variant.models.into_iter().enumerate() {
                     // A release publishes only the models it places; placing another is reported below.
-                    let Some(hash) = release.tree_hashes.get(&model.file).cloned() else {
+                    let Some(hash) = release.model_hashes.get(&format!("trees/{}", model.file)).cloned() else {
                         continue;
                     };
                     if model.file.starts_with(GENERIC) && !show_unknown {
@@ -551,7 +580,7 @@ impl Props {
     pub fn tree_height(&self, o: &crate::tile::StreetObject) -> Option<f32> {
         match self.0.get(&(o.kind, o.variant, o.model))? {
             Source::Tree { height_m, .. } => Some(height_m * o.scale),
-            Source::Solid(_) => None,
+            Source::Solid(_) | Source::Structure(..) => None,
         }
     }
 
@@ -628,6 +657,25 @@ impl Props {
                 e.id()
             };
             let collision = match source {
+                Source::Structure(levels, boxes) => {
+                    commands.spawn((
+                        crate::structures::Instance::new(levels, farther),
+                        place,
+                        Visibility::default(),
+                        ChildOf(visual),
+                    ));
+                    if tile.id.level == FINEST {
+                        for shape in boxes {
+                            let (collider, centre) = shape.collider(scale);
+                            commands.spawn((
+                                collider,
+                                Transform::from_translation(at + turn * centre).with_rotation(turn),
+                                ChildOf(root),
+                            ));
+                        }
+                    }
+                    continue;
+                }
                 Source::Solid(model) => {
                     for (mesh, material) in &model.parts {
                         part(commands, mesh, material, within(0.0, model.draw_m), place, model.shadow);

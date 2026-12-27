@@ -17,6 +17,7 @@
 // closed and facing outward (solid-checks.mjs); a generator that breaks
 // one stops the build, naming the variant.
 
+import { STRUCTURE } from "./structure-models.mjs";
 import { closedSolidFaults, signedVolume } from "./solid-checks.mjs";
 import { OBJECT_KINDS } from "./object-kinds.mjs";
 import { round3 } from "./util.mjs";
@@ -264,10 +265,10 @@ export function variantSolid(kind, variant) {
  * trunk: a cylinder of the model's trunk radius up to the crown's base or 3 m).
  * `treeModels`: Map variant -> models (tree-models.mjs readTreeModels).
  */
-export const OBJECT_LIBRARY_VERSION = 2;
+export const OBJECT_LIBRARY_VERSION = 3;
 export const OBJECT_LIBRARY_FILE = "library.json";
 
-export function objectLibrary(treeModels) {
+export function objectLibrary(treeModels, structures = []) {
   return {
     format: "world-harness/object-library", version: OBJECT_LIBRARY_VERSION,
     frame: "metres; +X right, +Y up, the front toward -Z; the anchor (the mapped node) at the origin on the ground. An object at heading h (degrees clockwise from north) is turned -h about +Y.",
@@ -291,6 +292,6 @@ export function objectLibrary(treeModels) {
         const solid = variantSolid(k.kind, v.name);
         return { name: v.name, index: vi, selected_by: v.selected_by, ...ABOUT[k.kind][v.name], triangles: solid.groups.reduce((n, g) => n + g.triangles.length, 0), solid };
       }),
-    })),
+    })).concat(structures.length ? [{ ...STRUCTURE, draw_m: Math.max(...structures.map((v) => v.lods.at(-1).until_m)), variants: structures }] : []),
   };
 }

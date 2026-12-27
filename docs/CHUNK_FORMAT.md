@@ -436,11 +436,13 @@ list read.
 
 **The library** (`tiles/library.json`, beside `tileset.json`, the one file
 the game reads the objects' models from; `pipeline/lib/object-models.mjs`),
-written once a place: `format` `world-harness/object-library`, `version` 2,
+written once a place: `format` `world-harness/object-library`, `version` 3,
 `frame` (metres, +X right, +Y up, the front toward -Z, the anchor at the
 origin on the ground; an object at heading h is turned -h about +Y), and
 per kind with a model its `index`, `radius_m`, `levels`, `draw_m`, `shadow`
-and `variants`. A tree's variant has `models`, each the file the game
+and `variants`. A [structure](STRUCTURE_MODELS.md) has a configuration, ordered
+`lods` and `colliders`. The anchor is the mapped rectangle's centre and
+its front faces +Z before the turn. A tree's variant has `models`, each the file the game
 reads from the release's `trees/` (`file`, `bytes`, `sha256`: the game refuses
 another), its `seed`, `dbh_cm`, `height_m`, `crown_radius_m` and its
 `collision`, its trunk: a cylinder of the model's trunk radius up to 0.4 of

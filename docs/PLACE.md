@@ -262,3 +262,8 @@ x 605–620.5, z 1397.5–1408 for the first), its excess past
 other than those in its `by` (w7, or w7 and w9). If the road's cut is
 undone and a patch is no longer found, its entry fails the build too, to
 be removed.
+
+## Structures
+
+The optional `structures` list attaches a [configured Blender asset](STRUCTURE_MODELS.md)
+to a reviewed map outline. Leave it out for places with no reviewed members.

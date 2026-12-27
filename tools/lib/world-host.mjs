@@ -93,7 +93,7 @@ function swatches(ids,assets,textures,files,objects) {
 /** What to upload for the packed release at `root`. Its compressed textures are written to
  * `textures`, a folder that must last until the upload is over. */
 export function hostedPlan(root,textures,validate) {
-  const objects = new Map(), pages = new Map(), trees = {}, used = new Set();
+  const objects = new Map(), pages = new Map(), streamed = {}, used = new Set();
   const packed = JSON.parse(readFileSync(member(root,"release.json")));
   const file = (group,path) => {
     const read = () => readFileSync(member(join(root,group),path));
@@ -113,8 +113,10 @@ export function hostedPlan(root,textures,validate) {
         if (id) used.add(id);
       }
       for (const obj of tile.asset.extras?.objects ?? []) {
-        const model = kinds.get(obj.kind)[obj.variant].models?.[obj.model];
-        if (model) trees[model.file] = file("assets","trees/"+model.file);
+        const v = kinds.get(obj.kind)[obj.variant];
+        const tree = v.models?.[obj.model];
+        const paths = tree ? ["trees/" + tree.file] : (v.lods ?? []).map(m => "models/structures/" + m.file);
+        for (const name of paths) streamed[name] ??= file("assets",name);
       }
       pages.get(page).tiles[path] = file("tiles",path);
       const [side,,level,x,y] = path.slice(0,-4).split("/");
@@ -150,7 +152,7 @@ export function hostedPlan(root,textures,validate) {
     if (!models[name]) throw Error("Missing car model models/cars/"+name);
   }
   streets.models = models;
-  const assets = {trees,streets,swatches:swatches([...used].sort(),join(root,"assets"),textures,packed.files.assets,objects)};
+  const assets = {models:streamed,streets,swatches:swatches([...used].sort(),join(root,"assets"),textures,packed.files.assets,objects)};
   return planWorld(objects,pages,{
     tileset:file("tiles","tileset.json"),library:file("tiles","library.json"),assets:add(objects,encode(assets)),
     harness:packed.harness,world:packed.world,assetRevision:packed.assets,trees:packed.trees,preview:packed.preview
@@ -208,7 +210,7 @@ export async function rollback(store,id,expected) {
   requireObject(manifest.library);
   const assets = await document(manifest.assets);
   if (!assets.streets) throw Error("Release "+id+" is from before worlds brought their streets. Players refuse it.");
-  Object.values(assets.trees).forEach(requireObject);
+  Object.values(assets.models).forEach(requireObject);
   const {models = {}, ...lists} = assets.streets;
   Object.values(lists).forEach(requireObject);
   Object.values(models).forEach(requireObject);

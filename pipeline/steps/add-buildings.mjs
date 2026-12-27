@@ -16,12 +16,12 @@ export async function addBuildings({
   land, writer, observer, quarterRecords,
   buildings: { quarterPads, quarterShelters, quarterFileSolids, quarterLookSolids },
   boxes: { shellsAt, nearBoxes, farFileSolids },
-  objects: { objectsIn },
+  objects: { objectsIn, structurePads },
 }) {
   // The game's table and one per textured swatch (swatch-library.mjs).
   const materials = tileMaterials(MATERIALS, PALETTE, readSwatchLibrary(PALETTE, assets ? join(assets, "textures/swatches") : undefined));
   const far = [null, null, writer.L2, writer.L3, writer.L4];
-  const pads = [...quarterPads.values()].flat();
+  const pads = [...quarterPads.values()].flat().concat(structurePads);
   const at = (names, of) => names.flatMap((name) => of.get(name) ?? []);
   const own = ({ L, x, y }) => {
     const level = 18 - L;

@@ -15,6 +15,7 @@ import { readSubtree, readTile } from "../pipeline/lib/glb-read.mjs";
 import { gridX } from "../pipeline/lib/quad-grid.mjs";
 import { waterRecipe } from "../pipeline/lib/open-water.mjs";
 import { FORMAT_VERSION } from "../pipeline/lib/tiles3d-write.mjs";
+import { validateVariant } from "../pipeline/lib/structure-models.mjs";
 import { OBJECT_LIBRARY_VERSION } from "../pipeline/lib/object-models.mjs";
 import { joinedKey } from "../pipeline/lib/join-blocks.mjs";
 import { shipped } from "./world-assets.mjs";
@@ -40,8 +41,16 @@ export function validate(root, files, observer) {
         !Array.isArray(kind.variants)) throw Error("Invalid kind index, draw_m or variants");
     kinds.set(kind.index,kind.variants);
     for (const [i,v] of kind.variants.entries()) {
-      if (v.index !== i || !v.name || !(v.solid?.groups?.length || v.models?.length))
+      if (v.index !== i || !v.name || [v.solid?.groups?.length, v.models?.length, v.lods?.length].filter(Boolean).length !== 1)
         throw Error("Invalid variant " + i);
+      if (v.lods) {
+        validateVariant(v);
+        for (const m of v.lods) {
+          const path = "models/structures/" + m.file;
+          member(assets,path);
+          if (files.assets[path] !== m.sha256) throw Error("Wrong model: " + path);
+        }
+      }
       for (const [j,m] of (v.models ?? []).entries()) {
         const path = "trees/" + m.file;
         member(assets,path);
@@ -71,7 +80,7 @@ export function validate(root, files, observer) {
         const tile = readTile(read(`${side}/t/${L}/${ix}/${iy}.glb`), { L, x:gridX(side,L,ix), y:iy });
         for (const obj of tile.json.asset.extras?.objects ?? []) {
           const v = kinds.get(obj.kind)?.[obj.variant];
-          if (!v || !(v.solid ? obj.model === 0 : v.models[obj.model]))
+          if (!v || !(v.solid || v.lods ? obj.model === 0 : v.models[obj.model]))
             throw Error("Unknown tile model " + JSON.stringify(obj));
         }
         observer?.tile(path,`${side}/t/${L}/${ix}/${iy}.glb`,tile.json,kinds);

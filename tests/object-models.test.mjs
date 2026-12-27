@@ -90,7 +90,7 @@ test("the library: every modelled kind and variant at its index, its collision s
   const library = objectLibrary(TREE_MODELS());
   assert.equal(library.format, "world-harness/object-library");
   assert.equal(library.version, OBJECT_LIBRARY_VERSION);
-  assert.equal(OBJECT_LIBRARY_VERSION, 2);
+  assert.equal(OBJECT_LIBRARY_VERSION, 3);
   // Every kind with a model: the harness's own and the tree.
   const models = OBJECT_KINDS.map((k, index) => [k, index]).filter(([k]) => k.model);
   assert.deepEqual(library.kinds.map((k) => [k.kind, k.index]), models.map(([k, index]) => [k.kind, index]));

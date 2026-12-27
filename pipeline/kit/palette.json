@@ -242,6 +242,13 @@
     { "id": "metal_sheet.20", "material": "metal_sheet", "tone": 20, "name": "galvanized zinc", "colour": "#96999a", "seed": null, "roughness": 0.51, "metallic": 0 },
     { "id": "metal_sheet.21", "material": "metal_sheet", "tone": 21, "name": "warm putty enamel", "colour": "#b6b29c", "seed": null, "roughness": 0.52, "metallic": 0 },
     { "id": "metal_sheet.22", "material": "metal_sheet", "tone": 22, "name": "vitreous navy enamel", "colour": "#212933", "seed": null, "roughness": 0.29, "metallic": 0 },
+    { "id": "metal_sheet.23", "material": "metal_sheet", "tone": 23, "name": "safety gold enamel", "colour": "#f1ab19", "seed": null, "roughness": 0.39, "metallic": 0 },
+    { "id": "metal_sheet.24", "material": "metal_sheet", "tone": 24, "name": "signal red enamel", "colour": "#d62c21", "seed": null, "roughness": 0.38, "metallic": 0 },
+    { "id": "metal_sheet.25", "material": "metal_sheet", "tone": 25, "name": "cobalt enamel", "colour": "#1858b3", "seed": null, "roughness": 0.38, "metallic": 0 },
+    { "id": "metal_sheet.26", "material": "metal_sheet", "tone": 26, "name": "scuffed satin steel", "colour": "#a9adaf", "seed": null, "roughness": 0.43, "metallic": 0 },
+    { "id": "metal_sheet.27", "material": "metal_sheet", "tone": 27, "name": "chipped safety gold", "colour": "#e6a52b", "seed": null, "roughness": 0.51, "metallic": 0 },
+    { "id": "metal_sheet.28", "material": "metal_sheet", "tone": 28, "name": "chipped cobalt", "colour": "#23569f", "seed": null, "roughness": 0.51, "metallic": 0 },
+    { "id": "rubber.1", "material": "rubber", "tone": 1, "name": "scuffed black rubber", "colour": "#242529", "seed": null, "roughness": 0.76, "metallic": 0 },
     { "id": "rubber.0", "material": "rubber", "tone": 0, "name": "charcoal gasket rubber", "colour": "#232624", "seed": null, "roughness": 0.8, "metallic": 0 },
     { "id": "brick.16", "material": "brick", "tone": 16, "name": "toasted buff running bond", "colour": "#cba77e", "seed": null, "roughness": 0.9, "metallic": 0 }
   ],

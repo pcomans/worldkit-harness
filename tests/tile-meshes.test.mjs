@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { tileStage, waterMask } from "../pipeline/lib/tile-meshes.mjs";
+import { tileStage, triangulate, waterMask } from "../pipeline/lib/tile-meshes.mjs";
+
+test("a tiny paint clip triangulates kilometres from the origin", () => {
+  const x = -5340.01, z = -2550.02;
+  const ring = [[x, z], [x + 0.01, z], [x, z + 0.00105]];
+  const { coords, roof } = triangulate([ring], "paint");
+  assert.deepEqual(coords, ring.flat());
+  assert.equal(roof.length, 3);
+});
 
 // Made-up shapes only, in plan millimetres round no real place.
 // A tile's rectangle (plan mm, [west, south, east, north]) and a ground

@@ -19,7 +19,8 @@ unchanged ground before rebuilding.
 [Model in Blender](../../../AGENTS.md#model-in-blender). Keep one editable
 source for the family and its distance models. For scripted models,
 [`WK_PYTHON`](../../../paths.example.sh) runs Blender’s `bpy` in a separate
-process. The [street tree study](../../../studies/street-trees) shows
+process. For a fuel canopy or transit shelter, [configure the family and
+place the exported asset](../../../docs/STRUCTURE_MODELS.md). The [street tree study](../../../studies/street-trees) shows
 how one source produces variants for a [tree-specific export](../../../docs/TREE_MODELS.md).
 
 **Hand-authored WorldKit geometry is deprecated. Do not use it for new

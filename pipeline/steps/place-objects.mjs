@@ -1,5 +1,7 @@
+import { STRUCTURE, placeStructures, readStructures } from "../lib/structure-models.mjs";
+import { intersect } from "../lib/booleans.mjs";
 import { join } from "node:path";
-import { distanceToLine, pointInMultiPolygon, ribbonParts } from "../lib/geometry.mjs";
+import { area, bounds, boundsOverlap, distanceToLine, pointInMultiPolygon, ribbonParts } from "../lib/geometry.mjs";
 import { OBJECT_KINDS } from "../lib/object-kinds.mjs";
 import { parentTile, parseTileId, tileId } from "../lib/quad-grid.mjs";
 import { compareIds, headingUnits, judgeObjects, objectLooks } from "../lib/street-objects.mjs";
@@ -12,9 +14,9 @@ import { readTrees } from "../lib/world-tree.mjs";
  * holds them (tile-meshes.mjs), and the build's data. */
 export async function placeObjects({
   workers, land,
-  site: { assets, place, water, projection, clip, piers },
+  site: { structureFeatures, gridIdAt, assets, place, water, projection, clip, piers },
   world: { tree, pieces },
-  layers: { features, areas, buildings },
+  layers: { features, areas, buildings, allBuildings },
   plans: { tubeOpenings },
   decks: { ownerAt, drawnDecks, drawnRoads },
 }) {
@@ -49,6 +51,25 @@ export async function placeObjects({
   const treesRead = tree ? readTrees(tree, place.id) : null;
   const trees = treePoints(features.filter((f) => f.point && f.tags.natural === "tree"), treesRead, projection, (p) => objectWorld.quarterAt(p) != null && pointInMultiPolygon(p, clip));
   const judged = judgeObjects([...features.filter((f) => f.point && f.tags.natural !== "tree").map((f) => ({ id: f.source_key, at: f.point, tags: f.tags })), ...trees.points], objectWorld);
+  const structures = readStructures(assets);
+  const { placements } = placeStructures(structureFeatures, place.structures, structures);
+  const structurePads = [];
+  for (const { pad, ...member } of placements) {
+    const quarter = objectWorld.quarterAt(member.at);
+    if (!quarter || !pointInMultiPolygon(member.at, clip)) continue;
+    if (pad) {
+      const box = bounds(pad.shape);
+      const touches = (shape) => boundsOverlap(box, bounds(shape)) && area(intersect(pad.shape, shape)) > 0;
+      if (pad.shape[0][0].some((p) => gridIdAt(p) !== gridIdAt(member.at)))
+        throw Error(member.id + ": forecourt crosses the station cell");
+      const conflict = areas.find((a) => a.material === "area_water" && touches(a.shape)) ??
+        allBuildings.find((b) => touches(b.footprint)) ?? structurePads.find((p) => touches(p.shape));
+      if (conflict) throw Error(member.id + ": forecourt overlaps " + conflict.feature.source_key);
+      structurePads.push(pad);
+    }
+    judged.drawn.push({ ...member, quarter: quarter.name, cell: quarter.cell });
+    (judged.counts.structure ??= { drawn: 0, listed: {} }).drawn++;
+  }
   for (const t of trees.listed) {
     if (!objectWorld.quarterAt(t.plan)) continue;
     judged.listed.push({ id: t.id, kind: "tree", reason: t.reason, why: t.why, at: t.plan.map(round3) });
@@ -65,12 +86,14 @@ export async function placeObjects({
     over.get(id).objects.push(o);
   }
   const kinds = new Map(OBJECT_KINDS.filter((k) => k.model).map((k) => [k.kind, k]));
+  kinds.set(STRUCTURE.kind, STRUCTURE);
   const jobs = [...over.values()], objectsIn = new Map(), drawn = [];
   await workers.inOrder(jobs.length, (k) => ({
     name: `street objects of ${nameOf(jobs[k].tile)}`, task: "standObjects",
     data: { dir: land.tiles, tile: jobs[k].tile, objects: jobs[k].objects.map(({ id, kind, at, quarter }) => ({ id, kind, at, quarter, levels: kinds.get(kind).levels, radius_m: kinds.get(kind).radius_m })) },
   }), (k, stood) => stood.forEach(({ water, heights }, i) => {
     const o = jobs[k].objects[i];
+    if (water && o.kind === STRUCTURE.kind) throw Error(o.id + ": structure on water: " + water);
     if (water) {
       judged.listed.push({ id: o.id, kind: o.kind, reason: "on_water", why: water, at: o.at });
       judged.counts[o.kind].drawn -= 1;
@@ -95,5 +118,5 @@ export async function placeObjects({
   // a colour no variant has): listed, never quietly overruled.
   const tagsNotRead = drawn.filter((o) => o.tags_not_read).map((o) => ({ id: o.id, kind: o.kind, tags: o.tags_not_read }));
   console.log(`street objects (todo.json objects, objects_listed, objects_by_kind): ${drawn.length} drawn (${guessed("heading")} with a guessed heading, ${guessed("form")} a guessed form), ${judged.listed.length} listed, not drawn; ${tagsNotRead.length} with a tag not read (todo.json objects_tags_not_read): ${Object.entries(judged.counts).map(([kind, c]) => `${kind} ${c.drawn} drawn${Object.keys(c.listed).length ? ` (${Object.entries(c.listed).map(([why, n]) => `${n} ${why}`).join(", ")})` : ""}`).join("; ") || "none"}`);
-  return { objectsIn, drawn, listed: judged.listed, tagsNotRead, counts: judged.counts, treeModels: objectWorld.treeModels, treeListFailures: trees.failures, treeList: trees.list };
+  return { structures, structurePads, objectsIn, drawn, listed: judged.listed, tagsNotRead, counts: judged.counts, treeModels: objectWorld.treeModels, treeListFailures: trees.failures, treeList: trees.list };
 }

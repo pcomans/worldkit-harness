@@ -1,4 +1,4 @@
-# 3D Tiles format, version 10: the world tree and its tiles
+# 3D Tiles format, version 11: the world tree and its tiles
 
 The build (`pipeline/build-slice.mjs`) writes the world as one OGC 3D Tiles
 1.1 tileset: a `tileset.json`, subtree files and one GLB (glTF 2.0 binary)
@@ -9,6 +9,12 @@ the [player](../player/README.md) reads it (`player/src/tile.rs`,
 open it. This document is the contract between the writer
 (`pipeline/lib/tiles3d-write.mjs`) and every reader: everything a reader must
 handle is here, and nothing else occurs in the files.
+
+**Changes from version 10.** Object library version 3 adds reviewed
+[structures](STRUCTURE_MODELS.md). A placement selects the variant once, with
+model index zero. Its GLB changes with viewing distance. The release
+asset index now lists both trees and structures in `models`, keyed by
+path from the assets root. This player refuses version 10.
 
 **Changes from version 9** (2026-12-26). The existing fence node now includes
 screens, barbed wire and banner sheets. Every painted street tile also names
@@ -231,7 +237,7 @@ and layer. Keep the skirt bottom as the tile's lowest point.
 
 | Property | Type | Meaning |
 |---|---|---|
-| `format_version` | UINT16 | 10. Refuse another. |
+| `format_version` | UINT16 | 11. Refuse another. |
 | `water_level_m` | FLOAT64 | Optional: the water's height. Absent: no water is drawn (the place says `"none"`, PLACE.md). Present, it must be a number. |
 | `level_vertical_tolerance_m` | FLOAT64[5] | T0 to T4: how far a tile's land may lie off the survey (the build's meshing tolerance; not the selection's error). |
 | `level_skirt_m` | FLOAT64[5] | T0 to T4: the skirts' depth baked in the tiles. |

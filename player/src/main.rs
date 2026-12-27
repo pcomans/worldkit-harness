@@ -25,6 +25,7 @@ mod rocks;
 mod shot;
 mod stream;
 mod street;
+mod structures;
 mod texture;
 mod threads;
 mod tile;
@@ -166,7 +167,7 @@ fn main() -> AppExit {
         check_adapter(adapter.device_type, &adapter.name)
     })
     .add_systems(Startup, open)
-    .add_systems(Update, (opened, props::arrive))
+    .add_systems(Update, (opened, props::arrive, structures::select))
     .add_systems(PostUpdate, props::bound.before(VisibilitySystems::CalculateBounds));
     if options.film.is_some() {
         #[cfg(not(target_arch = "wasm32"))]

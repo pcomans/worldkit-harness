@@ -13,7 +13,7 @@ import { OBJECT_KINDS } from "./object-kinds.mjs";
 import { canonicalMultiPolygon } from "./geometry.mjs";
 import { invariant } from "./util.mjs";
 
-const FIELDS = ["id", "display_name", "origin", "clip_polygon", "areas", "osm", "terrain", "terrain_grid_m", "chunk_size_m", "terrain_survey", "survey_heights", "water_level_m", "survey_water_level_m", "sea_area", "far_levels", "graded_road_classes", "grading", "world", "road_limits", "road_surveys", "structure_inventory", "object_palette"];
+const FIELDS = ["id", "display_name", "origin", "clip_polygon", "areas", "osm", "terrain", "terrain_grid_m", "chunk_size_m", "terrain_survey", "survey_heights", "water_level_m", "survey_water_level_m", "sea_area", "far_levels", "graded_road_classes", "grading", "world", "road_limits", "road_surveys", "structure_inventory", "structures", "object_palette"];
 // The grading settings a place may set (docs/PLACE.md, grading), each a
 // positive number: the check's change-of-grade and cross-fall limits
 // (pavement-ways.mjs, DEFAULT_LIMITS), the farthest grading may move a
@@ -179,6 +179,15 @@ function checkPlace(place, files) {
   // fetched and pinned by the fetch (docs/FETCH.md); the build checks its
   // file against the pin (deck-inventory.mjs readPlaceInventory).
   if (place.structure_inventory !== undefined) checkInventoryField(place.structure_inventory);
+  if (place.structures !== undefined) {
+    invariant(Array.isArray(place.structures), "place.structures must be a list");
+    for (const [i, member] of place.structures.entries()) {
+      invariant(member && /^w[0-9]+$/u.test(member.id) && typeof member.variant === "string" &&
+        Number.isFinite(member.heading_deg) && typeof member.evidence === "string" &&
+        (member.bench === undefined || /^n[0-9]+$/u.test(member.bench)),
+      `place.structures[${i}]: expected a mapped way, variant, heading_deg, evidence and optional bench node`);
+    }
+  }
   // object_palette (docs/PLACE.md; docs/CHUNK_FORMAT.md, Street objects): which variant of a
   // street object's kind stands in an area of the place, from the place's
   // evidence: [{ name, outline, <kind>: <variant>, ... }].

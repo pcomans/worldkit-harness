@@ -1,4 +1,4 @@
-// The build's tile writer, version 10 (docs/TILES3D_FORMAT.md): a tile's GLB
+// The build's tile writer, version 11 (docs/TILES3D_FORMAT.md): a tile's GLB
 // from its stage tile, the world tree's tileset.json and subtrees, and the
 // shared-side check. Read back with the build's own reader
 // (pipeline/lib/glb-read.mjs). Made-up tiles only: no real place.
@@ -403,7 +403,7 @@ test("the world tree: tileset.json with two roots, subtrees at L0, L7, L14, cont
   writeWorld({ out, tiles, metadata: META });
   const ts = JSON.parse(readFileSync(join(out, "tileset.json"), "utf8"));
   assert.equal(ts.asset.version, "1.1");
-  assert.equal(ts.metadata.properties.format_version, 10);
+  assert.equal(ts.metadata.properties.format_version, 11);
   assert.deepEqual(ts.metadata.properties.starts_name, ["a"]);
   assert.equal(ts.root.children.length, 2);
   assert.equal(ts.root.children[1].content.uri, "e/t/{level}/{x}/{y}.glb");
@@ -844,7 +844,7 @@ test("pack a build with its models, check every byte, and refuse what is damaged
   const model = "trees/test/0.glb";
   const make = value => {
     writeFileSync(join(assets,model),value);
-    writeFileSync(join(tiles,"library.json"),JSON.stringify({format:"world-harness/object-library",version:2,
+    writeFileSync(join(tiles,"library.json"),JSON.stringify({format:"world-harness/object-library",version:3,
       kinds:[{index:0,draw_m:10,variants:[{index:0,name:"test",models:[{file:"test/0.glb",sha256:digest(value)}]}]}]}));
     return publish(build,store,meta);
   };

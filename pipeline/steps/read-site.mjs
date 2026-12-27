@@ -136,7 +136,13 @@ export async function readSite({ run: { args, given, gradeTolerance, recipe, out
   // The map, read once (after the record says it is the one cut to take the
   // sea area in): the place's piers and the sea area's cells are found on
   // it, and every shape the build draws comes from it.
-  let mapFeatures = [...readOsmFeatures(place.osm, projection, place.road_surveys)];
+  // Reserve reviewed outlines before the terrain and massing steps. Carry
+  // the source features through the land cache, never an asset index.
+  const reserved = new Set((place.structures ?? []).flatMap(({ id, bench }) => [id, bench]));
+  const structureFeatures = [];
+  let mapFeatures = [];
+  for (const f of readOsmFeatures(place.osm, projection, place.road_surveys))
+    (reserved.has(f.source_key) ? structureFeatures : mapFeatures).push(f);
   // Coverage selects features and cells. Terrain excludes structural decks.
   let { land: clip, terrainClip, piers } = placeLand(place, projection, mapFeatures, placePath);
   if (water != null) console.log(`piers: ${piers.decks.length} decks, ${piers.refused.length} unresolved outside or without geometry (todo.json piers)`);
@@ -281,7 +287,7 @@ export async function readSite({ run: { args, given, gradeTolerance, recipe, out
   const startable = codes;
 
   return {
-    assets, downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, surveyBases, garageEnds: corrected.raised.map((r) => r.end), surveyCorrected: corrected, groundSeen: corrected.ground, unmappedWalls: unmapped.walls, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
+    assets, structureFeatures, downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, surveyBases, garageEnds: corrected.raised.map((r) => r.end), surveyCorrected: corrected, groundSeen: corrected.ground, unmappedWalls: unmapped.walls, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
     elsewhere, wholeLand, outline, terrainClip, piers, placeCodes, lattice, seaArea, seaCodes, seaRects, gridIdAt, deckInPlace, isSea, keepOffOf, rectM, gridCells, builtIds,
     inBuilt, inPlace, codes, startable, tree, everyPiece,
   };

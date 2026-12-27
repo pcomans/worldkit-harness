@@ -50,7 +50,7 @@ function checkObjects(objects, where) {
   });
 }
 
-export const FORMAT_VERSION = 10;
+export const FORMAT_VERSION = 11;
 const Q_MAX = 65535;
 const FLAT_STEP = 2 ** -16;
 const DEG = Math.PI / 180;

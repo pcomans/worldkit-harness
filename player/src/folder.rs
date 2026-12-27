@@ -20,7 +20,7 @@ use crate::{
 pub struct FolderReader {
     /// `tiles/` of the build's output.
     tiles: PathBuf,
-    /// Where the build's tree models and material textures are.
+    /// Where the build’s models and material textures are.
     assets: PathBuf,
     /// Where its painted streets are, if it has any (tools/paint-streets.mjs).
     streets: PathBuf,
@@ -85,7 +85,7 @@ impl FolderReader {
         }
     }
 
-    /// The materials there are, and the tree models the world was built with.
+    /// The materials there are, and the models the world was built with.
     fn assets(&self) -> Result<Value, Error> {
         let mut swatches = Map::new();
         let folder = self.assets.join("textures/swatches");
@@ -110,21 +110,25 @@ impl FolderReader {
             });
             swatches.insert(id.clone(), swatch);
         }
-        let mut trees = Map::new();
+        let mut streamed = Map::new();
         let library: Value = serde_json::from_slice(&read(&self.tiles.join("library.json"))?)?;
-        for model in models(&library) {
+        for (dir, model) in models(&library) {
             let (Some(file), Some(digest)) = (model["file"].as_str(), model["sha256"].as_str()) else {
                 return Err("library.json: a model has no file or digest".into());
             };
-            let path = self.assets.join("trees").join(file);
+            if file
+                .split('/')
+                .any(|s| s.is_empty() || s == ".." || s == "." || s.contains('\\'))
+            {
+                return Err(format!("library.json: invalid model path {file}").into());
+            }
+            let path = self.assets.join(dir).join(file);
             let bytes = std::fs::read(&path).map_err(|e| self.missing(&path, e))?;
             if hex(&Sha256::digest(&bytes)) != digest {
                 return Err(format!("{} is not the model this world was built with", path.display()).into());
             }
-            let name = file
-                .strip_suffix(".glb")
-                .ok_or("library.json: a tree model is a .glb")?;
-            trees.insert(file.into(), json!(format!("assets/trees/{name}")));
+            let name = file.strip_suffix(".glb").ok_or("library.json: a model is a .glb")?;
+            streamed.insert(format!("{dir}/{file}"), json!(format!("assets/{dir}/{name}")));
         }
         let mut streets = Map::new();
         let cars = self.assets.join("models/cars");
@@ -143,7 +147,7 @@ impl FolderReader {
                 streets.insert(list.into(), format!("streets/{list}").into());
             }
         }
-        Ok(json!({ "swatches": swatches, "trees": trees, "streets": streets }))
+        Ok(json!({ "swatches": swatches, "models": streamed, "streets": streets }))
     }
 
     fn missing(&self, path: &Path, e: std::io::Error) -> String {
@@ -191,13 +195,14 @@ fn read(path: &Path) -> Result<Vec<u8>, Error> {
     std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()).into())
 }
 
-/// Every tree model in the library, however deep it lists them.
-fn models(library: &Value) -> Vec<&Value> {
+/// Every streamed model in the library, however deep it lists them.
+fn models(library: &Value) -> Vec<(&'static str, &Value)> {
     match library {
         Value::Object(fields) => fields
             .iter()
             .flat_map(|(name, value)| match value {
-                Value::Array(list) if name == "models" => list.iter().collect(),
+                Value::Array(list) if name == "models" => list.iter().map(|m| ("trees", m)).collect(),
+                Value::Array(list) if name == "lods" => list.iter().map(|m| ("models/structures", m)).collect(),
                 _ => models(value),
             })
             .collect(),
@@ -435,7 +440,7 @@ mod tests {
                 };
                 assert!(first.abs_diff(shade) <= 4, "{kind}: {first}, not {shade}");
             }
-            assert_eq!(file(&assets["trees"]["made_up/0.glb"], "glb"), b"a tree");
+            assert_eq!(file(&assets["models"]["trees/made_up/0.glb"], "glb"), b"a tree");
         }
 
         build.put("tiles/library.json", library(&hex(&Sha256::digest("another tree"))));
