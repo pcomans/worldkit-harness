@@ -55,7 +55,7 @@ export function reviewIssues({
   const acknowledged = pieceAcknowledgements(pieces, withGeometry, decisions);
   const piecesHold = acknowledged.pieces;
   for (const [id, { touched }] of Object.entries(piecesHold)) console.log(`piece ${id}: its footprint touches ${touched.length} unsolved spots: ${touched.join(" ")}`);
-  const spots = annotateTouched(spotItems.map(({ line, fixed: _, ...item }) => ({ ...item, size_m: round3(item.size_m), at: [round3(item.at[0]), round3(-item.at[1])], ...(item.ends ? { ends: item.ends.map((p) => [round3(p[0]), round3(-p[1])]) } : {}), view: line ? viewOf(line, item.at, viewField) : null })),
+  const spots = annotateTouched(spotItems.map(({ line, look, fixed: _, ...item }) => ({ ...item, size_m: round3(item.size_m), at: [round3(item.at[0]), round3(-item.at[1])], ...(item.ends ? { ends: item.ends.map((p) => [round3(p[0]), round3(-p[1])]) } : {}), view: line ? viewOf(look ?? line, item.at, viewField) : null })),
     piecesHold, decisions, sizeBeforeOf);
   const pieceReports = [...(graded?.report.pieces ?? []), ...acknowledged.reports];
   // A cut-down build judges a decision whose spot it does not find only where

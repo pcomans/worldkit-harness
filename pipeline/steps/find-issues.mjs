@@ -9,7 +9,7 @@ import { structureSpots } from "../lib/unsolved.mjs";
 import { fittedDescription } from "../walls/diagnostics.mjs";
 import { wallGroups } from "../lib/wall-steps.mjs";
 import { openBeneath } from "../lib/building-parts.mjs";
-import { climbingGround } from "../lib/climbing-ground.mjs";
+import { climbingGround, lookAt } from "../lib/climbing-ground.mjs";
 import { stairsTooLow } from "../lib/stairs.mjs";
 import { BoxIndex, boxOf } from "../lib/way-geometry.mjs";
 import { holeAlong, sidewalkHoles } from "../lib/sidewalk-holes.mjs";
@@ -127,7 +127,7 @@ export function findIssues({
   const dryGround = (x, y) => { const h = groundHeight(x, y); return h != null && (water == null || h > water + 0.5) ? h : null; };
   const climbItems = standing.flatMap(({ feature, footprint }) => {
     const found = climbingGround(footprint, dryGround, built);
-    return found && inPlace(found.at) ? [{ id: `ground_on_wall:${feature.source_key}`, kind: "ground_on_wall", at: found.at, line: footprint[0][0], way: feature.source_key,
+    return found && inPlace(found.at) ? [{ id: `ground_on_wall:${feature.source_key}`, kind: "ground_on_wall", at: found.at, line: footprint[0][0], look: lookAt(found, (x, y) => !built(x, y) && dryGround(x, y) != null), way: feature.source_key,
       did: `drew the ground ${Math.abs(found.climb_m)} m ${found.climb_m > 0 ? "up" : "down"} at the building's wall, over ${found.length_m} m of it, from where the ground a few metres out leads`,
       size_m: Math.abs(found.climb_m), size: "how far the ground at the wall lies off the open ground's own line", length_m: found.length_m }] : [];
   });

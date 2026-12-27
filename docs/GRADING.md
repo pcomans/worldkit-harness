@@ -1856,7 +1856,9 @@ build computes elsewhere. Eleven kinds, for now:
   twice farther out, 3.5 and 6.5 m: the two give the slope the ground has
   there, so a hillside is none; past a slope of 1 in 2, which may be a
   step (a quay's edge) as well as a hill, the ground at the wall need only
-  fit one of the two. Size, how far the ground at the
+  fit one of the two, or, under a hill that rises from the wall, lie between
+  them, as a yard cut into it does. Not found, so: a pit at a wall that faces
+  a step 3.5 to 6.5 m out, no deeper than about the step is high. Size, how far the ground at the
   wall lies off that line. The survey beside a building is corrected before
   anything is graded (above), so what is left has another cause: a guess that
   reaches farther out, a road's blend, a wall nobody mapped. Not read where
