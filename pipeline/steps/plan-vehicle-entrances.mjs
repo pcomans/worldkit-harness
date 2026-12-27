@@ -1,4 +1,5 @@
 import { intersect } from "../lib/booleans.mjs";
+import { CLEAR_M, COPING_M as GUARD_WIDE_M, GUARD_M } from "../lib/bank-walls.mjs";
 import { belowGround } from "../lib/classify.mjs";
 import { FACING_M, RAMP_CLIMB_M, RAMP_DROP_M, RAMP_MIN_M, RAMP_WIDTH_M } from "../lib/ground-behind-doors.mjs";
 import { pieceMesh } from "../lib/pieces.mjs";
@@ -6,6 +7,13 @@ import { round3 } from "../lib/util.mjs";
 
 // How far along the road from its door a ramp is measured.
 const RAMP_MAX_M = 60;
+// A door is this high. An opening in the open is lower where less fits under
+// its beam, but no lower than a car needs.
+const DOOR_M = 2.65, LOWEST_M = 2.1, BEAM_M = 0.25;
+// A building this near behind the entrance, across the middle of it, stands over it.
+const OVER_M = 2, MIDDLE_M = 1.5;
+// A guard stands on the ground this near behind it.
+const NEAR_M = 1;
 
 // The point `s` metres along `line` from its first point.
 function pointAlong(line, s) {
@@ -20,6 +28,7 @@ function pointAlong(line, s) {
 // The graded service road already supplies the ramp and its collision.
 // Only close a terminal segment. Read the original line too, so clipping
 // a road or splitting it at a passage cannot manufacture a dead end.
+// Returns { gates, left: the entrances where no opening fits, with why }.
 export function planVehicleEntrances({ features, roads, buildings, openings, height, inPlace }) {
   const ends = new Map();
   for (const node of features) {
@@ -28,11 +37,11 @@ export function planVehicleEntrances({ features, roads, buildings, openings, hei
     const key = String(node.point);
     ends.set(key, ends.has(key) ? null : { node, ways: [] });
   }
-  if (!ends.size) return [];
+  if (!ends.size) return { gates: [], left: [] };
   for (const f of features) {
     if (f.tags.highway && f.line) for (const p of f.line) ends.get(String(p))?.ways.push(f);
   }
-  const gates = [];
+  const gates = [], left = [];
   for (const road of roads) {
     const { feature: f, width_m: width } = road;
     if (road.road_class !== "vehicle" || f.tags.highway !== "service" || f.passage || belowGround(f.tags) ||
@@ -96,38 +105,71 @@ export function planVehicleEntrances({ features, roads, buildings, openings, hei
       const sill = footprint[0].map(ground);
       const samples = Math.ceil(width * 4);
       for (let i = 0; i <= samples; i++) sill.push(ground(point(0.5, lo + (hi - lo) * i / samples)));
-      const bottom = Math.min(...sill) - 0.35, lintel = Math.max(...sill) + 2.65;
+      const bottom = Math.min(...sill) - 0.35;
       // A ramp dug below the street ends at a wall as high as the street
       // behind it: the concrete over the door goes up to that ground, looked
       // for half the road's width and 2 m past the door.
-      let header = lintel + 0.35;
+      let behind = -Infinity, near = -Infinity;
       for (let s = 0; s <= width / 2 + 2; s += 0.5) for (const u of [lo, (lo + hi) / 2, hi]) {
-        const p = point(-s, u), behind = inPlace(p) ? height(...p) : null;
-        if (Number.isFinite(behind)) header = Math.max(header, behind + 0.12);
+        const p = point(-s, u), z = inPlace(p) ? height(...p) : null;
+        if (!Number.isFinite(z)) continue;
+        behind = Math.max(behind, z);
+        if (s <= NEAR_M) near = Math.max(near, z);
       }
-      const report = {
-        entrance: end.node.source_key, way: f.source_key, drop_m: round3(drop),
-        invented: "closed roller door and concrete frame",
-      };
-      gates.push({ footprint, middle: at(0.2, 0), report, solids: garageDoor(at, half, bottom, lintel, header) });
+      const report = { entrance: end.node.source_key, way: f.source_key, drop_m: round3(drop) };
+      const gate = { footprint, middle: at(0.2, 0) };
+      const over = [[[point(-OVER_M, -MIDDLE_M), point(0.2, -MIDDLE_M), point(0.2, MIDDLE_M), point(-OVER_M, MIDDLE_M)]]];
+      if (buildings.some((building) => intersect(over, building.drawn).length)) {
+        const lintel = Math.max(...sill) + DOOR_M;
+        gates.push({ ...gate, open: false, report: { ...report, invented: "closed roller door and concrete frame" }, solids: garageDoor(at, half, bottom, lintel, Math.max(lintel + 0.35, behind + 0.12)) });
+        continue;
+      }
+      // With no building over it, a door would stand in the paving. What is
+      // there is a dark opening, its beam carried on as the ramp's guard wall.
+      // The foot is read a little inside the road's edges, where its banks begin.
+      const floor = Math.max(...[0.3 - half, 0, half - 0.3].map((u) => ground(at(0.95, u))));
+      if (floor + LOWEST_M + BEAM_M > behind + GUARD_M) {
+        left.push({ ...report, why: `the ground behind it stands ${round3(behind - floor)} m over the ramp's foot: too low for an opening` });
+        continue;
+      }
+      const lintel = floor + Math.max(LOWEST_M, Math.min(DOOR_M, near - BEAM_M - floor));
+      gates.push({ ...gate, open: true, report: { ...report, opening_m: round3(lintel - floor), invented: "dark opening, concrete frame and guard wall" }, solids: rampOpening(at, half, bottom, lintel, near) });
     }
   }
-  return gates;
+  return { gates, left };
 }
 
+const [CONCRETE, DARK, INVENTED] = ["#b3afa6", "#16191b", "#ff8000"];
+
+/** box(start, end, left, right, floor, top, colour): a closed box in the entrance's own frame, added to `solids`. */
+const boxes = (at, solids) => (start, end, left, right, floor, top, colour) => {
+  const ring = [at(start, left), at(end, left), at(end, right), at(start, right)].map(([x, y]) => [x, -y]);
+  solids.push(pieceMesh({ solids: [{ prism: { ring, bottom: floor, top }, colour }] }));
+};
+
 function garageDoor(at, half, bottom, lintel, header) {
-  const solids = [];
-  function box(start, end, left, right, floor, top, colour) {
-    const ring = [at(start, left), at(end, left), at(end, right), at(start, right)].map(([x, y]) => [x, -y]);
-    solids.push(pieceMesh({ solids: [{ prism: { ring, bottom: floor, top }, colour }] }));
-  }
-  const jamb = half - 0.24;
+  const solids = [], box = boxes(at, solids), jamb = half - 0.24;
   box(0.25, 0.55, -jamb, jamb, bottom, lintel, "#515c65");
   for (let z = lintel - 0.23; z > bottom; z -= 0.23)
     box(0.55, 0.58, -jamb, jamb, z, z + 0.035, "#303a42");
   for (const side of [-1, 1])
-    box(0.2, 0.9, side < 0 ? -half : jamb, side < 0 ? -jamb : half, bottom, lintel, "#b3afa6");
-  box(0.2, 0.95, -half, half, lintel, header, "#b3afa6");
-  box(0.9, 0.95, -half, half, lintel - 0.1, lintel, "#ff8000");
+    box(0.2, 0.9, side < 0 ? -half : jamb, side < 0 ? -jamb : half, bottom, lintel, CONCRETE);
+  box(0.2, 0.95, -half, half, lintel, header, CONCRETE);
+  box(0.9, 0.95, -half, half, lintel - 0.1, lintel, INVENTED);
+  return solids;
+}
+
+// The way in under open ground, which lies at `over` right behind it.
+function rampOpening(at, half, bottom, lintel, over) {
+  const solids = [], box = boxes(at, solids), jamb = half - 0.24;
+  box(0.25, 0.55, -jamb, jamb, bottom, lintel, DARK);
+  box(0.2, 0.25, -jamb, jamb, bottom, lintel, CONCRETE); // its back, where the ground there is low
+  for (const side of [-1, 1])
+    box(0.2, 0.9, side < 0 ? -half : jamb, side < 0 ? -jamb : half, bottom, lintel, CONCRETE);
+  const beam = Math.max(lintel + BEAM_M, over + 0.02), top = over + GUARD_M;
+  box(0.2, 0.95, -half, half, lintel, beam, CONCRETE);
+  // As far as the guard walls beside the ramp (bank-walls.mjs).
+  if (top > beam + 0.01) box(0.2, 0.2 + GUARD_WIDE_M, -half - CLEAR_M, half + CLEAR_M, beam, top, CONCRETE);
+  box(0.9, 0.95, -half, half, lintel - 0.1, lintel, INVENTED);
   return solids;
 }

@@ -106,7 +106,7 @@ export function buildDecks({
   for (const stair of stairs) addShell(`stairs:${stair.id}`, [stair.solid, ...stair.walls].map((solid) => ({ ...solid, support: true, through: 2 })));
   for (const mouth of railRamps.mouths) addShell(`rail:${mouth.report.ways[0]}`, mouth.solids);
   for (const front of roadMouths.fronts) addShell(`road:${front.report.ways[0]}`, front.solids);
-  for (const wall of bankWalls) addShell(`bank:${wall.report.way}`, [{ ...wall.solid, support: true, through: 2 }]);
+  for (const wall of bankWalls) addShell(`bank:${wall.report.way}`, [wall.solid, ...wall.guards].map((solid) => ({ ...solid, support: true, through: 2 })));
   // Where a deck is carried on along its road (docs/DECKS.md, Where a deck
   // meets its road), that stretch of the road is drawn as deck, never as
   // ribbon too: the road drawn in its other pieces, each its own entry

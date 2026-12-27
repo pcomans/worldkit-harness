@@ -73,7 +73,7 @@ test("a short bank that starts at a garage's door is walled up to its frame, and
   // A wide ramp too, its door as the planner sets it.
   const wide = { feature: { source_key: "w1", line: [[0, 0], [30, 0]], tags: { highway: "service" } }, road_class: "vehicle", width_m: 8, parts: ribbonParts([[0, 0], [30, 0]], 8, "w1") };
   const height = (x, y) => Math.max(0, x) * 0.15 + (x > 0.99 && x < 4.01 ? 2 * Math.max(0, Math.min(1, Math.abs(y) - 4)) : 0);
-  const [gate] = planVehicleEntrances({ features: [{ source_key: "n1", point: [0, 0], tags: { amenity: "parking_entrance" } }, wide.feature], roads: [wide], buildings: [], openings: [], height, inPlace: () => true });
+  const { gates: [gate] } = planVehicleEntrances({ features: [{ source_key: "n1", point: [0, 0], tags: { amenity: "parking_entrance" } }, wide.feature], roads: [wide], buildings: [{ drawn: [[[[-9, -5], [-1, -5], [-1, 5], [-9, 5]]]] }], openings: [], height, inPlace: () => true });
   assert.equal(plan(height, { roads: [wide], doors: [{ way: "w1", at: gate.middle }] }).length, 2);
   assert.deepEqual(at(5), []); // away from the frame
   assert.deepEqual(plan((x, y) => (x >= 1 && x <= 2 ? bank(2, 1)(x, y) : 0), { doors: [{ way: "w1", at: [0, 0] }] }), []); // a post, no wall
@@ -414,7 +414,7 @@ test("a garage ramp is walled on both sides, round its bend, and its door keeps 
   for (const line of [[[0, 0], [20, 0]], [[20, 0], [0, 0]], CURVED]) {
     const { ramp, height } = rampAt(line);
     const door = { source_key: "n1", point: [0, 0], tags: { amenity: "parking_entrance" } };
-    const [gate] = planVehicleEntrances({ features: [door, ramp.feature], roads: [ramp], buildings: [], openings: [], height, inPlace: () => true });
+    const { gates: [gate] } = planVehicleEntrances({ features: [door, ramp.feature], roads: [ramp], buildings: [], openings: [], height, inPlace: () => true });
     const walls = plan(height, { roads: [ramp], doors: [{ way: "w1", at: gate.middle }], ...inTheWay({ ...none, openings: [gate.footprint] }) });
     assert.deepEqual(walls.map((w) => w.report.side).sort(), ["left", "right"]);
     for (const wall of walls) {
@@ -458,4 +458,27 @@ test("the next ramp, beyond a ridge its guessed width runs over, does not lower 
 test("the mapped walls are those on the ground with a line, not a point", () => {
   const wall = (line, tags) => ({ line, tags: { barrier: "retaining_wall", ...tags } }), line = [[0, 0], [5, 0]];
   assert.deepEqual(mappedWalls([wall(line), wall([[9, 9]]), wall(line, { bridge: "yes" }), { line, tags: { barrier: "fence" } }, { area: [], tags: { barrier: "wall" } }]), [line]);
+});
+
+test("the walls beside a ramp down to an open entrance go on as a guard, and those to a door in a building do not", () => {
+  const { ramp, height, doors: [door] } = rampAt([[0, 0], [20, 0]]);
+  const beside = (open, rest = {}) => plan(height, { roads: [ramp], doors: [{ ...door, open }], ...rest });
+  const walls = beside(true), bare = beside(false);
+  assert.equal(walls.length, 2);
+  assert.deepEqual(walls.map(({ solid }) => solid), bare.map(({ solid }) => solid)); // the wall itself is the same
+  assert.ok(bare.every(({ guards, report }) => guards.length === 0 && !("guard_m" in report)));
+  const lengths = (guards) => guards.map(({ positions }) => positions.map((p) => p[0])).map((x) => Math.max(...x) - Math.min(...x));
+  for (const { guards, footprint, report } of walls) {
+    assert.equal(guards.length, 1);
+    assert.deepEqual([report.guard_m, /guard/u.test(report.invented)], [report.length_m, true]);
+    closed({ solid: guards[0] });
+    assert.ok(Math.abs(lengths(guards)[0] - report.length_m) < 0.01);
+    const y = guards[0].positions.map((p) => p[1]), wide = guards[0].positions.map((p) => Math.abs(p[2]));
+    assert.ok(Math.abs(Math.max(...y) - 4 - 1.05) < 0.1 && Math.min(...y) > 3.5, `${Math.min(...y)} to ${Math.max(...y)}`); // its end goes into the bank with the wall's
+    assert.ok(Math.max(...wide) - Math.min(...wide) < 0.41 && footprint.length === 1);
+  }
+  // A house right behind the wall leaves the guard out, and the wall stays.
+  const left = (rest) => { const wall = beside(true, rest).find((w) => w.report.side === "left"); assert.ok(wall); return lengths(wall.guards); };
+  assert.equal(left({}).length, 1);
+  assert.deepEqual(left({ buildings: [[[[[-5, 3.9], [45, 3.9], [45, 20], [-5, 20]]]]] }), []);
 });

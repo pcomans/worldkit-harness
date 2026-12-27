@@ -145,10 +145,11 @@ export function planStructures({
     tubeOpenings.push(well.opening);
     console.log("subway entrance", well.report);
   }
-  const vehicleEntrances = planVehicleEntrances({
+  const { gates: vehicleEntrances, left: vehicleEntrancesLeft } = planVehicleEntrances({
     features, inPlace, height: groundHeight, roads: all.roads, buildings: allBuildings, openings: tubeOpenings,
   });
   for (const gate of vehicleEntrances) console.log("vehicle entrance", gate.report);
+  for (const end of vehicleEntrancesLeft) console.log("vehicle entrance not built", end);
   const railRamps = planRailRamps({
     features, inPlace, height: groundHeight, roads: all.roads, buildings: allBuildings, openings: [...tubeOpenings, ...vehicleEntrances.map((e) => ({ polygon: e.footprint }))],
   });
@@ -170,7 +171,7 @@ export function planStructures({
   const bankWalls = !graded ? [] : planBankWalls({
     roads: [...all.roads.filter(({ feature: f }) => !f.passage && !belowGround(f.tags) && !structures.ways.has(f.source_key)), ...cuttingRoads(features)],
     height: groundHeight, survey: (x, y) => raster.sampleLonLat(...projection.toLonLat([x, y])), inPlace,
-    doors: vehicleEntrances.map((e) => ({ way: e.report.way, at: e.middle })), deckOver: (p) => deckTop(p) ?? stripTop(p),
+    doors: vehicleEntrances.map((e) => ({ way: e.report.way, at: e.middle, open: e.open })), deckOver: (p) => deckTop(p) ?? stripTop(p),
     ...inTheWay({ features, buildings: allBuildings.map((b) => b.drawn), water: all.areas.filter((a) => a.material === "area_water").map((a) => a.shape),
       pieces: pieces.map((p) => p.ground.footprint), openings: [...tubeOpenings.map((o) => o.polygon), ...[...entrances, ...railRamps.mouths, ...roadMouths.fronts].map((e) => e.footprint), ...vehicleEntrances.map((e) => e.footprint)] }),
   });
@@ -215,6 +216,6 @@ export function planStructures({
 
   return {
     viewOf, materialOf, nearGridM, groundHeight, deckLandmarks, deckPlan, structuresPlanned, structuresOutside, tubesPlanned,
-    tubeOpenings, footUnderpasses, entrances, vehicleEntrances, railRamps, roadMouths, bankWalls, stairs, stairsLeft, facesReplaced,
+    tubeOpenings, footUnderpasses, entrances, vehicleEntrances, vehicleEntrancesLeft, railRamps, roadMouths, bankWalls, stairs, stairsLeft, facesReplaced,
   };
 }

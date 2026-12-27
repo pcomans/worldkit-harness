@@ -5,7 +5,7 @@
 // enough to cover the slope. The ground and the road are not touched.
 import { intersect } from "./booleans.mjs";
 import { STEPS_WIDTH_M, belowGround, classify } from "./classify.mjs";
-import { lineCrossings, ribbonParts } from "./geometry.mjs";
+import { lineCrossings, pointInMultiPolygon, ribbonParts } from "./geometry.mjs";
 import { reach } from "./reach.mjs";
 import { compareSourceKeys, round3 } from "./util.mjs";
 import { BoxIndex } from "./way-geometry.mjs";
@@ -31,7 +31,8 @@ export const BANK_WALLS = Object.freeze({
   evidence_m: 100,
 });
 // Clear of the road's surface, over the bank's crest, and below its foot.
-const CLEAR_M = 0.05, CREST_M = 0.05, FOOT_M = 0.5;
+export const CLEAR_M = 0.05;
+const CREST_M = 0.05, FOOT_M = 0.5;
 // A bank this near an underground garage's door is the side of its ramp, as far
 // along the road as a ramp takes to climb (plan-vehicle-entrances.mjs).
 const DOOR_M = 8, RAMP_M = 30;
@@ -55,7 +56,12 @@ const OWN_ROAD_M = 0.3;
 // now one stand, now the other: this much more counts as a higher bank.
 const HIGHER_M = 0.5;
 // The width of the concrete seen from above; behind it lies ground.
-const COPING_M = 0.4;
+export const COPING_M = 0.4;
+// Beside a ramp down to an entrance in the open, the wall goes on this far
+// over the ground: a guard, as high as people need one.
+export const GUARD_M = 1.05;
+// None where a building stands this near behind it.
+const HOUSED_M = 1;
 // Lengths along a road are summed from where its line starts, so they may differ in their last digits.
 const SUM_M = 1e-6;
 // Towards a free end a wall into a rising bank gets this much less deep in a
@@ -236,14 +242,14 @@ export function inTheWay({ features, buildings, water, pieces, openings }) {
  * multipolygons a wall keeps out of; barriers: the map's walls, which take
  * the place of one here also where they stand inside the road's guessed
  * width; rails: lines it does not cross; doors: the garage doors below the
- * ground ({ way, at }), whose ramps are cut between walls, so there a bank
- * needs no step in the survey; deckOver(p): the top of the bridge deck over a
+ * ground ({ way, at, open: no building over it }), whose ramps are cut between walls, so there a bank
+ * needs no step in the survey, and one to an open entrance carries a guard; deckOver(p): the top of the bridge deck over a
  * point, or null: a survey cannot see the ground under one, so there a bank
  * needs no step either, and is looked for farther out, behind a sidewalk,
  * and its wall ends in the slab. Where two walls want one place, the one that
  * holds the clearly higher bank there has it, or of two alike the one of the way with the
  * lower number. Returns [{ report, footprint, solid (a
- * closed mesh, world axes) }], a wall for each way it runs along, end to end.
+ * closed mesh, world axes), guards (the same, on top of it) }], a wall for each way it runs along, end to end.
  */
 export function planBankWalls({ roads, height, survey, inPlace, buildings = [], obstacles, barriers, rails, doors = [], deckOver = () => null, settings = BANK_WALLS }) {
   const [shapes, walled, railed] = [new BoxIndex(), new BoxIndex(), new BoxIndex()];
@@ -278,7 +284,13 @@ export function planBankWalls({ roads, height, survey, inPlace, buildings = [], 
       });
       const own = (way, k) => way.from_m <= stations[k].s + evidence_m && way.to_m >= stations[k].s - evidence_m;
       // A ramp is cut down to its door: what lies beside it lies on top of its banks.
-      const byRamp = stations.map(({ p }, k) => banks[k]?.up > 0 && doors.some(({ way, at: [x, y] }) => Math.hypot(p[0] - x, p[1] - y) < RAMP_M && road.ways.some((w) => w.key === way && own(w, k))));
+      const rampsAt = stations.map(({ p }, k) => (banks[k]?.up > 0 ? doors.filter(({ way, at: [x, y] }) => Math.hypot(p[0] - x, p[1] - y) < RAMP_M && road.ways.some((w) => w.key === way && own(w, k))) : []));
+      const byRamp = rampsAt.map((near) => near.length > 0);
+      const guarded = (k) => {
+        const start = Math.max(CLEAR_M, banks[k].start), across = [0, 0.25, 0.5, 0.75, 1].map((t) => at(stations[k], start + t * (COPING_M + HOUSED_M)));
+        return rampsAt[k].some((door) => door.open) && deckOver(across[0]) == null
+          && !housed.near(boxOf(across)).some((shape) => across.some((p) => pointInMultiPolygon(p, shape)));
+      };
       const cut = stations.map((_, k) => byDeck[k] || byRamp[k]);
       // A wall's own road is what of it lies near: where the road goes on to may be out of a block's sight.
       const apart = (j, k) => Math.abs(stations[j].s - stations[k].s);
@@ -301,7 +313,7 @@ export function planBankWalls({ roads, height, survey, inPlace, buildings = [], 
         const free = (k) => all.includes(k) || (banks[k] != null && !holds(banks[k], 0.5));
         for (const stretch of unbroken(kept, (j, k) => k === j + 1)) {
           const ends = [[stretch[0], -1], [stretch.at(-1), 1]].filter(([k, on]) => free(k + on) && !framed.includes(stations[k].s)).map(([k]) => stations[k].s);
-          found.push({ road, sign, falls: banks[stretch[0]].up < 0, framed, rows: rowsOf({ at, stations, banks, run: stretch, deckOver, height, ends }) });
+          found.push({ road, sign, falls: banks[stretch[0]].up < 0, framed, rows: rowsOf({ at, stations, banks, run: stretch, deckOver, height, ends }).map((row, m) => ({ ...row, guard: guarded(stretch[m]) })) });
         }
       };
       // One bay of wall, from station a to b, or null where something stands in it.
@@ -450,9 +462,26 @@ function wallOf(bays) {
   for (const [list, k] of [[[0, 1, 2], 0], [[0, 2, 3], 0], [[0, 3, 4], 0], [[2, 1, 0], end], [[3, 2, 0], end], [[4, 3, 0], end]]) face.push((sign > 0 ? list : list.toReversed()).map((v) => k + v));
   // The coping is on the side that is open to the air.
   const [coping, ground] = falls ? [far, near] : [near, far];
+  const guarded = unbroken(rows, (a, b) => a.guard && b.guard).filter((stretch) => stretch.length > 1);
+  const guard_m = round3(guarded.reduce((sum, stretch) => sum + Math.abs(stretch.at(-1).s - stretch[0].s), 0));
   return {
     footprint: [[...inner, ...outer.toReversed()]],
-    report: { way: way.key, side, bank: falls ? "falls" : "rises", length_m: round3(Math.abs(rows.at(-1).s - rows[0].s)), height_m: round3(most(rows.map((row) => row.height))), depth_m: round3(most(rows.map((row) => row.depth))), at: [round3(inner[inner.length >> 1][0]), round3(-inner[inner.length >> 1][1])], invented: "concrete wall over a bank steeper than earth stands" },
+    report: { way: way.key, side, bank: falls ? "falls" : "rises", length_m: round3(Math.abs(rows.at(-1).s - rows[0].s)), height_m: round3(most(rows.map((row) => row.height))), depth_m: round3(most(rows.map((row) => row.depth))), at: [round3(inner[inner.length >> 1][0]), round3(-inner[inner.length >> 1][1])], ...(guard_m ? { guard_m } : {}), invented: `concrete wall over a bank steeper than earth stands${guard_m ? ", and a guard on it" : ""}` },
     solid: { positions, groups: [{ colour: CONCRETE, triangles: face }, { colour: CAP, triangles: coping }, { colour: GROUND, triangles: ground }] },
+    guards: guarded.map((stretch) => guardOf(stretch, sign)),
   };
+}
+
+// The guard on a wall: its coping, carried on over the ground.
+function guardOf(rows, sign) {
+  const positions = rows.flatMap(({ inner, seam, crest }) => [[inner, crest], [inner, crest + GUARD_M], [seam, crest + GUARD_M], [seam, crest]]
+    .map(([[x, y], h]) => [x, h, -y].map((v) => Math.round(v * 10000) / 10000)));
+  const face = [], cap = [], out = (list, a, b, c) => list.push(sign > 0 ? [a, b, c] : [a, c, b]);
+  for (let k = 0; k + 4 < positions.length; k += 4) for (let j = 0; j < 4; j += 1) {
+    const [a, b] = [k + j, k + ((j + 1) % 4)];
+    for (const [p, q, r] of [[a, a + 4, b + 4], [a, b + 4, b]]) out(j === 1 ? cap : face, p, q, r);
+  }
+  const end = positions.length - 4;
+  for (const [p, q, r] of [[0, 1, 2], [0, 2, 3], [end + 2, end + 1, end], [end + 3, end + 2, end]]) out(face, p, q, r);
+  return { positions, groups: [{ colour: CONCRETE, triangles: face }, { colour: CAP, triangles: cap }] };
 }

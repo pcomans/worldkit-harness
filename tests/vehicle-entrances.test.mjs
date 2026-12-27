@@ -5,12 +5,20 @@ import { closedSolidFaults } from "../pipeline/lib/solid-checks.mjs";
 
 const door = { source_key: "n1", point: [0, 0], tags: { amenity: "parking_entrance" } };
 const lane = { source_key: "w2", line: [[20, 0], [0, 0]], tags: { highway: "service", oneway: "yes" } };
-function plan(node = door, way = lane, extra = {}, more = []) {
-  return planVehicleEntrances({
-    features: [node, way, ...more], roads: [{ feature: way, road_class: "vehicle", width_m: 5 }],
-    buildings: [], openings: [], height: (x, y) => x * 0.15 + y * 0.03, inPlace: () => true, ...extra,
-  });
+// A building over the entrance, a metre behind the road's end.
+const house = { drawn: [[[[-9, -4], [-1, -4], [-1, 4], [-9, 4]]]] };
+const planned = (node = door, way = lane, extra = {}, more = []) => planVehicleEntrances({
+  features: [node, way, ...more], roads: [{ feature: way, road_class: "vehicle", width_m: 5 }],
+  buildings: [], openings: [], height: (x, y) => x * 0.15 + y * 0.03, inPlace: () => true, ...extra,
+});
+function plan(node, way, { buildings = [], ...extra } = {}, more) {
+  const { gates, left } = planned(node, way, { ...extra, buildings: [house, ...buildings] }, more);
+  assert.deepEqual([left, gates.filter((gate) => gate.open)], [[], []]);
+  return gates;
 }
+const closed = ({ solids }) => {
+  for (const s of solids) assert.deepEqual(closedSolidFaults({ positions: s.positions, triangles: s.groups.flatMap((g) => g.triangles) }), []);
+};
 
 test("a closed door spans the low end of either lane direction and leaves the approach clear", () => {
   const [gate] = plan();
@@ -106,4 +114,55 @@ test("a cliff under a gentle rise, a hill further on and a gently climbing stree
   const way = { ...lane, line: [[60, 0], [1, 0], [0, 0]] };
   for (const height of [(x) => Math.min(6, 2 * x) + 0.01 * x, (x) => 0.06 * Math.max(0, x - 30), (x) => 0.03 * x]) assert.deepEqual(plan(door, way, { height }), []);
   assert.equal(plan(door, way, { height: (x) => Math.min(3, 0.15 * x) }).length, 1);
+});
+
+// A ramp that comes down 3 m to its end; the ground behind stands `deep` over it.
+const cutInto = (deep) => (x) => (x < 0 ? deep : x * 0.15);
+const heights = (solid) => [Math.min(...solid.positions.map((p) => p[1])), Math.max(...solid.positions.map((p) => p[1]))];
+const coloured = (gate, colour) => gate.solids.filter((s) => s.groups.some((g) => `#${g.colour.map((v) => v.toString(16).padStart(2, "0")).join("")}` === colour));
+
+test("with no building over it a ramp ends in a dark opening under a guard wall, not in a door", () => {
+  for (const [deep, opening] of [[5, 2.65], [2.6, 2.35 - 0.1425], [1.5, 2.1]]) {
+    const { gates: [gate, ...rest], left } = planned(door, lane, { height: cutInto(deep) });
+    assert.deepEqual([gate.open, rest.length, left], [true, 0, []]);
+    closed(gate);
+    assert.equal(coloured(gate, "#515c65").length + coloured(gate, "#303a42").length, 0, "a roller door in the open");
+    assert.ok(Math.abs(gate.report.opening_m - opening) < 0.002, `${deep}: ${gate.report.opening_m}`);
+    assert.ok(Math.abs(heights(coloured(gate, "#16191b")[0])[1] - 0.95 * 0.15 - gate.report.opening_m) < 0.002);
+    assert.match(gate.report.invented, /dark opening/u);
+    // The beam goes up to the ground behind, and on over it as high as a guard: no more.
+    assert.ok(Math.abs(Math.max(...gate.solids.map((s) => heights(s)[1])) - (deep + 1.05)) < 1e-3);
+  }
+});
+
+test("a building within 2 m behind the entrance stands over it, one farther off does not", () => {
+  const behind = (m) => ({ drawn: [[[[-20, -4], [-m, -4], [-m, 4], [-20, 4]]]] });
+  const openAt = (m) => planned(door, lane, { height: cutInto(3), buildings: [behind(m)] }).gates.map((g) => g.open);
+  assert.deepEqual([openAt(1.5), openAt(3)], [[false], [true]]);
+  // Nor does a neighbour whose side wall only reaches into the road's guessed width behind its end.
+  const beside = { drawn: [[[[-3, 2.4], [0.1, 2.4], [0.1, 8], [-3, 8]]]] };
+  assert.deepEqual(planned(door, lane, { height: cutInto(3), buildings: [beside] }).gates.map((g) => g.open), [true]);
+});
+
+test("where the ground behind is too low for an opening nothing is drawn, and the entrance is listed", () => {
+  const { gates, left } = planned(door, lane, { height: cutInto(1.2) });
+  assert.deepEqual([gates, left.map(({ entrance, way }) => [entrance, way])], [[], [["n1", "w2"]]]);
+  assert.match(left[0].why, /too low for an opening/u);
+});
+
+test("the guard stands on the ground right behind the opening, not on a hill farther back", () => {
+  const { gates: [gate] } = planned(door, lane, { height: (x) => (x < 0 ? 3 - 0.5 * x : x * 0.15) });
+  assert.ok(Math.abs(Math.max(...gate.solids.map((s) => heights(s)[1])) - (3.5 + 1.05)) < 1e-3);
+});
+
+test("a bank that starts at the road's very edge does not lift the ramp's foot", () => {
+  const { gates: [gate], left } = planned(door, lane, { height: (x, y) => (x < 0 || Math.abs(y) >= 2.5 ? 4 : x * 0.15) });
+  assert.deepEqual([gate?.report.opening_m, left], [2.65, []]);
+});
+
+test("from behind, an opening on low ground shows concrete and not its dark inside", () => {
+  const { gates: [gate] } = planned(door, lane, { height: cutInto(1.5) });
+  const back = (solid) => Math.min(...solid.positions.map((p) => p[0]));
+  assert.ok(back(coloured(gate, "#16191b")[0]) > Math.min(...gate.solids.map(back)));
+  assert.ok(coloured(gate, "#b3afa6").some((s) => back(s) < 0.21 && heights(s)[0] < 1 && Math.max(...s.positions.map((p) => p[2])) > 1.5 && Math.min(...s.positions.map((p) => p[2])) < -1.5));
 });

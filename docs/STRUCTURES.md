@@ -328,7 +328,7 @@ material and shares the ground mesh used for collision and validation.
 If wall placement runs, it receives the cut as a protected opening,
 just as it does for a tunnel portal.
 
-## Closed vehicle entrances
+## Vehicle entrances
 
 During building, after road grading, the structure step looks for an
 OSM `amenity=parking_entrance` or a basement `entrance=service` at the
@@ -344,22 +344,33 @@ segment says nothing about the ramp. The door faces the road's direction
 The road already supplies the ramp, grade and collision. Nothing cuts,
 lowers or repaves it. If the survey misses a mapped basement descent,
 the door still sits on the built road and the slope remains missing.
-The wall resolver has no role in placement. The roller door and concrete
-frame are closed solids with world collision at T0–T2, clipped like a
+The wall resolver has no role in placement. What is drawn there is made of
+closed solids with world collision at T0–T2, clipped like a
 portal. The orange strip marks the invented geometry. The build lists
 the endpoint, way, sampled drop and invented parts in `todo.json` under
 `vehicle_entrances`. There is no underground interior.
 
-A ramp dug below the street ends at a wall as high as the street behind
-it: the concrete over the door reaches the highest ground known up to half
-the road's width and 2 m behind the door.
+Where a building stands within 2 m behind the middle 3 m of the entrance, it gets a closed
+roller door in a concrete frame. A ramp dug below the street ends at a wall
+as high as the street behind it: the concrete over the door reaches the
+highest ground known up to half the road's width and 2 m behind the door.
+
+With no building over it, a door would stand in the middle of the paving.
+Dated street photos of such ramps show a dark opening under a concrete
+beam, and low concrete walls round the ramp that keep people from falling
+in. So it gets a dark opening, 2.65 m high, or as low as 2.1 m where less
+fits under the ground right behind it, and its beam goes on 1.05 m over that ground as
+a guard. The walls beside the ramp carry the same guard. Where the highest ground
+behind stands less than 1.3 m over the ramp's foot, not even 2.1 m and the beam
+fit under a guard: nothing is drawn, and the entrance is
+listed in `todo.json` under `vehicle_entrances_left_out`, with why.
 
 The frame occupies the last metre of the road. A building at the edge
 can trim a jamb if at least 1.5 m remains on each side of the centre.
 Skip shared nodes, passages, bridges and conflicts with other roads,
 buildings, openings or already placed doors.
 
-The banks beside its ramp are walled as any road's are (A wall beside a road).
+The banks beside its ramp are walled as any road's are ([A wall beside a road](#a-wall-beside-a-road)).
 
 ## The roads it bears
 
@@ -645,6 +656,8 @@ and as low as what of the bank it still covers. Against a garage's door, another
 Within 30 m of the door a sidewalk, a lane or a path on top of the bank does not stop the wall, nor does a
 building that stands on top of the bank behind its face. The wall ends just under what it holds up. A bank under 1 m,
 or one that rises less than 45° anywhere, gets none beside a ramp either.
+Beside a ramp to an entrance with no building over it, the wall's coping goes on 1.05 m over the ground as a guard,
+but not under a deck or within 1 m of a building behind it.
 Nor does one where the road passes under a bridge deck with at least 3 m
 between the road and the deck's top, or within 20 m along the road from there: a survey from the
 air cannot see the ground under a deck, so its slope there is a guess, and a
@@ -658,6 +671,6 @@ it ends inside the slab. The same goes for a railway in a cutting.
 
 The wall is inferred: the survey shows the drop, not what holds it. Each is
 listed in `todo.json` (`bank_walls`: its way, the side of it, where, its
-length, height and depth). Neither the road nor the ground is changed.
+length, height and depth, and as `guard_m` how much of it carries a guard). Neither the road nor the ground is changed.
 Where the survey's laser hit level ground on both sides of the drop, the wall is
 [one the map lacks](MAPPED_WALLS.md#a-wall-the-map-lacks) instead, which takes the place of one here as a mapped wall does.
