@@ -19,7 +19,7 @@ import { crc32, deflateSync } from "node:zlib";
 import { MeshoptEncoder } from "meshoptimizer";
 
 import { GltfWriter } from "./glb-writer.mjs";
-import { MASK_SIZE, WATER_MASK_CLASS, WATER_MASK_SAMPLER, WATER_MASK_TEXTURE, checkMaskValues, isGlass, isVertexColoured, parseGlb, readSubtree, readTile } from "./glb-read.mjs";
+import { MASK_SIZE, WATER_MASK_CLASS, WATER_MASK_SAMPLER, WATER_MASK_TEXTURE, checkMaskValues, isFenceSheet, isGlass, isVertexColoured, parseGlb, readSubtree, readTile } from "./glb-read.mjs";
 import { WGS84 } from "./projection.mjs";
 import { BAND_ROWS, T_LEVELS, inBand, contentUri, parentTile, subtreeUri, tileBounds, tileId, tileSizeM, childTiles } from "./quad-grid.mjs";
 
@@ -50,7 +50,7 @@ function checkObjects(objects, where) {
   });
 }
 
-export const FORMAT_VERSION = 9;
+export const FORMAT_VERSION = 10;
 const Q_MAX = 65535;
 const FLAT_STEP = 2 ** -16;
 const DEG = Math.PI / 180;
@@ -409,11 +409,11 @@ export function tileGlb(stageTile, { L, x, y, rectMm, projection, materials }) {
           indices[3 * j + c] = at;
         }
       });
-      // The player reads the two end faces of each chain-link span. Remap
+      // The player reads the two end faces of each fence sheet. Remap
       // vertices as usual, but leave its twelve triangles in box order.
-      const chainLink = materialKeys.get(mkey).name === "fence_chain_link";
-      if (chainLink && (kind !== "barriers_fence" || indices.length % 36)) throw new Error(`${where}: chain-link requires complete fence boxes`);
-      const [remap, unique] = MeshoptEncoder.reorderMesh(indices, !chainLink, true);
+      const sheet = isFenceSheet(materialKeys.get(mkey).name);
+      if (sheet && (kind !== "barriers_fence" || indices.length % 36)) throw new Error(`${where}: chain-link requires complete fence boxes`);
+      const [remap, unique] = MeshoptEncoder.reorderMesh(indices, !sheet, true);
       const order = new Array(unique);
       const keys = new Array(unique);
       for (let i = 0; i < verts.length; i += 1) {

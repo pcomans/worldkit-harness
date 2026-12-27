@@ -224,23 +224,25 @@ impl Model {
 
 /// The ground's materials, and the street maps on their way to them.
 struct Maps {
+    atlas: Handle<Image>,
     colours: Handle<Image>,
     relief: Handle<Image>,
     /// Ground with a street map has its own material; all other ground of a kind shares one.
     known: HashMap<(Option<TileId>, String), AssetId<Ground>>,
-    /// Ground drawn without its map until both pictures are here. Only its material keeps them after that.
+    /// Ground drawn without its map until all pictures are here. Only its material keeps them after that.
     coming: Vec<Coming>,
 }
 
 struct Coming {
     ground: AssetId<Ground>,
     tile: TileId,
-    /// Both pictures were here a frame ago, so that the renderer has them.
+    /// All pictures were here a frame ago, so that the renderer has them.
     here: bool,
     /// One could not be fetched: its tile is shown without paint while it is asked for again.
     failed: bool,
     paint: Handle<Image>,
     direction: Handle<Image>,
+    detail: Handle<Image>,
 }
 
 impl Maps {
@@ -287,6 +289,7 @@ impl Maps {
                 failed: false,
                 paint: server.load(object(&map.paint, PAINT)),
                 direction: server.load(object(&map.direction, DIRECTION)),
+                detail: server.load(object(&map.detail, DETAIL)),
             });
         }
         Some(made)
@@ -294,11 +297,12 @@ impl Maps {
 
     /// Lays the maps that have arrived on their ground.
     fn lay(&mut self, grounds: &mut Assets<Ground>, server: &AssetServer) {
+        let atlas = &self.atlas;
         self.coming.retain_mut(|c| {
             if !grounds.contains(c.ground) {
                 return false;
             }
-            let states = [&c.paint, &c.direction].map(|h| server.load_state(h));
+            let states = [&c.paint, &c.direction, &c.detail, atlas].map(|h| server.load_state(h));
             let failed = states.iter().any(|s| s.is_failed());
             if failed && !c.failed {
                 error!(
@@ -313,6 +317,11 @@ impl Maps {
             if let Some(mut ground) = grounds.get_mut(c.ground) {
                 ground.extension.paint = Some(c.paint.clone());
                 ground.extension.direction = Some(c.direction.clone());
+                // Reuse two otherwise idle StandardMaterial bindings so the ground
+                // still fits WebGPU's minimum sampled-texture limit. The shader
+                // replaces the base colour and the material emits no light.
+                ground.base.emissive_texture = Some(c.detail.clone());
+                ground.base.base_color_texture = Some(atlas.clone());
                 ground.extension.about.mapped = 1;
             }
             false
@@ -366,6 +375,7 @@ impl Study {
 /// What the pictures of a street map are called when they are asked for. They are read here and not by
 /// Bevy's own reader, which would forget how when it loads one again (texture.rs asks for it).
 pub const PAINT: &str = "paint";
+pub const DETAIL: &str = "detail";
 pub const DIRECTION: &str = "direction";
 
 #[derive(TypePath)]
@@ -380,6 +390,13 @@ impl AssetLoader for Painted {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).await?;
         let usage = RenderAssetUsages::RENDER_WORLD;
+        if ctx.path().get_full_extension().as_deref() == Some(DETAIL) {
+            let img = image::load_from_memory(&bytes)?;
+            if img.as_rgba8().is_none() || img.width() != 256 || img.height() != 256 {
+                return Err(format!("{}: expected a 256 by 256 RGBA street detail map", ctx.path()).into());
+            }
+            return Ok(Image::from_dynamic(img, false, usage));
+        }
         if ctx.path().get_full_extension().as_deref() == Some(DIRECTION) {
             return Ok(Image::from_dynamic(image::load_from_memory(&bytes)?, false, usage));
         }
@@ -395,7 +412,7 @@ impl AssetLoader for Painted {
     }
 
     fn extensions(&self) -> &[&str] {
-        &[PAINT, DIRECTION]
+        &[PAINT, DIRECTION, DETAIL]
     }
 }
 
@@ -738,6 +755,7 @@ impl Study {
             wells,
             water,
             maps: Maps {
+                atlas: finishes.street_atlas(),
                 colours,
                 relief,
                 known: default(),
@@ -748,13 +766,20 @@ impl Study {
             models,
             paints: CAR_COLOURS
                 .iter()
-                .map(|(_, [r, g, b])| {
+                .enumerate()
+                .map(|(index, (_, [r, g, b]))| {
                     materials.add(finishes.tint(
                         "paint",
                         StandardMaterial {
                             base_color: Color::linear_rgb(*r, *g, *b),
-                            perceptual_roughness: 0.42,
-                            reflectance: 0.35,
+                            // White and black enamel, graphite and silver flake, tinted metallics.
+                            metallic: match index {
+                                0 | 1 => 0.,
+                                2 | 3 => 0.48,
+                                _ => 0.28,
+                            },
+                            perceptual_roughness: 0.31,
+                            reflectance: 0.45,
                             ..default()
                         },
                     ))
@@ -874,6 +899,7 @@ fn arrive(
                 let finish = match group.as_ref() {
                     "paint" | "paint_dark" | "frame" | "band" | "cabinet" | "green" => "paint",
                     "glass" | "windshield" | "screen" => "glass",
+                    "black" | "rubber" if name.ends_with("-wheel") => "tyre",
                     "black" | "rubber" => "rubber",
                     "bright" | "alloy" | "steel" | "lock" | "back" => "zinc",
                     "concrete" => "mineral",
@@ -888,8 +914,10 @@ fn arrive(
                 };
                 let coloured = own == p.material.as_ref();
                 crate::finish::project(&mut mesh);
-                if coloured && name.starts_with("car-") {
-                    crate::car::road_spray(&mut mesh);
+                if name.ends_with("-wheel") {
+                    crate::car::wheel_finish(&mut mesh, finish == "tyre");
+                } else if coloured && name.starts_with("car-") {
+                    crate::car::road_spray(&mut mesh, name);
                 }
                 let material = materials.add(finishes.tint(finish, material));
                 parts.push((geometry.add(mesh), material, coloured));
@@ -1243,6 +1271,7 @@ mod tests {
         app.finish();
         app.cleanup();
         let mut maps = Maps {
+            atlas: app.world().resource::<AssetServer>().load(object("shared", DETAIL)),
             colours: default(),
             relief: default(),
             known: default(),
@@ -1253,6 +1282,7 @@ mod tests {
         let map = StreetMap {
             paint: "a".into(),
             direction: "b".into(),
+            detail: "c".into(),
         };
         let ground = maps
             .ground(&mut grounds, &server, HERE, Some(&map), "road_vehicle")
@@ -1273,6 +1303,20 @@ mod tests {
         panic!("the maps never settled");
     }
 
+    fn detail_map() -> Vec<u8> {
+        let mut out = std::io::Cursor::new(vec![]);
+        image::write_buffer_with_format(
+            &mut out,
+            &vec![0; 256 * 256 * 4],
+            256,
+            256,
+            image::ColorType::Rgba8,
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+        out.into_inner()
+    }
+
     fn picture(colour: image::ColorType, format: image::ImageFormat) -> Vec<u8> {
         let mut out = std::io::Cursor::new(vec![]);
         let texels = vec![128; 16 * colour.bytes_per_pixel() as usize];
@@ -1282,11 +1326,17 @@ mod tests {
 
     /// Whether the renderer would wait for a picture before it draws this ground, and whether it has paint.
     fn drawn(app: &App, ground: &Handle<Ground>) -> (bool, bool) {
-        let street = &app.world().resource::<Assets<Ground>>().get(ground).unwrap().extension;
+        let material = app.world().resource::<Assets<Ground>>().get(ground).unwrap();
+        let street = &material.extension;
         let images = app.world().resource::<Assets<Image>>();
-        let waits = [&street.paint, &street.direction]
-            .iter()
-            .any(|i| i.as_ref().is_some_and(|i| !images.contains(i)));
+        let waits = [
+            &street.paint,
+            &street.direction,
+            &material.base.emissive_texture,
+            &material.base.base_color_texture,
+        ]
+        .iter()
+        .any(|i| i.as_ref().is_some_and(|i| !images.contains(i)));
         (waits, street.about.mapped == 1)
     }
 
@@ -1304,7 +1354,12 @@ mod tests {
             picture(image::ColorType::Rgba8, image::ImageFormat::WebP),
             picture(image::ColorType::L8, image::ImageFormat::Png),
         );
-        let (mut app, _, mut maps, ground) = mapped(&[("a.paint", paint), ("b.direction", direction)]);
+        let (mut app, _, mut maps, ground) = mapped(&[
+            ("a.paint", paint),
+            ("b.direction", direction),
+            ("c.detail", detail_map()),
+            ("shared.detail", detail_map()),
+        ]);
         assert_eq!(drawn(&app, &ground), (false, false), "without paint, and at once");
         settle(&mut app, &mut maps, |m| m.coming.is_empty());
         assert_eq!(drawn(&app, &ground), (false, true));
@@ -1315,8 +1370,8 @@ mod tests {
         }
         assert_eq!(
             app.world().resource::<Assets<Image>>().len(),
-            before - 2,
-            "both maps are let go"
+            before - 3,
+            "all maps are let go"
         );
     }
 
@@ -1327,12 +1382,24 @@ mod tests {
         for files in [
             vec![("a.paint", b"no picture".to_vec()), ("b.direction", direction.clone())],
             vec![("a.paint", paint.clone())],
+            vec![
+                ("a.paint", paint.clone()),
+                ("b.direction", direction.clone()),
+                ("c.detail", detail_map()),
+            ],
+            vec![
+                ("a.paint", paint.clone()),
+                ("b.direction", direction.clone()),
+                ("c.detail", direction.clone()),
+            ],
         ] {
             let (mut app, dir, mut maps, ground) = mapped(&files);
             settle(&mut app, &mut maps, |m| m.coming[0].failed);
             assert_eq!(drawn(&app, &ground), (false, false));
             dir.insert_asset("a.paint".as_ref(), paint.clone());
             dir.insert_asset("b.direction".as_ref(), direction.clone());
+            dir.insert_asset("c.detail".as_ref(), detail_map());
+            dir.insert_asset("shared.detail".as_ref(), detail_map());
             settle(&mut app, &mut maps, |m| m.coming.is_empty());
             assert_eq!(drawn(&app, &ground), (false, true));
             let street = &app.world().resource::<Assets<Ground>>().get(&ground).unwrap().extension;

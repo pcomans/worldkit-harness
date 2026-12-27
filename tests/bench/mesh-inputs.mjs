@@ -3,7 +3,7 @@ import { digest } from "../../pipeline/lib/file-inventory.mjs";
 export { meshInputs } from "../../pipeline/lib/mesh-inputs.mjs";
 
 export function captureSlice(source) {
-  if (digest(source)!=="32ba95d2d91fa6c7463ce0e70fbf9c4a6ebe71cc6c87f48d8fd96bb4a8e40818")
+  if (digest(source)!=="b3c2a771ba1c4f69f1f7e036104a8390b9da110b855d23d857c980cca7440978")
     throw Error("Review slice.mjs mesh inputs before profiling");
   return source;
 }

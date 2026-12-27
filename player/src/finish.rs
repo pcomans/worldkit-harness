@@ -14,7 +14,7 @@ impl Finishes {
         let mut sets = bevy::platform::collections::HashMap::default();
         for name in [
             "concrete", "wall", "hedge", "fence", "zinc", "wire", "paint", "glass", "rubber", "polymer", "wood",
-            "grass", "lens", "mineral", "bark", "cloth", "skin",
+            "grass", "lens", "mineral", "bark", "cloth", "skin", "screen", "barbed", "banner", "street", "tyre",
         ] {
             let id = format!("finish.{name}");
             let set = release
@@ -30,6 +30,11 @@ impl Finishes {
             server: server.clone(),
             sets,
         })
+    }
+
+    pub fn street_atlas(&self) -> Handle<Image> {
+        self.server
+            .load(object(&self.sets["street"].maps.basecolor, crate::texture::MAP))
     }
 
     /// A model's own paint or vertex colours modulate a neutral detail map.
@@ -60,18 +65,24 @@ impl Finishes {
     }
 
     pub fn surface(&self, name: &str, mut paint: StandardMaterial) -> StandardMaterial {
+        use crate::tile::fence;
         let finish = match name {
             "wall" => "wall",
             "retaining_wall" => "concrete",
             "hedge" => "hedge",
             "fence" => "fence",
-            crate::tile::fence::WIRE => {
-                paint.alpha_mode = AlphaMode::Blend;
+            fence::WIRE | fence::BARBED | fence::SCREEN | fence::BANNER => {
+                if name != fence::BANNER {
+                    paint.alpha_mode = AlphaMode::Blend;
+                }
+                if matches!(name, fence::SCREEN | fence::BANNER) {
+                    paint.metallic = 0.;
+                }
                 paint.cull_mode = None;
                 paint.double_sided = true;
-                "wire"
+                if name == fence::WIRE { "wire" } else { name }
             }
-            "guard_rail" | "fence_chain_link" => return self.tint("zinc", paint),
+            n if n == "guard_rail" || fence::sheet(n).is_some() => return self.tint("zinc", paint),
             "glass" | "glass_clear" => return self.tint("glass", paint),
             "piece" => {
                 return self.tint(

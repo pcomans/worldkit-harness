@@ -278,6 +278,8 @@ fn get_in_or_out(
                     "paint",
                     StandardMaterial {
                         base_color: Color::linear_rgb(0.23, 0.012, 0.012),
+                        metallic: 0.28,
+                        perceptual_roughness: 0.31,
                         ..default()
                     },
                 ));
@@ -292,19 +294,70 @@ fn get_in_or_out(
     commands.entity(person).insert(ColliderDisabled);
 }
 
-/// Road dust builds up along the sills. The finer spray and flakes are in the world's paint maps.
-pub fn road_spray(mesh: &mut Mesh) {
+/// Wheel centres are model specific. Ahead is -Z, so each fan of spray
+/// trails its axle towards the rear. The world's paint carries fine droplets.
+pub fn road_spray(mesh: &mut Mesh, model: &str) {
+    let shape = KINDS
+        .iter()
+        .find(|(name, _)| model == *name || model.strip_prefix(*name).is_some_and(|s| s.starts_with('-')))
+        .expect("known car")
+        .1;
     let Some(bevy::mesh::VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
-        return;
+        panic!("car body has no positions")
     };
     let colours: Vec<_> = points
         .iter()
-        .map(|[_, height, z]| {
-            let dirt = ((0.72 - height) / 0.55).clamp(0., 1.) * (0.72 + 0.28 * (z * 3.5).cos());
-            [1. - 0.20 * dirt, 1. - 0.28 * dirt, 1. - 0.37 * dirt, 1.]
+        .map(|&[x, height, z]| {
+            let sill = ((0.68 - height) / 0.54).clamp(0., 1.);
+            let side = (x.abs() / shape.side).min(1.);
+            let plume = |axle: f32| {
+                let behind = (z - axle) / shape.wheel;
+                let rise = height / shape.wheel - 1.15;
+                (-0.38_f32 * (behind - 1.2).powi(2) - 0.8 * rise * rise).exp()
+            };
+            let dust = 0.67 * sill + 0.68 * side * plume(shape.front).max(plume(shape.rear));
+            [1. - 0.23 * dust, 1. - 0.31 * dust, 1. - 0.41 * dust, 1.]
         })
         .collect();
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+}
+
+/// The separate rolling wheels turn about X. Map tread around the circumference
+/// with an integral number of repeats and darken the recesses behind the spokes.
+pub fn wheel_finish(mesh: &mut Mesh, tyre: bool) {
+    if tyre {
+        mesh.duplicate_vertices();
+    }
+    let Some(bevy::mesh::VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
+        panic!("wheel has no positions")
+    };
+    if tyre {
+        const WRAP: f32 = 8. * 0.28;
+        let mut uv: Vec<_> = points
+            .iter()
+            .map(|&[x, y, z]| [x + 0.14, y.atan2(z) * (WRAP / std::f32::consts::TAU)])
+            .collect();
+        // Unwrap the triangles crossing the cut at +/- pi.
+        for tri in uv.chunks_exact_mut(3) {
+            if tri.iter().any(|v| (v[1] - tri[0][1]).abs() > WRAP * 0.5) {
+                for v in tri {
+                    if v[1] < 0. {
+                        v[1] += WRAP;
+                    }
+                }
+            }
+        }
+        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+    } else {
+        let tint: Vec<_> = points
+            .iter()
+            .map(|&[x, y, z]| {
+                let dust = (1. - x.abs() / 0.11).clamp(0., 1.) * (1. - 2. * y.hypot(z)).clamp(0., 1.);
+                [1. - 0.53 * dust, 1. - 0.63 * dust, 1. - 0.72 * dust, 1.]
+            })
+            .collect();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, tint);
+    }
 }
 
 #[derive(Component)]

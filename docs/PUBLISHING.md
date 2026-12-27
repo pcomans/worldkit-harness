@@ -213,6 +213,9 @@ Keep the existing session open to confirm it remains on its original ID.
 
 Each sparse page contains its subtree availability bytes, child page
 hashes, and tile and street map entries keyed by [grid address](WORLD.md).
+A painted tile's street entry has three object hashes, `paint` (WebP),
+`direction` (PNG) and `detail` (RGBA PNG). The shared artwork for the
+detail map lives in the world's `finish.street` swatch.
 Each tile names its own dependencies. Changing a single level-18 tile changes that object
 and its three index pages. The new manifest and channel bring the total to
 six writes when other files stay identical. A geometry change can also

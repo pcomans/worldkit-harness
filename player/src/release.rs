@@ -483,6 +483,7 @@ pub struct StreetLists {
 pub struct StreetMap {
     pub paint: String,
     pub direction: String,
+    pub detail: String,
 }
 
 #[derive(Default, TypePath)]
@@ -540,9 +541,9 @@ impl AssetLoader for ReleaseLoader {
         }
         let library = serde_json::from_slice(&ctx.read_asset_bytes(object(&manifest.library, "json")).await?)?;
         let world: World = serde_json::from_value(tileset["metadata"]["properties"].clone())?;
-        if world.format_version != 9 {
+        if world.format_version != 10 {
             return Err(format!(
-                "the world is format {}: this player reads format 9",
+                "the world is format {}: this player reads format 10",
                 world.format_version
             )
             .into());

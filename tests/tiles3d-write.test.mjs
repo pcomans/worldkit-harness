@@ -1,4 +1,4 @@
-// The build's tile writer, version 9 (docs/TILES3D_FORMAT.md): a tile's GLB
+// The build's tile writer, version 10 (docs/TILES3D_FORMAT.md): a tile's GLB
 // from its stage tile, the world tree's tileset.json and subtrees, and the
 // shared-side check. Read back with the build's own reader
 // (pipeline/lib/glb-read.mjs). Made-up tiles only: no real place.
@@ -100,14 +100,14 @@ function assertNear(mesh, sources, rect, l = L, y = Y) {
 }
 const write = (tile, at = { L, x: X, y: Y, rectMm: RECT }) => tileGlb(tile, { ...at, projection, materials: MATERIALS });
 
-test("only mapped chain-link changes finish, keeping the barrier boxes and their collision at a cut", async () => {
+test("mapped wire, screens and banners change finish, keeping the barrier boxes and their collision at a cut", async () => {
   const { classify } = await import("../pipeline/lib/classify.mjs");
   const { quarterBarriers } = await import("../pipeline/lib/slice.mjs");
   const { FAR_LEVELS, farBarrier } = await import("../pipeline/lib/far-levels.mjs");
   const { tileStage } = await import("../pipeline/lib/tile-meshes.mjs");
   const line = [[-80, 0, 4], [0, 0, 5], [9, 3, 5]];
   function build(fence_type, level) {
-    const fences = [fence_type, "wood", "screened_chainlink", undefined].map((type, i) => ({
+    const fences = [fence_type, "wood", "screened_chainlink", "barbed_wire", "banner", undefined].map((type, i) => ({
       ...classify({ tags: { barrier: "fence", fence_type: type }, line }),
       source_key: "w" + i,
       runs: [{ height_m: 1.6, line: line.map(([x, y, h]) => [x, y + 4 * i, h]) }],
@@ -119,7 +119,8 @@ test("only mapped chain-link changes finish, keeping the barrier boxes and their
   }
   for (const level of [0, 1, 2]) {
     const stage = build("chain_link", level);
-    assert.deepEqual(stage.parts.map(p => p.feature), ["fence_chain_link", "fence_chain_link", ...Array(6).fill("fence")]);
+    assert.deepEqual(stage.parts.map(p => p.feature),
+      ["fence_chain_link", "fence", "fence_screened", "fence_barbed", "fence_banner", "fence"].flatMap(f => [f, f]));
     assert.deepEqual(stage.collision, build(undefined, level).collision);
   }
   const read = type => readTile(write(build(type, 0)), { L, x: X, y: Y });
@@ -402,7 +403,7 @@ test("the world tree: tileset.json with two roots, subtrees at L0, L7, L14, cont
   writeWorld({ out, tiles, metadata: META });
   const ts = JSON.parse(readFileSync(join(out, "tileset.json"), "utf8"));
   assert.equal(ts.asset.version, "1.1");
-  assert.equal(ts.metadata.properties.format_version, 9);
+  assert.equal(ts.metadata.properties.format_version, 10);
   assert.deepEqual(ts.metadata.properties.starts_name, ["a"]);
   assert.equal(ts.root.children.length, 2);
   assert.equal(ts.root.children[1].content.uri, "e/t/{level}/{x}/{y}.glb");

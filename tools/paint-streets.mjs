@@ -25,6 +25,7 @@ export function checkPaint(out, kit) {
   for (const tile of tiles) {
     check(out, tile + ".webp");
     check(out, tile + ".dir.png");
+    check(out, tile + ".detail.png");
   }
   for (const kind of new Set(objects.map(o => o.kind))) {
     check(kit, `models/${kind}.glb`);

@@ -2,6 +2,11 @@
 // grass or soil, and on asphalt the tile's street map of paint and wear.
 // It never moves an edge: what is road and what is sidewalk is the mesh's to say.
 
+import bevy_pbr::render::pbr_bindings;
+@if(SCREEN_SPACE_AMBIENT_OCCLUSION)
+import bevy_pbr::render::mesh_view_bindings::{screen_space_ambient_occlusion_texture, view};
+@if(SCREEN_SPACE_AMBIENT_OCCLUSION)
+import bevy_pbr::ssao::utils::ssao_multibounce;
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
 @if(PREPASS_PIPELINE)
 import bevy_pbr::{
@@ -82,6 +87,43 @@ fn stone(at: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     return mix(near, textureSampleGrad(colour_layers, ground_sampler, at / far, 5u, dx / far, dy / far), 0.45);
 }
 
+// Across the lane, along the lane, in metres. Same order as details.py.
+const STAMPS = array<vec2<f32>, 12>(
+    vec2(0.84, 0.84), vec2(0.56, 0.84), vec2(1.62, 0.66), vec2(2.5, 2.6),
+    vec2(1.36, 2.4), vec2(2.7, 3.6), vec2(1.4, 2.0), vec2(3.0, 3.0),
+    vec2(2.0, 3.0), vec2(3.0, 3.0), vec2(3.0, 3.0), vec2(3.0, 3.0),
+);
+
+// The coarse grid only identifies the stamp. Sample its artwork at ground
+// resolution even when the centre is over the edge of the neighbouring tile.
+fn stamp(at: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, pixel: f32) -> vec4<f32> {
+    let dim = vec2<f32>(textureDimensions(pbr_bindings::emissive_texture));
+    let cell = vec2<i32>(clamp(at * dim, vec2(0.0), dim - 1.0));
+    let info = round(textureLoad(pbr_bindings::emissive_texture, cell, 0) * 255.0);
+    let k = u32(info.r);
+    if k == 0u || k > 12u || (street.kind != 1u && k != 3u && k != 1u) {
+        return vec4(0.0);
+    }
+    let i = k - 1u;
+    let turn = info.g * 6.2831853 / 256.0;
+    let c = cos(turn);
+    let s = sin(turn);
+    let rotate = mat2x2<f32>(c, -s, s, c);
+    let delta = (fract((at * street.size - info.ba / 32.0) / 8.0 + 0.5) - 0.5) * 8.0;
+    let uv = (rotate * delta) / STAMPS[i] + 0.5;
+    if any(uv < vec2(0.0)) || any(uv > vec2(1.0)) {
+        return vec4(0.0);
+    }
+    let cell_origin = vec2<f32>(f32(i % 4u), f32(i / 4u));
+    let size = STAMPS[i] * 4.0;
+    let art = textureSampleGrad(pbr_bindings::base_color_texture, ground_sampler, (cell_origin + uv) / 4.0,
+        (rotate * dx) / size, (rotate * dy) / size);
+    let edge = min(uv, 1.0 - uv) * STAMPS[i];
+    let fade = smoothstep(0.0, max(0.002, pixel), min(edge.x, edge.y));
+    let pigment = select(1.0, 0.62, k >= 4u && k <= 6u);
+    return vec4(art.rgb * pigment, art.a * fade * (1.0 - smoothstep(0.04, 0.18, pixel)));
+}
+
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
@@ -155,6 +197,12 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         colour = mix(colour, soil.rgb * vec3<f32>(0.30, 0.25, 0.19), bare);
     }
 
+    if known > 0.0 && pixel < 0.18 {
+        let ink = stamp(at, dx, dy, pixel);
+        colour = mix(colour, ink.rgb * mix(0.72, 1.0, near.a), ink.a);
+        roughness = mix(roughness, 0.62, ink.a);
+    }
+
     // The bumps are laid from above, and would smear down a rock face.
     var bumpy = 0.8;
     if street.kind == 5u {
@@ -173,6 +221,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     pbr_input.material.base_color = vec4<f32>(colour, 1.0);
     pbr_input.material.perceptual_roughness = roughness;
+@if(SCREEN_SPACE_AMBIENT_OCCLUSION) {
+    // StandardMaterial computed the bounced light with the atlas at the
+    // mesh UVs. Use the finished ground colour so the grid cannot tint shadows.
+    let texel = vec2<i32>(in.position.xy - view.viewport.xy);
+    let ao = textureLoad(screen_space_ambient_occlusion_texture, texel, 0).r;
+    pbr_input.diffuse_occlusion = ssao_multibounce(ao, colour);
+}
     let tangent = normalize(in.world_tangent.xyz);
     let bitangent = cross(in.world_normal, tangent) * in.world_tangent.w;
     let bump = (relief.xy * 2.0 - 1.0) * bumpy;

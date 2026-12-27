@@ -1,4 +1,4 @@
-# 3D Tiles format, version 9: the world tree and its tiles
+# 3D Tiles format, version 10: the world tree and its tiles
 
 The build (`pipeline/build-slice.mjs`) writes the world as one OGC 3D Tiles
 1.1 tileset: a `tileset.json`, subtree files and one GLB (glTF 2.0 binary)
@@ -9,6 +9,10 @@ the [player](../player/README.md) reads it (`player/src/tile.rs`,
 open it. This document is the contract between the writer
 (`pipeline/lib/tiles3d-write.mjs`) and every reader: everything a reader must
 handle is here, and nothing else occurs in the files.
+
+**Changes from version 9** (2026-12-26). The existing fence node now includes
+screens, barbed wire and banner sheets. Every painted street tile also names
+a [detail map](../tools/street-study/README.md). Version 9 worlds are refused.
 
 **Changes from version 8** (2026-12-26). Mapped chain-link spans have a
 distinct material in the existing fence node. Version 8 worlds are refused.
@@ -227,7 +231,7 @@ and layer. Keep the skirt bottom as the tile's lowest point.
 
 | Property | Type | Meaning |
 |---|---|---|
-| `format_version` | UINT16 | 9. Refuse another. |
+| `format_version` | UINT16 | 10. Refuse another. |
 | `water_level_m` | FLOAT64 | Optional: the water's height. Absent: no water is drawn (the place says `"none"`, PLACE.md). Present, it must be a number. |
 | `level_vertical_tolerance_m` | FLOAT64[5] | T0 to T4: how far a tile's land may lie off the survey (the build's meshing tolerance; not the selection's error). |
 | `level_skirt_m` | FLOAT64[5] | T0 to T4: the skirts' depth baked in the tiles. |
@@ -411,6 +415,7 @@ scale not positive, naming the tile and the entry.
 One glTF material per (name, roughness, metallic) the tile uses, `name` the
 material key (`terrain`, `area_*`, `road_vehicle`,
 `road_pedestrian`, `water`, `skirt`, `building`, the barrier classes, `fence_chain_link`,
+`fence_screened`, `fence_barbed`, `fence_banner`,
 `piece`, `glass`, `glass_clear`, and `swatch_<id>` for each textured swatch:
 pipeline/lib/swatch-library.mjs tileMaterials), `pbrMetallicRoughness` with
 `baseColorFactor` (the linear form of the colour in `assets/materials.json`,
@@ -421,13 +426,21 @@ material's in `assets/materials.json` (a swatch's: the palette's). A reader
 maps the name to its own material and takes roughness and metallic from
 the factors.
 
-**Chain-link fences**. Only a mapped `barrier=fence` with
-`fence_type=chain_link` uses `fence_chain_link`, in `barriers_fence`.
-Other fences keep `fence`. The wire primitive preserves the twelve triangles
+**Fence sheets**. A mapped `barrier=fence` uses the following materials
+inside `barriers_fence`. Untyped and other fences keep `fence`.
+
+| `fence_type` | Material | World swatch |
+| --- | --- | --- |
+| `chain_link` | `fence_chain_link` | `finish.wire` |
+| `screened_chainlink` | `fence_screened` | `finish.screen` |
+| `barbed_wire` | `fence_barbed` | `finish.barbed` |
+| `banner` | `fence_banner` | `finish.banner` |
+
+Each sheet primitive preserves the twelve triangles
 of each barrier box together. Its first two triangles make the start face
 and the next two the end face. Each face is a vertical rectangle across
 the run. The player uses the centres of these ends to draw a single sheet
-of wire with a top rail and upright posts. The weave and frame dimensions
+with a top rail and upright posts. The weave and frame dimensions
 are inferred. The world supplies the wire openings in the alpha channel of
 `finish.wire` and the galvanised frame texture in `finish.zinc`. The box and its T0 collision hull are the same as for a
 plain fence. General glTF viewers see the box.

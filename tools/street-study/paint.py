@@ -7,12 +7,14 @@ For each tile of levels 18, 17 and 16 of the world grid, <level>_<x>_<y>.webp:
   G  distance to yellow paint
   B  distance to the road's edge, positive on the road (+-8 m)
   A  wear: how much lighter or darker the surface is than its material (128: as it is)
+<level>_<x>_<y>.detail.png, oriented details and their evidence (details.py),
 and <level>_<x>_<y>.dir.png, the direction of the nearest street (half turns / 256).
 Kerbs, corners and ramps are the build's to shape; this only paints what it shaped.
 Distances keep their edges sharp when enlarged. objects.json places what stands on the
 street. A folder can hold several areas: painting one leaves the others. Everything is listed with its evidence: "mapped", or "inferred" by rule.
 A study tool: nothing in the build reads its output.
 """
+import details
 import json, math, random, sys, zlib
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -177,7 +179,7 @@ class Plan:
         self.crossings(data["crossings"], area)
         for i, r in enumerate(self.roads):
             self.lanes(i, r)
-            self.age(r)
+            r.covers = self.age(r, self.wear)
         self.points(data["points"], area, near)
         for i, r in enumerate(self.roads): self.park(i, r)
 
@@ -252,8 +254,10 @@ class Plan:
                         x, y = tip.x - math.cos(h) * back - math.sin(h) * across * r.lane, tip.y - math.sin(h) * back + math.cos(h) * across * r.lane
                         for a in arrows(kinds): self.white.append(affinity.translate(affinity.rotate(a, h, (0, 0), use_radians=True), x, y))
 
-    def age(self, r):
+    @staticmethod
+    def age(r, wear):
         """Repairs, sealed cracks and covers: invented, the same every time for one street."""
+        covers = []
         g, L = r.rng, r.line.length
         for _ in range(int(L * r.width / 260 + g.random())):
             s, x = g.uniform(0, L), g.uniform(1, max(1.1, r.width - 1))
@@ -262,7 +266,7 @@ class Plan:
             q = Point(p.x - math.sin(h) * off, p.y + math.cos(h) * off)
             long = g.random() < .6
             shape = rect(q, h if long else h + math.pi / 2, g.uniform(3, 16) if long else g.uniform(2, 5), g.uniform(.6, 1.6) if long else g.uniform(.6, 2.4))
-            self.wear.append((shape, g.choice((.78, .84, .9, 1.1)), "patch"))
+            wear.append((shape, g.choice((.78, .84, .9, 1.1)), "patch"))
         for _ in range(int(L / 16 + g.random())):
             s, x, along = g.uniform(0, L), g.uniform(.5, r.width - .5), g.random() < .55
             p = r.line.interpolate(s); h = r.heading(p); off = r.width / 2 - x
@@ -271,14 +275,16 @@ class Plan:
             for _ in range(g.randint(8, 34 if along else 14)):
                 b = a + g.gauss(0, .38); step = g.uniform(.2, .55)
                 p = [p[0] + math.cos(b) * step, p[1] + math.sin(b) * step]; pts.append(tuple(p))
-            self.wear.append((LineString(pts).buffer(g.uniform(.02, .045)), .42, "crack"))
+            wear.append((LineString(pts).buffer(g.uniform(.02, .045)), .42, "crack"))
         if r.main:
             s = g.uniform(8, 40)
             while s < L:
                 p = r.line.interpolate(s); h = r.heading(p); off = g.uniform(-.3, .3) * r.width
                 q = Point(p.x - math.sin(h) * off, p.y + math.cos(h) * off)
-                self.wear += [(q.buffer(.62), .82, "patch"), (q.buffer(.39), .45, "cover"), (q.buffer(.33), .62, "cover")]
+                covers.append((q, h))
+                wear += [(q.buffer(.62), .82, "patch"), (q.buffer(.39), .45, "cover"), (q.buffer(.33), .62, "cover")]
                 s += g.uniform(28, 70)
+        return covers
 
     def edge(self, p, reach):
         """The nearest point of the kerb, and the way out of the road there."""
@@ -467,6 +473,8 @@ def main():
     import multiprocessing as mp
     with ProcessPoolExecutor(4, mp_context=mp.get_context("fork")) as pool:
         done = [t for t in pool.map(paint, jobs, chunksize=2) if t]
+    stamps = details.layout(data, plan.roads, plan.flat, plan.wide)
+    details.raster(out, done, stamps, plan.flat, plan.mx, plan.my)
     objects = [dict(o, lon=plan.w + o.pop("x") / plan.mx, lat=plan.n0 + o.pop("y") / plan.my,
                     # Clockwise from north, in degrees.
                     heading=round((90 - math.degrees(o.pop("heading"))) % 360, 1)) for o in plan.objects]

@@ -156,7 +156,7 @@ test("a world is published with its streets, each map on the page of its tile, a
   const wheel = "models/cars/car-example-hero-wheel.glb";
   put("assets", hero);
   const map = "streets/18_262149_6";
-  for (const name of [map + ".webp", map + ".dir.png", "streets/18_1_1.webp"]) put("assets", name);
+  for (const name of [map + ".webp", map + ".dir.png", map + ".detail.png", "streets/18_1_1.webp"]) put("assets", name);
   put("assets", "streets/objects.json", JSON.stringify([{kind:"car-example"}, {kind:"bench"}]));
   const tiles = ["e/t/18/5/6.glb", "e/t/18/5/7.glb"];
   put("tiles", "tileset.json", tileset());
@@ -182,7 +182,7 @@ test("a world is published with its streets, each map on the page of its tile, a
   const manifest = JSON.parse(plan.bytes);
   const down = id => { const page = read(id); return Object.values(page.children).length ? down(Object.values(page.children)[0]) : page; };
   const sha = name => files.assets[name];
-  assert.deepEqual(down(manifest.roots["e/s/0/0/0.subtree"]).streets, { [tiles[0]]: { paint: sha(map + ".webp"), direction: sha(map + ".dir.png") } });
+  assert.deepEqual(down(manifest.roots["e/s/0/0/0.subtree"]).streets, { [tiles[0]]: { paint: sha(map + ".webp"), direction: sha(map + ".dir.png"), detail: sha(map + ".detail.png") } });
   assert.deepEqual(read(manifest.assets).streets, { objects: sha("streets/objects.json"), models: {
     "car-example-hero.glb": sha(hero), "car-example-hero-wheel.glb": sha(wheel),
     ...Object.fromEntries(fallback.map(file => [file, sha("models/cars/" + file)])),
@@ -191,7 +191,7 @@ test("a world is published with its streets, each map on the page of its tile, a
   const store = memory(), next = build("next");
   await upload(store, plan, "new");
   await upload(store, next, plan.id);
-  for (const name of [map + ".dir.png", "streets/objects.json", hero, wheel]) {
+  for (const name of [map + ".dir.png", map + ".detail.png", "streets/objects.json", hero, wheel]) {
     const key = "objects/" + sha(name), bytes = store.data.get(key);
     store.data.delete(key);
     await assert.rejects(rollback(store, plan.id, next.id), /missing/, name);

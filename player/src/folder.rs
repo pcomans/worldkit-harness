@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     geo::{COARSEST, FINEST, TileId},
     release::{Error, SUBTREE_LEVELS, failed, hex, marked},
-    street::{DIRECTION, PAINT},
+    street::{DETAIL, DIRECTION, PAINT},
 };
 
 pub struct FolderReader {
@@ -77,6 +77,7 @@ impl FolderReader {
                 .map_err(|e| format!("{}: {e}", png.display()).into())
             }
             (_, Some(("streets", at))) if kind == PAINT => read(&self.streets.join(format!("{at}.webp"))),
+            (_, Some(("streets", at))) if kind == DETAIL => read(&self.streets.join(format!("{at}.detail.png"))),
             (_, Some(("streets", at))) if kind == DIRECTION => read(&self.streets.join(format!("{at}.dir.png"))),
             (_, Some(("streets", at))) if kind == "json" => read(&self.streets.join(format!("{at}.json"))),
             (_, Some(("assets", at))) => read(&self.assets.join(format!("{at}.{kind}"))),
@@ -174,7 +175,10 @@ impl FolderReader {
                 let map = format!("{}_{}_{}", id.level, id.x, id.y);
                 if self.streets.join(format!("{map}.webp")).exists() {
                     let map = format!("streets/{map}");
-                    streets.insert(format!("{at}.glb"), json!({ "paint": map, "direction": map }));
+                    streets.insert(
+                        format!("{at}.glb"),
+                        json!({ "paint": map, "direction": map, "detail": map }),
+                    );
                 }
             }
         }
@@ -311,6 +315,7 @@ mod tests {
         for file in [
             "15_33547_23052.webp",
             "15_33547_23052.dir.png",
+            "15_33547_23052.detail.png",
             "15_1_1.webp",
             "objects.json",
         ] {
@@ -337,7 +342,11 @@ mod tests {
         assert_eq!(reader.answer(&format!("{file}.tile")).unwrap(), b"a tile");
         assert_eq!(page.streets.len(), 1);
         let map = &page.streets[&south_east];
-        for (name, kind, file) in [(&map.paint, PAINT, "webp"), (&map.direction, DIRECTION, "dir.png")] {
+        for (name, kind, file) in [
+            (&map.paint, PAINT, "webp"),
+            (&map.direction, DIRECTION, "dir.png"),
+            (&map.detail, DETAIL, "detail.png"),
+        ] {
             let bytes = reader.answer(&format!("{name}.{kind}")).unwrap();
             assert_eq!(bytes, format!("15_33547_23052.{file}").as_bytes());
         }

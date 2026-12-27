@@ -1,11 +1,26 @@
-//! A mapped chain-link box remains solid for collision. Draw its centre plane once,
+//! A mapped fence box remains solid for collision. Draw its centre plane once,
 //! so looking through the wire never shows two offset weaves.
 use super::{Error, HashMap, Part, Surface};
 use bevy::prelude::*;
 
 pub const WIRE: &str = "chain_link_wire";
 
+pub const BARBED: &str = "barbed";
+pub const SCREEN: &str = "screen";
+pub const BANNER: &str = "banner";
+
+pub fn sheet(name: &str) -> Option<&'static str> {
+    match name {
+        "fence_chain_link" => Some(WIRE),
+        "fence_screened" => Some(SCREEN),
+        "fence_barbed" => Some(BARBED),
+        "fence_banner" => Some(BANNER),
+        _ => None,
+    }
+}
+
 pub(super) fn draw(
+    finish: &str,
     positions: &[Vec3],
     indices: &[u32],
     surface: Surface,
@@ -17,7 +32,7 @@ pub(super) fn draw(
     let mut posts = parts.remove(&surface).unwrap_or_default();
     let mesh = parts
         .entry(Surface {
-            name: WIRE.into(),
+            name: finish.into(),
             ..surface.clone()
         })
         .or_default();
@@ -54,7 +69,9 @@ pub(super) fn draw(
             mesh.positions.push(p);
             mesh.normals.push(along.cross(Vec3::Y));
             mesh.tangents.push(along.extend(1.0));
-            mesh.uvs.push(vec2(u, foot.y - p.y));
+            // Follow the rails on a slope. Keep the strand count constant along a span.
+            let v = if p == foot || p == far { ha + hb } else { 0. };
+            mesh.uvs.push(vec2(u, v));
         }
         mesh.indices.extend([i, i + 1, i + 2, i, i + 2, i + 3]);
 

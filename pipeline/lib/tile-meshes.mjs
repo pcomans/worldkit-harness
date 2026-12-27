@@ -838,7 +838,7 @@ function barrierBoxes(barriers, where) {
         const across = unit(cross(flatDir, [0, 1, 0]));
         const s = (length + thickness) / length;
         const draw = { basis: [along.map((v) => v * s), [0, height, 0], across.map((v) => v * thickness)], origin: [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2 + height / 2, (a[2] + c[2]) / 2] };
-        boxes.push({ kind: b.barrier_class, material: b.chain_link ? "fence_chain_link" : b.barrier_class, draw, corners: boxCorners(draw) });
+        boxes.push({ kind: b.barrier_class, material: b.fence_finish ?? b.barrier_class, draw, corners: boxCorners(draw) });
       }
     }
   }

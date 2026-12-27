@@ -13,7 +13,7 @@ const out = { roads: [], crossings: [], points: [], buildings: [] };
 const buried = tags => (tags.tunnel && tags.tunnel !== "no") || Number(tags.layer) < 0;
 const raised = tags => (tags.bridge && tags.bridge !== "no") || Number(tags.layer) > 0;
 const mapped = [];
-const POINTS = ["amenity", "highway", "emergency", "barrier", "man_made", "crossing", "public_transport"];
+const POINTS = ["amenity", "highway", "emergency", "barrier", "man_made", "crossing", "public_transport", "tactile_paving", "kerb"];
 for (const raw of readFileSync(from, "utf8").split("\n")) {
   const line = raw.replace(/^\u001e/u, "").trim();
   if (!line) continue;

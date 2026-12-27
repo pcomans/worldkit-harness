@@ -120,7 +120,7 @@ export function hostedPlan(root,textures,validate) {
       const [side,,level,x,y] = path.slice(0,-4).split("/");
       const map = `streets/${level}_${gridX(side,+level,+x)}_${y}`;
       if (packed.files.assets[map+".webp"])
-        pages.get(page).streets[path] = {paint:file("assets",map+".webp"),direction:file("assets",map+".dir.png")};
+        pages.get(page).streets[path] = {paint:file("assets",map+".webp"),direction:file("assets",map+".dir.png"),detail:file("assets",map+".detail.png")};
     }
   });
   // What stands on the streets. A world whose streets nobody painted has no lists.

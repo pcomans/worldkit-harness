@@ -28,8 +28,8 @@ node tools/machine-lock.mjs run --name=streets --budget-min=<minutes> -- \
   node tools/paint-streets.mjs "$PLACE/place.json" "$OUT"
 ```
 
-It runs `roads.mjs` and `paint.py` over the place bounds, checks the paint and
-direction maps at levels 16–18 and that the player has a model for every
+It runs `roads.mjs` and `paint.py` over the place bounds, checks the paint,
+direction and detail maps at levels 16–18 and that the player has a model for every
 object, and puts them in `$OUT/assets/streets`. The
 [player](../../player/README.md) draws them when it opens that build. A street
 cut short in the OSM extract can also end abruptly at the edge of the paint.
@@ -38,7 +38,7 @@ cut short in the OSM extract can also end abruptly at the edge of the paint.
 
 | Files | From | Can be made again |
 | --- | --- | --- |
-| `<level>_<x>_<y>.webp`, `.dir.png`, `index.json`, `objects.json` | `roads.mjs`, then `paint.py`, for one area at a time | yes, from map data |
+| `<level>_<x>_<y>.webp`, `.dir.png`, `.detail.png`, `index.json`, `objects.json` | `roads.mjs`, then `paint.py`, for one area at a time | yes, from map data |
 | `rocks.json` | `rocks.py` | yes, from map data |
 | `waves.webp` | `waves.mjs` | yes |
 | `models/car-*.glb` | `cars.mjs`, from the street car kit of `pcomans/treasure-island` | yes, with that repository |
@@ -83,3 +83,24 @@ Yellow centre lines and three-foot slabs are one country's habits, used
 everywhere. Cliffs are decided tile by tile, so one can stop at a tile's
 border. Both belong in the world build, which knows the place and its
 neighbours.
+
+## Street details
+
+`details.py` records oriented artwork separately from the distance fields.
+A 256 × 256 linear RGBA8 PNG holds the stamp number (zero means empty),
+clockwise rotation in 256ths of a turn, and centre east and south of the
+northwest corner in 1/32 metre steps modulo eight metres. A lookup cell
+names one stamp. Mapped objects take priority, then hardware and markings,
+then wear. The player samples the artwork in metres. Adjacent tiles can
+point to the same stamp even when its centre lies outside one of them.
+
+The PNG's compressed `details` text lists the candidates as arrays of
+stamp, east, south, turn, source ID and evidence. Mapped utility nodes
+keep their positions. The other positions, surface wear, paint choices and
+tactile paving are illustrative. A mapped stop or lane informs the artwork
+but never establishes its exact position or colour.
+
+The world swatch `finish.street` has four columns. In reading order its
+cells contain a cast cover, inlet, tactile strip, STOP, cycle panel, BUS,
+oil spot, cracked asphalt, patch and three more worn asphalt patterns.
+See `details.SIZE` and `STAMPS` in the player for dimensions.

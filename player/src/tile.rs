@@ -703,11 +703,11 @@ impl<'a> Glb<'a> {
         };
         let positions = self.positions(node, primitive)?;
         let indices = self.indices(&primitive["indices"])?;
-        if surface.name == "fence_chain_link" {
+        if let Some(finish) = fence::sheet(&surface.name) {
             if node["name"] != "barriers_fence_0" {
                 return Err("chain-link outside a fence node".into());
             }
-            return fence::draw(&positions, &indices, surface, parts);
+            return fence::draw(finish, &positions, &indices, surface, parts);
         }
         let part = parts.entry(surface).or_default();
         let first = part.positions.len() as u32;

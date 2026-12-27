@@ -194,7 +194,7 @@ impl Surfaces<'_> {
             NoAutoAabb,
             ChildOf(visual),
         ));
-        if surface.name == fence::WIRE {
+        if matches!(surface.name.as_str(), fence::WIRE | fence::BARBED) {
             // The opaque frame casts shadows. The sheet would cast a solid wall.
             entity.insert(bevy::light::NotShadowCaster);
         }
