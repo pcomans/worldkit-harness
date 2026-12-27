@@ -116,7 +116,8 @@ test("end to end: looks dressed with the build's own shapes, drawn as building f
   const near = pieceTriangles(holding[0], "w300");
   assert.ok(near.some((t) => t.material.startsWith("swatch_")) && near.some((t) => t.material === "piece"), `w300 drawn textured and flat (glass, frames): ${[...new Set(near.map((t) => t.material))]}`);
   const groups = [...new Map(near.map((g) => [`${swatchColour(g)} ${g.roughness} ${g.metallic}`, { colour: swatchColour(g), roughness: g.roughness, metallic: g.metallic }])).values()];
-  assert.ok(groups.some((g) => g.colour === "#9a4a36"), `the look's red brick drawn: ${groups.map((g) => g.colour)}`);
+  const redBrick = PALETTE.swatches.find((s) => s.id === PALETTE.wall.brick.red_brick).colour;
+  assert.ok(groups.some((g) => g.colour === redBrick), `the look's red brick drawn: ${groups.map((g) => g.colour)}`);
   for (const g of groups) {
     const of = swatches.get(g.colour);
     assert.ok(of, `${g.colour}: a near triangle in no swatch's colour`);

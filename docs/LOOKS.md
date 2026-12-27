@@ -136,6 +136,36 @@ The shipped tables cover all 135 wall pairs (nine materials × fifteen
 colours) and 48 roof pairs (six materials × eight colours). The December
 2026 expansion filled 56 wall cells and 21 roof cells. The wall assignments and both defaults remain unchanged.
 
+**A wall is drawn in the colour such walls have in photos, not in its word's
+hex.** The catalogue's hexes are what the describing model picks a word by. Drawn
+as they are, they made brick glaring red, green strong and tan orange. Clean
+patches of wall in 173 dated street photos were weaker in colour (2026-12-27).
+So red, green, tan and brown lose 30 to 45% of their colour strength, beige,
+cream and taupe about a quarter. Blue-grey and mid grey only get a little
+lighter. Hue and strength follow the median of the photos;
+brightness is a judgement between the catalogue's and the photos', since
+exposure and shade darken a photo. Brown brick is warmer than measured, and
+red off brick darker: as measured they looked mauve and pink.
+
+| Word | Catalogue | Drawn | On brick |
+|---|---|---|---|
+| beige | #cdbba8 | #d3c8b8 | #cdc2b0 |
+| tan | #c19a6b | #c2a888 | #c8ae94 |
+| cream | #e6dcc3 | #e4dcca | as the others |
+| taupe | #9e8a80 | #998c82 | as the others |
+| brown | #6b4a35 | #6f5747 | #775f50 |
+| red_brick | #9a4a36 | #8a5048 | #96664f |
+| green | #5e7a5a | #8f9882 | as the others |
+| blue_grey | #8196a5 | #8599ab | as the others |
+| mid_grey | #85888a | #8c8f91 | as the others |
+
+White, light grey, charcoal and black measured close to the catalogue and keep
+its hexes. Navy keeps its hex too: as measured it was brighter and the most vivid
+tone of all. Orange was not measured and keeps its hex. So do roofs and the
+opaque parts of glass walls. A landmark model has its colours inside its own
+file, from the palette of the day it was exported: a changed tone reaches it when it
+is exported again.
+
 As of 2026-12-13 each roof material uses its own seamless FAL PATINA
 surface in eight tones. Each tone uses its catalogue colour. The
 clay tiles were generated separately in each colour, with matching normal
@@ -160,7 +190,7 @@ run `node tools/roof-explorer.mjs > /tmp/materials.html`. Its links point
 into this checkout and its list of swatches stays fixed.
 
 The 51 new textured tones reuse an existing surface from the same material.
-Each uses the catalogue colour seed and that material’s roughness and tile
+Each uses its word’s colour and that material’s roughness and tile
 size. Five new colours for the opaque parts of glass walls use flat
 `frame` swatches. The pane appearance still comes from `glass_look`.
 Retired brick IDs stay unused.
@@ -179,15 +209,15 @@ Retired brick IDs stay unused.
 `pipeline/kit/palette.json`: swatches `{ id, material, tone, colour, roughness,
 metallic }` (every roughness and metallic a guess: metallic 0.8 for the
 light mirror glass, 0 for the rest, frames included, as treasure island
-accepted), short tone ramps per material seeded from the catalogue's colour
-hexes, the table `material -> colour word -> swatch id | null`, and the
+accepted), short tone ramps per material, `seed` naming the colour word a tone
+is drawn for, the table `material -> colour word -> swatch id | null`, and the
 glass, frame, roof and default swatches. The generator emits swatch ids;
 `toBuildingFile` writes each part's swatch (`swatch`, docs/BUILDINGS.md,
 Colours), and the building file's reader takes its colour, roughness and
 metallic from this file. A palette other than this one handed to
 `toBuildingFile` is refused where a swatch differs from the kit's.
 
-Some tones have no catalogue seed (`seed: null`) and no colour word: they
+Some tones have no seed (`seed: null`) and no colour word: they
 are there for building files that name them, from a photo the catalogue's
 colours do not match. `painted_smooth.15`, maroon (#5a2e3a), is one: dark
 red-violet doors, common on housing, that the palette's brown drew too light

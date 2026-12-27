@@ -1939,11 +1939,11 @@ test("sash: shared body and top, exactly two common cuts per body row, conserved
     assert.equal(area(core, swatch), 3.6);
     assert.ok(Math.abs(area(old, glass) - area(core, glass) - area(core, swatch)) < 1e-10);
     // A dark rail changes the mix even when the final bytes round back.
-    assert.deepEqual(farSurfaces(out, null)[0].colour, pick === "light" ? [148, 107, 95] : [147, 107, 95]);
-    const taller = (overrides) => generate(ring, { height: 16.8, levels: 4, streets: [streetBy(ring, 0)], overrides }).out;
+    assert.deepEqual(farSurfaces(out, null)[0].colour, pick === "light" ? [147, 122, 109] : [147, 122, 108]);
+    const taller = (overrides) => generate(ring, { height: 18.2, levels: 4, streets: [streetBy(ring, 0)], overrides }).out;
     const far = farSurfaces(taller({ frame_colour: one(pick) }), null);
     assert.notDeepEqual(far, farSurfaces(taller({ window_panes: one("plain") }), null));
-    assert.deepEqual(far[0].colour, pick === "light" ? [148, 107, 95] : [147, 106, 94]);
+    assert.deepEqual(far[0].colour, pick === "light" ? [147, 122, 109] : [146, 122, 108]);
     assert.equal(r.marks.sash_height_m.value, 0.06);
     assert.match(r.marks.sash_height_m.ev, /^guess:/u);
     assert.match(r.honoured.find((h) => h.param === "window_panes").ev, /^seen:/u);

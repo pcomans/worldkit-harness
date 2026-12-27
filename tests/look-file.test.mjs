@@ -95,7 +95,11 @@ test("the catalogue in the kit holds no map data: no coordinates, map ids or add
   assert.equal(CATALOGUE.version, "1.6");
 });
 
-test("the palette: colours (their textures in the game's library: swatch-library.test.mjs), every material and colour word mapped to a swatch of that material or to null, seeds the catalogue's hexes", () => {
+// The words whose walls are drawn as measured in photos, not in the catalogue's hex
+// (docs/LOOKS.md, The palette). Brick was measured by itself for some of them.
+const MEASURED = ["beige", "blue_grey", "brown", "cream", "green", "mid_grey", "red_brick", "tan", "taupe"];
+const MEASURED_BRICK = ["beige", "brown", "red_brick", "tan"];
+test("the palette: colours (their textures in the game's library: swatch-library.test.mjs), every material and colour word mapped to a swatch of that material or to null; a seed is the word a tone is drawn for", () => {
   const ids = new Map(PALETTE.swatches.map((s) => [s.id, s]));
   assert.equal(ids.size, PALETTE.swatches.length, "swatch ids are unique");
   for (const s of PALETTE.swatches) {
@@ -105,7 +109,19 @@ test("the palette: colours (their textures in the game's library: swatch-library
   }
   const param = (id) => CATALOGUE.parameters.find((p) => p.id === id);
   const hex = new Map(param("wall_colour").values.filter((v) => v.hex).map((v) => [v.id, v.hex.toLowerCase()]));
-  for (const s of PALETTE.swatches) if (s.seed) assert.equal(s.colour, hex.get(s.seed), `${s.id} is seeded by ${s.seed}`);
+  const walls = Object.entries(PALETTE.wall).filter(([material]) => material !== "glass");
+  const measured = new Set(walls.flatMap(([, row]) => MEASURED.map((word) => row[word])));
+  for (const s of PALETTE.swatches) if (s.seed && !measured.has(s.id)) assert.equal(s.colour, hex.get(s.seed), `${s.id}: the catalogue's ${s.seed}`);
+  for (const word of MEASURED) {
+    const drawn = new Map(walls.map(([material, row]) => [material, ids.get(row[word])]));
+    for (const [material, s] of drawn) assert.equal(s.seed, word, `${s.id}: ${material} in ${word}`);
+    const brick = drawn.get("brick").colour;
+    if (MEASURED_BRICK.includes(word)) drawn.delete("brick");
+    const tones = new Set([...drawn.values()].map((s) => s.colour));
+    assert.equal(tones.size, 1, `${word}: one tone on every wall: ${[...tones]}`);
+    if (MEASURED_BRICK.includes(word)) assert.ok(!tones.has(brick), `${word}: brick has a tone of its own`);
+    assert.ok(!tones.has(hex.get(word)), `${word}: the measured tone, not the catalogue's`);
+  }
   const materials = param("wall_material").values.map((v) => v.id).filter((id) => id !== "same_as_body");
   assert.deepEqual(Object.keys(PALETTE.wall).sort(), [...materials].sort());
   for (const material of materials) {
@@ -132,12 +148,11 @@ test("the palette: colours (their textures in the game's library: swatch-library
 const GAP_WALLS = [["wood_siding", "mid_grey"], ["brick", "charcoal"], ["brick", "cream"], ["wood_siding", "charcoal"], ["brick", "light_grey"], ["exposed_concrete", "beige"], ["painted_smooth", "black"]];
 const GAP_ROOFS = [["membrane", "terracotta_orange", "roof_membrane.5"], ["metal", "terracotta_orange", "roof_metal.5"], ["metal", "green", "roof_metal.6"]];
 test("the seven original wall gaps and the green metal roof all resolve", () => {
-  const hex = new Map(CATALOGUE.parameters.find((p) => p.id === "wall_colour").values.filter((v) => v.hex).map((v) => [v.id, v.hex.toLowerCase()]));
   for (const [material, colour] of GAP_WALLS) {
     const id = PALETTE.wall[material][colour];
     const s = PALETTE.swatches.find((x) => x.id === id);
     assert.ok(s, `${material} + ${colour}: a swatch (${id})`);
-    assert.deepEqual([s.material, s.seed, s.colour], [material, colour, hex.get(colour)], `${id}: its material, seeded by ${colour}`);
+    assert.deepEqual([s.material, s.seed], [material, colour], `${id}: its material, for ${colour}`);
     assert.equal(s.roughness, PALETTE.swatches.find((x) => x.material === material && x.id !== id).roughness, `${id}: its material's roughness`);
     const read = readLook(made({ overrides: { wall_material: { base: { pick: [material] }, body: { pick: [material] }, top: { pick: ["same_as_body"] } }, wall_colour: { base: { pick: [colour] }, body: { pick: [colour] }, top: { pick: ["same_as_body"] } } } }), "made-up/look.json");
     assert.deepEqual(Object.values(read.walls).map((w) => w.swatch), [id, id, id], `${material} + ${colour}: every zone in ${id}`);
@@ -339,17 +354,17 @@ test("C1: taupe is a wall colour (#9E8A80) with a seeded swatch for every wall m
     const id = PALETTE.wall[material].taupe;
     const swatch = PALETTE.swatches.find((s) => s.id === id);
     assert.ok(swatch && swatch.material === (material === "glass" ? "frame" : material), `${material}: ${id}`);
-    assert.deepEqual([swatch.colour, swatch.seed], ["#9e8a80", "taupe"]);
+    assert.equal(swatch.seed, "taupe");
   }
   const read = readLook(made({ overrides: { wall_material: { base: { pick: ["stone_terracotta"] }, body: { pick: ["painted_smooth"] }, top: { pick: ["same_as_body"] } }, wall_colour: { base: { pick: ["taupe"] }, body: { pick: ["taupe"] }, top: { pick: ["same_as_body"] } } } }), "made-up/look.json");
   assert.deepEqual([read.walls.base.swatch, read.walls.body.swatch], [PALETTE.wall.stone_terracotta.taupe, PALETTE.wall.painted_smooth.taupe]);
   assert.deepEqual(read.not_drawn, []);
 });
 
-test("C2: smooth_panel in brown is drawn in its own swatch (#6b4a35, the catalogue's brown), not the default stone", () => {
+test("C2: smooth_panel in brown is drawn in its own swatch, not the default stone", () => {
   const id = PALETTE.wall.smooth_panel.brown;
   const swatch = PALETTE.swatches.find((s) => s.id === id);
-  assert.deepEqual([swatch?.material, swatch?.colour, swatch?.seed], ["smooth_panel", "#6b4a35", "brown"]);
+  assert.deepEqual([swatch?.material, swatch?.seed], ["smooth_panel", "brown"]);
   const read = readLook(made({ overrides: { wall_material: { base: { pick: ["smooth_panel"] }, body: { pick: ["smooth_panel"] }, top: { pick: ["same_as_body"] } }, wall_colour: { base: { pick: ["cream"] }, body: { pick: ["brown"] }, top: { pick: ["same_as_body"] } } } }), "made-up/look.json");
   assert.equal(read.walls.body.swatch, id);
   assert.deepEqual(read.not_drawn, []);
@@ -612,6 +627,6 @@ test("every wall and roof pair resolves through the shipped palette, including t
     assert.deepEqual(read.not_drawn, []);
   }
   assert.equal(PALETTE.roof.shingle.terracotta_orange, "roof_shingle.5");
-  assert.equal(PALETTE.wall.brick.beige, "brick.4");
+  assert.equal(PALETTE.wall.brick.beige, "brick.19");
   assert.equal(PALETTE.roof.tile.terracotta_orange, "roof_tile.5");
 });

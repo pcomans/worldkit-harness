@@ -141,7 +141,7 @@ test("far plan: a tower a third of its podium's footprint stands afar as its own
   near(flatArea(solids.far, 8), 600, AREA_M2, "the podium's roof afar, less the tower");
   near(flatArea(solids.far, 0, false), 900, AREA_M2, "the underside afar");
   sound(solids.far);
-  assert.deepEqual([...solids.colours.far].sort(), ["#85888a", "#cdbba8"], "each part afar in its own swatch's colour (metal_sheet.2, stone_terracotta.2)");
+  assert.deepEqual([...solids.colours.far].sort(), ["#8c8f91", "#d3c8b8"], "each part afar in its own swatch's colour (metal_sheet.2, stone_terracotta.2)");
   // The same tower at far "footprint" swells to its podium's size: the case "plan" exists for.
   const swollen = drawn(podiumAndTower("footprint"));
   near(flatArea(swollen.far, 40), 900, AREA_M2, "the footprint stand-in's roof");

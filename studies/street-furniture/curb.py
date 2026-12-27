@@ -11,7 +11,7 @@ from shelter import Parts, surface
 def finishes():
     return {
         "cement": surface("exposed_concrete.1", "aca9a2", 0.9),
-        "aggregate": surface("exposed_concrete.3", "cdbba8", 0.89),
+        "aggregate": surface("exposed_concrete.3", "d3c8b8", 0.89),
         "ochre": surface("Safety tile", "e2aa2e", 0.68),
         "amber": surface("Raised gum", "f1c34b", 0.71),
         "steel": surface("metal_sheet.26", "a9adaf", 0.43, 0.6),
