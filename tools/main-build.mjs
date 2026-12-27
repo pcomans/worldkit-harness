@@ -127,8 +127,21 @@ export function inputKey({ harness, place, shared, look, onLand, data, toolchain
   return createHash("sha256").update(JSON.stringify({ harness, place, shared, look, onLand, data, toolchain, flags })).digest("hex");
 }
 
-/** The key of the land of those inputs: nothing that stands on it changes it. */
-export const landKey = (inputs) => inputKey({ ...inputs, look: null, onLand: null });
+/** The build keeps its exact commit. For land, hash the committed files instead.
+ * Include new code by default (including workers, Python and configuration).
+ * The species table only supplies variants, chosen after buildLand. Assets are
+ * staged anew on every build, and the material definitions stay in the key. */
+export function landKey(inputs, repo = ROOT) {
+  const tree = execFileSync("git", ["ls-tree", "-rz", "--full-tree", inputs.harness], { cwd: repo, encoding: "utf8", maxBuffer: 64 << 20 });
+  const code = createHash("sha256");
+  for (const entry of tree.split("\0")) {
+    const path = entry.slice(entry.indexOf("\t") + 1);
+    if (/^(?:docs|tests|studies|player|\.claude|\.github)\//u.test(path) || /^[^/]+\.md$/u.test(path)) continue;
+    if (path === "assets.lock.json" || path === "pipeline/lib/tree-species.mjs" || path === "tools/tree-models.mjs") continue;
+    code.update(entry).update("\0");
+  }
+  return inputKey({ ...inputs, harness: code.digest("hex"), look: null, onLand: null });
+}
 
 /** The folder in `folder` (cloud-block.mjs --to) that holds the build of a
  * block from these commits, by all of its record but the machine's tools; or
@@ -378,7 +391,7 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, bl
   rmSync(runDir, { recursive: true, force: true });
   mkdirSync(runDir);
   writeFileSync(join(runDir, "run.json"), JSON.stringify({ procs: [me] }));
-  const land = landKey(inputs), lands = join(resolve(store), "checkpoints"), landDir = join(lands, land);
+  const land = landKey(inputs, harness), lands = join(resolve(store), "checkpoints"), landDir = join(lands, land);
   // The lands no build has: not this one, none complete, none that runs.
   const keepLands = () => {
     const used = new Set([land, ...readStore(store).filter((e) => e.state !== "unfinished").map((e) => e.land)]);

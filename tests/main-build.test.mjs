@@ -131,10 +131,17 @@ test("the key: the same inputs give the same key; each input changed gives anoth
   }
 });
 
-test("the land's key: what stands on it and how that looks leave it, every other input changes it", () => {
-  const base = { harness: "a", place: "p", shared: "b", look: "h", onLand: {}, data: { sha256: "c" }, toolchain: TOOLS, flags: [] };
-  for (const same of [{ look: "e" }, { onLand: { w1: { cells: [], sha256: "f" } } }]) assert.equal(landKey({ ...base, ...same }), landKey(base));
-  for (const other of [{ harness: "d" }, { shared: "e" }, { place: "q" }, { data: { sha256: "f" } }, { toolchain: { node: "v1" } }, { flags: ["--grade"] }]) assert.notEqual(landKey({ ...base, ...other }), landKey(base));
+test("the land's key: what stands on it and how that looks leave it, every other input changes it", (t) => {
+  const w = world();
+  t.after(w.done);
+  const key = (changes) => landKey({ harness: "HEAD", place: "p", shared: "b", look: "h", onLand: {}, data: { sha256: "c" }, toolchain: TOOLS, flags: [], ...changes }, w.harnessUp);
+  const base = key();
+  for (const same of [{ look: "e" }, { onLand: { w1: { cells: [], sha256: "f" } } }]) assert.equal(key(same), base);
+  for (const other of [{ shared: "e" }, { place: "q" }, { data: { sha256: "f" } }, { toolchain: { node: "v1" } }, { flags: ["--grade"] }]) assert.notEqual(key(other), base);
+  w.commit(w.harnessUp, "AGENTS.md", "new instructions");
+  assert.equal(key(), base);
+  w.commit(w.harnessUp, "pipeline/fit.py", "# new solver");
+  assert.notEqual(key(), base);
 });
 
 test("a block (--block): passed to the build, in the key and the record; the lookup needs the same", async () => {
@@ -584,6 +591,15 @@ test("a stopped run leaves its checkpoints, and a complete one its land, to runs
       assert.deepEqual([given().at(-1), lands()], [["land"], [land]], path);
       last = key;
     }
+    // A new species and its models change the harness commit too.
+    mkdirSync(join(w.harnessUp, "pipeline/lib"));
+    w.commit(w.harnessUp, "pipeline/lib/tree-species.mjs", "export const TREE_ASSETS = [];");
+    w.commit(w.harnessUp, "assets.lock.json", JSON.stringify({ commit: "b".repeat(40), files: {} }));
+    const models = await w.run("ok", { command, start: "MADEUP23+" });
+    assert.equal(models.state, "built", w.lines.join("\n"));
+    assert.notEqual(models.key, last);
+    assert.deepEqual(given().at(-1), ["land"], "changing the model catalogue must reuse ground");
+    assert.deepEqual(lands(), [land]);
     // Data that changed under a run that only read the land: the land was made of what its key says.
     w.commit(w.placesUp, hero, '{"taller":false}');
     const tile = join(w.data, "cloud", "tiles", "0-0-0.laz"), was = readFileSync(tile);
@@ -595,6 +611,11 @@ test("a stopped run leaves its checkpoints, and a complete one its land, to runs
     const changed = await w.run("change-data", { command });
     assert.match(changed.why, /changed during the build/);
     assert.deepEqual(lands(), [land]);
+    writeFileSync(tile, was);
+    w.commit(w.harnessUp, "pipeline/lib/ground.mjs", "// changed");
+    const ground = await w.run("ok", { command, start: "MADEUP23+" });
+    assert.equal(ground.state, "built", w.lines.join("\n"));
+    assert.deepEqual(given().at(-1), [], "changed land code must build fresh ground");
   } finally {
     w.done();
   }
