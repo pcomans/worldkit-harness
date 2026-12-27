@@ -147,7 +147,9 @@ export function shapeBuildings({ site, world, layers, files: { fileBuildings }, 
     // An authored opening must already clear the entire corridor. Never
     // cut a second opening into it or cap headroom at the map box height.
     const checks = openingCeilings(planned, ways, groundHeight, { top_m: Infinity, underside_m: null });
-    checkBuildingClearance(key, file.solids, checks);
+    // A building with its own model has no far form. Its near form is what a
+    // player meets; the model drawn over it is not checked.
+    checkBuildingClearance(key, file.solids, checks, file.building.model ? ["near"] : ["near", "far"]);
     return checks;
   });
   // The looks dressed (docs/LOOKS.md; wiring step W1): each look's building

@@ -72,8 +72,10 @@ function blocked(triangles, ribbon, bottom, top) {
   return probes.some((p) => p.count !== 0);
 }
 
-export function checkBuildingClearance(key, solids, pieces) {
-  for (const form of ["near", "far"]) {
+/** forms: which of the building's solids are held to the passages. A form asked for and missing fails. */
+export function checkBuildingClearance(key, solids, pieces, forms = ["near", "far"]) {
+  for (const form of forms) {
+    if (!solids[form]) throw new Error(key + ": no " + form + " form to check for clearance");
     const triangles = faces(solids[form]);
     for (const piece of pieces) {
       const where = key + " " + form + " form, passage " + piece.way + " piece " + piece.n;

@@ -184,7 +184,7 @@ export function shapeMasses({
       const ways = new Map(planned.map((piece) => [piece.way, { width_m: passageOf.get(piece.way).width_m, tags: passageLines.get(piece.way).tags }]));
       const authored = authoredOpening(key, planned, ways);
       if (authored) {
-        for (const p of authored) pieceList.push({ ...p, building: key, cut: false, why: "authored opening checked at all levels" });
+        for (const p of authored) pieceList.push({ ...p, building: key, cut: false, why: "authored opening checked" });
         continue;
       }
       const box = boxOf.get(key);

@@ -53,6 +53,11 @@ test("a pier, a low underside or a solid enclosing the whole opening blocks eith
     }
   }
 });
+test("a building with its own model is held to the passage by its near form; a form asked for and missing fails", () => {
+  checkBuildingClearance("w9", { near: span, far: null }, [piece], ["near"]);
+  assert.throws(() => checkBuildingClearance("w9", { near: block(2, 2.05, 0, 9), far: null }, [piece], ["near"]), /near.*w42/);
+  assert.throws(() => checkBuildingClearance("w9", { near: span, far: null }, [piece]), /w9: no far form/);
+});
 test("missing passage heights fail closed", () => {
   assert.throws(() => checkBuildingClearance("w9", { near: span, far: span }, [{ ...piece, floor_m: null }]), /ground/);
 });

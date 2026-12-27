@@ -583,7 +583,10 @@ After grading, the build checks both the near and far solids against each
 street-level passage ribbon, including the margin and end extensions used by
 the map opening rule. For each stretch it checks from the lowest sampled
 ground to the highest plus the required clearance. A missing ground reading
-for the whole stretch or a solid in that space stops the build. No opening
+for the whole stretch or a solid in that space stops the build. A building
+with its own [model](STRUCTURE_MODELS.md#landmarks) has no far solid: only
+the solids a player meets are checked, so look at its drawn model where a way
+runs through. No opening
 is cut into the authored model. The passage report lists these as checked,
 uncut openings. The normal drive check still runs. Catalogue looks keep
 their separate rule for the map's cut lower storeys.

@@ -27,7 +27,7 @@ export function buildBuildings({
     if (!o) {
       const w = passageOf.get(p.way);
       openingsByWay.push((o = { building: p.building, way: p.way, highway: w.highway, width_m: w.width_m, width_source: w.width_source, opening_width_m: round3(w.width_m + 2 * OPENING_MARGIN_M), width_margin: `PROVISIONAL: ${OPENING_MARGIN_M} m a side (no kerb or sidewalk rule yet)`,
-        clearance_m: p.clearance_m, height_source: p.height_source, piece_m: PIECE_M, pieces: 0, cut: 0, capped: 0, not_cut: {}, ceiling_m: [Infinity, -Infinity], floor_m: [Infinity, -Infinity], headroom_max_m: 0, guess: true, slab_m: SLAB_M, levels: fileBuildings.get(p.building)?.solids ? "authored opening at levels 0 to 4" : "0 and 1 only: levels 2 to 4 draw the building closed" }));
+        clearance_m: p.clearance_m, height_source: p.height_source, piece_m: PIECE_M, pieces: 0, cut: 0, capped: 0, not_cut: {}, ceiling_m: [Infinity, -Infinity], floor_m: [Infinity, -Infinity], headroom_max_m: 0, guess: true, slab_m: SLAB_M, levels: fileBuildings.get(p.building)?.building?.model ? "authored opening: the solids a player meets are checked, the drawn model is not" : fileBuildings.get(p.building)?.solids ? "authored opening at levels 0 to 4" : "0 and 1 only: levels 2 to 4 draw the building closed" }));
     }
     o.pieces += 1;
     if (!p.cut) {
