@@ -57,8 +57,9 @@
 // <store>/checkpoints/<land key>/ holds the land (pipeline/lib/saved-land.mjs):
 // the ground, roads, structures and walls. Its key is the build's without the
 // buildings and trees and what says how they look, so a run that differs only
-// in those puts them on the land already made. Until the land is whole the folder holds what an unfinished run
-// got done of it (pipeline/lib/checkpoints.mjs), and the next run goes on from
+// in those, or in the code only their steps read, puts them on the land already
+// made. Until the land is whole the folder holds what an unfinished run got
+// done of it (pipeline/lib/checkpoints.mjs), and the next run goes on from
 // there. It is kept as long as a build in the store has that land.
 //
 // After a build completes, the store keeps the KEEP newest complete builds
@@ -81,7 +82,7 @@
 // Exit: 0 built, reused, in progress, discarded or found; 1 not complete or
 // refused; 2 a wrong command.
 
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cacheRoot, ensureDownloads, snapshotData } from "../pipeline/lib/shared-cache.mjs";
 import { fileDigest as fileHash } from "../pipeline/lib/file-inventory.mjs";
@@ -89,7 +90,7 @@ import { inventory } from "../pipeline/lib/file-inventory.mjs";
 import { emptyTrees } from "../pipeline/lib/world-tree.mjs";
 import { tmpdir, totalmem } from "node:os";
 import { mkdtempDisposableSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 
@@ -127,17 +128,44 @@ export function inputKey({ harness, place, shared, look, onLand, data, toolchain
   return createHash("sha256").update(JSON.stringify({ harness, place, shared, look, onLand, data, toolchain, flags })).digest("hex");
 }
 
+/** The code of the commit `harness` that only the buildings' steps read: what
+ * build-world.mjs reaches by the files each names and the land's steps do not.
+ * The rest counts as the land's, build-world.mjs and what nothing names
+ * included. */
+export function buildingCode(harness, repo = ROOT) {
+  const reads = new Map();
+  // status 1: no line found.
+  const lines = spawnSync("git", ["grep", "-E", String.raw`"[^"]*/[^"]*\.mjs"`, harness, "--", "*.mjs"], { cwd: repo, encoding: "utf8", maxBuffer: 64 << 20 });
+  if (lines.status > 1 || lines.error) throw new Error(`git grep in ${repo}: ${lines.error?.message ?? lines.stderr}`);
+  for (const line of lines.stdout.split("\n")) {
+    const [, file, text] = line.match(/^[^:]+:([^:]+):(.*)$/u) ?? [];
+    // From the file's own folder, or from the repository's: "/pipeline/...".
+    for (const [, path] of (text ?? "").matchAll(/"([^"]*\/[^"]*\.mjs)"/gu)) {
+      reads.set(file, [...(reads.get(file) ?? []), path.startsWith(".") ? join(dirname(file), path) : path.replace(/^\//u, "")]);
+    }
+  }
+  const reached = (...from) => {
+    const found = new Set(from);
+    for (const file of found) for (const next of reads.get(file) ?? []) found.add(next);
+    return found;
+  };
+  const solver = [...reads.keys()].filter((file) => file.startsWith("pipeline/walls/")); // Python starts these.
+  const land = reached("pipeline/build-land.mjs", "pipeline/lib/saved-land.mjs", ...solver).add("pipeline/build-world.mjs");
+  return reached("pipeline/build-world.mjs").difference(land);
+}
+
 /** The build keeps its exact commit. For land, hash the committed files instead.
- * Include new code by default (including workers, Python and configuration).
+ * Include new code by default (including workers, Python and configuration):
+ * only what buildingCode names stays out.
  * The species table only supplies variants, chosen after buildLand. Assets are
  * staged anew on every build, and the material definitions stay in the key. */
 export function landKey(inputs, repo = ROOT) {
   const tree = execFileSync("git", ["ls-tree", "-rz", "--full-tree", inputs.harness], { cwd: repo, encoding: "utf8", maxBuffer: 64 << 20 });
-  const code = createHash("sha256");
+  const code = createHash("sha256"), buildings = buildingCode(inputs.harness, repo);
   for (const entry of tree.split("\0")) {
     const path = entry.slice(entry.indexOf("\t") + 1);
     if (/^(?:docs|tests|studies|player|\.claude|\.github)\//u.test(path) || /^[^/]+\.md$/u.test(path)) continue;
-    if (path === "assets.lock.json" || path === "pipeline/lib/tree-species.mjs" || path === "tools/tree-models.mjs") continue;
+    if (buildings.has(path) || path === "assets.lock.json" || path === "pipeline/lib/tree-species.mjs" || path === "tools/tree-models.mjs") continue;
     code.update(entry).update("\0");
   }
   return inputKey({ ...inputs, harness: code.digest("hex"), look: null, onLand: null });

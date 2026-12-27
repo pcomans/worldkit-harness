@@ -14,7 +14,7 @@ import { tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { blockIn, BUILD_ARGS, HEAP, dataDigest, inputKey, landKey, keepNewest, lockedBuild, lookup, mainBuild, readStore, toolchainNow } from "../tools/main-build.mjs";
+import { blockIn, BUILD_ARGS, buildingCode, HEAP, dataDigest, inputKey, landKey, keepNewest, lockedBuild, lookup, mainBuild, readStore, toolchainNow } from "../tools/main-build.mjs";
 import { squarePath } from "../pipeline/lib/quad-grid.mjs";
 import { readGenerated, writeTreesFiles } from "../pipeline/lib/world-tree.mjs";
 import { pinOf } from "../tools/world-assets.mjs";
@@ -142,6 +142,38 @@ test("the land's key: what stands on it and how that looks leave it, every other
   assert.equal(key(), base);
   w.commit(w.harnessUp, "pipeline/fit.py", "# new solver");
   assert.notEqual(key(), base);
+});
+
+test("the land's key leaves out the code that only the buildings read, and no other", (t) => {
+  const w = world();
+  t.after(w.done);
+  const key = () => landKey({ harness: "HEAD", place: "p", shared: "b", look: "h", onLand: {}, data: { sha256: "c" }, toolchain: TOOLS, flags: [] }, w.harnessUp);
+  const code = {
+    "build-world.mjs": 'import { land } from "./build-land.mjs";\nimport { look } from "./lib/look.mjs";\n',
+    "build-land.mjs": 'import {\n  both,\n} from "./lib/both.mjs";\nnew Worker(new URL("./worker.mjs", import.meta.url));\n',
+    "lib/look.mjs": 'import { both } from "./both.mjs";\nimport "./color.mjs";\nimport "./steps.mjs";\n',
+    "walls/fit.mjs": 'await import(process.env.R + "/pipeline/lib/steps.mjs");\n', // As Python starts it.
+    ...Object.fromEntries(["lib/both.mjs", "lib/color.mjs", "lib/steps.mjs", "lib/saved-land.mjs", "worker.mjs", "derive.mjs"].map((name) => [name, ""])),
+  };
+  for (const folder of ["lib", "walls"]) mkdirSync(join(w.harnessUp, "pipeline", folder));
+  for (const [name, body] of Object.entries(code)) w.commit(w.harnessUp, `pipeline/${name}`, body);
+  let before = key();
+  const counts = Object.keys(code).filter((name) => {
+    w.commit(w.harnessUp, `pipeline/${name}`, `${code[name]}// changed\n`);
+    const was = before;
+    before = key();
+    return before !== was;
+  });
+  assert.deepEqual(counts, Object.keys(code).filter((name) => name !== "lib/look.mjs" && name !== "lib/color.mjs"));
+});
+
+test("in this repository the guessed looks are the buildings' own code, and the ground's steps and workers are not", () => {
+  const own = buildingCode("HEAD");
+  assert.ok(own.has("pipeline/lib/inferred-look.mjs") && own.has("pipeline/steps/shape-buildings.mjs"));
+  for (const land of ["build-world", "build-land", "tile-worker", "solve-place", "lib/saved-land", "lib/tile-meshes", "steps/read-site", "steps/grade-ground"]) {
+    assert.ok(existsSync(new URL(`../pipeline/${land}.mjs`, import.meta.url)), land);
+    assert.ok(!own.has(`pipeline/${land}.mjs`), land);
+  }
 });
 
 test("a block (--block): passed to the build, in the key and the record; the lookup needs the same", async () => {
