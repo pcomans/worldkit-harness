@@ -390,7 +390,7 @@ export function buildingHeight(tags) {
   return { height_m: DEFAULT_BUILDING_HEIGHT_M, height_rule: "default" };
 }
 
-const positiveMetres = (value, low, high) => {
+export const positiveMetres = (value, low, high) => {
   const metres = parseMetres(value);
   return metres > low && metres < high ? metres : null;
 };

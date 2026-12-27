@@ -60,7 +60,7 @@
 import { intersect } from "./booleans.mjs";
 import { deckWays } from "./decks.mjs";
 import { area, bounds, boundsOverlap, clipLine, lineLength, pointInMultiPolygon, rectangle, ribbonParts, segmentsIntersect } from "./geometry.mjs";
-import { pierTag } from "./piers.mjs";
+import { isLinePier, pierTag } from "./piers.mjs";
 import { findStructures } from "./structures.mjs";
 import { compareSourceKeys } from "./util.mjs";
 import { BoxIndex } from "./way-geometry.mjs";
@@ -77,7 +77,7 @@ export const SEA_KEYS = {
   // A ferry's route over the water.
   route: ["ferry"],
   // The line water flows or ships go along. A stream or a ditch runs on land.
-  waterway: ["river", "tidal_channel", "fairway", "flowline"],
+  waterway: ["river", "tidal_channel", "fairway", "flowline", "dock"],
   // A boundary, a line or an area drawn on the map, nothing built.
   boundary: true, leisure: ["nature_reserve"], admin_level: true, border_type: true, area: ["yes"],
   // A power line over or a cable under the water, and their usual keys.
@@ -367,7 +367,7 @@ export function seaAreaCells({ cells, features, reach, within }) {
           : line
             ? pieces.some((piece) => nearOutlines.some((o) => clipLine(piece, o.shape).some((q) => lineLength(q) > 0)) || nearDecks.some((d) => linesMeet(piece, d.line)))
             : part != null && (nearOutlines.some((o) => area(intersect(part, o.shape)) > 0) || nearDecks.some((d) => clipLine(d.line, part).some((q) => lineLength(q) > 0))));
-        const role = onBridge ? "stands" : roleOf(feature.tags);
+        const role = onBridge || isLinePier(feature) ? "stands" : roleOf(feature.tags);
         // A standing structure that runs past the extract's edge: ways of it
         // lying wholly outside are not in the map.
         return [{ key: feature.source_key, keys, kind: kindOf(feature.tags, keys), role, ...(role === "stands" && vertices.some(outside) ? { leaves_extract: true } : {}) }];

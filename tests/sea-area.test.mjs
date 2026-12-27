@@ -100,9 +100,9 @@ const LAND = {
   power_tower: { nodes: [{ id: 9007, point: [350, 60], tags: { power: "tower" } }], why: "power=tower", role: "land" },
   bare_rock: { ways: [{ id: 15, points: square(330, 150, 20), tags: { natural: "bare_rock" } }], why: "natural=bare_rock", role: "land" },
   wetland: { ways: [{ id: 16, points: square(330, 150, 20), tags: { natural: "wetland" } }], why: "natural=wetland", role: "land" },
-  pier: { ways: [{ id: 17, points: [[300, 60], [340, 60]], tags: { man_made: "pier" } }], why: "man_made=pier", role: "refuses" },
-  pier_edge: { ways: [{ id: 30, points: [[205, 60], [LINE_X + 3, 60]], tags: { man_made: "pier" } }], why: "man_made=pier", role: "refuses" },
-  jetty: { ways: [{ id: 45, points: [[300, 60], [340, 60]], tags: { man_made: "jetty" } }], why: "man_made=jetty", role: "refuses" },
+  pier: { ways: [{ id: 17, points: [[300, 60], [340, 60]], tags: { man_made: "pier" } }], why: "man_made=pier", role: "stands" },
+  pier_edge: { ways: [{ id: 30, points: [[205, 60], [LINE_X + 3, 60]], tags: { man_made: "pier" } }], why: "man_made=pier", role: "stands" },
+  jetty: { ways: [{ id: 45, points: [[300, 60], [340, 60]], tags: { man_made: "jetty" } }], why: "man_made=jetty", role: "stands" },
   quay: { ways: [{ id: 46, points: [[300, 60], [340, 60]], tags: { man_made: "quay" } }], why: "man_made=quay", role: "refuses" },
   ruined_pier: { ways: [{ id: 47, points: [[300, 60], [340, 60]], tags: { "ruins:man_made": "pier" } }], why: "ruins:man_made=pier", role: "refuses" },
   disused_pier: { ways: [{ id: 48, points: [[300, 60], [340, 60]], tags: { "disused:man_made": "pier" } }], why: "disused:man_made=pier", role: "refuses" },
@@ -173,7 +173,7 @@ test("a boundary or a nature reserve leaves a water cell sea whatever it says of
 
 test("a river's, a tidal channel's, a fairway's or a flow line in a water cell is water; a stream or a dam is not", () => {
   const run = (waterway) => classify(temporaryDir(), { layout: "beside", ways: [{ id: 54, points: [[300, 0], [300, 270]], tags: { waterway, tidal: "yes", canoe: "discouraged", intermittent: "no" } }] }, [CELLS.E]);
-  for (const kind of ["river", "tidal_channel", "fairway", "flowline"]) assert.deepEqual([run(kind).sea, run(kind).refused, run(kind).undecided], [[CELLS.E], [], []], kind);
+  for (const kind of ["river", "tidal_channel", "fairway", "flowline", "dock"]) assert.deepEqual([run(kind).sea, run(kind).refused, run(kind).undecided], [[CELLS.E], [], []], kind);
   for (const kind of ["stream", "dam"]) assert.equal(run(kind).undecided.length, 1, kind);
 });
 
@@ -426,7 +426,7 @@ test("beside the bridge: a pier or a building beside the deck meeting only its s
   const { box, deckRoad, run, what } = BRIDGE;
   const beside = {
     "pier 45 m wide beside the deck, overlapping its strip by 0.5 m": [{ tags: { man_made: "pier" }, area: box(4.5, -550, 49, -450) }, "refused"],
-    "pier line alongside, its end 1 m into the strip": [{ tags: { man_made: "pier" }, line: [[40, -540], [4, -500], [4, -499]] }, "refused"],
+    "quay line alongside, its end 1 m into the strip": [{ tags: { man_made: "quay" }, line: [[40, -540], [4, -500], [4, -499]] }, "refused"],
     "building beside, touching the strip by 0.2 m": [{ tags: { building: "yes" }, area: box(4.8, -520, 44.8, -480) }, "undecided"],
     "station just past the strip": [{ tags: { man_made: "monitoring_station" }, point: [6, -500] }, "undecided"],
   };

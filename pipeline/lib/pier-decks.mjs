@@ -7,12 +7,15 @@ import { intersect } from "./booleans.mjs";
 import { closedSolidFaults } from "./solid-checks.mjs";
 import { round3 } from "./util.mjs";
 
+// A float's assumed height over the water.
+export const FREEBOARD_M = 0.6;
+
 export function pierDeck(key, shape, heights, water, band, tags, threshold = water) {
   const floating = tags.floating === "yes";
   const samples = heights.filter((h) => h != null && h > threshold + band).sort((a,b) => a-b);
   if (!floating && (!samples.length || samples.length * 2 < heights.length)) return null;
   const mid = Math.floor(samples.length / 2);
-  const top = round3(floating ? water + 0.6 : (samples[mid] + samples[(samples.length - 1) >> 1]) / 2);
+  const top = round3(floating ? water + FREEBOARD_M : (samples[mid] + samples[(samples.length - 1) >> 1]) / 2);
   return { key, area: shape, box: bounds(shape), top, floating, thickness: floating ? 0.85 : 0.45,
     evidence: floating ? "inferred: floating=yes, assumed 0.6 m freeboard" : "median of elevated survey pixels",
     surface: tags.surface ?? null };

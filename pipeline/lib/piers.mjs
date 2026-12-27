@@ -1,11 +1,12 @@
 // The coverage envelope includes supported structures for selection and
 // ownership. Only terrainClip determines where the ground is meshed.
-import { pierDeck } from "./pier-decks.mjs";
+import { FREEBOARD_M, pierDeck, pierSolids } from "./pier-decks.mjs";
 import { ClipType, combine, difference, intersect } from "./booleans.mjs";
+import { positiveMetres } from "./classify.mjs";
 import { buildingOnLand } from "./building-rules.mjs";
 import { readExtractRecord } from "./extract-record.mjs";
 import { farLevelSettings } from "./far-levels.mjs";
-import { area, bounds, boundsOverlap, canonicalMultiPolygon, clipLine, distanceToLine, lineLength, pointInMultiPolygon } from "./geometry.mjs";
+import { area, bounds, boundsOverlap, canonicalMultiPolygon, clipLine, distanceToLine, lineLength, orient, pointInMultiPolygon, ribbonParts } from "./geometry.mjs";
 import { placeClip, placeWater, surveyWater } from "./place.mjs";
 import { metresPerDegree } from "./projection.mjs";
 import { LEVELS } from "./slice.mjs";
@@ -25,6 +26,80 @@ export const pierTag = (tags) => {
   const key = PIER_KEYS.find((k) => PIER_VALUES.includes(tags[k]));
   return key ? `${key}=${tags[key]}` : null;
 };
+
+// A pier mapped as a line is a narrow one, most often a marina's finger dock:
+// it is drawn this wide where the map gives no width, and stands in the water.
+export const DOCK_WIDTH_M = 2;
+export const isLinePier = (feature) => feature.line?.length >= 2 && !feature.area && ["pier", "jetty"].includes(feature.tags.man_made);
+const isBridge = ({ tags }) => tags.highway != null && tags.bridge != null && tags.bridge !== "no";
+
+// The longest part of a line over the survey's water, or null: a float ends where the shore begins.
+const STEP_M = 1;
+function lineBetween(line, from, to) {
+  const out = [];
+  let s = 0;
+  line.slice(1).forEach((b, i) => {
+    const a = line[i], length = lineLength([a, b]);
+    if (length > 0 && s + length > from && s < to) for (const at of [Math.max(from, s), Math.min(to, s + length)]) out.push([0, 1].map((k) => a[k] + ((b[k] - a[k]) * (at - s)) / length));
+    s += length;
+  });
+  return out.filter((q, i) => i === 0 || q[0] !== out[i - 1][0] || q[1] !== out[i - 1][1]);
+}
+function afloat(line, width, survey, dryAbove) {
+  const total = lineLength(line), n = Math.max(1, Math.round(total / Math.max(STEP_M, survey.pixelM)));
+  let best = [0, 0], from = 0;
+  for (let i = 0; i < n; i += 1) {
+    const heights = survey.pixelsIn(ribbonParts(lineBetween(line, (total * i) / n, (total * (i + 1)) / n), width, "dock", { caps: [false, false] }).flat());
+    if (!heights.length || heights.filter((h) => h != null && h > dryAbove).length * 2 > heights.length) from = i + 1;
+    else if (i + 1 - from > best[1] - best[0]) best = [from, i + 1];
+  }
+  return best[1] ? lineBetween(line, (total * best[0]) / n, (total * best[1]) / n) : null;
+}
+
+/**
+ * The decks of the piers mapped as lines: where the survey shows one, at its
+ * height and off the outline, else a float on the water, unless the map says it does not float.
+ * Where two overlap the first by key keeps the ground, and a mapped area's deck
+ * keeps it before any. One tagged a bridge is the bridge's own deck (decks.mjs).
+ */
+function lineDocks(lines, decks, { outline, survey, gridM, water, threshold, bandM }) {
+  const docks = [], refused = [], taken = decks.map(({ area: shape, box }) => ({ shape, box }));
+  for (const feature of lines.filter((f) => !isBridge(f)).sort((a, b) => compareSourceKeys(a.source_key, b.source_key))) {
+    const key = feature.source_key, tags = feature.tags, tag = pierTag(tags), width = positiveMetres(tags.width, 0.5, 20) ?? DOCK_WIDTH_M;
+    const strip = (line) => ribbonParts(line, width, key, { caps: [false, false] }).reduce((all, part) => combine(ClipType.Union, all, part), []);
+    const add = (shape, make) => {
+      const box = bounds(shape), beside = taken.filter((o) => boundsOverlap(o.box, box)).flatMap((o) => o.shape);
+      const own = onCentimetres(beside.length ? difference(shape, beside) : shape).filter((polygon) => area([polygon]) >= SPECK_M2);
+      if (!own.length) return;
+      const dock = make(own);
+      try {
+        pierSolids(dock);
+      } catch (error) {
+        refused.push({ key, tag, why: `what other docks leave of it is no solid: ${error.message}` });
+        return;
+      }
+      docks.push(dock);
+      taken.push({ shape: own, box });
+    };
+    const whole = strip(feature.line);
+    if (whole.flat(2).some((p) => survey.surface.vertexElevation(...p.map((v) => Math.round(v / gridM))) == null)) {
+      refused.push({ key, tag, why: "mapped as a line that reaches where the survey has no data" });
+      continue;
+    }
+    // On the land the survey's height is as likely the ground's.
+    const off = difference(whole, outline), heights = survey.pixelsIn(area(off) > SPECK_M2 ? off : whole);
+    const high = tags.floating !== "yes" && pierDeck(key, off.length ? off : whole, heights, water, bandM, tags, threshold);
+    // One no higher than a float over the water drawn floated on the survey's lower water.
+    const deck = high && (tags.floating === "no" || high.top > water + FREEBOARD_M) ? high : null;
+    const wet = deck ? null : afloat(feature.line, width, survey, high ? water + FREEBOARD_M : threshold + bandM);
+    if (deck && area(off) <= SPECK_M2) refused.push({ key, tag, why: "mapped as a line inside the outline: the survey's height there may be a deck's or the ground's" });
+    else if (deck) add(off, (shape) => ({ ...deck, area: shape, box: bounds(shape) }));
+    else if (tags.floating === "no") refused.push({ key, tag, why: "mapped as a line that does not float, and the survey shows no deck along it: its height is not known" });
+    else if (!wet) refused.push({ key, tag, why: "mapped as a line that floats, and the survey shows no water along it" });
+    else add(strip(wet), (shape) => ({ ...pierDeck(key, shape, [], water, bandM, { ...tags, floating: "yes" }, threshold), evidence: "inferred: mapped as a line, no deck over the water in the survey: a float, assumed 0.6 m freeboard" }));
+  }
+  return { docks, refused };
+}
 
 // Fit against all mapped pier areas, independently of which decks the survey holds.
 export function mappedSupport(features) {
@@ -77,6 +152,20 @@ function meets(feature, shape, area_) {
  * pier read 0.30 (0.18 off the outline), so the half is not fitted to them.
  */
 export const PIER_DECK_SHARE = 0.5;
+// Less of a dock than this beside another is a sliver, not a dock.
+const SPECK_M2 = 0.05;
+// A shape with its corners on whole centimetres and no ring that crosses
+// itself: corners finer than that, at a dock's bends, cross once rounded.
+function onCentimetres(shape) {
+  // A point on a straight edge gives a triangle without area.
+  const corners = (ring) => ring.filter((p, i) => Math.abs(orient(ring.at(i - 1), p, ring[(i + 1) % ring.length])) > 1e-6);
+  const snap = (of) => of.map((polygon) => polygon.filter((ring) => area([[ring]]) >= SPECK_M2).map((ring) => corners(ring.map((p) => p.map((v) => Math.round(v * 100) / 100)))));
+  for (let turn = 0, last = ""; turn < 10 && JSON.stringify(shape) !== last; turn += 1) {
+    last = JSON.stringify(shape);
+    shape = snap(combine(ClipType.Union, snap(shape), []));
+  }
+  return shape;
+}
 // Under a square millimetre of a pier off a polygon (the outline, the
 // extract's) is the rounding of its outline to the millimetre, not the pier.
 const ROUNDING_M2 = 1e-6;
@@ -115,6 +204,7 @@ export function placePiers({ features, outline, seaArea = null, survey, gridM, w
   const land = [];
   const refused = [];
   const insideOutline = [];
+  const lines = [];
   const byKey = (a, b) => compareSourceKeys(a.key, b.key);
   const held = [];
   for (const feature of features) {
@@ -134,6 +224,10 @@ export function placePiers({ features, outline, seaArea = null, survey, gridM, w
     if (!(meets(tested, outline, shape) || (seaArea && meets(tested, seaArea, shape)))) continue;
     if (invalid) {
       refused.push({ key, tag, why: `its area is not a valid polygon: ${invalid}` });
+      continue;
+    }
+    if (isLinePier(feature)) {
+      lines.push(feature);
       continue;
     }
     if (!shape) {
@@ -188,6 +282,9 @@ export function placePiers({ features, outline, seaArea = null, survey, gridM, w
     const { deck, ...extension } = pier;
     land.push(extension);
   }
+  const line = lineDocks(lines, decks, { outline, survey, gridM, water, threshold, bandM });
+  decks.push(...line.docks);
+  refused.push(...line.refused);
   return { decks: decks.sort(byKey), land: land.sort(byKey), refused: refused.sort(byKey), inside_outline: insideOutline.sort(byKey) };
 }
 
@@ -213,7 +310,7 @@ export function placeLand(place, projection, features, placePath) {
   const survey = { surface, pixelsIn: (shape) => rasterPixelsIn(raster.gridAt(...projection.toLonLat(shape[0][0][0])), projection, shape), pixelM: raster.pixelSize[1] * metresPerDegree(projection.origin.lat)[1] };
   const piers = placePiers({ features, outline, seaArea, survey, gridM: place.terrain_grid_m, water: placeWater(place), surveyWater: surveyWater(place), bandM: pierBandM(place.far_levels), projection, outlineShiftM: levelsOutlineShiftM(place.far_levels), extract });
   const land = landOf(outline, piers.land);
-  const terrainClip = piers.decks.reduce((clip, deck) => difference(clip, deck.area), land);
+  const terrainClip = piers.decks.length ? difference(land, piers.decks.flatMap((deck) => deck.area)) : land;
   return { outline, land, terrainClip, piers };
 }
 

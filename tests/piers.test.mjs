@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { buildingOnLand } from "../pipeline/lib/building-rules.mjs";
+import { intersect } from "../pipeline/lib/booleans.mjs";
 import { area, bounds, pointInMultiPolygon, rectangle } from "../pipeline/lib/geometry.mjs";
 import { readAsDrawn } from "../pipeline/lib/passages.mjs";
-import { PIER_DECK_SHARE, landOf, pierBandM, pierTag, placePiers } from "../pipeline/lib/piers.mjs";
+import { pierSolids } from "../pipeline/lib/pier-decks.mjs";
+import { DOCK_WIDTH_M, PIER_DECK_SHARE, landOf, pierBandM, pierTag, placePiers } from "../pipeline/lib/piers.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
 import { levelsOutlineShiftM } from "../pipeline/lib/survey-gaps.mjs";
 import { ORIGIN } from "./fixtures/synthetic/place.mjs";
@@ -36,8 +38,8 @@ const survey = (at, gridM, extent = [-500, -500, 500, 500]) => ({
   pixelM: PIXEL,
 });
 const pier = (id, shape, tags = { man_made: "pier" }) => ({ source_key: `w${id}`, tags, area: shape, line: null, point: null });
-const run = (features, at, { gridM = 1, outline = OUTLINE, seaArea = SEA, extract = EXTRACT, extent } = {}) => placePiers({
-  features, outline, seaArea, survey: survey(at, gridM, extent), gridM, water: WATER, bandM: BAND, projection, outlineShiftM: levelsOutlineShiftM(undefined), extract,
+const run = (features, at, { gridM = 1, outline = OUTLINE, seaArea = SEA, extract = EXTRACT, extent, surveyWater } = {}) => placePiers({
+  features, outline, seaArea, survey: survey(at, gridM, extent), gridM, water: WATER, surveyWater, bandM: BAND, projection, outlineShiftM: levelsOutlineShiftM(undefined), extract,
 });
 const GRIDS = [0.5, 1, 2];
 
@@ -147,8 +149,44 @@ test("a pier past the outline must lie in the map extract: past its polygon, or 
   assert.deepEqual([inside.land, inside.refused, inside.inside_outline.map((i) => i.key)], [[], [], ["w12"]]);
 });
 
-test("a pier mapped as a line or a point, or with no pixel of the survey in it, is refused, saying so", () => {
-  const line = { source_key: "w8", tags: { man_made: "pier" }, line: [[110, 50], [200, 50]], area: null, point: null };
+const linePier = (id, line, tags = {}) => ({ source_key: `w${id}`, tags: { man_made: "pier", ...tags }, line, area: null, point: null });
+
+test("piers mapped as lines are docks: a float over water, a deck where the survey shows one, no land and no overlap", () => {
+  const spine = linePier(1, [[150, 50], [250, 50]]), finger = linePier(2, [[200, 50], [200, 80]], { width: "1" });
+  const { decks, land, refused } = run([finger, spine], () => WATER);
+  assert.deepEqual([land, refused], [[], []]);
+  assert.deepEqual(decks.map((d) => [d.key, d.floating, Math.round((d.top - WATER) * 100) / 100]), [["w1", true, 0.6], ["w2", true, 0.6]]);
+  assert.ok(Math.abs(area(decks[0].area) - 100 * DOCK_WIDTH_M) < 5);
+  assert.ok(Math.abs(area(decks[1].area) - 29) < 1, "less what the first one covers");
+  assert.equal(area(intersect(decks[0].area, decks[1].area)), 0);
+  // Bends and crossings at angles leave corners finer than a millimetre: every dock is still a closed solid.
+  const bent = Array.from({ length: 40 }, (_, k) => linePier(10 + k, [[150, 40], [170 + k / 7, 45.0003 + k / 11], [171 + k / 7, 45.001 + k / 11], [200, 60 + k / 3]]));
+  for (const dock of bent) {
+    const marina = run([linePier(1, [[160, 20], [161.3, 80]]), dock], () => WATER);
+    assert.ok(marina.decks.length === 2 && marina.decks.every((d) => pierSolids(d).length), JSON.stringify(marina.refused));
+  }
+  const shore = run([linePier(3, [[150, 50], [250, 50]])], (x) => (x < 170 ? 2 : WATER)).decks[0];
+  assert.ok(shore.floating && shore.box.min_x > 168 && shore.box.min_x < 171, "a float ends where the shore begins");
+  const pond = run([linePier(4, [[5, 50], [180, 50]])], (x) => (x >= 10 && x < 90 ? 4 : WATER)).decks[0];
+  assert.ok(pond.box.min_x > 88 && pond.box.max_x > 179, "land between two waters is left as it is");
+  const ashore = run([linePier(5, [[20, 50], [180, 50]])], (x) => (x < 90 ? 6 : 2)).decks[0];
+  assert.ok(ashore.top === 2 && ashore.box.min_x >= 99.9, "a deck starts at the land's outline, at its own height");
+  const low = run([spine], () => WATER + 0.2, { surveyWater: WATER - 1 }).decks[0];
+  assert.ok(low.floating && low.top > WATER + 0.59, "a float on the survey's lower water floats on the water drawn");
+  const [high] = run([spine], () => 3).decks;
+  assert.deepEqual([high.floating, high.top], [false, 3]);
+});
+
+test("a line pier that does not float and shows no deck, or lies on the land, is not drawn and says why; a bridge's is the bridge's", () => {
+  assert.match(run([linePier(1, [[150, 50], [250, 50]], { floating: "no" })], () => WATER).refused[0].why, /does not float/u);
+  assert.match(run([linePier(1, [[10, 50], [80, 50]])], () => 3).refused[0].why, /inside the outline/u);
+  assert.match(run([linePier(1, [[250, 50], [600, 50]])], () => WATER).refused[0].why, /no data/u);
+  const bridge = (tags) => run([linePier(1, [[150, 50], [250, 50]], { bridge: "yes", ...tags })], () => WATER);
+  assert.deepEqual([bridge({ highway: "footway" }).decks.length, bridge({}).decks.length], [0, 1], "the deck planner draws only ways with a highway");
+});
+
+test("a pier mapped as a point, a quay as a line, or one with no pixel of the survey in it, is refused, saying so", () => {
+  const line = { source_key: "w8", tags: { man_made: "quay" }, line: [[110, 50], [200, 50]], area: null, point: null };
   const point = { source_key: "n9", tags: { man_made: "pier" }, point: [150, 50], line: null, area: null };
   // 0.2 m square, between the pixels' middles.
   const found = run([line, point, pier(10, box(220.05, 50.05, 220.2, 50.2))], () => 3);

@@ -251,7 +251,7 @@ export function mapLayers({
   if (water != null) console.log(`buildings whose ground is water, NOT DRAWN (todo.json buildings_over_water): ${buildingsOverWater.length}${buildingsOverWater.length ? `: ${buildingsOverWater.map((b) => b.key).join(", ")}` : ""}`);
   const allBuildings = ruledBuildings.filter((b) => !replaced.buildings.has(b.feature.source_key) && !overWater.has(b.feature.source_key));
   // Keep survey counts and coverage separate from the decks actually planned.
-  const piersListed = piers.land.length || piers.refused.length || piers.inside_outline.length ? (() => {
+  const piersListed = piers.decks.length || piers.land.length || piers.refused.length || piers.inside_outline.length ? (() => {
     const world = ([x, y]) => [round3(x), round3(-y)];
     const pierOf = new Map(mapFeatures.filter((f) => f.area).map((f) => [f.source_key, f.area]));
     const drawnKeys = new Set(allBuildings.map((b) => b.feature.source_key));
