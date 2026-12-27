@@ -14,6 +14,7 @@ import { groundHits } from "../lib/ground-hits.mjs";
 import { createTerrainSurface } from "../lib/terrain-surface.mjs";
 import { deckWays, raisedWays } from "../lib/decks.mjs";
 import { aboutBlock } from "../lib/reach.mjs";
+import { retainForLand } from "../lib/structure-models.mjs";
 import { findStructures } from "../lib/structures.mjs";
 import { loadPlaceTerrain } from "../lib/terrain-raster.mjs";
 import { findUnmappedWalls, steepSpots, steepSquares, takenByMap } from "../lib/unmapped-walls.mjs";
@@ -141,8 +142,11 @@ export async function readSite({ run: { args, given, gradeTolerance, recipe, out
   const reserved = new Set((place.structures ?? []).flatMap(({ id, bench }) => [id, bench]));
   const structureFeatures = [];
   let mapFeatures = [];
-  for (const f of readOsmFeatures(place.osm, projection, place.road_surveys))
-    (reserved.has(f.source_key) ? structureFeatures : mapFeatures).push(f);
+  for (const f of readOsmFeatures(place.osm, projection, place.road_surveys)) {
+    const selected = reserved.has(f.source_key);
+    if (selected) structureFeatures.push(f);
+    if (!selected || retainForLand(f.tags)) mapFeatures.push(f);
+  }
   // Coverage selects features and cells. Terrain excludes structural decks.
   let { land: clip, terrainClip, piers } = placeLand(place, projection, mapFeatures, placePath);
   if (water != null) console.log(`piers: ${piers.decks.length} decks, ${piers.refused.length} unresolved outside or without geometry (todo.json piers)`);

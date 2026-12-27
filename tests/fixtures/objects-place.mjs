@@ -104,7 +104,7 @@ export const OBJECTS = [
 export const PALETTE = [{ name: "east-end", outline: box(70, 55, 95, 115).slice(0, -1), street_lamp: "L2", fire_hydrant: "ochre" }];
 
 const xmlTags = (tags) => Object.entries(tags).map(([k, v]) => `    <tag k="${k}" v="${v}"/>`);
-function osm() {
+function osm(source) {
   const nodes = [];
   const index = new Map();
   const ref = (p) => {
@@ -115,7 +115,7 @@ function osm() {
     }
     return index.get(key);
   };
-  const ways = WAYS.map((w) => ({ ...w, refs: w.points.map(ref) }));
+  const ways = source.map((w) => ({ ...w, refs: w.points.map(ref) }));
   const node = (id, p, tags = {}) => {
     const [lon, lat] = lonLat(p);
     const lines = xmlTags(tags);
@@ -134,7 +134,7 @@ function osm() {
 }
 
 /** Writes the place into dir (place.json, place.osm, terrain.tif); returns the place file's path. With { palette: false }, no object_palette. */
-export function writeObjectsPlace(dir, { palette = true } = {}) {
+export function writeObjectsPlace(dir, { palette = true, ways = WAYS } = {}) {
   const place = {
     id: "objects-test", display_name: "Made-up street objects place", origin: ORIGIN,
     clip_polygon: box(-100, 10, 100, 125).slice(0, -1).map(lonLat),
@@ -143,7 +143,7 @@ export function writeObjectsPlace(dir, { palette = true } = {}) {
   };
   writeFileSync(join(dir, "place.json"), `${JSON.stringify(place, null, 1)}\n`);
   markMadeUp(dir, "tests/fixtures/objects-place.mjs");
-  writeFileSync(join(dir, "place.osm"), osm());
+  writeFileSync(join(dir, "place.osm"), osm(ways));
   writeTerrain(join(dir, "terrain.tif"), SURVEY, { origin: ORIGIN, extent: { halfEastM: 240, halfNorthM: 300, pixelM: 1 } });
   return join(dir, "place.json");
 }

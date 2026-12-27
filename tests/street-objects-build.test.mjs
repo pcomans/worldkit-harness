@@ -18,7 +18,7 @@ import { readStructures } from "../pipeline/lib/structure-models.mjs";
 import { objectLibrary } from "../pipeline/lib/object-models.mjs";
 import { OBJECT_KINDS } from "../pipeline/lib/object-kinds.mjs";
 import { readTreeModels } from "../pipeline/lib/tree-models.mjs";
-import { EAST_CELL, OBJECTS, SURVEY, WATER_LEVEL_M, WEST_CELL, writeObjectsPlace } from "./fixtures/objects-place.mjs";
+import { EAST_CELL, OBJECTS, SURVEY, WATER_LEVEL_M, WAYS, WEST_CELL, writeObjectsPlace } from "./fixtures/objects-place.mjs";
 import { lookSet } from "./fixtures/look-set.mjs";
 import { ORIGIN } from "./fixtures/objects-place.mjs";
 import { EAST_CELL as WORLD_EAST_CELL, PROJECTION, writeWorldPlace } from "./fixtures/world-place.mjs";
@@ -174,4 +174,20 @@ test("street objects avoid buildings drawn from a look and from a building file"
     assert.match(listed.why, new RegExp(`the building ${building}\\b`, "u"), JSON.stringify(listed));
     assert.ok(!todo.objects.some((o) => o.id === `n${id}`), `n${id} drawn`);
   }
+});
+
+test("a reviewed garage is drawn once without an automatic facade", async () => {
+  const dir = temporaryDir(), out = join(dir, "out");
+  const { name, config } = readStructures().find((v) => v.config.family === "garage");
+  const { width, depth, levels } = config;
+  const points = [[5,12],[5+width,12],[5+width,12+depth],[5,12+depth],[5,12]];
+  const garage = { id: 10, points, tags: { building: "parking", parking: "multi-storey", "building:levels": String(levels) } };
+  const place = writeObjectsPlace(dir, { ways: [WAYS.find((w) => w.id === 1), garage] });
+  const structures = [{ id: "w10", variant: name, heading_deg: 0, evidence: "Survey of the test garage" }];
+  writeFileSync(place, JSON.stringify({ ...readJson(place), structures }));
+  const built = await build(place, out);
+  assert.equal(built.code, 0, built.output.slice(-1800));
+  const { objects, inferred_looks } = readJson(join(out, "todo.json"));
+  assert.deepEqual(objects.filter((o) => o.id === "w10").map((o) => o.variant), [name]);
+  assert.deepEqual(inferred_looks, { drawn: [], refused: [] });
 });

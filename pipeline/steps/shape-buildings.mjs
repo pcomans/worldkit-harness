@@ -58,6 +58,9 @@ export function shapeBuildings({ site, world, layers, files: { fileBuildings }, 
   // file of its own, standing whole and closed on the ground or a pier, takes
   // a guessed look here and is dressed below as any look is. One the
   // generator refuses keeps its box, listed (todo.json inferred_looks).
+  // A selected structure already has a model. Its footprint still belongs
+  // to the land pass, but there is no facade to infer or box to draw.
+  const modeled = new Set(site.place.structures?.map(({ id }) => id));
   const inferredRefused = [];
   {
     const sizeOf = (b) => ({ key: b.feature.source_key, at: centroid(b.footprint), height_m: boxOf.get(b.feature.source_key).height_m, area_m2: area(b.footprint) });
@@ -68,7 +71,7 @@ export function shapeBuildings({ site, world, layers, files: { fileBuildings }, 
     const supportOf = mappedSupport(mapFeatures);
     for (const b of allBuildings) {
       const { source_key: key, tags, area: mapped } = b.feature;
-      if (fileBuildings.has(key) || !mayHaveFront(tags) || raisedOf.has(key) || hosts.has(key) || openingsPlanned.has(key) || mapped.length !== 1 || b.drawn !== b.footprint) continue;
+      if (modeled.has(key) || fileBuildings.has(key) || !mayHaveFront(tags) || raisedOf.has(key) || hosts.has(key) || openingsPlanned.has(key) || mapped.length !== 1 || b.drawn !== b.footprint) continue;
       const size = sizeOf(b);
       if (size.height_m < INFERRED_LOOK.min_height_m || size.area_m2 < INFERRED_LOOK.min_area_m2) continue;
       const support = supportOf(b.footprint);
@@ -275,6 +278,6 @@ export function shapeBuildings({ site, world, layers, files: { fileBuildings }, 
 
   return {
     heightChoices, raisedOf, boxOf, inParts, bandsOf, canopyOf, roofOf, worldAt, openingsOf,
-    pieceList, openedList, passageOf, lookListedOf, lookBandsOf, inferredRefused, drawnGround,
+    pieceList, openedList, passageOf, lookListedOf, lookBandsOf, inferredRefused, drawnGround, modeled,
   };
 }

@@ -1,4 +1,4 @@
-import { STRUCTURE, placeStructures, readStructures } from "../lib/structure-models.mjs";
+import { STRUCTURE, placeStructures, readStructures, supportShelters } from "../lib/structure-models.mjs";
 import { intersect } from "../lib/booleans.mjs";
 import { join } from "node:path";
 import { area, bounds, boundsOverlap, distanceToLine, pointInMultiPolygon, ribbonParts } from "../lib/geometry.mjs";
@@ -88,6 +88,7 @@ export async function placeObjects({
   const kinds = new Map(OBJECT_KINDS.filter((k) => k.model).map((k) => [k.kind, k]));
   kinds.set(STRUCTURE.kind, STRUCTURE);
   const jobs = [...over.values()], objectsIn = new Map(), drawn = [];
+  const structureHeights = new Map();
   await workers.inOrder(jobs.length, (k) => ({
     name: `street objects of ${nameOf(jobs[k].tile)}`, task: "standObjects",
     data: { dir: land.tiles, tile: jobs[k].tile, objects: jobs[k].objects.map(({ id, kind, at, quarter }) => ({ id, kind, at, quarter, levels: kinds.get(kind).levels, radius_m: kinds.get(kind).radius_m })) },
@@ -100,6 +101,14 @@ export async function placeObjects({
       judged.counts[o.kind].listed.on_water = (judged.counts[o.kind].listed.on_water ?? 0) + 1;
       return;
     }
+    if (o.kind === STRUCTURE.kind) structureHeights.set(o.id, heights);
+    else emit(o, heights);
+  }));
+  const placed = judged.drawn.filter((o) => o.kind === STRUCTURE.kind);
+  supportShelters(placed, structures, structureHeights);
+  for (const o of placed) emit(o, structureHeights.get(o.id));
+
+  function emit(o, heights) {
     for (const [name, height] of heights) {
       if (!objectsIn.has(name)) objectsIn.set(name, []);
       objectsIn.get(name).push({
@@ -110,7 +119,7 @@ export async function placeObjects({
     // The build's data: its world position.
     const { kind_index: _k, variant_index: _v, model_index: _m, flags: _f, at: _a, ...record } = o;
     drawn.push({ ...record, position: [round3(o.at[0]), heights[0][1], round3(-o.at[1])] });
-  }));
+  }
   drawn.sort((a, b) => compareIds(a.id, b.id));
   judged.listed.sort((a, b) => compareIds(a.id, b.id));
   const guessed = (what) => drawn.filter((o) => o.evidence[what] === "guess").length;

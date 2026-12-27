@@ -38,10 +38,12 @@ class Kit:
         obj = bpy.data.objects.new(name, data)
         self.scene.collection.objects.link(obj)
         obj.matrix_world = self.frame @ pose(*p, angle)
-        if bevel:
+        # A single chamfer catches the edge light. Millimetre trim is already
+        # modelled as separate pieces on every face of every dispenser.
+        if bevel > 0.003:
             mod = obj.modifiers.new("Rolled edge", "BEVEL")
             mod.width = bevel
-            mod.segments = 3
+            mod.segments = 1
             mod.harden_normals = True
             mod.limit_method = "ANGLE"
             mod.angle_limit = 0.62
@@ -110,7 +112,9 @@ class Kit:
             g.align_x = "CENTER"
             g.align_y = "CENTER"
             g.size = h * (1.1 if screen else 1.39)
-            g.extrude = 0.0007
+            # Printed letters and LCD segments are flat. Extruding the tiny
+            # glyphs was the largest geometry cost on the close pumps.
+            g.resolution_u = 4
             g.materials.append(self.mat[mat])
             self.cache[key] = g
         obj = self.put("Display " + txt, self.cache[key], p)
@@ -131,9 +135,9 @@ class Kit:
         if "line" not in self.cache:
             g = bpy.data.curves.new("Hose sweep", "CURVE")
             g.dimensions = "3D"
-            g.resolution_u = 6
+            g.resolution_u = 4
             g.bevel_depth = 0.021
-            g.bevel_resolution = 3
+            g.bevel_resolution = 1
             g.use_fill_caps = True
             path = g.splines.new("BEZIER")
             path.bezier_points.add(len(points) - 1)

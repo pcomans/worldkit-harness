@@ -21,25 +21,68 @@ A member in `place.json` looks like this.
 ```
 
 Review the map outline and a dated view before choosing the variant and
-street-facing heading clockwise from north. One member replaces one roof.
+its orientation. The player measures `heading_deg` clockwise from north
+along Blender +Y (GLB −Z). At zero the +X axis runs east. The open side
+of a shelter faces Blender −Y, so a west-facing shelter takes 90 degrees.
+Each member uses one mapped feature.
 A shelter can name a separate mapped `bench` node inside it when it supplies
 the seat. Keep stop points, adjacent buildings and the surrounding ground.
 The build checks the selected outline in the street frame before removing
 its proxy. The configured dimensions must match within 35 cm. Stale or
 duplicate members stop the build. A member belongs to the tile under the
-centre of its roof. Its form is marked as inferred in the build record.
+centre of its outline. Its form is marked as inferred in the build record.
+
+A `dock` fits a mapped bicycle rental docking station. Set `count` from
+capacity where known. `pitch` is the spacing between adjacent docks in
+metres. The extra width leaves room for the kiosk and end markers.
+`occupied` and `seed` stage a repeatable sample of parked bikes. A
+`parklet` fits a mapped parklet. Its `tables` divide the frontage into
+bays and its `seed` varies the planting. For both, face the front toward
+the road so bikes point toward the sidewalk and tables open onto it.
+Both take an optional `grade`, the rise in metres per metre along local
++X. Estimate it from the ground across the frontage. The same Blender
+transform places the deck, hardware and collision on that incline.
+
+A `trolley` follows the line of a straight mapped road with
+`trolley_wire=yes`. Set the heading so Blender +X runs along the street.
+The model width follows the mapped segment. Account for the road width
+and inspect both sidewalks at each support. The road and its crossings
+remain. Review the contact pairs, pole setbacks and slope independently.
+One span models the wires between two supports. Curves and switchwork
+need separate review.
+
+A `garage` replaces the massing of a mapped multi-storey parking
+building. The measured footprint stays in the land pass for grading
+and wall checks. Only the final draw omits the massing. A building
+file for the same outline is an error.
+Match the storey count and measure both gate heights against
+the ground at the centre. Point −Y toward the entrances. Confirm the
+openings are clear from the street and check the deck edges from above.
+The gate arms are fixed. This family has no interior driving route.
 
 A fuel site can include a reviewed `paving` area on one canopy member.
 Record the source in `paving.evidence` and the open ring in `paving.polygon`
-as pairs of metres right and forward from the roof centre. It must contain
+as pairs of metres along Blender +X and +Y from the roof centre. It must contain
 the anchor, stay in the same cell and keep clear of buildings, water and
 other forecourts. The parking pad painter covers bare ground below mapped
 roads and paths. The existing ground supplies its heights and collision.
 
+An island adds a boarding surface to an existing bus platform. Its highway
+area stays in the ground, and the stop, railings and shelters keep their
+own map identities. Face Blender −Y toward the bus and put the crossing
+at −X. Check the grade against both ends and where each shelter stands.
+
 ## Make a configuration
 
-Use the Blender family in [forecourt](../studies/forecourt) or
-[transit-shelter](../studies/transit-shelter). The recipes in
+The Blender families cover [fuel stations](../studies/forecourt),
+[transit shelters](../studies/transit-shelter) and
+[boarding islands, bike docks and parklets](../studies/street-furniture/curb.py), plus
+[bleachers and playgrounds](../studies/street-furniture/recreation.py).
+A stand faces the field along Blender −Y. Set its row count and the number
+of support bays independently. A play structure replaces just the equipment
+outline. The surrounding playground remains. Its slide runs toward −X.
+
+The recipes in
 `worldkit-assets/studies/structures/designs.json` name reusable sizes,
 bay or island counts and finishes. Export under the machine lock with
 the Blender Python environment and ImageMagick installed.
@@ -65,6 +108,10 @@ a GLB, byte count, triangle count and SHA-256. The exporter bakes evaluated
 Blender transforms into one indexed mesh in metres, +Y up, with one
 primitive per material in material order. The front is +Z. Close levels
 can embed colour maps. Flat material colours carry the distant silhouette.
+
+Distance is measured from the origin of a street object. For long rows,
+islands, wire spans and garages, the exporter keeps the closest mesh in
+range for a pedestrian at the corners of the footprint.
 
 The builder copies this metadata into the street object library, with
 `collision` boxes named `colliders` there. Tiles carry the usual object

@@ -14,6 +14,7 @@ class Shelter:
     panel: int = -1  # left, absent, right
     bench: bool = True
     red: bool = True
+    flat: bool = False
 
     def __post_init__(self):
         if type(self.bays) is not int or self.bays < 2:
@@ -24,6 +25,8 @@ class Shelter:
             raise ValueError("Unsupported roof depth")
         if type(self.panel) is not int or self.panel not in (-1, 0, 1):
             raise ValueError("End panel must be -1, 0 or 1")
+        if type(self.flat) is not bool:
+            raise ValueError("Flat must be a boolean")
         if type(self.bench) is not bool or type(self.red) is not bool:
             raise ValueError("Bench and red must be booleans")
 
@@ -259,10 +262,20 @@ def build(s, lod, materials=None):
     back = depth / 2 - 0.19
     gap = (length - 0.3) / s.bays
     resin = "ruby" if s.red else "opal"
-    k.wave("Canopy", resin, length, depth, 0, s.bays, 0.036, 0)
-    if lod <= 1:
+    if s.flat:
+        b("Canopy", resin, 0, 0, 2.51, length, depth, .052, .012)
         for side in (-1, 1):
-            k.wave("Hem", resin, length, 0.034, side * (depth / 2 - 0.018), s.bays, 0.056, -0.014)
+            b("Drip trim", "zinc", 0, side * (depth/2-.018), 2.503, length, .036, .099)
+            x = side * (length/2-.15)
+            b("Post upright", "zinc", x, -back, 1.186, .108, .108, 2.372, .011)
+            if s.panel != side:
+                b("Safety glass","glass",x,0,1.338,.016,2*back-.1,1.68)
+                b("Sill","zinc",x,0,.48,.054,2*back-.10,.05)
+    else:
+        k.wave("Canopy", resin, length, depth, 0, s.bays, 0.036, 0)
+        if lod <= 1:
+            for side in (-1, 1):
+                k.wave("Hem", resin, length, 0.034, side * (depth / 2 - 0.018), s.bays, 0.056, -0.014)
     for side in (-1, 1):
         y = side * back
         b("Header", "zinc", 0, y, 2.299, length - 0.04, 0.107, 0.16, 0.009)

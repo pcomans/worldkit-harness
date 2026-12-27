@@ -9,14 +9,20 @@ export function recordBuildings({
   layers: { buildings },
   files,
   decks: { ownerAt },
-  shapes: { raisedOf, boxOf, bandsOf, canopyOf, roofOf, openingsOf, lookBandsOf },
+  shapes: { raisedOf, boxOf, bandsOf, canopyOf, roofOf, openingsOf, lookBandsOf, modeled },
 }) {
+  // The land pass (files === null) needs the original massing. Only the
+  // final pass draws reviewed structure models instead of these buildings.
   const quarterRecords = new Map(); // quarter name -> records
   for (const { feature, footprint, drawn } of buildings) {
     // A hero, drawn from its building file, has no record (below); a look's
     // building has its record as the plain build's, drawn from T1 to T4 in
     // its look's colours (`look`, `surfaces`), its building file at T0.
     const file = files?.fileBuildings.get(feature.source_key);
+    if (files && modeled.has(feature.source_key)) {
+      if (file) throw Error(feature.source_key + ": both a structure and a building file");
+      continue;
+    }
     if (file && !file.look) continue;
     // Nothing left to draw: wholly inside larger outlines (rule b), a
     // raised base its top does not stand over (rule c), or a building in

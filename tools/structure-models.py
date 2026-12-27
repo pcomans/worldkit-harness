@@ -1,7 +1,7 @@
 """Build the shared Blender model library with the configured WK_PYTHON."""
 
 import json
-import subprocess
+from math import ceil, hypot
 import sys
 from pathlib import Path
 
@@ -10,11 +10,45 @@ from mathutils import Vector
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [
-    str(ROOT / d) for d in ("studies/transit-shelter", "studies/forecourt", "tools/lib")
+    str(ROOT / d)
+    for d in (
+        "studies/transit-shelter",
+        "studies/forecourt",
+        "studies/street-furniture",
+        "tools/lib",
+    )
 ]
+import curb
+import recreation
+import traction
+import parking
 from levels import levels
 from shelter import Shelter, build, finishes
-from structure_export import export
+from structure_export import export, swatch_textures
+
+
+STREET = {
+    "trolley": (traction.trolley, ("Mast",)),
+    "garage": (
+        parking.garage,
+        (
+            "Deck",
+            "Pier",
+            "Core",
+            "Guard",
+            "Booth",
+            "Gate",
+            "Reader",
+            "Sill",
+            "Clearance",
+        ),
+    ),
+    "island": (curb.island, ("Platform",)),
+    "dock": (curb.dock, ("Terminal", "Lock")),
+    "parklet": (curb.parklet, ("End rail", "Road rail", "Trough")),
+    "bleachers": (recreation.bleachers, ("Bench plank", "Footboard", "Guard rail")),
+    "play": (recreation.play, ("Landing", "Tower", "Side guard", "Tread")),
+}
 
 
 def envelope(objs):
@@ -61,10 +95,6 @@ def create(output, recipes, swatches, palette):
         args = {k: v for k, v in cfg.items() if k != "family"}
         if family == "shelter":
             mats = finishes()
-            for mat in mats.values():
-                bs = mat.node_tree.nodes.get("Principled BSDF")
-                mat.roughness = bs.inputs["Roughness"].default_value
-                mat.metallic = bs.inputs["Metallic"].default_value
             groups = [list(build(Shelter(**args), i, mats).objects) for i in range(4)]
             hits = (
                 "Post upright",
@@ -89,28 +119,38 @@ def create(output, recipes, swatches, palette):
                 m.metallic = sw["metallic"]
                 mats[sw["id"]] = m
             groups = levels(sc, mats, **args)
-            for mat in {o.data.materials[0].name for o in groups[0]}:
-                if mat.startswith(("frame.", "glass.")):
-                    continue
-                path = swatches / mat
-                tile = json.loads((path / "texture.json").read_text())["tile_m"]
-                image = subprocess.check_output(
-                    [
-                        "magick",
-                        str(path / "basecolor.png"),
-                        "-resize",
-                        "256x256",
-                        "-strip",
-                        "-quality",
-                        "88",
-                        "jpeg:-",
-                    ]
-                )
-                textures[mat] = (tile, image)
             hits = ("Roof cap", "Island", "Column", "Bollard")
             distances = [15, 52, 115, 260]
+        elif family in STREET:
+            builder, hits = STREET[family]
+            grade = args.pop("grade", 0)
+            mats = curb.finishes()
+            groups = []
+            for lod in range(4):
+                parts = curb.Furniture(lod, mats)
+                builder(parts, **args)
+                parts.on_grade(grade)
+                groups.append(list(parts.group.objects))
+            # Street LOD is measured from the centre. Keep the gate and the
+            # ends of a long row in full detail for a pedestrian beside them.
+            radius = ceil(hypot(args["width"], args["depth"]) / 2)
+            ranges = [18, 55, 135, 340] if family == "garage" else [10, 32, 73, 150]
+            distances = [
+                max(limit, radius + margin)
+                for limit, margin in zip(ranges, (3, 9, 32, 80), strict=True)
+            ]
         else:
             raise ValueError(f"Unknown family {family}")
+        if family != "forecourt":
+            for mat in mats.values():
+                bs = mat.node_tree.nodes.get("Principled BSDF")
+                mat.roughness = bs.inputs["Roughness"].default_value
+                mat.metallic = bs.inputs["Metallic"].default_value
+        if family != "shelter":
+            names = {o.data.materials[0].name for o in groups[0]}
+            if family != "forecourt":
+                names &= {"exposed_concrete.1", "exposed_concrete.3", "finish.wood", "metal_sheet.26"}
+            textures = swatch_textures(names, swatches)
         bpy.context.view_layer.update()
         boxes = []
         for o in groups[0]:
@@ -135,7 +175,65 @@ def create(output, recipes, swatches, palette):
                     box["centre_m"][1] = 1.17
                     box["size_m"][1] = 2.08
                     boxes.append(box)
-        elif args.get("bench", True):
+        elif family == "island":
+            # Walkable steps approximate the slope with less than 2 cm error.
+            ramp, height = args["ramp"], args["height"]
+            steps = ceil(height / 0.035)
+            for i in range(steps):
+                x = -args["width"] / 2 + (i + 0.5) * ramp / steps
+                h = height * (i + 0.5) / steps
+                boxes.append(
+                    {
+                        "shape": "box",
+                        "centre_m": [
+                            round(x, 4),
+                            round(grade * x + (h - 0.23) / 2, 4),
+                            0,
+                        ],
+                        "size_m": [
+                            round(ramp / steps, 4),
+                            round(h + 0.23, 4),
+                            args["depth"],
+                        ],
+                    }
+                )
+        elif family == "dock":
+            for o in groups[0]:
+                if o.name.startswith("Saddle"):
+                    x = o.matrix_world.translation.x
+                    boxes.append(
+                        {
+                            "shape": "box",
+                            "centre_m": [round(x, 4), round(0.49 + grade * x, 4), 0],
+                            "size_m": [0.48, 0.98, 1.81],
+                        }
+                    )
+        elif family == "parklet":
+            for o in groups[0]:
+                if o.name.split(".")[0] in ("Table", "Seat"):
+                    box = envelope([o])
+                    height = 0.90 if o.name.startswith("Table") else 0.95
+                    box["centre_m"][1] = round(
+                        height / 2 + grade * box["centre_m"][0], 4
+                    )
+                    box["size_m"][1] = height
+                    boxes.append(box)
+        elif family == "play":
+            # Short collision steps follow the evaluated flume, including its run-out.
+            slide = next(o for o in groups[0] if o.name == "Slide")
+            vertices = [slide.matrix_world @ v.co for v in slide.data.vertices]
+            for i in range(0, len(vertices) - 8, 16):
+                span = vertices[i : i + 24]
+                lo, hi = min(v.x for v in span), max(v.x for v in span)
+                h = max(v.z for v in span)
+                boxes.append(
+                    {
+                        "shape": "box",
+                        "centre_m": [round((lo + hi) / 2, 4), round(h / 2, 4), 0],
+                        "size_m": [round(hi - lo, 4), round(h, 4), 0.96],
+                    }
+                )
+        elif family == "shelter" and args.get("bench", True):
             box = envelope([o for o in groups[0] if o.name.startswith("Seat")])
             box["centre_m"][1] = 0.23
             box["size_m"][1] = 0.46
