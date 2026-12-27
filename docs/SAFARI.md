@@ -52,6 +52,46 @@ otherwise it was **measured** on an iPhone 17 Pro with iOS 27.2, with Bevy
   answers to: on Vercel `/play/:path*` leaves out `/play/`, and `/play(/.*)?`
   does not. A reload in place stays in the process even so.
 
+## The graphics process fills by itself
+
+Found on 2026-12-26 with iOS 27.3.1. **The player does not avoid it yet**: a
+fix is built and being tried.
+
+Safari keeps its graphics in a process of its own (`com.apple.WebKit.GPU`),
+and that one can end too. The page then has no graphics, and
+`requestAdapter` gives null until the page is loaded anew.
+
+- **Every view remembers every encoder that used it.** Safari writes the
+  number of each command encoder into each `GPUTextureView` it used, also
+  through a bind group, and does not clear it while the view lives:
+  [WebKit bug 329399](https://bugs.webkit.org/show_bug.cgi?id=329399). It was
+  mended in WebKit on 2026-11-04; none of the Safari release branches we read
+  on 2026-12-26 had that. With the phone's settings the player used about 220
+  textures and 17 encoders a frame [counted in WebKit on a Mac].
+- **It grows in jumps, so deaths look like chance.** The lists double when
+  half full, all at about the same moment, and each jump is twice the last.
+  Standing still is enough. When they come depends on the frame rate and on
+  how many textures are in use.
+- **Binding the texture itself avoids it.** `createBindGroup` takes a
+  `GPUTexture` in place of a view of all of it, and Safari clears those lists.
+  Browsers take it from Safari 26.2, Chrome 140 and Firefox 142; older ones
+  throw [from their sources and release notes, not tried].
+- **A Mac cannot show whether it is mended.** Safari 27.2 there leaks for
+  textures as well: 586 MB against 583 MB in the same test.
+- **It is not the size of the world.** A limit on tiles would not stop it.
+
+| On the iPhone | Bound through views | Textures bound themselves |
+|---|---|---|
+| 2,048 textures of 4 by 4 pixels, one small page | past 3,279 MB; device lost after some 70 s | 70 MB throughout |
+| The player, standing still for just over 6 minutes, one run each | 280 MB, climbing to 463, then a jump to 622 MB | 241 MB at the end |
+
+The right column of the player is the live build with the swap made in the
+page, not yet our own build. The page's process stood still at about 1,500 MB
+in both. A second run without the swap jumped after some 7 and 14 minutes and
+had reached 722 MB after about 24, still alive. That a death in play comes from this is
+**likely, not proven**: an earlier page with our counting script in it was
+last seen at 2,411 MB of graphics and lost its graphics seconds later.
+
 ## What filled it, and what helped
 
 | What | How it was found | What was done |
@@ -186,6 +226,9 @@ Over a cable, with the phone unlocked and in developer mode
 - `developer dvt sysmon process single -f name=com.apple.WebKit.WebContent
   -k name -k pid -k physFootprint`: the real figure, one sample a call, about
   3 s each. The most useful number of all: run it in a loop beside every test.
+  Measure `com.apple.WebKit.GPU` as well: it can fill while the page stands
+  still. The library's `Sysmontap` gives both once a second over one
+  connection, and works over Wi-Fi. `devicectl` and it can cut each other off.
 - `crash ls` and `crash pull`: the crash reports.
 - `syslog collect`: the past, as a `.logarchive` for `/usr/bin/log show`. In
   zsh plain `log` is another command and prints nothing.
@@ -263,6 +306,9 @@ beside the new one.
   never took more than 166 MB: the rest was made while handling them.
 - **One good load.** The same page ended at 1,427 MB once and was killed an
   hour later. Load five times before and after, and compare the peaks.
+- **Our own counting.** With the script that wraps the graphics calls the page
+  crept from 1,779 to 1,975 MB after a flight; in a run without it, standing
+  still from the start, it stayed level. Before blaming the player, measure from outside with nothing of ours in the page.
 - **Two tests at once.** They fight over the phone and both results are
   worthless. One at a time.
 - **The test's own marks.** Our script emptied the page whenever it was
