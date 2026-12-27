@@ -382,7 +382,8 @@ function profile(row, ground, { crossings, ramps }, exits) {
   // So does any other path, where it crosses the curb.
   const gap = Math.min(crossingDistance(row.p, crossings), crossingDistance(row.at(w), crossings), crossingDistance(row.p, ramps));
   // The front and the back each come down to a path that leaves the walk.
-  const [front, back] = [row.p, row.at(w)].map((p) => raised(Math.min(gap, crossingDistance(p, exits))));
+  // So does the back beside the walk's end.
+  const [front, back] = [[row.p, gap], [row.at(w), Math.min(gap, (row.end ?? Infinity) - END_M)]].map(([p, most]) => raised(Math.min(most, crossingDistance(p, exits))));
   row.lowered = Math.min(front, back) < 1 && row.walk;
   const [h, behind] = [front, back].map((scale) => 0.008 + 0.142 * scale);
   const curb = [
@@ -671,6 +672,34 @@ function fitSections(rows, ground, index) {
   }
 }
 
+// A walk that ends where the curb goes straight on bare narrows to it, lying on
+// the ground beside: cut off square it would end in a step. Round a corner it
+// keeps its width.
+const END_M = 1.8;
+function narrowEnds(rows) {
+  const at = (i) => rows[(i + rows.length) % rows.length], bare = (row) => row.draw && row.kind === "curb" && !row.walk;
+  const straight = (i) => {
+    const [a, b] = [-1, 1].map((step) => {
+      let j = step;
+      while (Math.abs(j) < rows.length && distance(at(i + j).p, at(i).p) < 0.25) j += step;
+      return at(i + j).p;
+    });
+    const [u, v] = [normal(a, at(i).p), normal(at(i).p, b)];
+    return u[0] * v[0] + u[1] * v[1] > 0.85;
+  };
+  for (let i = 0; i < rows.length; i++) for (const step of [-1, 1]) {
+    // From the point where the walk meets the bare curb, along the walk.
+    const on = (k) => at(step > 0 ? k : k - 1);
+    if (!bare(on(i - step)) || !on(i).draw || !on(i).walk || !straight(i)) continue;
+    // As far as its back has to rise again (`raised`).
+    for (let k = i, length = 0; on(k).draw && on(k).walk && length < 2 * END_M + 0.55; k += step) {
+      length += distance(at(k).p, at(k + step).p);
+      at(k + step).end = Math.min(at(k + step).end ?? Infinity, length);
+    }
+  }
+  for (const row of rows) if (row.end < END_M) row.w = Math.max(CURB_M, row.w * row.end / END_M);
+}
+
 // Where a mapped path leaves the walks, by their backs or their ends, for ground they do not cover.
 const EXIT_M = 0.3;
 function walkExits(perimeters, { beside }) {
@@ -730,6 +759,7 @@ export function groundEdges({ roads, ground, obstacles = [], decks = [], parks =
   for (const rows of perimeters) {
     placeSections(rows, ground, index);
     fitSections(rows, ground, index);
+    narrowEnds(rows);
   }
   const exits = walkExits(perimeters, index);
   for (const rows of perimeters) {

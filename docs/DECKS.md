@@ -112,7 +112,9 @@ In a park (`area_park` behind the curb) a road tagged `sidewalk=separate`
 gets the curb alone: the path there runs behind planting. A mapped
 `footway=sidewalk` within 4 m still brings the walk to the curb, and so
 does a crossing, for its landing. A bare curb shorter than 4 m between two
-walks carries the walk on.
+walks carries the walk on. Where a walk ends and the curb goes straight on
+bare, it narrows to it over 1.8 m, and its back lies on the ground there.
+Round a corner it keeps its width.
 
 Round a corner only between two walkable edges. Average the outline
 over 4.5 m on either side of each sample near the turn. This pulls the

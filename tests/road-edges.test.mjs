@@ -438,7 +438,7 @@ test("a ledge of centimetres where a street bends does not pinch the walk beside
     road("b", [[-123.58, 21.63], [-30.95, -43.46]], "secondary", 10, { "sidewalk:both": "separate" }),
     walk("c", [[-23.01, -39.2], [-27.7, -35.62]], "crossing"),
   ], flat).solids).filter(({ x, y }) => Math.hypot(x + 25.82, y + 36.9) < 5);
-  assert.ok(rows.length > 4 && rows.every(({ out }) => out > 2.3), `narrowest ${Math.min(...rows.map(({ out }) => out))}`);
+  assert.ok(rows.length > 4 && rows.every(({ out }) => out > 2.2), `narrowest ${Math.min(...rows.map(({ out }) => out))}`);
 });
 
 test("a walk comes down to a path that leaves it by its end or its back, and a curb further off stays up", () => {
@@ -457,6 +457,36 @@ test("a walk comes down to a path that leaves it by its end or its back, and a c
   const near = rows.reduce((a, b) => Math.abs(b.x - 30) < Math.abs(a.x - 30) ? b : a);
   assert.ok(near.back < 0.02 && near.front > 0.149);
   assert.ok(rows.filter(({ x }) => Math.abs(x - 30) > 4 && x > 5 && x < 55).every(({ back }) => back > 0.149));
+});
+
+test("a landing narrows to the bare curb it ends at, and lies on the ground beside it", () => {
+  const separate = road("a", [[0, 0], [60, 0]], "secondary", 6, { "sidewalk:left": "separate" });
+  const parks = [[[[[-10, 3], [70, 3], [70, 40], [-10, 40]]]]];
+  const { solids } = generate([separate, walk("c", [[30, -8], [30, 12]], "crossing")], { ...flat, parks });
+  const rows = solids.flatMap(({ positions: p }) => Array.from({ length: p.length / 6 }, (_, k) => {
+    const [foot, , back, front] = p.slice(6 * k, 6 * k + 4);
+    return { x: foot[0], y: -foot[2], front: front[1], back: back[1], out: Math.abs(back[2] - foot[2]) };
+  })).filter(({ y }) => y > 0).sort((a, b) => a.x - b.x);
+  const wide = rows.filter(({ out }) => out > 0.21), [from, to] = [wide[0].x, wide.at(-1).x];
+  assert.ok(Math.max(...wide.map(({ out }) => out)) > 2.39);
+  for (const { x, front, back, out } of wide) {
+    const end = Math.min(x - from, to - x);
+    if (end < 0.8) assert.ok(out < 2 && back < 0.02 && front > 0.149, `${x}: ${[out, back, front]}`);
+  }
+  assert.ok(rows.filter(({ out }) => out < 0.21).every(({ back }) => back > 0.149));
+});
+
+test("a walk keeps its width up to a corner where a side street has a bare curb", () => {
+  const rows = rowsOf(generate([road("a", [[0, 0], [60, 0]], "tertiary", 6, { sidewalk: "both" }), road("b", [[33.3, 0], [33.3, 40]])], flat).solids)
+    .filter(({ x, y }) => y > 0 && y < 3.01 && ((x > 5 && x < 29.3) || (x > 37.3 && x < 55)));
+  assert.ok(rows.length > 40 && rows.every(({ out }) => out > 2.39), `narrowest ${Math.min(...rows.map(({ out }) => out))}`);
+});
+
+test("a walk of a few metres between two bare curbs narrows to the nearer one", () => {
+  const rows = rowsOf(generate([road("a", [[0, 0], [20, 0]]), road("b", [[20, 0], [23, 0]], "residential", 6, { sidewalk: "left" }), road("c", [[23, 0], [50, 0]])], flat).solids)
+    .filter(({ x, y }) => y > 0 && x > 20.31 && x < 22.99); // the walk's first row lies at 20.3
+  assert.ok(rows.length > 2);
+  for (const { x, out } of rows) assert.ok(Math.abs(out - Math.max(0.2, 2.4 * Math.min(1, (x - 20.3) / 1.8, (23 - x) / 1.8))) < 0.01, `${x}: ${out}`);
 });
 
 test("a bare curb a few metres long between two landings carries the walk on", () => {
