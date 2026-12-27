@@ -352,7 +352,7 @@ function osm({ underground = false, building = false, layerBridge = false, fence
     }
     return index.get(key);
   };
-  const ways = [...WAYS, ...(decks ? DECK_WAYS : []), ...(decks === "between" ? BETWEEN_WAYS : []), ...(typeof decks === "string" && decks.startsWith("stacked") ? stackedWays(decks) : []), ...(roadTypes ? ROAD_TYPE_WAYS : []), ...(buildingRules ? BUILDING_RULE_WAYS : []), ...(passages ? PASSAGE_WAYS : []), ...(buildingParts ? PART_WAYS : []), ...(buildingFile ? BUILDING_FILE_WAYS.map((w) => (buildingFile === "stale" && w.id === 200 ? { ...w, points: w.points.map(([x, y]) => (x === 120 && y === 120 ? [121, 120] : [x, y])) } : w)) : []), ...(buildingFileCase ? CASE_WAYS[buildingFileCase] : []), ...[...(looks ? lookWays : []), ...(looks === "refuse-gen" ? REFUSE_GEN_WAYS : [])].sort((a, b) => a.id - b.id), ...(building ? [BUILDING] : []), ...(underground ? UNDERGROUND_WAYS : []), ...(fences ? FENCES : []), ...(slopes ? SLOPE_BUILDINGS : []), ...(roofs ? ROOF_BUILDINGS.filter((b) => !(roofsMoved && b.id === 56)).map((b) => roofWay(b, roofsMoved)) : []), ...(sloped ? SLOPED_BUILDINGS.map((b) => roofWay(b, false)) : [])]
+  const ways = [...WAYS, ...(decks ? DECK_WAYS : []), ...(decks === "between" ? BETWEEN_WAYS : decks === "between-raised" ? BETWEEN_WAYS.map((w) => (w.id === 96 ? { ...w, tags: { highway: "footway", layer: "1" } } : w)) : []), ...(typeof decks === "string" && decks.startsWith("stacked") ? stackedWays(decks) : []), ...(roadTypes ? ROAD_TYPE_WAYS : []), ...(buildingRules ? BUILDING_RULE_WAYS : []), ...(passages ? PASSAGE_WAYS : []), ...(buildingParts ? PART_WAYS : []), ...(buildingFile ? BUILDING_FILE_WAYS.map((w) => (buildingFile === "stale" && w.id === 200 ? { ...w, points: w.points.map(([x, y]) => (x === 120 && y === 120 ? [121, 120] : [x, y])) } : w)) : []), ...(buildingFileCase ? CASE_WAYS[buildingFileCase] : []), ...[...(looks ? lookWays : []), ...(looks === "refuse-gen" ? REFUSE_GEN_WAYS : [])].sort((a, b) => a.id - b.id), ...(building ? [BUILDING] : []), ...(underground ? UNDERGROUND_WAYS : []), ...(fences ? FENCES : []), ...(slopes ? SLOPE_BUILDINGS : []), ...(roofs ? ROOF_BUILDINGS.filter((b) => !(roofsMoved && b.id === 56)).map((b) => roofWay(b, roofsMoved)) : []), ...(sloped ? SLOPED_BUILDINGS.map((b) => roofWay(b, false)) : [])]
     .map((w) => (layerBridge && w.id === 5 ? { ...w, tags: { highway: "service", layer: "1" } } : w))
     .map((w) => ({ ...w, refs: w.points.map(ref) }));
   return [
@@ -750,7 +750,7 @@ export const STRADDLE = { format: "world-harness/piece", version: 2, id: "stradd
 export function writeWorldPlace(dir, { edgeLift = false, underground = false, westCut = false, straddle = false, building = false, layerBridge = false, ripple = false, staleTouches = false, fences = false, slopes = false, roofs = false, sloped = false, decks = false, roadTypes = false, buildingRules = false, passages = false, buildingParts = false, buildingFile = false, buildingFileCase = false, lookWays = LOOK_WAYS, looks = false, lookFiles = null, hill = 0.8 } = {}) {
   mkdirSync(dir, { recursive: true });
   // Include a sliver of the next cell for the bridges past the outline.
-  const edge = decks === true || decks === "between" ? 235 : 220;
+  const edge = decks === true || decks === "between" || decks === "between-raised" ? 235 : 220;
   const ring = [[-200, 20], [edge, 20], [edge, 240], [-200, 240]].map(lonLat);
   const place = {
     id: "world-test", display_name: "Synthetic world-tree place", origin: ORIGIN, clip_polygon: ring,

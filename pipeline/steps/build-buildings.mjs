@@ -89,7 +89,7 @@ export function buildBuildings({
     const [x, y] = f.middle;
     const quarter = ownerAt(x, y);
     const contextCell = quarter ? null : codes.find((c) => kindOf.get(c) === "context" && (([x0, y0, x1, y1]) => x * 1000 >= x0 && x * 1000 < x1 && y * 1000 >= y0 && y * 1000 < y1)(cellRect(...cellIndex(c))));
-    const item = f.look ? { key: f.key, near: solids.near } : { key: f.key, near: solids.near, far: solids.far, area_m2: area(f.drawn) };
+    const item = f.look ? { key: f.key, near: solids.near } : { key: f.key, near: solids.near, far: solids.far, model: solids.model, area_m2: area(f.drawn) };
     if (quarter) {
       const into = f.look ? quarterLookSolids : quarterFileSolids;
       if (!into.has(quarter.name)) into.set(quarter.name, []);
@@ -164,7 +164,7 @@ export function buildBuildings({
     });
     console.log(f.member
       ? `member file ${f.key} (${f.folder}): drawn by the ${f.member.family.name} family, version ${f.member.family.version}${f.member.membership.reviewed ? "" : " (its membership not yet reviewed)"}, ${solids.triangles.near} triangles near, ${solids.triangles.far} far; ${f.listed.length} taken from the family's defaults; ${shipped}; it replaces its box${f.members.length ? ` and its parts ${f.members.join(", ")}` : ""}`
-      : `building file ${f.key} (${f.folder}): drawn from its file, ${solids.triangles.near} triangles near, ${solids.triangles.far} far; ${shipped}; it replaces its box${f.members.length ? ` and its parts ${f.members.join(", ")}` : ""}`);
+      : `building file ${f.key} (${f.folder}): ${solids.model ? `drawn by the landmark model ${solids.model.name}, ${solids.triangles.near} triangles to collide with` : `drawn from its file, ${solids.triangles.near} triangles near, ${solids.triangles.far} far`}; ${shipped}; it replaces its box${f.members.length ? ` and its parts ${f.members.join(", ")}` : ""}`);
     for (const l of f.listed ?? []) console.log(`  ${l.what}: ${l.reason}`);
     for (const r of f.fit.reports) console.log(`  ${r}`);
     console.log(`  steps between its base (${base} m) and the ground drawn along its ${steps.length} edges (todo.json building_files steps; nothing moved): ${listed.length} over ${STEP_LISTED_M} m`);

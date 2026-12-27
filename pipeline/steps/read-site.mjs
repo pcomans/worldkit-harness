@@ -12,7 +12,7 @@ import { round3 } from "../lib/util.mjs";
 import { correctSurvey, hidesGround, lowestAlong } from "../lib/ground-at-buildings.mjs";
 import { groundHits } from "../lib/ground-hits.mjs";
 import { createTerrainSurface } from "../lib/terrain-surface.mjs";
-import { deckWays } from "../lib/decks.mjs";
+import { deckWays, raisedWays } from "../lib/decks.mjs";
 import { aboutBlock } from "../lib/reach.mjs";
 import { findStructures } from "../lib/structures.mjs";
 import { loadPlaceTerrain } from "../lib/terrain-raster.mjs";
@@ -243,8 +243,8 @@ export async function readSite({ run: { args, given, gradeTolerance, recipe, out
     const held = gridCells.flatMap((cell) => rectM(cell.rect));
     [clip, terrainClip] = [intersect(clip, held), intersect(terrainClip, held)];
   }
-  const decks = deckWays(mapFeatures, findStructures(mapFeatures));
-  const about = given("block") == null ? mapFeatures : aboutBlock(mapFeatures, gridCells.map((cell) => cell.rect.map((v) => v / 1000)), decks.map((d) => d.feature));
+  const mapped = findStructures(mapFeatures), decks = deckWays(mapFeatures, mapped);
+  const about = given("block") == null ? mapFeatures : aboutBlock(mapFeatures, gridCells.map((cell) => cell.rect.map((v) => v / 1000)), [...decks, ...raisedWays(mapFeatures, mapped)].map((d) => d.feature));
   // Each building's lowest ground as the survey reads it: what a roof was measured over (roof-heights.mjs).
   const surveyBases = new Map(about.filter(hidesGround).map((f) => [f.source_key, lowestAlong(f.area, raster, projection)]));
   // The buildings' own part of the survey, kept from the ground beside them. What is saved from it is another survey's.

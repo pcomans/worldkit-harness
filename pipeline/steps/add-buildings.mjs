@@ -4,6 +4,8 @@ import { bounds, boundsOverlap } from "../lib/geometry.mjs";
 import { PALETTE } from "../lib/look-file.mjs";
 import { tileId, tilesUnder } from "../lib/quad-grid.mjs";
 import { LEVELS } from "../lib/slice.mjs";
+import { LANDMARK, isLandmark } from "../lib/structure-models.mjs";
+import { headingUnits } from "../lib/street-objects.mjs";
 import { readSwatchLibrary, tileMaterials } from "../lib/swatch-library.mjs";
 import { MATERIALS } from "../lib/tile-meshes.mjs";
 
@@ -16,13 +18,20 @@ export async function addBuildings({
   land, writer, observer, quarterRecords,
   buildings: { quarterPads, quarterShelters, quarterFileSolids, quarterLookSolids },
   boxes: { shellsAt, nearBoxes, farFileSolids },
-  objects: { objectsIn, structurePads },
+  objects: { objectsIn, structurePads, structures },
 }) {
   // The game's table and one per textured swatch (swatch-library.mjs).
   const materials = tileMaterials(MATERIALS, PALETTE, readSwatchLibrary(PALETTE, assets ? join(assets, "textures/swatches") : undefined));
   const far = [null, null, writer.L2, writer.L3, writer.L4];
   const pads = [...quarterPads.values()].flat().concat(structurePads);
   const at = (names, of) => names.flatMap((name) => of.get(name) ?? []);
+  const landmarks = structures.filter(isLandmark);
+  // Of its own building's tile at every level, however far it reaches: drawn once, and in one block of a joined world.
+  const placed = ({ key, model }) => {
+    const variant_index = landmarks.findIndex((v) => v.name === model.name);
+    if (variant_index < 0) throw new Error(`${key}: the asset library has no landmark model ${model.name}`);
+    return { kind_index: LANDMARK.index, variant_index, model_index: 0, flags: 0, heading: headingUnits(model.heading_deg), scale: 1, position: model.position };
+  };
   const own = ({ L, x, y }) => {
     const level = 18 - L;
     const names = L === 18 ? [tileId(L, x, y)] : tilesUnder(L, x, y, 18).map((u) => tileId(18, u.x, u.y));
@@ -33,11 +42,11 @@ export async function addBuildings({
     const buildings = level === 0 ? records.flatMap((record) => (record.look
       ? paintBoxes(record, fileBuildings.get(record.source_key).passageBase ?? []) : nearBoxes(record, LEVELS[0].vertical_tolerance_m)))
       : level === 1 ? records.flatMap((record) => nearBoxes(record, LEVELS[1].vertical_tolerance_m)) : shellsAt(records, far[level]);
-    const pieces = level === 0 ? [...shelters, ...heroes.map((f) => f.near), ...at(names, quarterLookSolids).map((f) => f.near)]
-      : level === 1 ? [...shelters, ...heroes.map((f) => f.far)] : [...shelters.filter((p) => (p.through ?? 4) >= level), ...farFileSolids(heroes, far[level])];
+    const pieces = level === 0 ? [...shelters, ...heroes.map((f) => (f.model ? { ...f.near, unseen: true } : f.near)), ...at(names, quarterLookSolids).map((f) => f.near)]
+      : level === 1 ? [...shelters, ...heroes.flatMap((f) => f.far ?? [])] : [...shelters.filter((p) => (p.through ?? 4) >= level), ...farFileSolids(heroes, far[level])];
     const [w, s, e, n] = lattice.rect(L, x, y).map((v) => v / 1000);
     const rect = { min_x: w, min_y: s, max_x: e, max_y: n };
-    return { buildings, pieces, objects: objectsIn.get(tileId(L, x, y)) ?? [], pads: level <= 2 ? pads.filter((pad) => boundsOverlap(bounds(pad.shape), rect)) : [] };
+    return { buildings, pieces, objects: [...objectsIn.get(tileId(L, x, y)) ?? [], ...heroes.filter((f) => f.model).map(placed)], pads: level <= 2 ? pads.filter((pad) => boundsOverlap(bounds(pad.shape), rect)) : [] };
   };
   using shared = workers.share("land", { dir: land.tiles, origin: place.origin, materials });
   await workers.inOrder(writer.worldTiles.length, (k) => {

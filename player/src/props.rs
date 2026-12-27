@@ -60,6 +60,8 @@ struct Variant {
     lods: Vec<crate::structures::Level>,
     #[serde(default)]
     colliders: Vec<Shape>,
+    /// A landmark's. Its tile holds what it collides with.
+    bounds_m: Option<[Vec3; 2]>,
 }
 
 #[derive(Deserialize)]
@@ -132,7 +134,7 @@ struct Model {
 
 enum Source {
     Solid(Model),
-    Structure(Vec<(f32, String)>, Vec<Shape>),
+    Structure(Vec<(f32, String)>, [Vec3; 2], Vec<Shape>),
     /// A tree file, fetched when the first one is placed.
     Tree {
         file: String,
@@ -508,12 +510,14 @@ impl Props {
                     }
                     // As for trees, the hosted index omits unplaced variants.
                     if !levels.is_empty() {
-                        if levels.len() != variant.lods.len() || variant.colliders.is_empty() {
+                        if levels.len() != variant.lods.len()
+                            || variant.colliders.is_empty() != variant.bounds_m.is_some()
+                        {
                             return Err(format!("incomplete structure {}", variant.name).into());
                         }
                         out.insert(
                             (kind.index, variant.index, 0),
-                            Source::Structure(levels, variant.colliders),
+                            Source::Structure(levels, variant.bounds_m.unwrap_or_default(), variant.colliders),
                         );
                     }
                 }
@@ -657,9 +661,9 @@ impl Props {
                 e.id()
             };
             let collision = match source {
-                Source::Structure(levels, boxes) => {
+                Source::Structure(levels, bounds, boxes) => {
                     commands.spawn((
-                        crate::structures::Instance::new(levels, farther),
+                        crate::structures::Instance::new(levels, *bounds, farther),
                         place,
                         Visibility::default(),
                         ChildOf(visual),

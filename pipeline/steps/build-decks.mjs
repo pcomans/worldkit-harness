@@ -21,7 +21,7 @@ export function buildDecks({
   site: { lattice, place, water, piers, projection, inventory, mapFeatures, deckInPlace, inPlace },
   world: { decksRead, decksMeasured, pieces, quarters },
   layers: {
-    all, passagePlan, features, structureFiles, carried, decksOverPassages, stretches, betweenDecks, structures, deckPlanned,
+    all, passagePlan, features, structureFiles, carried, decksOverPassages, stretches, betweenDecks, raisedListed, structures, deckPlanned,
     aboveGroundAt, clipBox, roads, allBuildings,
   },
   plans: { groundHeight, deckLandmarks, deckPlan, structuresPlanned, structuresOutside, footUnderpasses, entrances, vehicleEntrances, railRamps, roadMouths, bankWalls, stairs, tubeOpenings, tubesPlanned },
@@ -214,6 +214,7 @@ export function buildDecks({
     console.log(`ground roads between two decks (decks.mjs decksBetween): ${stretches.length} stretch${stretches.length === 1 ? "" : "es"}; ${stretches.length - betweenDecks.not.length} drawn as measured decks, no bridge tag in the map (${[...betweenDecks.decks.keys()].join(", ") || "none"}); ${betweenDecks.not.length} not; each listed in todo.json decks.between`);
     for (const n of betweenDecks.not) console.log(`  between ${n.decks.map(([key, end]) => `${key} ${end}`).join(" and ")}: ${n.ways.join(", ")} not drawn as a deck: ${n.why}`);
   }
+  if (raisedListed.length) console.log(`walkways the map raises and names no bridge (decks.mjs raisedWays; todo.json decks.raised): ${raisedListed.length}, ${raisedListed.filter((w) => w.drawn).length} drawn where the survey shows them, the others on the ground`);
   for (const plan of deckPlan.decks) console.log(`deck ${deckText(plan)}`);
   // Where each drawn deck's ends meet their roads (decks.mjs carryEnds), one line an end.
   const deckJoins = drawnDecks.flatMap((plan) => (plan.lists.joins ?? []).map((j) => ({ key: plan.key, j }))).filter(({ j }) => JOIN_STATUSES.includes(j.status));
@@ -244,6 +245,6 @@ export function buildDecks({
 
   return {
     ownerAt, deckConflicts, drawnDecks, inventoryListed, quarterDecks, drawnRoads, cornerParts, quarterSupports, memberReports, roadEdges,
-    carriedZones, betweenListed, deckSquare, deckFailures,
+    carriedZones, betweenListed, raisedListed, deckSquare, deckFailures,
   };
 }

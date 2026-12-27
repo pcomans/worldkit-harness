@@ -23,17 +23,24 @@ struct DisplayedLevel {
 #[derive(Component)]
 pub struct Instance {
     levels: Vec<(f32, String)>,
+    /// What the model fills in its own frame. A landmark is as near as its nearest part.
+    bounds: [Vec3; 2],
     shown: Option<(usize, Entity)>,
     pending: Option<(usize, Handle<Gltf>, Option<f32>)>,
 }
 
 impl Instance {
-    pub fn new(levels: &[(f32, String)], farther: f32) -> Self {
+    pub fn new(levels: &[(f32, String)], bounds: [Vec3; 2], farther: f32) -> Self {
         Self {
             levels: levels.iter().map(|(m, path)| (m * farther, path.clone())).collect(),
+            bounds,
             shown: None,
             pending: None,
         }
+    }
+    fn distance(&self, at: &GlobalTransform, viewer: Vec3) -> f32 {
+        let p = at.affine().inverse().transform_point3(viewer);
+        p.distance(p.clamp(self.bounds[0], self.bounds[1]))
     }
     pub fn loading(&self) -> bool {
         self.pending.is_some()
@@ -61,7 +68,7 @@ pub fn select(
     for (parent, at, mut instance) in &mut placed {
         let distance = cameras
             .iter()
-            .map(|c| c.translation().distance(at.translation()))
+            .map(|c| instance.distance(at, c.translation()))
             .fold(f32::INFINITY, f32::min);
         let Some(i) = instance.wanted(distance) else {
             instance.pending = None;
@@ -122,4 +129,25 @@ pub fn select(
         instance.pending = None;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_landmark_is_as_near_as_its_nearest_part_and_a_kiosk_as_its_middle() {
+        let levels = [(40.0, "near".to_owned()), (200.0, "far".to_owned())];
+        let tower = Instance::new(&levels, [Vec3::new(0.0, -3.0, -50.0), Vec3::new(60.0, 260.0, 0.0)], 1.0);
+        // Turned a quarter to the left: its width runs along -Z.
+        let at = GlobalTransform::from(
+            Transform::from_xyz(100.0, 10.0, 0.0).with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
+        );
+        let seen = |x, y, z| tower.distance(&at, Vec3::new(x, y, z));
+        assert!((seen(75.0, 12.0, -90.0) - 30.0).abs() < 1e-3);
+        assert_eq!(tower.wanted(seen(75.0, 12.0, -90.0)), Some(0));
+        assert!((seen(75.0, 370.0, -30.0) - 100.0).abs() < 1e-3);
+        let kiosk = Instance::new(&levels, default(), 1.0);
+        assert!((kiosk.distance(&at, Vec3::new(130.0, 10.0, 0.0)) - 30.0).abs() < 1e-3);
+    }
 }

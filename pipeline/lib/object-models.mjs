@@ -17,7 +17,7 @@
 // closed and facing outward (solid-checks.mjs); a generator that breaks
 // one stops the build, naming the variant.
 
-import { STRUCTURE } from "./structure-models.mjs";
+import { LANDMARK, STRUCTURE, isLandmark } from "./structure-models.mjs";
 import { closedSolidFaults, signedVolume } from "./solid-checks.mjs";
 import { OBJECT_KINDS } from "./object-kinds.mjs";
 import { round3 } from "./util.mjs";
@@ -292,6 +292,7 @@ export function objectLibrary(treeModels, structures = []) {
         const solid = variantSolid(k.kind, v.name);
         return { name: v.name, index: vi, selected_by: v.selected_by, ...ABOUT[k.kind][v.name], triangles: solid.groups.reduce((n, g) => n + g.triangles.length, 0), solid };
       }),
-    })).concat(structures.length ? [{ ...STRUCTURE, draw_m: Math.max(...structures.map((v) => v.lods.at(-1).until_m)), variants: structures }] : []),
+    })).concat([[STRUCTURE, structures.filter((v) => !isLandmark(v))], [LANDMARK, structures.filter(isLandmark)]].flatMap(([kind, variants]) => (variants.length
+      ? [{ ...kind, draw_m: Math.max(...variants.map((v) => v.lods.at(-1).until_m)), variants: variants.map((v, index) => ({ ...v, index })) }] : []))),
   };
 }

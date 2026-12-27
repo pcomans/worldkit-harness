@@ -75,7 +75,8 @@ function shareInside(line, outlines) {
  * features: readOsmFeatures' (plan metres). Returns { ways: Map of a
  * highway way's source key to why it is a structure ("bridge", "tunnel",
  * "deck": a layer above 0 inside a bridge outline, "approach", "between":
- * measured as a deck between two decks, "profile": a ground way with a
+ * measured as a deck between two decks, "raised": measured where the map
+ * raises it, "profile": a ground way with a
  * hand deck profile), walls: Set
  * of the source keys of walls on a bridge, capsOf(feature): [start, end],
  * false at an end of a ground way that lies on a structure way's node, or
@@ -91,6 +92,9 @@ function shareInside(line, outlines) {
 // clean deck along their whole length between two decks (decks.mjs
 // decksBetween): structure ways ("between"), listed by the build. They
 // find no approach of their own (an approach runs onto a mapped bridge).
+// raised: map keys of ways on a layer above 0, no outline round them, that a
+// measurement shows up there (decks.mjs raisedMeasured): structure ways
+// ("raised"), listed by the build.
 // profiled: map keys of the ways with a hand deck profile in the world tree
 // (deck-profile.mjs; docs/DECKS.md, A hand deck profile): a ground way among
 // them is a structure way ("profile"), planned as a deck from its profile;
@@ -101,7 +105,7 @@ function shareInside(line, outlines) {
 // (structure-file.mjs tubeWays; docs/STRUCTURES.md, A tube): structure
 // ways ("tube"), planned and drawn as decks, the tube their roadways'
 // shell; any other tunnel way is not drawn ("tunnel").
-export function findStructures(features, { onGround = new Set(), between = new Set(), profiled = new Set(), tubed = new Set() } = {}) {
+export function findStructures(features, { onGround = new Set(), between = new Set(), raised = new Set(), profiled = new Set(), tubed = new Set() } = {}) {
   const outlines = features.filter((f) => f.tags.man_made === "bridge" && f.area).map((f) => ({ area: f.area, box: bounds(f.area) }));
   const highways = features.filter((f) => f.line && f.line.length >= 2 && f.tags.highway != null && f.tags.area !== "yes");
   const ways = new Map();
@@ -133,6 +137,11 @@ export function findStructures(features, { onGround = new Set(), between = new S
   for (const f of highways) {
     if (!between.has(f.source_key) || ways.has(f.source_key)) continue;
     ways.set(f.source_key, "between");
+    addNodes(f);
+  }
+  for (const f of highways) {
+    if (!raised.has(f.source_key) || ways.has(f.source_key)) continue;
+    ways.set(f.source_key, "raised");
     addNodes(f);
   }
   for (const f of highways) {

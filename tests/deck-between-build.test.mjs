@@ -48,7 +48,7 @@ test("between two decks end to end: derived, drawn as a measured deck, listed, i
   const d = await run("derive-decks.mjs", [place, points, `--survey=${survey}`]);
   assert.equal(d.code, 0, d.output);
   const body = readGenerated(join(squareDir(join(root,"selections/world-test"), EAST_CELL), "decks.json"));
-  assert.equal(body.method.version, 7);
+  assert.equal(body.method.version, 8);
   const w92 = body.decks.find((e) => e.source_key === "w92");
   assert.ok(w92, "w92, the ground road between w91 and w93, is read");
   assert.deepEqual(w92.beyond, []);
@@ -96,4 +96,19 @@ test("between two decks end to end: derived, drawn as a measured deck, listed, i
   const s = await run("suspects.mjs", [place, out]);
   assert.equal(s.code, 0, s.output.slice(-2000));
   assert.match(s.output, /; 8 vehicle roads drawn;/u);
+});
+
+test("a raised walkway between two bridges, left unclassified by the survey: read up there and drawn as a deck", { timeout: 900_000 }, async () => {
+  const dir = temporaryDir();
+  const { place, points, survey } = writeDeckPlace(dir, { between: "raised", hill: 0 });
+  const d = await run("derive-decks.mjs", [place, points, `--survey=${survey}`]);
+  assert.equal(d.code, 0, d.output);
+  const out = join(dir, "out");
+  const b = await run("build-slice.mjs", [place, out, "--grade"]);
+  assert.equal(b.code, 0, b.output.slice(-4000));
+  const todo = readJson(join(out, "todo.json"));
+  assert.equal(deckOf(todo, "w96").status, "measured");
+  const { ribbon, tops } = inBox(tilesOf(out), [62, 198, 88, 202]);
+  assert.deepEqual([ribbon.length, tops.length > 0], [0, true]);
+  for (const [x, , y] of tops) assert.ok(Math.abs(y - (plane(x, 200) + BETWEEN_TOP(x))) < 0.1, `slab top ${y} at x ${x}`);
 });

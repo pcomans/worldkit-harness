@@ -384,6 +384,12 @@ welding, winding counter-clockwise from the front, the feature table with
   sharing its `POSITION` accessor, with the drawn primitive's triangles less
   the skirts'. (A reader builds the land and water collision from that mesh,
   never from the drawn one.)
+- **what is collided with and not drawn** (a building with a
+  [landmark](STRUCTURE_MODELS.md#landmarks) model): a T0 tile's `placement`
+  holds, after its kind nodes, one collider node per closed solid, whose
+  geometry and `extras.collision.mesh` name a mesh on a node outside the
+  scene. `extras.collision.unseen` is true. The mesh is quantized over a
+  rectangle grown by whole tiles where the building reaches past its own.
 
 ### Architectural lights
 
@@ -398,9 +404,10 @@ collision, material indices or tiles without lights.
 
 ### Street objects
 
-A T0 or T1 GLB may carry `asset.extras.objects`: when present, a nonempty
+A GLB may carry `asset.extras.objects`: when present, a nonempty
 array of the street objects whose anchor is in the tile's quarter, at the
-levels their kind shows (docs/CHUNK_FORMAT.md, Street objects). Each entry
+levels their kind shows (docs/CHUNK_FORMAT.md, Street objects): T0 and T1,
+a [landmark](STRUCTURE_MODELS.md#landmarks) at every level. Each entry
 has exactly `kind`, `variant` and `model` (whole numbers: the kind's index
 in the kind table, the variant's index and, for a tree, its model's index
 among the variant's in `library.json`; 0 for the harness's own models),

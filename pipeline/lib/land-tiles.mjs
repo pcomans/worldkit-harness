@@ -198,7 +198,7 @@ export function withBuildings(ground, rectMm, { buildings, pieces, pads, objects
   return {
     ...land, palette, buildings: own.buildings,
     parts: [...land.parts, ...own.parts.filter((p) => p.node === "buildings"), ...solids],
-    ...(land.collision && { collision: { convex: [...land.collision.convex, ...own.collision.convex] } }),
+    ...(land.collision && { collision: { ...own.collision, convex: [...land.collision.convex, ...own.collision.convex] } }),
     ...(own.objects && { objects: own.objects }),
     ...(own.lights && { lights: [...(land.lights ?? []), ...own.lights] }),
   };

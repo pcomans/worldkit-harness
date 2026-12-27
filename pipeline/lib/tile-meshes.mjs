@@ -260,8 +260,14 @@ export function tileStage(mesh, { level, rect, skirt_m, name }) {
   // and per textured swatch (a building file's named part: the material
   // swatch_<id>, no vertex colours). Separate panes from opaque frames
   // and each other even when they share roughness and metallic.
+  // A solid marked unseen is only collided with: the landmark model over it is drawn instead.
+  const unseen = [];
   for (const kind of KINDS) {
     (mesh[kind] ?? []).forEach((solid, i) => {
+      if (solid.unseen) {
+        unseen.push({ positions: flat(solid.positions.map((p) => solidPoint(p, where, kind))), indices: Int32Array.from(solid.groups.flatMap((g) => g.triangles.flatMap(([a, b, c]) => [a, c, b]))) });
+        return;
+      }
       const bySurface = new Map();
       for (const g of solid.groups) {
         for (const what of ["roughness", "metallic"]) if (!(g[what] === null || g[what] === undefined || (typeof g[what] === "number" && g[what] >= 0 && g[what] <= 1))) fail(where, `a ${kind} group's ${what} ${g[what]} is not a number from 0 to 1`);
@@ -315,7 +321,7 @@ export function tileStage(mesh, { level, rect, skirt_m, name }) {
   }
   // At T0 the records' convex shapes; the ground, water, pieces and decks
   // collide as their drawn parts (skirts left out), which the writer reads.
-  if (level === 0) stage.collision = { convex };
+  if (level === 0) stage.collision = { convex, ...(unseen.length && { unseen }) };
   const lights = mesh.pieces?.flatMap((piece) => piece.lights ?? []);
   if (lights?.length) stage.lights = lights;
   return stage;

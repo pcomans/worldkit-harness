@@ -19,7 +19,7 @@ import { crc32 } from "node:zlib";
 const GAME_MATERIALS = JSON.parse(readFileSync(new URL("../assets/materials.json", import.meta.url), "utf8")).materials;
 // The real-world size each set was generated at: the recipe's tile size per
 // material (the catalogue-textures run, its tool/materials.json `tile_m`;
-// docs/LOOKS.md, Textures). A set drawn at another size draws its bricks
+// docs/LOOKS.md, Textures), unless the palette gives the swatch its own. A set drawn at another size draws its bricks
 // or blocks at the wrong size.
 const RECIPE_TILE_M = { brick: 2, stone_terracotta: 3, smooth_panel: 3, painted_smooth: 2, concrete_block: 2, exposed_concrete: 3, wood_siding: 2, metal_sheet: 2, rubber: 0.45, roof: 4, roof_membrane: 4, roof_gravel_or_pavers: 2, roof_tile: 2, roof_shingle: 2, roof_metal: 3, roof_planted: 2, massing: 3 };
 
@@ -134,7 +134,7 @@ test("the game's library: every palette swatch but glass and frame has a set, re
   for (const s of PALETTE.swatches) {
     if (!library.has(s.id)) continue;
     const set = library.get(s.id);
-    assert.equal(set.tile_m, RECIPE_TILE_M[s.material], `${s.id}: tile size`);
+    assert.equal(set.tile_m, s.tile_m ?? RECIPE_TILE_M[s.material], `${s.id}: tile size`);
     assert.ok(Math.abs(set.roughness_mean - s.roughness) <= ROUGHNESS_TOLERANCE, `${s.id}: roughness map mean ${set.roughness_mean}, palette ${s.roughness}`);
     // dial.json, the dial's record, agrees with the palette it was dialled to.
     const dial = JSON.parse(readFileSync(join(DIR, s.id, "dial.json"), "utf8"));

@@ -14,7 +14,7 @@ export function fullFootprint(L, x, y, built) {
 export function openWater(mesh, stage, water, rect) {
   if (!Number.isFinite(water) || mesh.openings?.length || mesh.triangles.length !== 2 ||
       stage.parts.length !== 2 || stage.parts[0].node !== "water" || !stage.parts[1].skirt ||
-      stage.objects || stage.lights || stage.water_mask || stage.collision?.convex.length) return false;
+      stage.objects || stage.lights || stage.water_mask || stage.collision?.convex.length || stage.collision?.unseen) return false;
   const [w, s, e, n] = rect;
   // Four outside edges, each once in order around the rectangle, and
   // one diagonal traversed in both directions. Either split is coplanar.

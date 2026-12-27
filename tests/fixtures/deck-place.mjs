@@ -73,7 +73,7 @@ export const DECK_BEYOND = (east) => plane(east, 120) + END_OVER_M * (1 - (east 
  * Returns { place, root, points, survey }.
  */
 export function writeDeckPlace(dir, { cloud = true, ends = null, between = false, stacked = false, hill = 0.8 } = {}) {
-  const { place, root } = writeWorldPlace(dir, { hill, decks: between ? "between" : typeof stacked === "string" ? `stacked-${stacked}` : stacked ? "stacked" : true });
+  const { place, root } = writeWorldPlace(dir, { hill, decks: between === "raised" ? "between-raised" : between ? "between" : typeof stacked === "string" ? `stacked-${stacked}` : stacked ? "stacked" : true });
   const projection = createProjection(ORIGIN);
   const gps = gpsTimeOf(DECK_FLOWN);
   const points = [];
@@ -103,6 +103,8 @@ export function writeDeckPlace(dir, { cloud = true, ends = null, between = false
       if (onBridge(e) && n > 197 && n < 203) continue;
       points.push({ east: e, north: n, z: plane(e, n), cls: 2, gps });
     }
+    // "raised": w96 a footway on layer 1, its level left unclassified.
+    if (between === "raised") for (let e = 60.125; e < 90; e += 0.25) for (let n = 197.125; n < 203; n += 0.25) points.push({ east: e, north: n, z: plane(e, n) + BETWEEN_TOP(e), cls: 1, gps });
     for (let e = 30.125; e < 120; e += 0.25) for (let n = 197.125; n < 203; n += 0.25) if (onBridge(e)) points.push({ east: e, north: n, z: plane(e, n) + BETWEEN_TOP(e), cls: 17, gps });
   }
   if (stacked) {

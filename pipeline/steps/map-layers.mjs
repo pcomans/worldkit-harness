@@ -14,7 +14,7 @@ import { DECK_SPOT, structureFolderOf, cellsTouched, squareOfPoints } from "../l
 import { mapNewerThanSurvey } from "../lib/roof-heights.mjs";
 import { applyDeckProfiles } from "../lib/deck-profile.mjs";
 import { checkCarried, tubeWays } from "../lib/structure-file.mjs";
-import { hiddenUnder, decksBetween, guessedDecksOverPassages, deckWays, decksOnGround, maxheightNotRead, stretchesBetween } from "../lib/decks.mjs";
+import { hiddenUnder, decksBetween, guessedDecksOverPassages, deckWays, decksOnGround, maxheightNotRead, raisedMeasured, raisedWays, stationsOf, stretchesBetween } from "../lib/decks.mjs";
 
 /** Whether a mapped line or area is on the land `clip`. A block that is only
  * sea has no land for a feature to be on. */
@@ -89,8 +89,10 @@ export function mapLayers({
   // derived reading (deck-profile.mjs applyDeckProfiles; docs/DECKS.md, A
   // hand deck profile), each profile that does not fit refused, the build
   // stopped before anything is drawn.
+  // A raised walkway the survey shows up there hides what is under it too.
+  const raisedSeen = decksMeasured ? raisedMeasured(raisedWays(features, structuresMapped), decksMeasured.entries, { decks: deckList, newer: deckNewer, flown: decksMeasured.survey.flown }).drawn : null;
   const { entries: deckEntries, failures: deckProfileFailures } = applyDeckProfiles({
-    decks: deckList, features, entries: decksMeasured ? hiddenUnder(features, structuresMapped, decksMeasured.entries, { overrides: place.road_limits ?? {} }) : new Map(),
+    decks: deckList, features, entries: decksMeasured ? hiddenUnder(features, structuresOf({ raised: new Set(raisedSeen.keys()) }), decksMeasured.entries, { overrides: place.road_limits ?? {} }) : new Map(),
     profiles: tree?.deckProfiles ?? new Map(), inPlace: deckInPlace,
   });
   if (deckProfileFailures.length) throw new Error(`the deck profiles (docs/DECKS.md, A hand deck profile) do not fit the map or what the survey measured; no deck is drawn from them:\n  ${deckProfileFailures.join("\n  ")}`);
@@ -117,9 +119,13 @@ export function mapLayers({
   const structuresOnGround = onGroundDecks.size ? structuresOf({ onGround: new Set(onGroundDecks.keys()) }) : structuresMapped;
   const stretches = decksMeasured ? stretchesBetween(features, structuresOnGround, { inPlace: deckInPlace }) : [];
   const betweenDecks = decksBetween(stretches, deckEntries, { surveyAt: (p) => surveyHeight(p[0], p[1]), newer: deckNewer, flown: decksMeasured?.survey.flown ?? null });
-  const structures = onGroundDecks.size || betweenDecks.decks.size ? structuresOf({ onGround: new Set(onGroundDecks.keys()), between: new Set(betweenDecks.decks.keys()) }) : structuresMapped;
-  // The deck ways planned: the map's, and the ways between two decks drawn as decks.
-  const deckPlanned = betweenDecks.decks.size ? [...deckList, ...deckWays(features, structures).filter((d) => betweenDecks.decks.has(d.key))].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)) : deckList;
+  // The walkways the map raises and names no bridge, where the survey shows them (decks.mjs raisedWays, raisedMeasured).
+  const raisedList = decksMeasured ? raisedWays(features, structuresOnGround).filter((d) => !betweenDecks.decks.has(d.key) && !onGroundDecks.has(d.key) && stationsOf(d.feature.line).some(({ p }) => deckInPlace(p))) : [];
+  const { drawn: raisedDecks, not: raisedNot } = raisedMeasured(raisedList, deckEntries, { decks: deckWays(features, structuresOf({ onGround: new Set(onGroundDecks.keys()), between: new Set(betweenDecks.decks.keys()) })), newer: deckNewer, flown: decksMeasured?.survey.flown ?? null });
+  const measuredDecks = new Map([...betweenDecks.decks, ...raisedDecks]);
+  const structures = onGroundDecks.size || measuredDecks.size ? structuresOf({ onGround: new Set(onGroundDecks.keys()), between: new Set(betweenDecks.decks.keys()), raised: new Set(raisedDecks.keys()) }) : structuresMapped;
+  // The deck ways planned: the map's, and the ways the survey measures as decks.
+  const deckPlanned = measuredDecks.size ? [...deckList, ...deckWays(features, structures).filter((d) => measuredDecks.has(d.key))].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)) : deckList;
   // An approach found only through a bridge now on the ground is a ground
   // road with it: planned so, never drawn twice.
   const deckAsGround = new Map(deckList.filter((d) => !structures.ways.has(d.key) && !onGroundDecks.has(d.key))
@@ -280,7 +286,7 @@ export function mapLayers({
   return {
     all, openings, crossers, seaBuilt, surveyHeight, passagePlan, partsNotDrawn, partShapes, overlaps, drawnOutlines, ruledBuildings,
     features, passageGround, structureFiles, structuresMapped, deckNewer, deckEntries, carried, decksOverPassages, stretches,
-    betweenDecks, structures, deckPlanned, deckAsGround, outlineOf, aboveGround, aboveGroundKeys, aboveGroundAt, clipBox,
+    betweenDecks, measuredDecks, raisedListed: raisedList.map((d) => ({ way: d.key, drawn: raisedDecks.has(d.key), why: raisedDecks.get(d.key) ?? raisedNot.get(d.key) })), structures, deckPlanned, deckAsGround, outlineOf, aboveGround, aboveGroundKeys, aboveGroundAt, clipBox,
     featureInPlace, belowGround, roadTypes, roadTypeFailures, widthFailures, roads, areas, barriers, replaced, mappedBuildings,
     buildingsOverWater, overWater, allBuildings, piersListed, buildings, passageLines, openingsPlanned,
   };

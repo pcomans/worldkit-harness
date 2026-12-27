@@ -6,6 +6,8 @@ import { placeFiles } from "../tools/lib/place-files.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { placeStructures, validateVariant } from "../pipeline/lib/structure-models.mjs";
+import { objectLibrary } from "../pipeline/lib/object-models.mjs";
+import { tileStage } from "../pipeline/lib/tile-meshes.mjs";
 
 const roof = { source_key: "w1", tags: { building: "yes" }, area: [[[[0,0],[8,0],[8,9],[0,9]]]] };
 const config = { family: "forecourt", width: 8, depth: 9 };
@@ -29,6 +31,39 @@ test("a structure needs ordered, verifiable levels and real collision boxes", ()
   assert.throws(() => validateVariant({...v,colliders:[]}), /collision/);
   assert.throws(() => validateVariant({...v,lods:v.lods.toReversed()}), /level/);
   assert.throws(() => validateVariant({...v,lods:[{...v.lods[0],file:"../test.glb"}]}), /level/);
+});
+
+test("a landmark model needs its bounds, and leaves collision to its building file", () => {
+  const v = { name:"tower", config:{ family:"landmark" }, bounds_m:[[0,-3,-30],[40,200,0]], colliders:[], lods:[40,200,700,20000].map((until_m,i)=>({
+    until_m,file:"tower-"+i+".glb",sha256:"a".repeat(64),bytes:256,triangles:100-i
+  })) };
+  validateVariant(v);
+  assert.throws(() => validateVariant({...v,bounds_m:undefined}), /bounds/);
+  assert.throws(() => validateVariant({...v,colliders:[{shape:"box",centre_m:[0,1,0],size_m:[1,2,1]}]}), /collision/);
+  assert.throws(() => placeStructures([roof], [{...members[0],variant:"tower"}], [v]), /variant/);
+});
+
+test("a structure keeps its own model wherever a landmark stands in the catalogue", () => {
+  const level = (name) => [40,200,700,20000].map((until_m,i) => ({ until_m, file:name+"-"+i+".glb", sha256:"a".repeat(64), bytes:256, triangles:100-i }));
+  const tower = { name:"tower", config:{ family:"landmark" }, bounds_m:[[0,-3,-30],[40,200,0]], colliders:[], lods:level("tower") };
+  const canopy = { name:"test", config, colliders:[{shape:"box",centre_m:[0,1,0],size_m:[1,2,1]}], lods:level("test") };
+  for (const catalogue of [[tower,canopy],[canopy,tower]]) {
+    const { placements: [placed] } = placeStructures([roof], members, catalogue);
+    const kind = objectLibrary({ get: () => [] }, catalogue).kinds.find((k) => k.index === placed.kind_index);
+    assert.equal(kind.variants[placed.variant_index]?.name, "test");
+  }
+});
+
+test("a landmark is one object in its building's tile at every level, solid at the finest and drawn by its model only", () => {
+  const box = { source_key:"w1", unseen:true, positions:[[2,0,-2],[6,0,-2],[6,9,-2],[2,9,-2]], groups:[{ colour:[9,9,9], triangles:[[0,1,2],[0,2,3]] }] };
+  const object = { kind_index:20, variant_index:0, model_index:0, flags:0, heading:16384, scale:1, position:[2,1.5,-2] };
+  for (const level of [0,1,2,3,4]) {
+    const own = tileStage({ palette:[], vertices:[], triangles:[], buildings:[], barriers:[], decks:[], pieces: level ? [] : [box], objects:[object] },
+      { level, rect:[0,0,100000,100000], skirt_m:1, name:"own" });
+    assert.equal(own.parts.length, 0);
+    assert.deepEqual(own.objects[0].at, object.position);
+    assert.equal(own.collision?.unseen?.length, level ? undefined : 1);
+  }
 });
 
 test("a shelter replaces its own seat and keeps the stop, never a nearby bench outside the glass", () => {

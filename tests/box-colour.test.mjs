@@ -32,6 +32,19 @@ const box = (at, extra = {}) => {
 const meshOf = (buildings) => ({ vertices: [], triangles: [], palette: [], buildings, barriers: [], pieces: [], decks: [], objects: [] });
 const stageOf = (buildings) => tileStage(meshOf(buildings), { level: 0, rect: RECT, skirt_m: 0.55, name: "made-up" });
 const glbOf = (buildings) => tileGlb(stageOf(buildings), { L, x: X, y: Y, rectMm: RECT, projection, materials: MATERIALS });
+test("what is only collided with comes back where it stood, and is in no drawn mesh", () => {
+  const stage = stageOf([{ footprint: [[[[0, 0], [5, 0], [5, 5], [0, 5]].map(([x, y]) => [x + RECT[0] / 1000 + 10, y + RECT[1] / 1000 + 10])]], base_elevation_m: 1, height_m: 4 }]);
+  const [x, z] = [RECT[0] / 1000 + 20, -(RECT[1] / 1000 + 20)];
+  // Taller than the drawn box, and past the tile's side: neither is cut.
+  const positions = [[x - 40, -3, z], [x, 260, z], [x, -3, z - 7]];
+  stage.collision.unseen = [{ positions: Float64Array.from(positions.flat()), indices: Int32Array.of(0, 1, 2) }];
+  const tile = readTile(tileGlb(stage, { L, x: X, y: Y, rectMm: RECT, projection, materials: MATERIALS }), { L, x: X, y: Y });
+  const hit = tile.collision().filter((c) => c.kind === "unseen");
+  assert.equal(hit.length, 1);
+  assert.equal(tile.meshes().length, 1);
+  const [a, b, c] = hit[0].faces[0], span = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+  for (const [got, want] of [[span(a, b), Math.hypot(40, 263)], [span(b, c), Math.hypot(263, 7)], [b[1], 260]]) assert.ok(Math.abs(got - want) < 0.1, `${got} for ${want}`);
+});
 const buildingsOf = (bytes) => readTile(bytes, { L, x: X, y: Y }).meshes().find((m) => m.kind === "buildings");
 
 const BRICK = [180, 90, 60];

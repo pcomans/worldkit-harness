@@ -38,6 +38,19 @@ def envelope(objs):
 
 
 def create(output, recipes, swatches, palette):
+    # Rebuild the street recipes while keeping models owned by individual buildings.
+    library = output / "library.json"
+    landmarks = []
+    if library.exists():
+        previous = json.loads(library.read_text())
+        if previous["version"] != 1:
+            raise ValueError(f"{library}: expected version 1")
+        for entry in previous["variants"]:
+            if entry["config"]["family"] == "landmark":
+                if entry["name"] in recipes:
+                    raise ValueError(f"{entry['name']} already names a landmark")
+                landmarks.append(entry)
+
     results = []
     palette = json.loads(palette.read_text())["swatches"]
     for name, cfg in recipes.items():
@@ -128,8 +141,8 @@ def create(output, recipes, swatches, palette):
             box["size_m"][1] = 0.46
             boxes.append(box)
         results.append(export(output, name, groups, distances, boxes, textures, cfg))
-    (output / "library.json").write_text(
-        json.dumps({"version": 1, "variants": results}, indent=2) + "\n"
+    library.write_text(
+        json.dumps({"version": 1, "variants": results + landmarks}, indent=2) + "\n"
     )
 
 

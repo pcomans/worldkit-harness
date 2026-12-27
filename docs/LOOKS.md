@@ -1,9 +1,9 @@
 # Looks
 
 The files live in `worldkit-assets` under `textures/swatches/`. `assets/textures/swatches/`
-is an installed copy that Git ignores. `tools/swatch-textures.mjs` writes to that copy:
-bring what it wrote to `worldkit-assets`, commit it there and write the
-pins again, as described in [world storage](WORLD_STORAGE.md#assets).
+is an installed copy that Git ignores. `tools/swatch-textures.py` writes to a checkout of
+`worldkit-assets`: commit there and write the pins again, as described in
+[world storage](WORLD_STORAGE.md#assets).
 
 For the choice between decoration and a hero, see
 [Refining a block](REFINING.md#refining-a-block). The ordinary build
@@ -234,7 +234,19 @@ compresses each used set with its smaller sizes, using sRGB BC1 for opaque colou
 normal map as BC5, roughness as BC1 ([PUBLISHING.md](PUBLISHING.md)). A map's
 sides must be multiples of 4, or publishing stops. The player reads a build's
 own PNGs as they are.
-`tools/swatch-textures.mjs` copies a dialled run in.
+
+**A new texture is the last resort.** First look for the same surface in
+another tone, or a swatch that is close enough for someone standing next to
+the wall. `python tools/swatch-textures.py` makes both kinds: another tone of a
+set the library has (free), or a new surface from words (fal PATINA, about
+$0.07). [The record in `worldkit-assets`](https://github.com/pcomans/worldkit-assets/blob/main/studies/textures/README.md) lists what
+was asked for, reused and made, and `studies/textures/recipes.json` holds the words, the
+seed and how each swatch was dialled. PATINA draws the grain of a material well
+and masonry badly, so ask it for the plain material: the tool cuts the material
+into blocks, slabs or slates of a size in metres, each from another spot, so
+one stone serves as ashlar and as slabs. A swatch made this way has its tile
+size in the palette (`tile_m`). Look at it on a lit wall from near and from
+across the street before anyone uses it.
 
 - **In the tiles:** a building file's surface in a textured swatch is the
   material `swatch_<id>` (docs/TILES3D_FORMAT.md, Materials): its factors
@@ -267,6 +279,8 @@ own PNGs as they are.
   in the frame's metres, so a building's texture can shift at a tile level
   change (T1 to T2, 450 m out) and by a few centimetres when the scene
   frame is re-based (estimated up to about 0.1 m at 300 m from the corner: its metres a base step change slightly).
+  A roof's maps always run north to south, so courses of slates or shingles
+  face the right way only on a slope that falls south.
   No map colour (`building:colour`) is read: every plain box is drawn in
   massing.default's set, textured (paintBoxes, building-parts.mjs, is the
   one place a box takes a colour, and its only source is a look's far

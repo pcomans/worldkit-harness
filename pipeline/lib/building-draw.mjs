@@ -166,6 +166,8 @@ export function buildingFileSolids(raw, building, fit, { far: withFar = true } =
   return {
     near: nearSolid,
     far: farSolid,
+    // Where a library model stands: its frame's origin at the base, u to the right.
+    ...(building.model && { model: { name: building.model, position: [frame.origin[0], base, -frame.origin[1]], heading_deg: Math.atan2(-frame.u[1], frame.u[0]) * 180 / Math.PI } }),
     massing: massing.report,
     triangles: { near: massing.triangles.length, ...(far ? { far: far.triangles.length } : {}) },
     colours: { near: coloursOf(nearSolid), ...(farSolid ? { far: coloursOf(farSolid) } : {}) },

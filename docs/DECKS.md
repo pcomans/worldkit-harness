@@ -175,8 +175,36 @@ Where the survey shows a built deck along one the listing says so ("the
 survey shows a built deck at N of its M stations", after "the map says it
 is not finished, but" for `highway=construction` only) and the finder
 flags it. A road on a `layer` above 0 with no bridge tag and
-no outline stays on the ground, as before. Mapped pier polygons use the same solid cutter as road decks.
+no outline stays on the ground, unless the survey shows it up there (Raised
+walkways, below). Mapped pier polygons use the same solid cutter as road decks.
 [Their support elevations](PLACE.md#piers) are independent of road profiles.
+
+## Raised walkways
+
+A map often raises a plaza or an upper level with `layer` alone and tags only
+the bridges between them. Drawn on the ground, such a plaza leaves its bridges
+ending in the air. So a way on a `layer` above 0 with no bridge tag, tunnel or
+outline, that joins a deck at a node or through other such ways
+(`raisedWays`), is measured as a deck is. One that lies in a mapped building
+is that building's roof or floor and is left out.
+
+Surveys leave most of these unclassified. A way the survey gives a deck class
+is read as any deck. Otherwise, where a station has no dense deck
+class, its level is the one most of its unclassified points lie on (60 %
+within 0.25 m, at a deck's density), 2 m or more over the terrain. Of those
+the longest run one can walk is kept, with no step of 2 m or more, so a
+canopy or a bridge over part of it is not taken for the floor. One over most of
+it is.
+
+The build draws the way as a deck where a third of its stations or more show
+it up there, and twice as many as read the ground (`raisedMeasured`). A
+station with no return, under a tree or a canopy, says neither. It must also
+reach a deck through others drawn so, at the level it is joined to: a road on
+the ground under an unclassified bridge reads that bridge, but joins its own
+deck far below it. Where the survey has no class for the deck it joins there is
+no level to compare, and the walkway's own reading stands. All others stay on the ground. `todo.json` `decks.raised`
+lists every one in the place, drawn or not, with why. Plazas mapped as areas are
+not raised.
 
 ## Gangways to floating docks
 
@@ -271,19 +299,23 @@ covers stepped walkways. The original density and spread checks still
 apply. The entry records `surface_class: 1` for that measurement and keeps
 the separate ground observations.
 
-Only version 7 is read. A build given a decks file of any other method stops at
+Method 8 reads the walkways the map raises and names no bridge
+(Raised walkways).
+
+Only version 8 is read. A build given a decks file of any other method stops at
 once, before drawing anything, naming each such file, its method, the
 method needed and the command that derives the decks again ("a decks file
 of another method stops the build: <file>: decks of method version 2;
-this harness reads method version 7 only: derive the decks again (node
+this harness reads method version 8 only: derive the decks again (node
 pipeline/derive-decks.mjs ...)"); it never carries on drawing fewer decks
 from it. Earlier, files of methods 1 and 2 were still read, drawing no
 reading beyond a deck's end or no road between decks from them, said
-only on the console. Every place derived before method 7 must derive its
+only on the console. Every place derived before method 8 must derive its
 decks again before it builds.
 
-A survey without a deck class (decks in the unclassified class) is not
-handled: its decks have no deck returns and are drawn by the guess rule.
+A survey without a deck class (decks in the unclassified class) is handled
+for footbridges and raised walkways only. The others have no deck returns and
+are drawn by the guess rule.
 Reading their height off first returns is untested and not built.
 
 ## The trust rules

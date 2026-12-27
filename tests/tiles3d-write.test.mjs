@@ -805,7 +805,7 @@ test("the reader refuses a mask that is not the format's, each by name", () => {
   for (const [what, glb, named] of cases) assert.throws(() => readTile(glb, at), named, what);
 });
 
-test("street objects: a T0 or T1 tile carries them in asset.extras.objects, each anchored in tile fractions, with its size; refused by name off T0 and T1 or malformed (format 7)", () => {
+test("objects: a tile of any level carries them in asset.extras.objects, each anchored in tile fractions, with its size; refused by name when malformed", () => {
   const [w, s, e, n] = RECT;
   const middle = [(w + e) / 2000, 12.5, -(s + n) / 2000];
   const tree = { kind: 16, variant: 3, model: 1, flags: 5, heading: 16384, scale: 1.25, at: middle };
@@ -817,9 +817,9 @@ test("street objects: a T0 or T1 tile carries them in asset.extras.objects, each
   assert.ok(Math.abs(u - 0.5) < 1e-3 && Math.abs(v - 0.5) < 1e-3 && height === 12.5, `the tree at ${objects[0].at}, not the tile's middle`);
   // A tile without objects carries none.
   assert.equal(readTile(write(T0_TILE()), { L, x: X, y: Y }).json.asset.extras.objects, undefined);
-  // Refused, named: at T2, a heading of a full turn, a size of none, a key missing.
   const l2 = { L: L - 2, x: Math.floor(X / 4), y: Math.floor(Y / 4), rectMm: rectOf(L - 2, Math.floor(X / 4), Math.floor(Y / 4)) };
-  assert.throws(() => write({ ...T0_TILE(l2.rectMm), level: 2, objects: [tree] }, l2), /street objects at T2/);
+  assert.equal(readTile(write({ ...T0_TILE(l2.rectMm), level: 2, objects: [tree] }, l2), l2).json.asset.extras.objects.length, 1);
+  // Refused, named: a heading of a full turn, a size of none, a key missing.
   assert.throws(() => write({ ...T0_TILE(), objects: [{ ...tree, heading: 65536 }] }), /objects\[0\]: heading/);
   assert.throws(() => write({ ...T0_TILE(), objects: [{ ...tree, scale: 0 }] }), /objects\[0\]: scale/);
   const { scale: _scale, ...noScale } = tree;

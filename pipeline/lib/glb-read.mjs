@@ -186,6 +186,7 @@ export function readTile(bytes, { L, x, y }) {
   for (const [i, node] of json.nodes.entries()) for (const c of node.children ?? []) parent.set(c, i);
   for (const k of placement.children ?? []) {
     const kind = json.nodes[k];
+    if (kind.extras?.collision?.unseen) continue; // checked in collision()
     const extra = Object.keys(kind).filter((key) => key !== "name" && key !== "children");
     if (extra.length) throw new Error(`${where}: kind node ${kind.name} has ${extra.join(", ")}`);
     if (kind.children?.length !== 1) throw new Error(`${where}: kind node ${kind.name} has ${kind.children?.length ?? 0} mesh nodes, not one`);
@@ -313,7 +314,8 @@ export function readTile(bytes, { L, x, y }) {
       if (!!khr.geometry.convexHull !== (c.shape === "convex")) throw new Error(`${where}: node ${i}: convexHull and shape ${c.shape} disagree`);
       if (filters[khr.collisionFilter]?.collisionSystems?.[0] !== c.layer) throw new Error(`${where}: node ${i}: filter and layer ${c.layer} disagree`);
       // The collider is a mesh node, or a child of one; its geometry has that mesh node's quantization.
-      const owner = meshOfNode.get(i) ?? meshOfNode.get(parent.get(i));
+      // What is not drawn is quantized on its own.
+      const owner = c.unseen ? { kind: "unseen", ...quantization(geometry, "unseen") } : meshOfNode.get(i) ?? meshOfNode.get(parent.get(i));
       if (!owner) throw new Error(`${where}: node ${i}: a collider that is not a mesh node nor under one`);
       if (geometry.translation?.some((v, a) => v !== owner.t[a]) || geometry.scale?.some((v, a) => v !== owner.s[a]) || !geometry.translation || !geometry.scale) throw new Error(`${where}: node ${i}: the collider's geometry is not quantized as its mesh node`);
       const shape = { ...c, node: i, kind: owner.kind, faces: [], points: [] };

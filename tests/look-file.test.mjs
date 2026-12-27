@@ -99,8 +99,9 @@ test("the palette: colours (their textures in the game's library: swatch-library
   const ids = new Map(PALETTE.swatches.map((s) => [s.id, s]));
   assert.equal(ids.size, PALETTE.swatches.length, "swatch ids are unique");
   for (const s of PALETTE.swatches) {
-    assert.deepEqual(Object.keys(s).sort(), ["colour", "id", "material", "metallic", "name", "roughness", "seed", "tone"], `${s.id}: its fields (no textures field: the library is the game's)`);
+    assert.deepEqual(Object.keys(s).filter((f) => f !== "tile_m").sort(), ["colour", "id", "material", "metallic", "name", "roughness", "seed", "tone"], `${s.id}: its fields (no textures field: the library is the game's; tile_m where its maps were made for it)`);
     assert.match(s.colour, /^#[0-9a-f]{6}$/u, s.id);
+    if ("tile_m" in s) assert.ok(Number.isFinite(s.tile_m) && s.tile_m > 0, `${s.id}: tile_m in metres`);
   }
   const param = (id) => CATALOGUE.parameters.find((p) => p.id === id);
   const hex = new Map(param("wall_colour").values.filter((v) => v.hex).map((v) => [v.id, v.hex.toLowerCase()]));

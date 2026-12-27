@@ -17,7 +17,7 @@ export function writeTodo({
   files: { fileBuildings },
   plans: { deckPlan, structuresPlanned, footUnderpasses, entrances, vehicleEntrances, vehicleEntrancesLeft, railRamps, roadMouths, bankWalls, stairs, stairsLeft },
   walls: { omittedBarriers, flaggedBarriers },
-  decks: { inventoryListed, betweenListed, deckSquare, roadEdges },
+  decks: { inventoryListed, betweenListed, raisedListed, deckSquare, roadEdges },
   pieces: { piecesNotShipped },
   buildings: { fileEntries, lookEntries, inferredEntries, inferredRefused, buildingsLifted },
   buildingLists: { heightEntries, roofEntries, measuredElsewhere, buildingsLowBase, buildingRules, passagesListed },
@@ -105,6 +105,8 @@ export function writeTodo({
       }),
       // Every stretch of ground road between two decks (decksBetween): drawn as a deck or not, and why.
       between: betweenListed,
+      // Every walkway the map raises and names no bridge (raisedWays): drawn up there or not, and why.
+      raised: raisedListed,
       smears: deckSmears.map((m) => ({ way: m.key, under: m.by, from_m: m.from_m, to_m: m.to_m, at: [round3(m.worst.at[0]), round3(-m.worst.at[1])], survey_m: m.worst.survey_m, line_m: m.worst.line_m, excess_m: m.worst.excess_m, deck_m: m.worst.deck_m, drawn_m: m.drawn_m ?? null })),
     } } : {}),
     ...(vehicleEntrances.length ? { vehicle_entrances: vehicleEntrances.map(gate => gate.report) } : {}),

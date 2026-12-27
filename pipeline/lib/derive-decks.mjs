@@ -9,15 +9,16 @@
 // read anywhere in the place's grid cells, land or sea, as the build plans
 // it (place-cells.mjs). pipeline/derive-decks.mjs is its command.
 
-import { CARRY_REACH_M, CARRY_TURN_DEG, DECKS_FORMAT, DECK_METHOD_VERSION, DECK_CLASSES, DECK_GROUND_CLASSES, SEEN_MARGIN_M, STATION_FIELDS, STATION_M, carryPath, createDeckAccumulator, deckWays, roadNetwork, stationsOf, stretchesBetween, validateDecks } from "./decks.mjs";
+import { CARRY_REACH_M, CARRY_TURN_DEG, DECKS_FORMAT, DECK_METHOD_VERSION, DECK_CLASSES, DECK_GROUND_CLASSES, SEEN_MARGIN_M, STATION_FIELDS, STATION_M, carryPath, createDeckAccumulator, deckWays, raisedWays, roadNetwork, stationsOf, stretchesBetween, validateDecks } from "./decks.mjs";
 import { readSurvey, sourceNamesOf } from "./derive-heights.mjs";
 import { pointInMultiPolygon } from "./geometry.mjs";
 import { readOsmFeatures } from "./osm.mjs";
 import { readAsDrawn } from "./passages.mjs";
+import { surveyHeightOf } from "./road-ground.mjs";
 import { findStructures } from "./structures.mjs";
 import { squareOfPoints } from "./world-tree.mjs";
 
-export const DECK_METHOD_TEXT = `Every mapped structure way (structures.mjs: a bridge, a deck, an approach; not a tunnel) read at stations every ${STATION_M} m along its line in the place, each over ±${STATION_M / 2} m along and its drawn half width across: the deck class's (${DECK_CLASSES.join(", ")}) returns, their median and 10th and 90th percentiles, and the ground's (${DECK_GROUND_CLASSES.join(", ")}), their median. Where tagged footbridges have no classified deck, a continuous elevated walking surface (surface_class 1) may be measured at ±0.25 m along and ±0.75 m across from the unclassified points. And the 1 m cells within its half width and ${SEEN_MARGIN_M} m more of its line with no ground return at all, as runs [j, i0, i1] of plan cells. And beyond each of its ends, along the ground road running on from it (decks.mjs carryPath: the one drawn road meeting it there, within ${CARRY_TURN_DEG}° of its direction, on through way splits, stopping at a junction, a structure, the road's end and the place's edge, at most ${CARRY_REACH_M} m), the same readings at stations every ${STATION_M} m from the end over the road's drawn half width (beyond). And every ground road between two decks (decks.mjs stretchesBetween: from a drawn deck way's end, the road it runs on into, without the reach, ending, whole ways, at another drawn deck way's end, where other roads may end too), each read as a structure way is, with no reading beyond it. Withheld returns and noise are not read.`;
+export const DECK_METHOD_TEXT = `Every mapped structure way (structures.mjs: a bridge, a deck, an approach; not a tunnel) read at stations every ${STATION_M} m along its line in the place, each over ±${STATION_M / 2} m along and its drawn half width across: the deck class's (${DECK_CLASSES.join(", ")}) returns, their median and 10th and 90th percentiles, and the ground's (${DECK_GROUND_CLASSES.join(", ")}), their median. Where tagged footbridges have no classified deck, a continuous elevated walking surface (surface_class 1) may be measured at ±0.25 m along and ±0.75 m across from the unclassified points. And the 1 m cells within its half width and ${SEEN_MARGIN_M} m more of its line with no ground return at all, as runs [j, i0, i1] of plan cells. And beyond each of its ends, along the ground road running on from it (decks.mjs carryPath: the one drawn road meeting it there, within ${CARRY_TURN_DEG}° of its direction, on through way splits, stopping at a junction, a structure, the road's end and the place's edge, at most ${CARRY_REACH_M} m), the same readings at stations every ${STATION_M} m from the end over the road's drawn half width (beyond). And every ground road between two decks (decks.mjs stretchesBetween: from a drawn deck way's end, the road it runs on into, without the reach, ending, whole ways, at another drawn deck way's end, where other roads may end too), each read as a structure way is, with no reading beyond it. And every walkway on a layer above 0 with no bridge tag or outline that joins a deck, outside the buildings (decks.mjs raisedWays): at each station with no dense classified deck, the one level most of its unclassified points lie on, where it stands over the terrain. Withheld returns and noise are not read.`;
 
 /**
  * Derives the place's decks from the point-cloud sources. Returns { files
@@ -37,7 +38,11 @@ export async function deriveDecks({ place, projection, surface, clip, inPlace, s
   const ways = deckWays(features, structures);
   // And the ground roads between two decks (stretchesBetween), read as a deck way is.
   const between = [...new Map(stretchesBetween(features, structures, { inPlace }).flatMap((st) => st.ways).map((w) => [w.key, w])).values()];
-  const decks = [...ways, ...between].map((d) => ({ key: d.key, line: d.feature.line, width_m: d.width_m, inPlace, walkway: d.feature.tags.highway === "footway" && d.reason === "bridge" }));
+  // And the walkways the map raises and names no bridge (raisedWays), against the terrain.
+  // One between two decks may be both.
+  const terrain = surveyHeightOf(surface, place.terrain_grid_m);
+  const raised = raisedWays(features, structures).map((d) => ({ key: d.key, line: d.feature.line, width_m: d.width_m, inPlace, terrainAt: (p) => terrain(...p) }));
+  const decks = [...[...ways, ...between].filter((d) => !raised.some((r) => r.key === d.key)).map((d) => ({ key: d.key, line: d.feature.line, width_m: d.width_m, inPlace, walkway: d.feature.tags.highway === "footway" && d.reason === "bridge" })), ...raised];
   // The road each drawn deck way's end runs on into, read too (no corridor).
   const network = roadNetwork(features, structures);
   const beyond = [];

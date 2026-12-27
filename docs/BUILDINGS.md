@@ -140,6 +140,7 @@ finial), and files of other kinds:
 | `frame` | `origin`: an edge's start (`"e<k>.start"`); `u_along`: the edges u runs along |
 | `volumes` | prisms and stacks (named shapes, drawn together as one solid) and solids (any closed mesh, drawn as given), freely mixed; each may name a palette `swatch`, a stage too, a solid also named triangle ranges (`parts`; Colours, below) |
 | `lights` | optional nonempty array of architectural lights in the same frame as the volumes |
+| `model` | optional: the landmark model in the asset library that draws the building; the volumes are then only what a player collides with ([Landmarks](STRUCTURE_MODELS.md#landmarks)) |
 
 Edges are named `e0` … `e<n-1>` in the file's own order of the outline: edge k
 runs from vertex k to vertex k + 1.

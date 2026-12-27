@@ -69,7 +69,7 @@ export function tileBuildings({
   // The building files' far forms at a far level (2 to 4): each kept or
   // dropped whole by its outline's area as drawn against the level's
   // min_building_m2, as a building in parts.
-  const farFileSolids = (items, settings) => items.filter((f) => f.area_m2 >= settings.min_building_m2).map((f) => f.far);
+  const farFileSolids = (items, settings) => items.filter((f) => f.far && f.area_m2 >= settings.min_building_m2).map((f) => f.far);
 
   return { shellsAt, nearBoxes, onNothing, farFileSolids };
 }

@@ -50,6 +50,8 @@ the Blender Python environment and ImageMagick installed.
   "$WK_ASSETS/studies/structures/palette.json"
 ```
 
+The street export replaces the street catalogue and retains each landmark.
+Both share one namespace for model names and GLB files.
 Commit the exported library and GLBs together in the asset repository,
 then pin the revision with `tools/world-assets.mjs`. The player needs
 only the built files. Check the place in the player from the street,
@@ -72,3 +74,24 @@ level in range, keeps the previous mesh until its replacement arrives,
 and releases the mesh when no instance uses it. A 5% margin reduces
 switches at the boundary. Collision belongs to the finest tile, independent
 of the visual level.
+
+## Landmarks
+
+A single building can take its drawing from the same library. Its model is a
+variant of the family `landmark`: four levels as above, `bounds_m` (what it
+fills in its own frame, Y up) and no collision boxes.
+
+- **Which building:** its [building file](BUILDINGS.md) names the model in
+  `model`. The file's outline check, frame, base height and lights work as
+  before. Its volumes are only what a player collides with, as closed solids:
+  the finest tile holds them as a collider without a drawn mesh, and there is
+  no far form.
+- **In the tiles:** one object of kind `landmark` at every tile level, in the
+  tile of the building's middle, however far the building reaches. So it is
+  drawn once and belongs to one block of a joined world.
+- **Distance** counts from the nearest part of `bounds_m`, not from the
+  origin. The last level's `until_m` is how far the building stays in view.
+
+`tools/landmark-models.py` makes all of this from a landmark's Blender source:
+the GLBs, the catalogue entry and `placed.json`, the building file to put in
+the place. It refuses a source whose `building.json` is not its level 0.

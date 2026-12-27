@@ -3,6 +3,7 @@
 import hashlib
 import json
 import struct
+import subprocess
 from collections import defaultdict
 from pathlib import Path
 
@@ -10,7 +11,27 @@ import bpy
 import numpy as np
 
 
-def geometry(objects):
+def srgb(v):
+    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+
+def swatch_textures(names, swatches):
+    """Each swatch's repeat in metres and a small picture of its colour. Frames and glass are plain."""
+    textures = {}
+    for name in sorted(names):
+        path = swatches / name
+        if name.startswith(("frame.", "glass.")):
+            continue
+        tile = json.loads((path / "texture.json").read_text())["tile_m"]
+        command = ["magick", str(path / "basecolor.png"), "-resize", "256x256", "-strip"]
+        textures[name] = (
+            tile,
+            subprocess.check_output([*command, "-quality", "88", "jpeg:-"]),
+        )
+    return textures
+
+
+def geometry(objects, move=(0, 0, 0)):
     bpy.context.view_layer.update()
     deps = bpy.context.evaluated_depsgraph_get()
     batches = defaultdict(list)
@@ -18,9 +39,11 @@ def geometry(objects):
         obj = raw.evaluated_get(deps)
         mesh = obj.to_mesh()
         try:
-            if len(mesh.materials) != 1 or not mesh.materials[0]:
-                raise ValueError(f"{obj.name}: expected one material")
+            if not mesh.materials or not all(mesh.materials):
+                raise ValueError(f"{obj.name}: a surface without a material")
             mesh.calc_loop_triangles()
+            slots = np.empty(len(mesh.loop_triangles), dtype=np.int32)
+            mesh.loop_triangles.foreach_get("material_index", slots)
             indices = np.empty(3 * len(mesh.loop_triangles), dtype=np.int32)
             mesh.loop_triangles.foreach_get("loops", indices)
             ids = np.empty(len(mesh.loops), dtype=np.int32)
@@ -33,7 +56,7 @@ def geometry(objects):
             basis = transform[:3, :3]
             if np.linalg.det(basis) < 0:
                 indices = indices.reshape(-1, 3)[:, ::-1].ravel()
-            xyz = points.reshape(-1, 3)[ids] @ basis.T + transform[:3, 3]
+            xyz = points.reshape(-1, 3)[ids] @ basis.T + transform[:3, 3] + np.asarray(move)
             n = normals.reshape(-1, 3) @ np.linalg.inv(basis)
             n /= np.linalg.norm(n, axis=1)[:, None]
             # Repeat swatches in metres on the dominant plane of each face.
@@ -51,13 +74,14 @@ def geometry(objects):
             rows = np.column_stack((y_up(xyz), y_up(n), uv))[indices].astype("<f4")
             if not len(rows) or not np.isfinite(rows).all():
                 raise ValueError(f"{obj.name}: invalid geometry")
-            batches[mesh.materials[0]].append(rows)
+            for slot in np.unique(slots):
+                batches[mesh.materials[slot]].append(rows[np.repeat(slots == slot, 3)])
         finally:
             obj.to_mesh_clear()
     return batches
 
 
-def write_glb(path, objects, textures):
+def write_glb(path, objects, textures, move=(0, 0, 0), palette=None):
     data = bytearray()
     views, accessors, primitives, materials, images = [], [], [], [], []
     gltf = {
@@ -90,7 +114,7 @@ def write_glb(path, objects, textures):
         return len(accessors) - 1
 
     triangles = 0
-    for mat, parts in geometry(objects).items():
+    for mat, parts in geometry(objects, move).items():
         rows = np.concatenate(parts)
         triangles += len(rows) // 3
         rows, index = np.unique(rows, axis=0, return_inverse=True)
@@ -99,10 +123,17 @@ def write_glb(path, objects, textures):
             "NORMAL": accessor(rows[:, 3:6], "VEC3"),
         }
         rgba = list(mat.diffuse_color)
+        roughness, metallic = mat.roughness, mat.metallic
+        if palette is not None:
+            # The palette says what a swatch looks like, not the study's preview of it.
+            swatch = palette[mat.name]
+            rgba = [srgb(v / 255) for v in bytes.fromhex(swatch["colour"][1:])]
+            rgba.append(0.35 if mat.name == "glass.6" else 1)
+            roughness, metallic = swatch["roughness"], swatch["metallic"]
         pbr = {
             "baseColorFactor": rgba,
-            "roughnessFactor": mat.roughness,
-            "metallicFactor": mat.metallic,
+            "roughnessFactor": roughness,
+            "metallicFactor": metallic,
         }
         if mat.name in textures:
             tile, image = textures[mat.name]
@@ -155,7 +186,9 @@ def export(directory, name, levels, reaches, collision, textures, config):
     variants = []
     for i, (objects, reach) in enumerate(zip(levels, reaches, strict=True)):
         info = write_glb(
-            directory / f"{name}-{i}.glb", objects, textures if i < 2 else {}
+            directory / f"{name}-{i}.glb",
+            objects,
+            textures if i < 2 else {},
         )
         print(name, i, info["triangles"], info["bytes"], flush=True)
         variants.append(dict(until_m=reach, **info))

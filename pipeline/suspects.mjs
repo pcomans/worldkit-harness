@@ -147,7 +147,7 @@ const features = readAsDrawn(mapFeatures.map((f) => ({ ...f, ...atFoot.get(f.sou
 // ground road, a ground way it measured as a deck between two decks a deck,
 // and a ground way it planned as a deck from its hand profile a deck.
 const structureOf = (word) => new Set((todo.decks?.decks ?? []).filter((d) => d.structure === word).map((d) => d.key));
-const structures = findStructures(features, { onGround: new Set((todo.decks?.decks ?? []).filter((d) => d.status === "on_ground").map((d) => d.key)), between: structureOf("between"), profiled: structureOf("profile") });
+const structures = findStructures(features, { onGround: new Set((todo.decks?.decks ?? []).filter((d) => d.status === "on_ground").map((d) => d.key)), between: structureOf("between"), raised: structureOf("raised"), profiled: structureOf("profile") });
 const inPlace = (f) => (f.line ?? (f.area ? f.area.flatMap((polygon) => polygon[0]) : f.point ? [f.point] : [])).some((p) => pointInMultiPolygon(p, clip));
 const placed = features.filter(inPlace);
 const drawnRoads = [];

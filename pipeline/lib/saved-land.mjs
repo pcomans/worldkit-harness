@@ -44,7 +44,7 @@ const HANDED = {
   ],
   walls: ["barrierLines", "omittedBarriers", "flaggedBarriers"],
   decks: [
-    "deckConflicts", "drawnDecks", "inventoryListed", "drawnRoads", "cornerParts", "memberReports", "roadEdges", "betweenListed",
+    "deckConflicts", "drawnDecks", "inventoryListed", "drawnRoads", "cornerParts", "memberReports", "roadEdges", "betweenListed", "raisedListed",
     "deckFailures",
   ],
   pieces: ["piecesNotShipped"],

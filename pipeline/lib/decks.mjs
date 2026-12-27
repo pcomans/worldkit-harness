@@ -34,6 +34,7 @@ import { CLEARANCE_PATH_M, limitsFor } from "./road-limits.mjs";
 import { sliceDraws } from "./slice-draws.mjs";
 import { tilePoint } from "./tile-meshes.mjs";
 import { invariant, round3 } from "./util.mjs";
+import { BoxIndex } from "./way-geometry.mjs";
 
 export const DECKS_FILE = "decks.json";
 export const DECKS_FORMAT = "world-harness/decks";
@@ -47,10 +48,11 @@ export const DECKS_FORMAT = "world-harness/decks";
 // land and sea, as the build plans a deck (place-cells.mjs; version 5 read the
 // outline only, so a deck over a sea area's cells has no stations there and
 // would be drawn as a guess). Version 7 also separates a dense upper
-// walking surface from lower ground on mapped footbridges. Only this version is read: a file of any other
+// walking surface from lower ground on mapped footbridges, version 8 reads the
+// walkways the map raises and names no bridge (raisedWays). Only this version is read: a file of any other
 // stops the build, named, with the command that derives the decks again
 // (decksMethodRefused; docs/DECKS.md, The derive step).
-export const DECK_METHOD_VERSION = 7;
+export const DECK_METHOD_VERSION = 8;
 const DERIVE_DECKS_COMMAND = "node pipeline/derive-decks.mjs <place.json> <point-cloud-folder> --survey=<survey.json>";
 
 /** Why a decks file of another method than DECK_METHOD_VERSION is refused (naming it by label), or null. */
@@ -334,6 +336,67 @@ export function deckWays(features, structures) {
 }
 
 /**
+ * The ways the map raises without saying what bears them (docs/DECKS.md,
+ * Raised walkways): on a layer above 0, no bridge, tunnel or bridge outline,
+ * joined at a node to a deck way or to another such way that is. One that
+ * lies in a mapped building is that building's roof or floor, and is left
+ * out. As deckWays' entries, reason "raised". Drawn as decks only where the
+ * survey shows them (raisedMeasured).
+ */
+export function raisedWays(features, structures) {
+  const open = features.filter((f) => f.line?.length >= 2 && /^\+?[1-9]\d*$/u.test(f.tags.layer?.trim()) && f.tags.area !== "yes" && !structures.ways.has(f.source_key) && classify(f)?.kind === "road");
+  const at = new Map();
+  for (const f of open) for (const p of f.line) at.set(keyOf(p), [...(at.get(keyOf(p)) ?? []), f]);
+  const joined = new Set(), next = features.filter((f) => f.line && structures.ways.has(f.source_key) && structures.ways.get(f.source_key) !== "tunnel");
+  while (next.length) for (const p of next.pop().line) for (const f of at.get(keyOf(p)) ?? []) if (!joined.has(f)) { joined.add(f); next.push(f); }
+  if (!joined.size) return [];
+  const buildings = new BoxIndex();
+  for (const f of features) if (f.area && classify(f)?.kind === "building") buildings.add(boxOf(f.area.flat(2), 0), f.area);
+  const inside = (p) => buildings.near([...p, ...p]).some((area) => pointInMultiPolygon(p, area));
+  return [...joined].filter((f) => { const st = stationsOf(f.line); return st.filter(({ p }) => inside(p)).length <= st.length / 2; })
+    .map((f) => ({ feature: f, key: f.source_key, reason: "raised", width_m: structureWidth(f.tags).width_m, drawn: true, road_class: classify(f).road_class }))
+    .sort((a, b) => (a.key < b.key ? -1 : 1));
+}
+
+/** Which raised ways a survey shows up there: at a third of their stations or
+ * more, and at twice as many as read the ground. A station with no returns
+ * (under a tree or a canopy) says neither. And each must reach a deck way
+ * (`decks`) through others shown so, at the level it is joined to, where the
+ * survey measures that deck: what is
+ * read RAISED_M off that, more than the way there can climb, is a roof or a
+ * bridge over it. { drawn, not }: Map key → why. */
+export function raisedMeasured(raised, entries, { decks, newer = () => null, flown = null }) {
+  const shown = new Map(), drawn = new Map(), not = new Map();
+  for (const d of raised) {
+    const { judged, deckStations } = readMeasurement(d, entries.get(d.key) ?? null, { newer, flown });
+    const ground = judged.filter((r) => r.status === "ground" || r.why === "no deck returns").length;
+    const seen = `the survey (flown ${flown}) shows it up there at ${deckStations.length} of its ${judged.length} stations`;
+    if (deckStations.length >= Math.max(1, judged.length / 3, 2 * ground)) shown.set(d, `the map raises it and ${seen}`);
+    else not.set(d.key, judged.length ? `${seen} and on the ground at ${ground}` : "not measured");
+  }
+  // A way's level nearest each of its nodes, and how far along: its deck's, or
+  // where a measured deck has come down to the ground, the ground's.
+  const levels = (d) => {
+    const S = cumulative(d.feature.line), { judged, deckStations } = readMeasurement(d, entries.get(d.key) ?? null, { newer, flown });
+    const rows = deckStations.length && d.reason !== "raised" ? judged.filter((r) => r.z != null) : deckStations;
+    return d.feature.line.map((p, k) => [keyOf(p), rows.map(({ s, z }) => ({ z, off: Math.abs(s - S[k]) })).sort((a, b) => a.off - b.off)[0]]);
+  };
+  const at = Map.groupBy([...shown.keys()].flatMap((d) => levels(d).map(([node, own]) => ({ node, d, own }))), ({ node }) => node);
+  const next = [...decks];
+  while (next.length) {
+    const from = next.pop();
+    for (const [node, level] of levels(from)) for (const { d, own } of at.get(node) ?? []) {
+      if (drawn.has(d.key)) continue;
+      if (level && Math.abs(level.z - own.z) > RAISED_M + DECK_GRADE * (level.off + own.off)) { not.set(d.key, `read at ${round3(own.z)} m, where it joins ${from.key} at ${round3(level.z)} m: something over it`); continue; }
+      drawn.set(d.key, shown.get(d));
+      next.push(d);
+    }
+  }
+  for (const d of shown.keys()) if (drawn.has(d.key)) not.delete(d.key); else if (!not.has(d.key)) not.set(d.key, "it reaches no deck through walkways the survey shows up there");
+  return { drawn, not };
+}
+
+/**
  * The road a deck end runs on into (docs/DECKS.md, Where a deck meets its
  * road), read the same way by the derive step and the build: from the
  * deck's end node along the one drawn ground road meeting it there, which
@@ -568,6 +631,35 @@ function walkingSurface(state, width) {
   return separated >= 2 ? layers : null;
 }
 
+// A raised walkway (raisedWays) the survey left unclassified: at each station
+// the one level most of its points lie on, RAISED_M or more over the terrain
+// (a plaza has no ground return under it), or its deck class returns where they
+// are dense enough. A canopy or a parapet read for the walkway stands off the
+// rest: the longest run one can walk is kept, no step of it RAISED_M or more.
+export const RAISED_M = 2;
+function raisedSurface(state, width) {
+  const layers = state.raised.map((zs, k) => {
+    const deck = state.deck[k].sort((a, b) => a - b);
+    if (deck.length >= MIN_DECK_DENSITY * STATION_M * width) return deck;
+    const z = zs.slice().sort((a, b) => a - b), centre = median(z), sheet = z.filter((v) => Math.abs(v - centre) <= 0.25);
+    const over = state.stations[k].terrain_m == null ? null : centre - state.stations[k].terrain_m;
+    return sheet.length >= MIN_DECK_DENSITY * STATION_M * width && sheet.length >= z.length * 0.6 && over >= RAISED_M ? sheet : [];
+  });
+  // All of it classified: a deck as any other.
+  if (layers.every((layer, k) => !layer.length || layer === state.deck[k])) return null;
+  const best = [];
+  for (const [k, layer] of layers.entries()) {
+    if (!layer.length) continue;
+    const z = median(layer);
+    let from = null;
+    for (const b of best) if (Math.abs(z - b.z) <= Math.min(DECK_GRADE * (state.stations[k].s - state.stations[b.k].s), RAISED_M) && !(from?.n >= b.n)) from = b;
+    best.push({ k, z, n: (from?.n ?? 0) + 1, from });
+  }
+  const kept = new Set();
+  for (let b = best.reduce((a, c) => (a?.n >= c.n ? a : c), null); b; b = b.from) kept.add(b.k);
+  return kept.size ? layers.map((layer, k) => (kept.has(k) ? layer : [])) : null;
+}
+
 /**
  * decks: [{ key, line, width_m, inPlace(p), corridor (default true: false
  * for a road read beyond a deck's end) }]. Returns { add(east, north,
@@ -580,7 +672,7 @@ export function createDeckAccumulator(decks, sourceCount = 1) {
   const strips = new Map(); // "ci,cj" of a 2 m cell -> [[deck, station]]
   const corridor = new Map(); // "i,j" of a 1 m cell -> [[deck, index]]
   const state = decks.map((d, n) => {
-    const stations = stationsOf(d.line).filter((st) => d.inPlace(st.p));
+    const stations = stationsOf(d.line).filter((st) => d.inPlace(st.p)).map((st) => (d.terrainAt ? { ...st, terrain_m: d.terrainAt(st.p) } : st));
     const half = d.width_m / 2;
     const reach = Math.hypot(STATION_M / 2, half);
     stations.forEach((st, k) => {
@@ -599,7 +691,7 @@ export function createDeckAccumulator(decks, sourceCount = 1) {
       if (!corridor.has(key)) corridor.set(key, []);
       corridor.get(key).push([n, k]);
     });
-    return { stations, half, cells, walk: d.walkway ? stations.map(() => []) : null, seen: new Uint8Array(cells.length), deck: stations.map(() => []), ground: stations.map(() => []), sources: new Uint8Array(sourceCount) };
+    return { stations, half, cells, walk: d.walkway ? stations.map(() => []) : null, raised: d.terrainAt ? stations.map(() => []) : null, seen: new Uint8Array(cells.length), deck: stations.map(() => []), ground: stations.map(() => []), sources: new Uint8Array(sourceCount) };
   });
   const isDeck = new Uint8Array(256);
   for (const c of DECK_CLASSES) isDeck[c] = 1;
@@ -622,6 +714,10 @@ export function createDeckAccumulator(decks, sourceCount = 1) {
         const st = d.stations[k];
         const [dx, dy] = [east - st.p[0], north - st.p[1]];
         if (Math.abs(dx * st.dir[0] + dy * st.dir[1]) > STATION_M / 2 || Math.abs(dx * st.dir[1] - dy * st.dir[0]) > d.half) continue;
+        if (cls === 1 && d.raised) {
+          d.raised[k].push(z);
+          d.sources[source] = 1;
+        }
         if (cls === 1) {
           if (!d.walk || Math.abs(dx * st.dir[0] + dy * st.dir[1]) > 0.25) continue;
           const across = dx * st.dir[1] - dy * st.dir[0];
@@ -635,9 +731,9 @@ export function createDeckAccumulator(decks, sourceCount = 1) {
     measure({ unchecked = [] } = {}) {
       return decks.map((d, n) => {
         const s = state[n];
-        const walk = walkingSurface(s, d.width_m);
+        const walk = s.raised ? raisedSurface(s, d.width_m) : walkingSurface(s, d.width_m);
         const stations = s.stations.map((st, k) => {
-          const deck = walk ? walk[k] : s.deck[k].sort((a, b) => a - b);
+          const deck = (walk ? walk[k] : s.deck[k]).sort((a, b) => a - b);
           const ground = s.ground[k].sort((a, b) => a - b);
           return [st.s, deck.length, deck.length ? round3(median(deck)) : null, deck.length ? round3(quantile(deck, 10)) : null, deck.length ? round3(quantile(deck, 90)) : null, ground.length, ground.length ? round3(median(ground)) : null];
         });
@@ -651,7 +747,7 @@ export function createDeckAccumulator(decks, sourceCount = 1) {
         });
         return {
           source_key: d.key, line_digest: lineDigest(d.line), width_m: d.width_m, corridor_m: round3(s.half + SEEN_MARGIN_M),
-          stations, unseen, ...(walk ? { surface_class: 1 } : {}), unchecked_sources: unchecked.filter((u) => s.sources[u.index]).map((u) => u.name),
+          stations, unseen, ...(walk?.some((row, k) => row.length && row !== s.deck[k]) ? { surface_class: 1 } : {}), unchecked_sources: unchecked.filter((u) => s.sources[u.index]).map((u) => u.name),
         };
       }).filter((entry) => entry.stations.length > 0);
     },

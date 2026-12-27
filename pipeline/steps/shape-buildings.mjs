@@ -130,7 +130,7 @@ export function shapeBuildings({ site, world, layers, files: { fileBuildings }, 
     const failures = [];
     for (const f of [...fileBuildings.values()].filter((x) => !x.look)) {
       try {
-        f.solids = buildingFileSolids(f.raw, f.building, f.fit);
+        f.solids = buildingFileSolids(f.raw, f.building, f.fit, { far: !f.building.model });
       } catch (error) {
         failures.push(`${error.message} (${f.folder}/${f.member ? "member.json" : "building.json"})`);
       }

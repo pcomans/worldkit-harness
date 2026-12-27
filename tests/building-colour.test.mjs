@@ -113,8 +113,8 @@ test("refused: a swatch the palette lacks or not a string, naming the file, the 
   solid.volumes[0].swatch = "roof.7";
   refused(solid, /volumes\[0\]\.swatch: wheel: "roof\.7" is not a swatch/u);
   const part = wheelOnly();
-  part.volumes[0].parts = [{ id: "hub", swatch: "glass.9", ranges: [[0, 12]] }];
-  refused(part, /volumes\[0\]\.parts\[0\]\.swatch: wheel\/hub: "glass\.9" is not a swatch/u);
+  part.volumes[0].parts = [{ id: "hub", swatch: "neon.1", ranges: [[0, 12]] }];
+  refused(part, /volumes\[0\]\.parts\[0\]\.swatch: wheel\/hub: "neon\.1" is not a swatch/u);
 });
 
 test("refused: a solid's named ranges outside the solid, overlapping, empty, or malformed, naming the file, the volume and the reason", () => {

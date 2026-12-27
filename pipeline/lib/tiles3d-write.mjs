@@ -64,6 +64,7 @@ const COLLISION = {
   water: { shape: "trimesh", layer: "water", body: "water" },
   pieces: { shape: "trimesh_backface", layer: "world", body: "records" },
   decks: { shape: "trimesh_backface", layer: "world", body: "records" },
+  unseen: { shape: "trimesh_backface", layer: "world", body: "records" },
 };
 export const COLLISION_LAYERS = Object.freeze(["world", "water"]);
 
@@ -317,7 +318,6 @@ export function tileGlb(stageTile, { L, x, y, rectMm, projection, materials }) {
     }));
   }
   if (stageTile.objects !== undefined) {
-    if (T > 1) throw Error(`${where}: street objects at T${T}: only T0 and T1 tiles carry them`);
     checkObjects(stageTile.objects, `${where}: objects`);
     J.asset.extras.objects = stageTile.objects.map(({ at: [east, height, south], ...o }) => ({ ...o, at: [uOf(east), height, vOf(south)] }));
   }
@@ -551,6 +551,32 @@ export function tileGlb(stageTile, { L, x, y, rectMm, projection, materials }) {
         meshNode.children.push(J.nodes.length - 1);
       }
     }
+  }
+  // What is collided with and not drawn: a mesh of its own on a node outside
+  // the scene, quantized as a drawn one, over a grown rectangle where it
+  // reaches past the tile.
+  for (const { positions, indices } of stageTile.collision?.unseen ?? []) {
+    const count = positions.length / 3, q = new Uint16Array(count * 4), min = [Q_MAX, Q_MAX, Q_MAX], max = [0, 0, 0];
+    const points = Array.from({ length: count }, (_, i) => [uOf(positions[3 * i]), positions[3 * i + 1], vOf(positions[3 * i + 2])]);
+    const grow = points.reduce((most, [u, , v]) => Math.max(most, Math.ceil(Math.max(-u, u - 1, -v, v - 1) - 1e-9)), 0), span = 2 * grow + 1;
+    const [lo, hi] = points.reduce(([a, b], [, h]) => [Math.min(a, h), Math.max(b, h)], [Infinity, -Infinity]);
+    const translation = [-grow * W, lo, -grow * H], scale = [(span * W) / Q_MAX, hi > lo ? (hi - lo) / Q_MAX : FLAT_STEP, (span * H) / Q_MAX];
+    points.forEach(([u, h, v], i) => [quantizeSide(u, grow, span), Math.round((h - lo) / scale[1]), quantizeSide(v, grow, span)].forEach((c, a) => {
+      q[4 * i + a] = c;
+      min[a] = Math.min(min[a], c);
+      max[a] = Math.max(max[a], c);
+    }));
+    const arr = count > Q_MAX ? Uint32Array.from(indices) : Uint16Array.from(indices);
+    const POSITION = w.accessor({ bufferView: w.view(new Uint8Array(q.buffer), { stride: 8, target: ATTR, mode: "ATTRIBUTES", count }), componentType: 5123, count, type: "VEC3", min, max });
+    const triangles = w.accessor({ bufferView: w.view(new Uint8Array(arr.buffer), { target: INDEX, mode: "TRIANGLES", count: arr.length }), componentType: count > Q_MAX ? 5125 : 5123, count: arr.length, type: "SCALAR" });
+    J.meshes.push({ primitives: [{ attributes: { POSITION }, indices: triangles }] });
+    const mesh = J.meshes.length - 1;
+    J.nodes.push({ mesh, translation, scale });
+    J.nodes.push({
+      extensions: { KHR_physics_rigid_bodies: { collider: { geometry: { node: J.nodes.length - 1 }, collisionFilter: COLLISION_LAYERS.indexOf(COLLISION.unseen.layer) } } },
+      extras: { collision: { ...COLLISION.unseen, unseen: true, mesh } },
+    });
+    J.nodes[0].children.push(J.nodes.length - 1);
   }
   // The property table: key and material per feature id.
   const enc = new TextEncoder();

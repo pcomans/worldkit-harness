@@ -50,7 +50,7 @@ export function planStructures({
   site: { place, projection, raster, deckInPlace, piers, water, inPlace },
   world: { tree, decksMeasured, pieces },
   layers: {
-    all, allBuildings, surveyHeight, passagePlan, features, structureFiles, deckNewer, deckEntries, carried, decksOverPassages, betweenDecks,
+    all, allBuildings, surveyHeight, passagePlan, features, structureFiles, deckNewer, deckEntries, carried, decksOverPassages, measuredDecks,
     structures, deckPlanned, deckAsGround, areas,
   },
   terrain: { nearSurface, graded },
@@ -102,7 +102,7 @@ export function planStructures({
   }
   const deckLandmarks = new Map(Object.entries(tree?.deckDeclarations ?? {}).map(([id, d]) => [id.slice(DECK_SPOT.length + 1), { reason: d.reason, folder: d.folder }]));
   const deckPlan = planDecks({
-    decks: deckPlanned, piers: piers.decks, water, entries: deckEntries, flown: decksMeasured?.survey.flown ?? null, newer: deckNewer, between: betweenDecks.decks,
+    decks: deckPlanned, piers: piers.decks, water, entries: deckEntries, flown: decksMeasured?.survey.flown ?? null, newer: deckNewer, between: measuredDecks,
     groundAt: (p) => groundHeight(p[0], p[1]), surveyAt: (p) => surveyHeight(p[0], p[1]), inPlace: deckInPlace, roadAt, under: deckUnder, landmarks: deckLandmarks, asGround: deckAsGround, notDrawn: decksOverPassages.notDrawn,
     // Where a deck meets its road (docs/DECKS.md): the roads as the derive
     // step reads them, the place's road limits, the ways under a stretch.
