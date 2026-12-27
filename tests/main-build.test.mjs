@@ -140,6 +140,9 @@ test("the land's key: what stands on it and how that looks leave it, every other
   for (const other of [{ shared: "e" }, { place: "q" }, { data: { sha256: "f" } }, { toolchain: { node: "v1" } }, { flags: ["--grade"] }]) assert.notEqual(key(other), base);
   w.commit(w.harnessUp, "AGENTS.md", "new instructions");
   assert.equal(key(), base);
+  mkdirSync(join(w.harnessUp, "pipeline/kit"), { recursive: true });
+  w.commit(w.harnessUp, "pipeline/kit/palette.json", "{}");
+  assert.equal(key(), base, "the buildings' colors");
   w.commit(w.harnessUp, "pipeline/fit.py", "# new solver");
   assert.notEqual(key(), base);
 });

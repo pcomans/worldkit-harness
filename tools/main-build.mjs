@@ -156,7 +156,8 @@ export function buildingCode(harness, repo = ROOT) {
 
 /** The build keeps its exact commit. For land, hash the committed files instead.
  * Include new code by default (including workers, Python and configuration):
- * only what buildingCode names stays out.
+ * only what buildingCode names stays out, and the buildings' colors: the land
+ * keeps no building (land-tiles.mjs), only the ground its massing helped to fit.
  * The species table only supplies variants, chosen after buildLand. Assets are
  * staged anew on every build, and the material definitions stay in the key. */
 export function landKey(inputs, repo = ROOT) {
@@ -165,7 +166,7 @@ export function landKey(inputs, repo = ROOT) {
   for (const entry of tree.split("\0")) {
     const path = entry.slice(entry.indexOf("\t") + 1);
     if (/^(?:docs|tests|studies|player|\.claude|\.github)\//u.test(path) || /^[^/]+\.md$/u.test(path)) continue;
-    if (buildings.has(path) || path === "assets.lock.json" || path === "pipeline/lib/tree-species.mjs" || path === "tools/tree-models.mjs") continue;
+    if (buildings.has(path) || path === "pipeline/kit/palette.json" || path === "assets.lock.json" || path === "pipeline/lib/tree-species.mjs" || path === "tools/tree-models.mjs") continue;
     code.update(entry).update("\0");
   }
   return inputKey({ ...inputs, harness: code.digest("hex"), look: null, onLand: null });
