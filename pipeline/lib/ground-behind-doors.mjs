@@ -34,6 +34,9 @@ export const RAMP_WIDTH_M = [3, 9], RAMP_MIN_M = 8, RAMP_DROP_M = 1.5, RAMP_CLIM
 /** The door faces the road's direction this far out: past the frame's own depth. */
 export const FACING_M = 2;
 
+// The survey smears a door's step this far in front of it too, and a step is at least this high.
+const FOOT_M = 2, STEP_M = 0.5;
+
 const PATH_HALF_M = 1.5;
 const onGround = (f) => f.line && (f.tags.highway || f.tags.railway) && !belowGround(f.tags);
 const halfOf = (f) => (classify(f)?.width_m ?? 2 * PATH_HALF_M) / 2;
@@ -68,6 +71,35 @@ export function doorsOf(mapFeatures) {
   });
 }
 
+/** How far along the line the road first stands RAMP_DROP_M over `sill`, where that makes it a ramp; else null. */
+function rampFrom(line, sill, heightAt) {
+  for (let m = 1; m <= RAMP_CLIMB_M[1]; m += 1) {
+    const rest = after(line, m);
+    if (!rest) return null;
+    if ((heightAt(rest[0]) ?? -Infinity) >= sill + RAMP_DROP_M) return m < RAMP_CLIMB_M[0] ? null : m;
+  }
+  return null;
+}
+
+/** A door mapped up to FOOT_M behind its ramp's foot, on the step the survey smears, stands at the foot:
+ * the road ends there and the entrance moves with it. Returns Map of source key to the moved feature. */
+export function doorsAtFoot(mapFeatures, heightAt) {
+  const moved = new Map();
+  for (const { way, at, line } of doorsOf(mapFeatures)) {
+    let foot = null;
+    const own = heightAt(at);
+    for (let s = 0.5; s <= FOOT_M; s += 0.5) { const rest = after(line, s), h = rest && heightAt(rest[0]); if (h != null && !(h >= foot?.h)) foot = { h, line: rest }; }
+    if (own == null || !foot || own - foot.h < STEP_M || lengthOf(foot.line) < RAMP_MIN_M || rampFrom(foot.line, foot.h, heightAt) == null) continue;
+    const road = moved.get(way) ?? mapFeatures.find((f) => f.source_key === way);
+    const ahead = String(road.line[0]) === String(at), rest = after(ahead ? road.line : road.line.toReversed(), lengthOf(line) - lengthOf(foot.line));
+    // The very point the entrance moves to: an end is found by its node.
+    const cut = [foot.line[0], ...rest.slice(1)];
+    moved.set(way, { ...road, line: ahead ? cut : cut.toReversed() });
+    for (const f of mapFeatures) if (f.point && String(f.point) === String(at)) moved.set(f.source_key, { ...f, point: foot.line[0] });
+  }
+  return moved;
+}
+
 /** Raises one survey's grid (terrain-raster.mjs gridAt()) behind the doors;
  * roads: the ways and rails on the ground, { way, line, half_m }, never raised;
  * built(p): whether a building or water is there. Returns [{ way, level_m, most_m (0: nothing raised),
@@ -92,17 +124,9 @@ export function groundBehindDoors({ raster, toPlan, toLonLat, doors, roads, buil
   for (const door of doors) {
     const { way, at, out, half_m, line } = door;
     const spot = (back, u) => [at[0] - back * out[0] - u * out[1], at[1] - back * out[1] + u * out[0]];
-    // The mapped door may lie on the smeared step itself: the ramp's foot is then just in front of it.
-    const front = [0, 0.5, 1, 1.5, 2].map((s) => survey(spot(-s, 0))).filter((h) => h != null);
-    const sill = front.length ? Math.min(...front) : null;
+    const sill = survey(at);
     if (sill == null) continue;
-    let climbed = null;
-    for (let m = 1; m <= RAMP_CLIMB_M[1] && climbed == null; m += 1) {
-      const rest = after(line, m);
-      if (!rest) break;
-      if ((survey(rest[0]) ?? -Infinity) >= sill + RAMP_DROP_M) climbed = m;
-    }
-    if (climbed == null || climbed < RAMP_CLIMB_M[0]) continue;
+    if (rampFrom(line, sill, survey) == null) continue;
     const middle = (from, to, left = -half_m, right = half_m) => {
       const z = [];
       for (let back = from; back <= to; back += 0.5) for (let u = left; u <= right; u += 0.5) { const p = spot(back, u), h = survey(p); if (h != null && !built(p)) z.push(h); }

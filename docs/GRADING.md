@@ -629,8 +629,9 @@ up to 5 m behind the door is raised to the level it settles at 5 to 8 m back
 ground that lies level 2 m back (a yard) or still climbs 4 m back (a bank) is
 real and stays. A yard 2 m deep or less looks like a smear and is filled; one
 that rises more than about 8 % away from the door has no level and is not. The build
-names each door it did this for. The ramp's foot is the lowest ground up to 2 m in
-front of the door, which may be mapped on the step itself. The road's end at such a door, a hollow behind it or not, keeps its height and
+names each door it did this for. A door mapped on the step itself, 0.5 m or more
+over the lowest ground up to 2 m in front of it, moves there with its road's end
+(`doorsAtFoot`), and the build names the road. The road's end at such a door, a hollow behind it or not, keeps its height and
 moves no other ground (`ends` in `ground-field.mjs`): the door holds the step, not
 a bank. Ways, rails, water and buildings there keep the survey.
 

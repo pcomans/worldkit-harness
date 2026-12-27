@@ -7,7 +7,7 @@
 import { openBeneath } from "./building-parts.mjs";
 import { belowGround, classify } from "./classify.mjs";
 import { pointInMultiPolygon } from "./geometry.mjs";
-import { doorsAndRoads, groundBehindDoors } from "./ground-behind-doors.mjs";
+import { doorsAndRoads, groundBehindDoors, doorsAtFoot } from "./ground-behind-doors.mjs";
 import { BoxIndex, boxOf } from "./way-geometry.mjs";
 import { reach } from "./reach.mjs";
 
@@ -36,16 +36,19 @@ export const hidesGround = ({ area, tags }) => area != null && tags.building != 
 /** Corrects a place's loaded survey (terrain-raster.mjs loadPlaceTerrain) in
  * place, for the build and every tool that compares it with the ground:
  * { hiding (the features), pixels, moved, most_m, doors, roads (doorsAndRoads()), raised (groundBehindDoors()) }. */
-export function correctSurvey({ raster, projection, mapFeatures, water }) {
-  const hiding = mapFeatures.filter(hidesGround), footprints = hiding.map((f) => f.area);
+export function correctSurvey({ raster, projection, mapFeatures: mapped, water }) {
+  const hiding = mapped.filter(hidesGround), footprints = hiding.map((f) => f.area);
   const done = raster.grids.map((grid) => groundAtBuildings({ raster: grid, toPlan: projection.toPlan, toLonLat: projection.toLonLat, footprints, water }));
+  // After the buildings: their guess on a wall is no step.
+  const atFoot = doorsAtFoot(mapped, (p) => raster.sampleLonLat(...projection.toLonLat(p)));
+  const mapFeatures = atFoot.size ? mapped.map((f) => atFoot.get(f.source_key) ?? f) : mapped;
   const sum = (of) => done.reduce((total, d) => total + of(d), 0);
   const { doors, roads } = doorsAndRoads(mapFeatures), index = new BoxIndex();
   const wet = doors.length ? mapFeatures.filter((f) => f.area && classify(f)?.material === "area_water").map((f) => f.area) : [];
   if (doors.length) for (const area of [...footprints, ...wet]) index.add(boxOf(area.flat(2)), area);
   const built = (p) => index.near([p[0], p[1], p[0], p[1]]).some((area) => pointInMultiPolygon(p, area));
   const raised = raster.grids.flatMap((grid) => groundBehindDoors({ raster: grid, toPlan: projection.toPlan, toLonLat: projection.toLonLat, doors, roads, built }));
-  return { hiding, pixels: sum((d) => d.pixels), moved: sum((d) => d.moved), most_m: Math.max(0, ...done.map((d) => d.most_m)), doors, roads, wet, raised };
+  return { hiding, pixels: sum((d) => d.pixels), moved: sum((d) => d.moved), most_m: Math.max(0, ...done.map((d) => d.most_m)), doors, roads, wet, raised, atFoot, mapFeatures };
 }
 
 /**

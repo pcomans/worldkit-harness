@@ -7,7 +7,7 @@ import { rectangle, ribbonParts } from "../pipeline/lib/geometry.mjs";
 import { DEFAULT_LIMITS } from "../pipeline/lib/pavement-ways.mjs";
 import { createTerrainSurface } from "../pipeline/lib/terrain-surface.mjs";
 import { fitWays } from "../pipeline/lib/way-fit.mjs";
-import { doorsAndRoads, groundBehindDoors } from "../pipeline/lib/ground-behind-doors.mjs";
+import { doorsAndRoads, groundBehindDoors, doorsAtFoot } from "../pipeline/lib/ground-behind-doors.mjs";
 
 // A made-up survey of 80 m by 80 m, half a metre a pixel, its frame the plan's own.
 const SIDE = 160, STEP = 0.5;
@@ -40,10 +40,9 @@ test("the smeared ground behind a garage's door is raised to the level it settle
   for (const x of [39.75, 38.25, 30.25]) assert.equal(raster.at(x, 40.25), dug(3)(x, 40.25));
 });
 
-test("a door mapped on the step itself is still a ramp's: its road's end is held, though a sharp survey has no hollow to fill", () => {
-  const height = (x, y) => dug(1.5)(x + 1, y); // the drop lies from 1 m in front of the door to half a metre behind it
+test("a ramp's end is held though a sharp survey has no hollow to fill", () => {
+  const height = (x, y) => (x > 40.5 ? 5 : dug(3)(Math.min(x, 40), y));
   const raster = surveyed(height);
-  assert.ok(raster.at(39.75, 40.25) > 2.5, "the survey at the door");
   const [{ way, most_m, end }, ...more] = raise(raster, [DOOR, RAMP]);
   assert.deepEqual([way, most_m, end.way, end.polygon[0].length, more.length], ["w1", 0, "w1", 4, 0]);
   for (const x of [38.25, 40.75, 41.25, 43.25]) assert.equal(raster.at(x, 40.25), height(x, 40.25));
@@ -148,7 +147,26 @@ test("the end held at a door is the end alone, not where its road loops round be
 });
 
 test("a hollow too shallow to see is not filled", () => {
-  const raster = surveyed((x, y) => (x < 40 ? dug(3)(x, y) : 5 - 0.4 * Math.max(0, 1 - (x - 40) / 3)));
+  const raster = surveyed((x, y) => (x < 40.5 ? dug(3)(Math.min(x, 40), y) : 5 - 0.4 * Math.max(0, 1 - (x - 40) / 3)));
   assert.equal(raise(raster, [DOOR, RAMP])[0].most_m, 0);
   assert.equal(raster.at(41.25, 40.25), 5 - 0.4 * (1 - 1.25 / 3));
+});
+
+test("a door mapped on the smeared step moves to its ramp's foot, with its road's end; one at the foot or on a slope stays", () => {
+  const step = (x) => (x < 38.5 ? 5 - Math.min(4, Math.max(0, x - 18) / 5) : 1 + Math.min(4, (x - 38.5) * 1.3));
+  for (const line of [RAMP.line, RAMP.line.toReversed()]) {
+    const moved = doorsAtFoot([DOOR, { ...RAMP, line }], ([x]) => step(x));
+    assert.deepEqual([...moved.keys()].sort(), ["n1", "w1"]);
+    const [x, y] = moved.get("n1").point, road = moved.get("w1").line;
+    assert.ok(x >= 38 && x <= 38.5 && y === 40, `${x}`);
+    assert.deepEqual(line === RAMP.line ? road : road.toReversed(), [[0, 40], [x, 40]]);
+  }
+  // Off the grid, and on a slant, the road still ends on the entrance.
+  for (let k = 1; k < 60; k += 1) {
+    const [c, n] = [Math.cos(k), Math.sin(k)], on = (s) => [40.123 + s * c, 40.377 + s * n], node = { ...DOOR, point: on(0) };
+    const moved = doorsAtFoot([node, { ...RAMP, line: [on(0), on(7.3), on(31.7)] }], (p) => step(40 - Math.hypot(p[0] - node.point[0], p[1] - node.point[1])));
+    assert.equal(doorsAndRoads([...moved.values()]).doors.length, 1, `${k}`);
+  }
+  for (const [name, z] of [["on a kerb over the foot", (x) => (x < 39.5 ? dug(3)(x, 40) : 1.4)], ["at the foot", (x) => dug(3)(x, 40)], ["on a street that falls from the door", (x) => 5 + (x - 40) * 0.4], ["on level ground", () => 5]])
+    assert.equal(doorsAtFoot([DOOR, RAMP], ([x]) => z(x)).size, 0, name);
 });

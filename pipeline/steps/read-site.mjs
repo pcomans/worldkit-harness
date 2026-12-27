@@ -133,7 +133,7 @@ export function readSite({ run: { args, given, gradeTolerance, recipe, out, star
   // The map, read once (after the record says it is the one cut to take the
   // sea area in): the place's piers and the sea area's cells are found on
   // it, and every shape the build draws comes from it.
-  const mapFeatures = [...readOsmFeatures(place.osm, projection, place.road_surveys)];
+  let mapFeatures = [...readOsmFeatures(place.osm, projection, place.road_surveys)];
   // Coverage selects features and cells. Terrain excludes structural decks.
   let { land: clip, terrainClip, piers } = placeLand(place, projection, mapFeatures, placePath);
   if (water != null) console.log(`piers: ${piers.decks.length} decks, ${piers.refused.length} unresolved outside or without geometry (todo.json piers)`);
@@ -239,6 +239,8 @@ export function readSite({ run: { args, given, gradeTolerance, recipe, out, star
   const surveyBases = new Map(about.filter(hidesGround).map((f) => [f.source_key, lowestAlong(f.area, raster, projection)]));
   // The survey's guess under the buildings, kept from the ground beside them. What is saved from it is another survey's.
   const corrected = correctSurvey({ raster, projection, mapFeatures: about, water });
+  if (corrected.atFoot.size) mapFeatures = mapFeatures.map((f) => corrected.atFoot.get(f.source_key) ?? f);
+  for (const [key, { line }] of corrected.atFoot) if (line) console.log(`the garage door at the end of ${key} (docs/GRADING.md): set at its ramp's foot, up to 2 m in front of its mapped place`);
   console.log(`the survey beside buildings (docs/GRADING.md): ${corrected.moved} of its pixels moved over 0.1 m, the most ${round3(corrected.most_m)} m`);
   for (const { way, level_m, most_m } of corrected.raised) console.log(`the survey behind the garage door of ${way} (docs/GRADING.md): ${most_m ? `raised to ${round3(level_m)} m, by ${round3(most_m)} m at most` : `stands at ${round3(level_m)} m, nothing raised`}`);
   if (observe) terrainHashes.push(createHash("sha256").update(JSON.stringify([AT_BUILDINGS, water, corrected.hiding.map((f) => f.area), ...(corrected.doors.length ? [BEHIND_DOORS, corrected.doors, corrected.roads, corrected.wet] : [])])).digest("hex"));

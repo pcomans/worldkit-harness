@@ -84,7 +84,7 @@ const { land: clip } = placeLand(place, projection, mapFeatures, placePath);
 const G = place.terrain_grid_m;
 // The survey as the build reads it.
 const survey = loadPlaceTerrain(place, surveyWater(place));
-correctSurvey({ raster: survey, projection, mapFeatures, water: placeWater(place) });
+const corrected = correctSurvey({ raster: survey, projection, mapFeatures, water: placeWater(place) });
 const surface = createTerrainSurface({ raster: survey, projection, gridM: G });
 
 // The build as the game reads it: world.json and the world tree's T0 tiles
@@ -142,7 +142,7 @@ console.log(`read ${quarters.length} T0 tiles of ${fullCells.length} cells: ${tr
 
 // The map, as the build reads it (passages.mjs readAsDrawn: a drawn
 // building passage is a road on the ground, not a tunnel).
-const features = readAsDrawn(mapFeatures, clip).features;
+const features = readAsDrawn(corrected.mapFeatures, clip).features;
 // As the build: a structure way its decks list measured on the ground is a
 // ground road, a ground way it measured as a deck between two decks a deck,
 // and a ground way it planned as a deck from its hand profile a deck.

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { AT_BUILDINGS, groundAtBuildings } from "../pipeline/lib/ground-at-buildings.mjs";
+import { AT_BUILDINGS, correctSurvey, groundAtBuildings } from "../pipeline/lib/ground-at-buildings.mjs";
 import { rectangle } from "../pipeline/lib/geometry.mjs";
 
 // A made-up survey of 80 m by 80 m, half a metre a pixel, its frame the plan's own.
@@ -92,4 +92,23 @@ test("a pixel's height does not depend on the buildings far from it", () => {
   correct(alone, [HOUSE]);
   correct(both, [rectangle(66, 60, 78, 78), HOUSE]);
   for (let x = 25.25; x < 55; x += 0.5) for (let y = 25.25; y < 55; y += 0.5) assert.equal(both.at(x, y), alone.at(x, y));
+});
+
+test("a garage door in a building's face stays there; one on the step in open ground moves, and the map with it", () => {
+  const door = { source_key: "n1", point: [30, 40], tags: { amenity: "parking_entrance" } };
+  const ramp = { source_key: "w1", line: [[0, 40], [30, 40]], tags: { highway: "service" } };
+  const house = { source_key: "w2", area: HOUSE, tags: { building: "yes" } };
+  const down = (x) => 5 - Math.min(30, x) / 8;
+  const run = (heightAt, mapFeatures) => {
+    const grid = surveyed(heightAt);
+    const sampleLonLat = (x, y) => {
+      const [c, r] = [x / STEP - 0.5, (SIDE * STEP - y) / STEP - 0.5], [i, j] = [Math.floor(c), Math.floor(r)], [u, v] = [c - i, r - j];
+      return (grid.value(i, j) * (1 - u) + grid.value(i + 1, j) * u) * (1 - v) + (grid.value(i, j + 1) * (1 - u) + grid.value(i + 1, j + 1) * u) * v;
+    };
+    return correctSurvey({ raster: { grids: [grid], sampleLonLat }, projection: { toPlan: same, toLonLat: same }, mapFeatures, water: null });
+  };
+  assert.equal(run(bled(down, 4), [door, ramp, house]).atFoot.size, 0);
+  const open = run((x) => (x < 28.5 ? down(x) : Math.min(5, down(28.5) + (x - 28.5) * 1.5)), [door, ramp]);
+  assert.equal(open.atFoot.size, 2);
+  assert.ok(open.mapFeatures[1].line[1][0] < 29 && open.raised.length === 1);
 });
