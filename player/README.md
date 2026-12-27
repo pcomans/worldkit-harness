@@ -214,9 +214,10 @@ preview frames for composition. The picture has no debug overlay.
   meshes, including neighbouring walls behind the camera. A missing category
   gives `null`. These distances exclude cars, props and trees and do not
   distinguish the inside of a building from the outside.
-- `haze_in_view` means the camera may see a haze bank at the world edge.
-  The visibility test uses its bounds and can include banks hidden behind
-  other objects. Inspect the preview for the actual extent of the fade.
+- `edge_m` is the distance in plan from the camera to the nearest place
+  outside the built world, or `null` if none is within reach. Everything
+  within 220 m of such a place fades into haze. Inspect the preview for how
+  much of that is in the picture.
 
 Tile detail depends on resolution. Use the final size for measurements
 of the final meshes. Inspection retains triangle data in memory during the

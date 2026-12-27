@@ -109,8 +109,9 @@ impl MaterialExtension for Street {
 
 /// What a surface is made of: a layer of the ground textures, its average linear colour and roughness,
 /// and whether it takes paint (1), is cut into slabs (2), is grass that wears through (3), other open ground (4),
-/// a rock face (5), the floor of a wood (6), earth with bushes or reeds in patches (7)
-/// or turf, short and even (8).
+/// a rock face (5), the floor of a wood (6), earth with bushes or reeds in patches (7),
+/// turf, short and even (8), or unknown (9, 10 with what is inferred of it in orange, and 11 the
+/// broken face of a bank on it).
 fn made_of(name: &str) -> Option<(u32, [f32; 4], u32)> {
     Some(match name {
         "road_vehicle" => (0, [0.062, 0.062, 0.063, 0.88], 1),
@@ -118,9 +119,13 @@ fn made_of(name: &str) -> Option<(u32, [f32; 4], u32)> {
         INFERRED_WALK => (1, [0.185, 0.178, 0.162, 0.86], 2),
         INFERRED_CONCRETE => (1, [0.165, 0.160, 0.148, 0.88], 0),
         "area_paved" => (1, [0.165, 0.158, 0.142, 0.88], 0),
-        // The map says nothing about this ground: a neutral grey that claims nothing.
-        "terrain" | SHORE => (3, [0.125, 0.119, 0.107, 0.93], 4),
-        INFERRED_CLIFF | "area_rock" => (3, [0.125, 0.119, 0.107, 0.93], 5),
+        // The map says nothing about this ground: a neutral grey that claims nothing. Where it is too steep
+        // to be paved or mown it is a bank, of rock and earth with weeds on it.
+        "terrain" => (3, [0.125, 0.119, 0.107, 0.93], 9),
+        MARKED_TERRAIN => (3, [0.125, 0.119, 0.107, 0.93], 10),
+        SHORE => (3, [0.125, 0.119, 0.107, 0.93], 4),
+        INFERRED_CLIFF => (3, [0.125, 0.119, 0.107, 0.93], 11),
+        "area_rock" => (3, [0.125, 0.119, 0.107, 0.93], 5),
         "area_grass" | "area_park" | "area_leisure" => (2, [0.055, 0.072, 0.024, 0.94], 3),
         "area_landuse" | "area_basin" => (2, [0.072, 0.068, 0.034, 0.95], 3),
         "area_wood" => (4, [0.078, 0.057, 0.037, 0.95], 6),
@@ -142,6 +147,9 @@ pub const SHORE: &str = "skirt";
 /// The broken faces of tall steep banks.
 pub const INFERRED_CLIFF: &str = "inferred_cliff";
 
+/// Ground the map says nothing about, where what the player infers is to stand out.
+pub const MARKED_TERRAIN: &str = "marked_terrain";
+
 /// What a surface means to the things that stand on it.
 pub fn cover(name: &str) -> Option<Cover> {
     Some(match name {
@@ -155,7 +163,7 @@ pub fn cover(name: &str) -> Option<Cover> {
         "area_grassland" => Cover::Meadow,
         "area_turf" | "area_court" | "area_rubber" => Cover::Kept,
         "area_sand" | "area_bare" | "area_earth" | "area_rock" => Cover::Soil,
-        "terrain" | SHORE | INFERRED_CLIFF => Cover::Unknown,
+        "terrain" | MARKED_TERRAIN | SHORE | INFERRED_CLIFF => Cover::Unknown,
         _ => return None,
     })
 }

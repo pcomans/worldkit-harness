@@ -1360,7 +1360,7 @@ dependencies = [
 [[package]]
 name = "bevy_mesh"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=193bfb438e8f45c407b1a9eda68891503f97a0ec#193bfb438e8f45c407b1a9eda68891503f97a0ec"
+source = "git+https://github.com/pcomans/bevy?rev=e7a8a7da8281f34d5ea22d51c9b0bc9fa2d1612a#e7a8a7da8281f34d5ea22d51c9b0bc9fa2d1612a"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1395,7 +1395,7 @@ checksum = "bff34eb29ff4b8a8688bc7299f14fb6b597461ca80fec03ed7d22939ab33e48f"
 [[package]]
 name = "bevy_pbr"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=193bfb438e8f45c407b1a9eda68891503f97a0ec#193bfb438e8f45c407b1a9eda68891503f97a0ec"
+source = "git+https://github.com/pcomans/bevy?rev=e7a8a7da8281f34d5ea22d51c9b0bc9fa2d1612a#e7a8a7da8281f34d5ea22d51c9b0bc9fa2d1612a"
 dependencies = [
  "arrayvec",
  "bevy_app",
@@ -1576,7 +1576,7 @@ dependencies = [
 [[package]]
 name = "bevy_render"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=193bfb438e8f45c407b1a9eda68891503f97a0ec#193bfb438e8f45c407b1a9eda68891503f97a0ec"
+source = "git+https://github.com/pcomans/bevy?rev=e7a8a7da8281f34d5ea22d51c9b0bc9fa2d1612a#e7a8a7da8281f34d5ea22d51c9b0bc9fa2d1612a"
 dependencies = [
  "async-channel",
  "bevy_app",

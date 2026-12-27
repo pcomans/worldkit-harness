@@ -329,7 +329,7 @@ fn material(surface: &Surface, release: &Release, server: &AssetServer, commands
     }
     match surface.name.as_str() {
         // The map says nothing about this ground: a neutral grey that claims nothing.
-        "terrain" => StandardMaterial {
+        "terrain" | crate::street::MARKED_TERRAIN => StandardMaterial {
             base_color: Color::srgb_u8(0x92, 0x8d, 0x82),
             ..plain
         },

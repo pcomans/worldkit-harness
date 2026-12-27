@@ -1,240 +1,206 @@
-//! The end of the built world: it fades into haze, so that the edge of what is known looks
+//! The end of the built world: it fades into the sky's horizon, so that the edge of what is known looks
 //! neither like a cliff nor like land.
 //!
-//! A tile on the edge carries its own haze, so haze comes, goes and moves with it. Beyond the
-//! edge, one sheet of the same haze follows the viewer.
+//! The pass that draws the sky does it (`AtmosphereEdge`, in our fork of Bevy): what is drawn takes the
+//! horizon's colour the nearer it lies to a place that does not exist, and where nothing is drawn below
+//! the horizon there is only that colour. Nothing hangs in the air, whatever the slope.
 
 use bevy::{
     asset::RenderAssetUsages,
-    light::{NotShadowCaster, NotShadowReceiver},
-    mesh::{Indices, PrimitiveTopology},
+    pbr::{AtmosphereEdge, AtmosphereSettings},
     prelude::*,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 
 use crate::{
-    geo::TileId,
-    stream::{REACH, StreamSet, Viewer},
+    geo::{COARSEST, Frame, TileId},
+    stream::StreamSet,
 };
 
 /// What exists is asked at this level (about 240 x 300 m): finer gaps are holes, not the edge.
 const LEVEL: u8 = 16;
 /// The haze closes over this distance.
 const WIDTH: f32 = 220.0;
-/// Sheets this high above the tile's lowest ground, seen together as one bank.
-const SHEETS: [f32; 5] = [1.5, 6.0, 13.0, 24.0, 40.0];
-const STEP: f32 = 40.0;
-/// The sheet beyond the edge lies this far below the lowest ground loaded.
-const DEPTH: f32 = 60.0;
+/// Cells along a block.
+const CELLS: u32 = 1 << (LEVEL - COARSEST);
 
-#[derive(Resource)]
-pub struct Haze(Handle<StandardMaterial>);
+/// The blocks around the viewer that exist, in cells: rows from north to south.
+#[derive(Resource, Default)]
+pub struct Haze {
+    /// The block in the middle, and how many lie on each side of it.
+    middle: Option<TileId>,
+    beside: UVec2,
+    cells: Vec<u8>,
+    known: usize,
+    changed: bool,
+}
 
-#[derive(Component)]
-struct Beyond;
-
-#[derive(Component)]
-pub struct Bank;
+const NOTHING: u8 = 0;
+/// Something, with nothing less than `WIDTH` away.
+const EDGE: u8 = 128;
+const INSIDE: u8 = 255;
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Startup, beyond)
-        .add_systems(Update, follow.after(StreamSet));
-}
-
-fn beyond(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>, mut materials: ResMut<Assets<StandardMaterial>>) {
-    let material = materials.add(StandardMaterial {
-        // The colour of the low sky. Unlit, so that sheets at any depth match: the sky model
-        // lets no sun below sea level.
-        base_color: Color::srgb(0.83, 0.87, 0.90),
-        unlit: true,
-        alpha_mode: AlphaMode::Blend,
-        cull_mode: None,
-        ..default()
-    });
-    let mut sheet = Sheets::default();
-    const AROUND: u32 = 48;
-    // Solid as far as the world is drawn, then thinning out into the sky's own horizon.
-    for (radius, alpha) in [(REACH, 1.0), (REACH * 1.9, 0.0)] {
-        for i in 0..AROUND {
-            let angle = i as f32 / AROUND as f32 * std::f32::consts::TAU;
-            sheet.vertex(Vec3::new(angle.cos() * radius, 0.0, angle.sin() * radius), alpha);
-        }
-    }
-    let middle = sheet.vertex(Vec3::ZERO, 1.0);
-    for i in 0..AROUND {
-        let next = (i + 1) % AROUND;
-        sheet.indices.extend([middle, next, i]);
-        sheet
-            .indices
-            .extend([i, next, AROUND + i, AROUND + i, next, AROUND + next]);
-    }
-    commands.spawn((
-        Beyond,
-        Mesh3d(meshes.add(sheet.mesh())),
-        MeshMaterial3d(material.clone()),
-        Transform::default(),
-        NotShadowCaster,
-        NotShadowReceiver,
-    ));
-    commands.insert_resource(Haze(material));
-}
-
-fn follow(viewer: Res<Viewer>, mut sheet: Single<&mut Transform, With<Beyond>>) {
-    sheet.translation = Vec3::new(viewer.position.x, viewer.lowest - DEPTH, viewer.position.z);
+    app.init_resource::<Haze>().add_systems(Update, show.after(StreamSet));
 }
 
 impl Haze {
-    /// Gives a tile the haze of the edge it lies on, if it does.
-    pub fn spawn(
-        &self,
-        commands: &mut Commands,
-        meshes: &mut Assets<Mesh>,
-        visual: Entity,
-        id: TileId,
-        floor: f32,
-        exists: impl Fn(TileId) -> bool,
-    ) {
-        if let Some(mesh) = bank(id, floor, exists) {
-            commands.spawn((
-                Bank,
-                Mesh3d(meshes.add(mesh)),
-                MeshMaterial3d(self.0.clone()),
-                NotShadowCaster,
-                NotShadowReceiver,
-                ChildOf(visual),
-            ));
+    /// Looks again at what exists in the blocks up to `beside` the one in the `middle`, if another
+    /// number of them is `known` now. `exists` does not know while a block's page is on its way.
+    pub fn look(&mut self, middle: TileId, beside: UVec2, known: usize, exists: impl Fn(TileId) -> Option<bool>) {
+        if self.middle == Some(middle) && self.known == known {
+            return;
         }
-    }
-}
-
-#[derive(Default)]
-struct Sheets {
-    positions: Vec<Vec3>,
-    colours: Vec<[f32; 4]>,
-    indices: Vec<u32>,
-}
-
-impl Sheets {
-    fn vertex(&mut self, at: Vec3, alpha: f32) -> u32 {
-        self.positions.push(at);
-        self.colours.push([1.0, 1.0, 1.0, alpha]);
-        self.positions.len() as u32 - 1
-    }
-
-    fn mesh(self) -> Mesh {
-        let normals = vec![Vec3::Y; self.positions.len()];
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.positions)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colours)
-            .with_inserted_indices(Indices::U32(self.indices))
-    }
-}
-
-/// The haze over a tile, in its own metres, or none when it is not on the edge.
-fn bank(id: TileId, floor: f32, exists: impl Fn(TileId) -> bool) -> Option<Mesh> {
-    let size = id.size_m().as_vec2();
-    let n = (size / STEP).ceil().max(Vec2::ONE).as_uvec2();
-    let at = |i: u32, j: u32| UVec2::new(i, j).as_vec2() / n.as_vec2();
-    let nearness: Vec<f32> = (0..=n.y)
-        .flat_map(|j| (0..=n.x).map(move |i| (i, j)))
-        .map(|(i, j)| 1.0 - (to_edge(id, at(i, j), &exists) / WIDTH).min(1.0))
-        .collect();
-    if nearness.iter().all(|a| *a <= 0.0) {
-        return None;
-    }
-    let mut sheets = Sheets::default();
-    for (k, height) in SHEETS.iter().enumerate() {
-        // The higher the sheet, the nearer the edge it begins: the bank rises towards it.
-        let from = k as f32 / SHEETS.len() as f32 * 0.6;
-        let first = sheets.positions.len() as u32;
-        for j in 0..=n.y {
-            for i in 0..=n.x {
-                let near = nearness[(j * (n.x + 1) + i) as usize];
-                let alpha = ((near - from) / (1.0 - from)).clamp(0.0, 1.0);
-                let p = at(i, j) * size;
-                sheets.vertex(Vec3::new(p.x, floor + height, p.y), alpha * alpha * (3.0 - 2.0 * alpha));
-            }
-        }
-        for j in 0..n.y {
-            for i in 0..n.x {
-                let a = first + j * (n.x + 1) + i;
-                let quad = [a, a + n.x + 1, a + 1, a + 1, a + n.x + 1, a + n.x + 2];
-                if quad.iter().any(|v| sheets.colours[*v as usize][3] > 0.0) {
-                    sheets.indices.extend(quad);
+        let size = (beside * 2 + 1) * CELLS;
+        let first = (
+            (middle.x as i64 - beside.x as i64) * CELLS as i64,
+            (middle.y as i64 + 1 + beside.y as i64) * CELLS as i64 - 1,
+        );
+        let columns = 1i64 << (LEVEL + 1);
+        let mut cells: Vec<u8> = (0..size.y)
+            .flat_map(|j| (0..size.x).map(move |i| (i, j)))
+            .map(|(i, j)| {
+                let y = first.1 - j as i64;
+                // Beyond a pole lies no edge.
+                let there = !(0..columns / 2).contains(&y)
+                    || exists(TileId {
+                        level: LEVEL,
+                        x: (first.0 + i as i64).rem_euclid(columns) as u32,
+                        y: y as u32,
+                    })
+                    .unwrap_or(true);
+                if there { INSIDE } else { NOTHING }
+            })
+            .collect();
+        // Away from the equator a cell is narrower than the haze.
+        let span = (WIDTH / cell(middle)).ceil().as_uvec2();
+        let at = |i: u32, j: u32| (j * size.x + i) as usize;
+        for j in 0..size.y {
+            for i in 0..size.x {
+                let (left, right) = (i.saturating_sub(span.x), (i + span.x).min(size.x - 1));
+                let (top, bottom) = (j.saturating_sub(span.y), (j + span.y).min(size.y - 1));
+                if cells[at(i, j)] == INSIDE
+                    && (top..=bottom).any(|y| (left..=right).any(|x| cells[at(x, y)] == NOTHING))
+                {
+                    cells[at(i, j)] = EDGE;
                 }
             }
         }
+        *self = Self {
+            middle: Some(middle),
+            beside,
+            cells,
+            known,
+            changed: true,
+        };
     }
-    Some(sheets.mesh())
+
+    /// The scene's east and south where the cells begin, and the size of one.
+    fn place(&self, frame: &Frame) -> Option<(Vec2, Vec2)> {
+        let middle = self.middle?;
+        let cell = cell(middle);
+        // From the block the viewer is in, where metres have to be right.
+        let corner = frame.to_scene(middle.corner(), 0.0).xz();
+        Some((corner - (self.beside * CELLS).as_vec2() * cell, cell))
+    }
+
+    /// Metres in plan from a place in the scene to the nearest that is known not to exist.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn to_edge(&self, frame: &Frame, at: Vec3) -> Option<f32> {
+        let (origin, cell) = self.place(frame)?;
+        let columns = (self.beside.x * 2 + 1) * CELLS;
+        let nothing = self.cells.iter().enumerate().filter(|(_, c)| **c == NOTHING);
+        nothing
+            .map(|(k, _)| {
+                let low = origin + UVec2::new(k as u32 % columns, k as u32 / columns).as_vec2() * cell;
+                at.xz().distance(at.xz().clamp(low, low + cell))
+            })
+            .reduce(f32::min)
+    }
 }
 
-/// Metres from a spot in a tile (0 to 1 east and south) to the nearest place that does not exist,
-/// or at least `WIDTH`.
-fn to_edge(id: TileId, spot: Vec2, exists: &impl Fn(TileId) -> bool) -> f32 {
-    let scale = 2f64.powi(LEVEL as i32 - id.level as i32);
-    let east = (id.x as f64 + spot.x as f64) * scale;
-    let north = (id.y as f64 + 1.0 - spot.y as f64) * scale;
-    let columns = 1i64 << (LEVEL + 1);
-    let mut nearest = f32::MAX;
-    // Away from the equator a cell is narrower than the haze.
-    let cell = id.size_m() / scale;
-    let (across, up) = (
-        (WIDTH as f64 / cell.x).ceil() as i64,
-        (WIDTH as f64 / cell.y).ceil() as i64,
-    );
-    for y in north.floor() as i64 - up..=north.floor() as i64 + up {
-        for x in east.floor() as i64 - across..=east.floor() as i64 + across {
-            if y < 0 || y >= columns / 2 {
-                continue;
+/// A cell in metres.
+fn cell(block: TileId) -> Vec2 {
+    block.size_m().as_vec2() / CELLS as f32
+}
+
+fn show(
+    mut haze: ResMut<Haze>,
+    frame: Res<Frame>,
+    mut images: ResMut<Assets<Image>>,
+    mut cameras: Query<&mut AtmosphereSettings>,
+) {
+    let Some((origin, texel)) = haze.place(&frame) else {
+        return;
+    };
+    for mut sky in &mut cameras {
+        let mask = match &sky.edge {
+            Some(edge) if !haze.changed => edge.mask.clone(),
+            _ => {
+                let size = (haze.beside * 2 + 1) * CELLS;
+                images.add(Image::new(
+                    Extent3d {
+                        width: size.x,
+                        height: size.y,
+                        depth_or_array_layers: 1,
+                    },
+                    TextureDimension::D2,
+                    haze.cells.clone(),
+                    TextureFormat::R8Unorm,
+                    RenderAssetUsages::RENDER_WORLD,
+                ))
             }
-            let cell = TileId {
-                level: LEVEL,
-                x: x.rem_euclid(columns) as u32,
-                y: y as u32,
-            };
-            if !exists(cell) {
-                let off = |v: f64, low: i64| v - v.clamp(low as f64, low as f64 + 1.0);
-                let away = bevy::math::DVec2::new(off(east, x), off(north, y)) * cell.size_m();
-                nearest = nearest.min(away.length() as f32);
-            }
-        }
+        };
+        sky.edge = Some(AtmosphereEdge {
+            mask,
+            origin,
+            texel,
+            width: WIDTH,
+        });
     }
-    nearest
+    haze.changed = false;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::math::DVec2;
 
     #[test]
-    fn haze_closes_towards_what_does_not_exist_at_every_level() {
-        // Nothing exists west of this column.
-        let first = 40_000;
-        let exists = |t: TileId| t.x >= first;
-        let tile = |level: u8, x: u32, row: u32| TileId {
-            level,
-            x: x >> (LEVEL - level.min(LEVEL)) << level.saturating_sub(LEVEL),
-            y: (row >> (LEVEL - level.min(LEVEL))) << level.saturating_sub(LEVEL),
-        };
-        // One row near 20 degrees north, one near 70.
-        for (level, row) in [
-            (14, 40_000),
-            (16, 40_000),
-            (18, 40_000),
-            (14, 58_300),
-            (16, 58_300),
-            (18, 58_300),
-        ] {
-            let id = tile(level, first, row);
-            assert_eq!(to_edge(id, Vec2::new(0.0, 0.5), &exists), 0.0, "level {level}");
-            let width = id.size_m().x as f32;
-            let middle = to_edge(id, Vec2::splat(0.5), &exists);
-            assert!(
-                middle > WIDTH || (middle - width / 2.0).abs() < 0.5,
-                "level {level}: {middle}"
-            );
-            assert!(bank(id, 0.0, exists).is_some());
-            assert!(bank(tile(level, first + 8, row), 0.0, exists).is_none());
+    fn haze_begins_where_what_exists_ends_at_every_latitude() {
+        for lat in [0.1, 38.0, 70.0] {
+            let place = DVec2::new(20.0, lat);
+            let middle = TileId::containing(COARSEST, place);
+            let frame = Frame::at(place);
+            // The block to the west exists, and nothing beyond it.
+            let exists = |t: TileId| Some(t.x >= (middle.x - 1) * CELLS);
+            let mut haze = Haze::default();
+            haze.look(middle, UVec2::new(3, 2), 35, exists);
+            let corner = middle.corner();
+            for metres in [5.0, 100.0, 400.0] {
+                let east = metres / middle.size_m().x * middle.side_deg();
+                let at = frame.to_scene(corner + DVec2::new(east, -middle.side_deg() / 2.0), 0.0);
+                let away = haze.to_edge(&frame, at).unwrap();
+                let expected = (middle.size_m().x + metres) as f32;
+                assert!((away - expected).abs() < 2.0, "{lat}: {away} for {expected}");
+            }
+            // The shader looks for the edge only from cells that say it is near.
+            let row = &haze.cells[..28];
+            let near = (WIDTH / cell(middle).x).ceil() as usize;
+            assert!(row[..8].iter().all(|c| *c == NOTHING));
+            assert!(row[8..8 + near].iter().all(|c| *c == EDGE), "{lat}: {row:?}");
+            assert!(row[8 + near..].iter().all(|c| *c == INSIDE), "{lat}: {row:?}");
         }
+    }
+
+    #[test]
+    fn a_block_on_its_way_is_no_edge() {
+        let place = DVec2::new(20.0, 10.0);
+        let middle = TileId::containing(COARSEST, place);
+        let mut haze = Haze::default();
+        haze.look(middle, UVec2::ONE, 1, |_| None);
+        assert_eq!(haze.to_edge(&Frame::at(place), Vec3::ZERO), None);
+        haze.look(middle, UVec2::ONE, 2, |t| Some(t.ancestor(COARSEST) == middle));
+        assert!(haze.to_edge(&Frame::at(place), Vec3::ZERO).unwrap() < 1300.0);
     }
 }

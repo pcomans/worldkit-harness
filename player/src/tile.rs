@@ -386,6 +386,10 @@ pub fn mark(surface: &mut Surface) {
             values: [r, g, b, 0.9, 0.0].map(|v| (v * 65535.0) as u16),
         };
     }
+    // Its steep parts alone, which the material finds.
+    if surface.name == "terrain" {
+        surface.name = crate::street::MARKED_TERRAIN.into();
+    }
 }
 
 /// Breaks up the tall steep banks of open ground.

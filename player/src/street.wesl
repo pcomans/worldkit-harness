@@ -32,6 +32,8 @@ struct Street {
     layer: u32,
     // 1: this surface takes paint and wear. 2: it is cut into slabs. 3: it is grass. 4: other open ground.
     // 5: a rock face. 6: the floor of a wood. 7: earth with bushes or reeds in patches. 8: turf, short and even.
+    // 9: ground the map says nothing about. 10: the same, with what is inferred of it in orange.
+    // 11: the broken face of a bank on it.
     kind: u32,
     mapped: u32,
 }
@@ -89,11 +91,34 @@ fn line(d: f32, half_width: f32, pixel: f32) -> f32 {
     return clamp((half_width - abs(d)) / pixel + 0.5, 0.0, 1.0) * min(1.0, 2.0 * half_width / pixel);
 }
 
-/// Bare rock at a place on a face, in metres, mixed with a larger copy so that no repeat shows.
-fn stone(at: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
-    let near = textureSampleGrad(colour_layers, ground_sampler, at / ROCK_M, 5u, dx / ROCK_M, dy / ROCK_M);
-    let far = ROCK_M * 3.1;
-    return mix(near, textureSampleGrad(colour_layers, ground_sampler, at / far, 5u, dx / far, dy / far), 0.45);
+/// A ground texture at a place on a face, in metres, mixed with a larger copy so that no repeat shows.
+fn upright(layer: u32, tile: f32, at: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+    let near = textureSampleGrad(colour_layers, ground_sampler, at / tile, layer, dx / tile, dy / tile);
+    let far = tile * 3.1;
+    return mix(near, textureSampleGrad(colour_layers, ground_sampler, at / far, layer, dx / far, dy / far), 0.45);
+}
+
+/// The same on a face of any slope: seen from each side by how far it faces that way, so that it does not smear.
+fn face(layer: u32, tile: f32, normal: vec3<f32>, at: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> vec4<f32> {
+    // Most of a face shows one or two of its sides.
+    let facing = max(normal * normal - 0.3, vec3<f32>(0.0));
+    let share = facing / (facing.x + facing.y + facing.z);
+    var seen = vec4<f32>(0.0);
+    if share.x > 0.0 {
+        seen += share.x * upright(layer, tile, at.zy, dx.zy, dy.zy);
+    }
+    if share.z > 0.0 {
+        seen += share.z * upright(layer, tile, at.xy, dx.xy, dy.xy);
+    }
+    if share.y > 0.0 {
+        seen += share.y * upright(layer, tile, at.xz, dx.xz, dy.xz);
+    }
+    return seen;
+}
+
+fn rock(normal: vec3<f32>, at: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, grime: f32) -> vec3<f32> {
+    let stone = face(5u, ROCK_M, normal, at, dx, dy);
+    return stone.rgb * vec3<f32>(0.46, 0.39, 0.30) * mix(0.8, 1.15, grime) * mix(0.55, 1.2, stone.a);
 }
 
 // Across the lane, along the lane, in metres. Same order as details.py.
@@ -238,18 +263,40 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // The bumps are laid from above, and would smear down a rock face.
     var bumpy = 0.8;
+    let on_face = vec3<f32>(plan.x, -in.world_position.y, plan.y);
+    let face_dx = vec3<f32>(dx.x, -rise.x, dx.y);
+    let face_dy = vec3<f32>(dy.x, -rise.y, dy.y);
+    // Too steep to be paved or mown: a bank of rock and earth.
+    let bank = select(1.0 - smoothstep(0.77, 0.88, in.world_normal.y), 1.0, street.kind == 11u);
     if street.kind == 5u {
-        // Seen from each side by how far it faces that way, so that the rock does not smear.
         let flat = normalize(cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz)));
-        let facing = pow(abs(flat), vec3<f32>(4.0));
-        let share = facing / (facing.x + facing.y + facing.z);
-        let deep = -in.world_position.y;
-        let rock = share.x * stone(vec2<f32>(plan.y, deep), vec2<f32>(dx.y, -rise.x), vec2<f32>(dy.y, -rise.y))
-            + share.z * stone(vec2<f32>(plan.x, deep), vec2<f32>(dx.x, -rise.x), vec2<f32>(dy.x, -rise.y))
-            + share.y * stone(plan, dx, dy);
-        colour = rock.rgb * vec3<f32>(0.46, 0.39, 0.30) * mix(0.8, 1.15, grime) * mix(0.55, 1.2, rock.a);
+        colour = rock(flat, on_face, face_dx, face_dy, grime);
         roughness = 0.93;
         bumpy = 0.0;
+    } else if street.kind == 10u {
+        colour = mix(colour, vec3<f32>(1.0, 0.21586, 0.0), bank);
+    } else if (street.kind == 9u || street.kind == 11u) && bank > 0.0 {
+        // Weeds and ivy hold on where they can, and leave the steepest of it bare: about two parts green for
+        // one that is bare, as aerial photos show such ground among houses.
+        let normal = normalize(in.world_normal);
+        let around = on_face.xz + on_face.y * vec2<f32>(0.6, -0.8);
+        let holds = smoothstep(0.15, 0.70, normal.y) + 1.6 * (stains(around / 3.7 + 31.0) - 0.5);
+        let grown = smoothstep(0.4, 0.6, holds + (0.5 - near.a) * 0.4);
+        var face_colour = vec3<f32>(0.0);
+        if grown < 1.0 {
+            face_colour = rock(normal, on_face, face_dx, face_dy, grime);
+        }
+        if grown > 0.0 {
+            let leaves = face(2u, 1.9, normal, on_face, face_dx, face_dy).rgb;
+            let humps = smoothstep(0.2, 0.8, noise(around / 1.3 + 23.0));
+            // Some of it green, some of it dry.
+            let dry = smoothstep(0.3, 0.7, noise(around / 5.3 + 7.0));
+            let leafy = leaves * mix(vec3<f32>(0.125, 0.150, 0.115), vec3<f32>(0.30, 0.20, 0.20), dry) * mix(0.5, 1.35, humps);
+            face_colour = mix(face_colour, leafy, grown);
+        }
+        colour = mix(colour, face_colour, bank);
+        roughness = mix(roughness, 0.94, bank);
+        bumpy *= 1.0 - bank;
     }
 
     pbr_input.material.base_color = vec4<f32>(colour, 1.0);

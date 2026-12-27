@@ -88,8 +88,6 @@ enum State {
         visual: Entity,
         floor: f32,
         top: f32,
-        /// Whether it is known, and dealt with, that the tile lies on the edge of the world.
-        edged: bool,
     },
     Failed {
         at: f32,
@@ -395,7 +393,7 @@ fn stream(
     mut surfaces: Surfaces,
     mut props: ResMut<Props>,
     mut streets: Streets,
-    (haze, graphics, options): (Res<Haze>, Res<Graphics>, Res<Options>),
+    (mut haze, graphics, options): (ResMut<Haze>, Res<Graphics>, Res<Options>),
     mut visibility: Query<&mut Visibility, With<TileVisual>>,
     undressed: Query<(), With<Undressed>>,
 ) {
@@ -475,11 +473,11 @@ fn stream(
         }
     }
 
-    let exists = |id: TileId| match blocks.get(&id.ancestor(COARSEST)) {
-        Some(Some(page)) => page.tiles.contains_key(&id),
-        // Asked only once all of a tile's neighbours are known.
-        Some(None) | None => false,
-    };
+    // Blocks come within reach and leave it far off, where another count shows it soon enough.
+    haze.look(here, UVec2::new(across as u32, up as u32), blocks.len(), |id| {
+        let page = blocks.get(&id.ancestor(COARSEST))?;
+        Some(page.is_some_and(|page| page.tiles.contains_key(&id)))
+    });
     let street_map = |id: TileId| (*blocks.get(&id.ancestor(COARSEST))?)?.streets.get(&id);
 
     // Move each wanted tile one step along, the most needed first.
@@ -535,7 +533,6 @@ fn stream(
                     visual,
                     floor: level,
                     top: level,
-                    edged: false,
                 }
             }
             (State::Wanted, Content::Glb(hash)) if in_flight < most && (streaming.around || first(id)) => {
@@ -595,7 +592,6 @@ fn stream(
                             visual,
                             floor: tile.floor,
                             top: tile.top,
-                            edged: false,
                         }
                     }
                 } else {
@@ -617,21 +613,13 @@ fn stream(
         let keep = now - node.used < keep_s;
         node.shown = drawn.contains(id);
         if let State::Ready {
-            root,
-            visual,
-            floor,
-            edged,
-            ..
+            root, visual, floor, ..
         } = &mut node.state
         {
             if drawn.contains(id) && below.ancestor(id.level) == *id {
                 viewer.floor = *floor;
             }
             lowest = lowest.min(*floor);
-            if keep && !*edged && around(id.ancestor(COARSEST)).all(|b| blocks.contains_key(&b)) {
-                *edged = true;
-                haze.spawn(&mut commands, &mut surfaces.meshes, *visual, *id, *floor, exists);
-            }
             let (root, visual) = (*root, *visual);
             if !keep {
                 commands.entity(root).despawn();
@@ -648,21 +636,6 @@ fn stream(
     if lowest < f32::MAX {
         viewer.lowest = lowest;
     }
-}
-
-/// A block and the eight about it.
-fn around(block: TileId) -> impl Iterator<Item = TileId> {
-    let (columns, rows) = (1i64 << (block.level + 1), 1i64 << block.level);
-    (-1..=1)
-        .flat_map(move |j| (-1..=1).map(move |i| (i, j)))
-        .filter_map(move |(i, j)| {
-            let y = block.y as i64 + j;
-            (0..rows).contains(&y).then(|| TileId {
-                x: (block.x as i64 + i).rem_euclid(columns) as u32,
-                y: y as u32,
-                ..block
-            })
-        })
 }
 
 fn spawn_root(commands: &mut Commands, id: TileId, frame: &Frame) -> (Entity, Entity) {
@@ -736,7 +709,6 @@ mod tests {
                 visual: Entity::PLACEHOLDER,
                 floor: 0.0,
                 top: 0.0,
-                edged: true,
             },
             undressed,
             ..default()
@@ -781,7 +753,6 @@ fn a_cached_tile_alone_does_not_cover_the_current_view() {
                 visual: Entity::PLACEHOLDER,
                 floor: 0.,
                 top: 0.,
-                edged: true,
             },
             ..default()
         },

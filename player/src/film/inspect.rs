@@ -5,7 +5,7 @@ use bevy::{camera::primitives::Aabb, ecs::system::SystemParam, prelude::*};
 use rapier3d::parry::{query::PointQuery, shape::Triangle};
 
 use super::Film;
-use crate::{debug::Debug, haze::Bank, look, street, tile::Surface};
+use crate::{debug::Debug, geo::Frame, haze::Haze, look, street, tile::Surface};
 
 #[derive(Component, Clone)]
 pub struct Geometry(Arc<[Part]>);
@@ -81,7 +81,8 @@ pub(super) struct Inspector<'w, 's> {
             &'static InheritedVisibility,
         ),
     >,
-    haze: Query<'w, 's, &'static ViewVisibility, With<Bank>>,
+    haze: Res<'w, Haze>,
+    frame: Res<'w, Frame>,
 }
 
 impl Inspector<'_, '_> {
@@ -110,7 +111,7 @@ impl Inspector<'_, '_> {
             "aspect": lens.aspect_ratio,
             "ground_m": nearest.ground,
             "architecture_m": nearest.architecture,
-            "haze_in_view": self.haze.iter().any(|v| v.get()),
+            "edge_m": self.haze.to_edge(&self.frame, camera.translation()),
         });
         println!("CAMERA {sample}");
     }

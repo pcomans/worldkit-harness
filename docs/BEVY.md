@@ -15,6 +15,7 @@ comment above each patch says what it is for.
 | Crate | Fix | Whose | Until |
 |---|---|---|---|
 | `bevy_pbr` | The buffers of the lights are reused, not made anew for every frame | Bevy's, [bevyengine/bevy#25869](https://github.com/bevyengine/bevy/pull/25869), merged after 0.20 was split off | a release has it |
+| `bevy_pbr` | Surfaces near the end of the built world fade into the horizon, in the pass that draws the sky (`AtmosphereEdge`). [`haze.rs`](../player/src/haze.rs) says where the world ends | ours; Bevy's `main` does not have it | Bevy has a way to do this from outside |
 | `bevy_render` | No 4 MB of books for every block of meshes | ours; Bevy's `main` does not have it | Bevy changes that code itself |
 | `bevy_mesh` | A mesh with packed positions keeps the box they are fractions of when it goes to the graphics card. Without it nothing packed is drawn | ours; Bevy's `main` does not have it | Bevy mends it |
 
