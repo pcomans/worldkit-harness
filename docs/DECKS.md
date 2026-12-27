@@ -988,7 +988,9 @@ the ways beside it, the length and the widest gap).
 
 ## What is drawn
 
-A plain slab per deck: its top at the stations' heights (mitred at each),
+A plain slab per deck: its top at the stations' heights (mitred at each; a
+corner of 45° or more takes a station of its own, and the straight rows that
+would run into its mitre are left out),
 `DECK_THICKNESS_M` (1 m, a stated value, not measured) thick, its sides
 and ends. Where the drawn ground stands at most `UNDER_GROUND_M` (0.3 m)
 over a station's top, the slab is drawn `DRAW_OVER_GROUND_M` (5 cm) over

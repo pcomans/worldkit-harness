@@ -302,6 +302,17 @@ export function stationsOf(line, extra = []) {
   return [...at].sort((a, b) => a - b).map((mm) => ({ s: mm / 1000, ...pointAt(line, S, mm / 1000) }));
 }
 
+// The along positions of a line's corners of SHARP_DEG or more: each takes a
+// station, so the slab turns there in one mitred row (slabRows).
+const SHARP_DEG = 45;
+const sharpTurn = (a, b, c) => {
+  const [before, after] = [norm2(b, a), norm2(c, b)];
+  return before != null && after != null && before[0] * after[0] + before[1] * after[1] < Math.cos((SHARP_DEG * Math.PI) / 180);
+};
+export function sharpCorners(line) {
+  return cumulative(line).filter((_, k) => k > 0 && k < line.length - 1 && sharpTurn(line[k - 1], line[k], line[k + 1]));
+}
+
 // An extra station's place on the station grid: its along position on the
 // line (0 to total), to the millimetre, in whole mm. The one rounding of a
 // position that becomes a station (stationsOf; a crossing in planDecks).
@@ -1498,7 +1509,7 @@ export function planDecks({ decks, piers = [], water = null, entries = new Map()
     const S = cumulative(line);
     // A hidden run open on one side takes no part in the heights: its
     // stations are set apart until the lists (listPlan), with no height.
-    const all = stationsOf(line, [...sharedAlong(line, shared), ...crossings, ...hand]).map((st) => ({ ...st, in: inPlace(st.p), node: null, z: null, kind: null, fixed: false }));
+    const all = stationsOf(line, [...sharedAlong(line, shared), ...crossings, ...hand, ...sharpCorners(line)]).map((st) => ({ ...st, in: inPlace(st.p), node: null, z: null, kind: null, fixed: false }));
     const inSpan = (st) => !span || (st.s >= span.lo - 1e-3 && st.s <= span.hi + 1e-3);
     const stations = all.filter(inSpan);
     plan.cut = { start: all.filter((st) => st.s < span?.lo - 1e-3).map((st) => ({ ...st, cut: true })), end: all.filter((st) => st.s > span?.hi + 1e-3).map((st) => ({ ...st, cut: true })) };
@@ -2651,7 +2662,8 @@ export function deckText(plan) {
  * crossing's or a joint's beside a regular one) makes no row of its own:
  * two rows that close, turned apart, fold the slab and open a crack beside
  * the fold. A row whose edge point does not move on past the last kept
- * row's (a tight turn's inside: the rows cross) is left out too. Returns
+ * row's (a tight turn's inside: the rows cross) is left out too, a corner's
+ * own row last. Returns
  * [{ x (the station), m (its position in the part), d, n, w (half width
  * along the row), uo (the middle's shift along the row), zTop, tl, tr, l,
  * r, c (the middle) }].
@@ -2661,8 +2673,14 @@ export function slabRows(plan, part, { u_m = 0, rowsAt = [] } = {}) {
   const all = part.map((k) => plan.stations[k]);
   // rowsAt: positions that always make a row (where two slabs hand over:
   // docs/STRUCTURES.md); a station within MESH_GAP_M of one makes none.
-  const forced = rowsAt.map((m) => all[m].p);
-  const st = all.map((x, m) => ({ ...x, m })).filter((x, m) => m === 0 || m === all.length - 1 || rowsAt.includes(m) || Math.hypot(x.p[0] - all[m - 1].p[0], x.p[1] - all[m - 1].p[1]) >= MESH_GAP_M && Math.hypot(all.at(-1).p[0] - x.p[0], all.at(-1).p[1] - x.p[1]) >= MESH_GAP_M && forced.every((q) => Math.hypot(q[0] - x.p[0], q[1] - x.p[1]) >= MESH_GAP_M));
+  // A sharp corner makes one too, and turns the slab in that one row.
+  const apart = (x, y) => Math.hypot(x.p[0] - y.p[0], x.p[1] - y.p[1]) >= MESH_GAP_M;
+  const forced = rowsAt.map((m) => all[m]), last = all.at(-1);
+  const corners = all.filter((x, m) => m > 0 && x !== last && sharpTurn(all[m - 1].p, x.p, all[m + 1].p) && [all[0], last, ...forced].every((y) => apart(x, y)));
+  const st = all.map((x, m) => ({ ...x, m })).filter((_, m) => {
+    const x = all[m];
+    return m === 0 || x === last || rowsAt.includes(m) || corners.includes(x) || [all[m - 1], last, ...forced, ...corners].every((y) => apart(x, y));
+  });
   const geo = st.map((x, m) => {
     const before = m > 0 ? norm2(st[m].p, st[m - 1].p) : null;
     const after = m < st.length - 1 ? norm2(st[m + 1].p, st[m].p) : null;
@@ -2678,13 +2696,22 @@ export function slabRows(plan, part, { u_m = 0, rowsAt = [] } = {}) {
     // ground only within UNDER_GROUND_M, counted there), else its own.
     // A carried station's tilt across (carryEnds: the road's crossfall where it meets it), left and right.
     const [tl, tr] = x.tilt ?? [0, 0];
-    return { x, m: x.m, d, n, w, uo, zTop: x.draw_z ?? x.z, tl, tr, l: [x.p[0] + (uo + w) * n[0], x.p[1] + (uo + w) * n[1]], r: [x.p[0] + (uo - w) * n[0], x.p[1] + (uo - w) * n[1]], c: [x.p[0] + uo * n[0], x.p[1] + uo * n[1]] };
+    return { x, m: x.m, turn: before && after ? 1 - before[0] * after[0] - before[1] * after[1] : 0, d, n, w, uo, zTop: x.draw_z ?? x.z, tl, tr, l: [x.p[0] + (uo + w) * n[0], x.p[1] + (uo + w) * n[1]], r: [x.p[0] + (uo - w) * n[0], x.p[1] + (uo - w) * n[1]], c: [x.p[0] + uo * n[0], x.p[1] + uo * n[1]] };
   });
   const kept = [geo[0]];
+  // Whether b's edges move on past a's, onward between the two rows'
+  // directions: past a square corner nothing moves on along a's alone.
+  const past = (a, b) => {
+    const along = norm2v([a.d[0] + b.d[0], a.d[1] + b.d[1]]) ?? b.d;
+    return [[a.l, b.l], [a.r, b.r]].every(([pa, pb]) => (pb[0] - pa[0]) * along[0] + (pb[1] - pa[1]) * along[1] >= 0.05);
+  };
   for (let m = 1; m < geo.length; m += 1) {
-    const [a, b] = [kept.at(-1), geo[m]];
-    const on = (pa, pb) => (pb[0] - pa[0]) * a.d[0] + (pb[1] - pa[1]) * a.d[1];
-    if (m < geo.length - 1 && !rowsAt.includes(b.m) && (on(a.l, b.l) < 0.05 || on(a.r, b.r) < 0.05)) continue;
+    const b = geo[m];
+    // At a corner the straight rows running into it give way to its own.
+    let k = kept.length - 1;
+    while (k > 0 && !rowsAt.includes(kept[k].m) && b.turn > kept[k].turn + 0.01 && !past(kept[k], b)) k -= 1;
+    if (past(kept[k], b)) kept.length = k + 1;
+    if (m < geo.length - 1 && !rowsAt.includes(b.m) && !past(kept.at(-1), b)) continue;
     kept.push(b);
   }
   return kept;

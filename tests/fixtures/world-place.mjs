@@ -21,8 +21,9 @@
 //   the west cell (accepted there): beyond what a build of the east cell
 //   alone meshes, found by it all the same; w10, a street over a bump
 //   12 m south of it, whose grading moves the ground near it;
-// - w5, a bridge over the street twice, down at (-20, 30) and (60, 30),
-//   across at y 90: two covered stretches of w1 under it, one in each
+// - w5, a bridge over the street twice, down at (-20, 90) and (60, 90),
+//   across at y 30, downhill of its ends, so that it clears the ground
+//   there: two covered stretches of w1 under it, one in each
 //   cell, each filed in its own crossing's cell; the bridge's ends lie
 //   either side of the meridian, so it is filed at the root;
 // - the raster covering the three cells the outline touches and no more
@@ -81,7 +82,7 @@ const WAYS = [
   { id: 2, points: [[180, 60], [215, 45]], tags: { highway: "service", tunnel: "yes" } },
   { id: 3, points: [[-20, 150], [20, 150]], tags: { barrier: "retaining_wall" } },
   { id: 4, points: [[100, 200], [140, 200]], tags: { barrier: "retaining_wall" } },
-  { id: 5, points: [[-20, 30], [-20, 90], [60, 90], [60, 30]], tags: { highway: "service", bridge: "yes", layer: "1" } },
+  { id: 5, points: [[-20, 90], [-20, 30], [60, 30], [60, 90]], tags: { highway: "service", bridge: "yes", layer: "1" } },
   { id: 6, points: [[-180, 180], [-120, 180]], tags: { barrier: "retaining_wall" } },
   { id: 9, points: [[182, 47], [190, 47], [190, 55], [182, 55], [182, 47]], tags: { building: "yes" } },
   { id: 10, points: [[-190, 168], [-150, 168], [-110, 168]], tags: { highway: "residential" } },

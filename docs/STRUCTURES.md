@@ -503,8 +503,8 @@ and the way, and where:
   on (its `line_digest`, the decks files' `lineDigest`);
 - a range outside the way, shorter than `STATION_M`, or whose end is not
   a station of the way's plan (every `STATION_M`, its ends, the nodes it
-  shares with another deck way, where a way runs under it, and its hand
-  profile's stations); a stretch owning no station;
+  shares with another deck way, its corners of 45° or more, where a way
+  runs under it, and its hand profile's stations); a stretch owning no station;
 - stretches of one roadway not meeting end to end at shared nodes, in
   order (each stretch runs along its way's own direction);
 - a third road way at a node inside a borne road (a fork; a branch at a

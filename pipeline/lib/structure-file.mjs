@@ -509,7 +509,7 @@ export function checkPlanned({ stretches, plans, roads = [], groundAt }) {
       }
       const on = placeOnPlan(st, plan);
       if (on.missing != null) {
-        failures.push(`${where}: its range end ${on.missing} m is not a station of the way's plan (its stations: every ${STATION_M} m, its ends, the nodes it shares with another deck way, where a way runs under it, and its hand profile's stations): the slab rows must meet the build's`);
+        failures.push(`${where}: its range end ${on.missing} m is not a station of the way's plan (its stations: every ${STATION_M} m, its ends, the nodes it shares with another deck way, its corners of 45° or more, where a way runs under it, and its hand profile's stations): the slab rows must meet the build's`);
         continue;
       }
       if (on.gap) {

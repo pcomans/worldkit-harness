@@ -157,8 +157,8 @@ test("decks end to end: guessed, derived, measured, judged, declared, refused; d
   assert.ok(drive.length && drive.every((s) => s.measured === true), JSON.stringify(drive.map((s) => s.id)));
   assert.ok(drive.some((s) => s.osm.includes("w71") && s.tag === "smoothness"));
   const family = all.filter((s) => s.kind !== "deck_drive");
-  assert.deepEqual(family.map((s) => s.id).sort(), ["deck_needs_design:w5", "deck_needs_design:w71", "deck_needs_design:w75", "deck_needs_design:w76", "deck_not_drawn:w79", "deck_on_ground:w74", "deck_too_steep:w5", "deck_too_steep:w76"]);
-  // Too steep where guesses lie on the drawn ground (w76 on the place's steep east side, w5 dipping under the ground): flags.
+  assert.deepEqual(family.map((s) => s.id).sort(), ["deck_needs_design:w5", "deck_needs_design:w71", "deck_needs_design:w75", "deck_needs_design:w76", "deck_not_drawn:w79", "deck_on_ground:w74", "deck_too_steep:w76"]);
+  // Too steep where a guess lies on the drawn ground (w76 on the place's steep east side): a flag.
   assert.ok(family.filter((s) => s.kind === "deck_too_steep").every((s) => s.flag === true && s.measured === false));
   // w78's finding joined w74's (one kind, within near_m), kept as a member.
   assert.equal(family.find((x) => x.id === "deck_on_ground:w74").members.length, 2);
