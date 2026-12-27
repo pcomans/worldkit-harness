@@ -337,3 +337,160 @@ test("inferred raised curbs yield to mapped flush and lowered edges", () => {
     assert.equal(groundEdges({ roads, ...flat }).solids.length, 0);
   }
 });
+
+test("a plain path into the road is a ramp in the walk, not a cut through it", () => {
+  const roads = [streetWithWalks("a", [[0, 0], [60, 0]])];
+  for (const [x, highway] of [[26, "footway"], [31, "cycleway"], [36, "path"]]) roads.push({ ...walk(`p${x}`, [[x, 0], [x, 20]]), feature: { source_key: `p${x}`, tags: { highway }, line: [[x, 0], [x, 20]] } });
+  const { solids, reports } = generate(roads, flat);
+  const north = solids.filter((s) => s.positions.some(([, , z]) => z < -3.01));
+  assert.equal(north.length, 1, "one walk, with no scraps between the paths");
+  const top = north[0].positions.filter(([, y]) => y > 0);
+  for (const x of [26, 31, 36]) {
+    const ramp = top.filter((p) => Math.abs(p[0] - x) < 0.9);
+    assert.ok(ramp.length && ramp.every(([, y]) => y <= 0.02), `lowered at ${x}`);
+  }
+  assert.ok(top.some(([x, y]) => x < 20 && y > 0.14));
+  assert.ok(reports.some((r) => r.sidewalk && r.lowered));
+});
+
+// The curb's rows ([x, z of the plan, height, how far out it goes]), from the six points of each section.
+const rowsOf = (solids) => solids.flatMap(({ positions: p }) => Array.from({ length: p.length / 6 }, (_, k) => {
+  const [foot, , back, front] = p.slice(6 * k, 6 * k + 4);
+  return { x: foot[0], y: -foot[2], top: front[1], out: Math.hypot(back[0] - foot[0], back[2] - foot[2]) };
+}));
+
+test("a path lowers the curb it crosses, however slanting, and no other", () => {
+  const street = road("a", [[0, 0], [60, 0]], "secondary", 5, { sidewalk: "both" });
+  for (const degrees of [90, 35, 15]) {
+    const slope = degrees * Math.PI / 180, end = [30 + 20 * Math.cos(slope), 20 * Math.sin(slope)];
+    const rows = rowsOf(generate([street, walk("p", [[30, 0], end])], flat).solids);
+    const at = 30 + 2.5 / Math.tan(slope);
+    assert.ok(rows.some(({ x, y, top }) => y > 0 && Math.abs(x - at) < 1 && top < 0.02), `${degrees} degrees`);
+    assert.ok(rows.every(({ y, top }) => y > 0 || top > 0.149), "the curb across the street");
+  }
+  // A sidewalk beside the curb crosses a driveway, not the curb.
+  const rows = rowsOf(generate([street, walk("s", [[0, 7], [60, 7]], "sidewalk"), road("d", [[40, 0], [40, 20]], "service", 4)], flat).solids);
+  assert.ok(rows.length && rows.every(({ top }) => top > 0.149));
+});
+
+test("walks from two curbs meet halfway, at a block's corner and across a median, and never overlap", () => {
+  const corner = [
+    road("ew", [[-60, 0], [60, 0]], "residential", 6, { sidewalk: "both" }),
+    road("ns", [[0, -60], [0, 60]], "residential", 6, { sidewalk: "both" }),
+    walk("s1", [[9, 9], [60, 9]], "sidewalk"),
+    walk("s2", [[9, 9], [9, 60]], "sidewalk"),
+  ];
+  for (const { x, y, out } of rowsOf(generate(corner, flat).solids).filter(({ x, y }) => x > 2 && y > 2)) {
+    // Behind the rounding the back stays on its own street's side of the corner's diagonal,
+    // but for the little the rounding moves that.
+    if (x > 8) assert.ok(out <= x - 2.9, `x ${x}: ${out}`);
+    if (y > 8) assert.ok(out <= y - 2.9, `y ${y}: ${out}`);
+    if (Math.max(x, y) > 12 && Math.max(x, y) < 55) assert.ok(out > 6.9, `${x},${y}: over the sidewalk`);
+  }
+  for (const median of [3, 5, 8]) {
+    const far = 6 + median, both = (key, y) => road(key, [[0, y], [60, y]], "secondary", 6, { sidewalk: "both" });
+    const rows = rowsOf(generate([both("a", 0), both("b", far), walk("p", [[0, far / 2], [60, far / 2]])], flat).solids).filter(({ x, y }) => x > 20 && x < 40 && y > 0 && y < far);
+    for (const { out } of rows) assert.ok(out <= median / 2 && out > median / 2 - 0.02, `median ${median}: ${out}`);
+  }
+});
+
+test("the walk reaches over a path beside it, leaving no strip of ground between them", () => {
+  const back = (path, options = flat) => {
+    const { solids } = generate([streetWithWalks("a", [[0, 0], [60, 0]]), path], options);
+    const middle = solids.flatMap((s) => s.positions).filter(([x, , z]) => x > 20 && x < 40 && z < 0);
+    assert.ok(middle.some(([, y]) => y > 0.14), "a path beside the road lowers nothing");
+    return Math.max(...middle.map(([, , z]) => -z));
+  };
+  const cycleway = (y, width = 2) => ({ ...walk("p", [[0, y], [60, y]]), feature: { source_key: "p", tags: { highway: "cycleway" }, line: [[0, y], [60, y]] }, width_m: width, parts: ribbonParts([[0, y], [60, y]], width) });
+  // Its near side 1.5, 2.5 and 5 m from the curb at y = 3: covered to its far side.
+  for (const y of [5.5, 6.5, 9]) assert.ok(Math.abs(back(cycleway(y)) - (y + 1)) < 0.01, `path at ${y}`);
+  assert.ok(Math.abs(back(walk("s", [[0, 6.5], [60, 6.5]], "sidewalk")) - 7.5) < 0.01);
+  // Past a verge it is a path of its own, and a wide one is only met.
+  assert.ok(Math.abs(back(cycleway(10)) - 5.4) < 0.01);
+  assert.ok(Math.abs(back(cycleway(10, 6)) - 7.05) < 0.01);
+  // What stands in the path keeps the walk just onto it.
+  assert.ok(back(cycleway(6.5), { ...flat, obstacles: [{ shape: ribbonParts([[0, 7], [60, 7]], 1)[0] }] }) < 6.5);
+});
+
+test("in a park a path mapped apart from the road keeps the planting before it, but for a landing at a crossing", () => {
+  const separate = road("a", [[0, 0], [60, 0]], "secondary", 6, { "sidewalk:left": "separate" });
+  const cycleway = { ...walk("p", [[0, 7.5], [60, 7.5]]), feature: { source_key: "p", tags: { highway: "cycleway" }, line: [[0, 7.5], [60, 7.5]] } };
+  const parks = [[[[[-10, 3], [70, 3], [70, 40], [-10, 40]]]]];
+  const back = (roads, x, options) => Math.max(...generate(roads, { ...flat, ...options }).solids.flatMap((s) => s.positions).filter((p) => Math.abs(p[0] - x) < 1).map(([, , z]) => -z));
+  assert.ok(back([separate, cycleway], 30) > 8.4, "along a street it is one pavement");
+  assert.ok(Math.abs(back([separate, cycleway], 30, { parks }) - 3.2) < 0.01, "the curb alone");
+  assert.ok(back([separate, walk("s", [[0, 6.5], [60, 6.5]], "sidewalk")], 30, { parks }) > 7.4, "a mapped sidewalk along the curb");
+  const crossing = walk("c", [[10, -8], [10, 7.5]], "crossing");
+  assert.ok(back([separate, cycleway, crossing], 10, { parks }) > 5);
+  assert.ok(back([separate, cycleway, crossing], 40, { parks }) < 3.3);
+});
+
+test("a driveway narrows no walk beside it", () => {
+  const street = [road("a", [[0, 0], [60, 0]], "secondary", 6, { sidewalk: "both" }), walk("s", [[0, 7.5], [60, 7.5]], "sidewalk")];
+  const rows = rowsOf(generate([...street, road("d", [[30, 0], [30, 20]], "service", 4)], flat).solids).filter(({ x, y }) => y > 0 && x > 10 && x < 26.7);
+  assert.ok(rows.length > 20 && rows.every(({ out }) => Math.abs(out - 5.5) < 0.01));
+});
+
+test("a ledge of centimetres where a street bends does not pinch the walk beside it", () => {
+  // The bend's outline has edges of a centimetre, right where a crossing meets it.
+  const rows = rowsOf(generate([
+    road("a", [[0, 0], [-25.82, -36.9], [-30.95, -43.46]], "residential", 8),
+    road("b", [[-123.58, 21.63], [-30.95, -43.46]], "secondary", 10, { "sidewalk:both": "separate" }),
+    walk("c", [[-23.01, -39.2], [-27.7, -35.62]], "crossing"),
+  ], flat).solids).filter(({ x, y }) => Math.hypot(x + 25.82, y + 36.9) < 5);
+  assert.ok(rows.length > 4 && rows.every(({ out }) => out > 2.3), `narrowest ${Math.min(...rows.map(({ out }) => out))}`);
+});
+
+test("a walk comes down to a path that leaves it by its end or its back, and a curb further off stays up", () => {
+  const separate = road("a", [[0, 0], [60, 0]], "secondary", 6, { "sidewalk:left": "separate" });
+  const parks = [[[[[-10, 3], [70, 3], [70, 40], [-10, 40]]]]];
+  const heights = (roads, options) => generate(roads, { ...flat, ...options }).solids.flatMap(({ positions: p }) => Array.from({ length: p.length / 6 }, (_, k) => {
+    const [foot, , back, front] = p.slice(6 * k, 6 * k + 4);
+    return { x: foot[0], y: -foot[2], front: front[1], back: back[1], out: Math.abs(back[2] - foot[2]) };
+  })).filter(({ y }) => y > 0);
+  // The landing at a crossing covers a piece of the path beside it: no step across the path at either end.
+  const landing = heights([separate, walk("p", [[0, 7], [60, 7]]), walk("c", [[30, -8], [30, 7]], "crossing")], { parks }).filter(({ out }) => out > 1);
+  assert.ok(landing.length);
+  for (const x of [Math.min(...landing.map((r) => r.x)), Math.max(...landing.map((r) => r.x))]) assert.ok(landing.find((r) => r.x === x).back < 0.02, `end at ${x}`);
+  // A path from behind meets the walk's back.
+  const rows = heights([road("a", [[0, 0], [60, 0]], "secondary", 6, { sidewalk: "both" }), walk("s", [[0, 7], [60, 7]], "sidewalk"), walk("p", [[30, 7], [30, 30]])]);
+  const near = rows.reduce((a, b) => Math.abs(b.x - 30) < Math.abs(a.x - 30) ? b : a);
+  assert.ok(near.back < 0.02 && near.front > 0.149);
+  assert.ok(rows.filter(({ x }) => Math.abs(x - 30) > 4 && x > 5 && x < 55).every(({ back }) => back > 0.149));
+});
+
+test("a bare curb a few metres long between two landings carries the walk on", () => {
+  const separate = road("a", [[0, 0], [60, 0]], "secondary", 6, { "sidewalk:left": "separate" });
+  const parks = [[[[[-10, 3], [70, 3], [70, 40], [-10, 40]]]]];
+  const crossings = (x) => [walk("c", [[20, -8], [20, 7]], "crossing"), walk("d", [[x, -8], [x, 7]], "crossing")];
+  const bare = (x) => rowsOf(generate([separate, ...crossings(x)], { ...flat, parks }).solids).filter((r) => r.y > 0 && r.x > 20 && r.x < x && r.out < 1);
+  assert.equal(bare(32).length, 0);
+  assert.ok(bare(45).length > 5);
+});
+
+test("the walk runs on where a street narrows right beside a corner", () => {
+  // The wide part ends in a round shoulder 1.5 m past the cross street's edge.
+  const { solids } = generate([
+    road("cross", [[0, -40], [0, 40]], "secondary", 10, { sidewalk: "both" }),
+    road("wide", [[0, 0], [6.5, 0]], "residential", 10, { sidewalk: "both" }),
+    road("narrow", [[6.5, 0], [50, 0]], "residential", 6, { sidewalk: "both" }),
+  ], flat);
+  for (const side of [-1, 1]) for (const x of [8, 9, 10, 11, 12, 13, 14, 16])
+    assert.ok(solids.some((s) => s.positions.every(([, , z]) => z * side > 0) && spans(s, x)), `side ${side}, x ${x}`);
+});
+
+test("points of the outline a few centimetres apart do not notch the back of the walk", () => {
+  // Two ways joined at a slight turn, one a little wider than the other.
+  const roads = [
+    road("a", [[0, 0], [30, 0]], "secondary", 6, { sidewalk: "both" }),
+    road("b", [[30, 0], [60, -1.2]], "secondary", 6.01, { sidewalk: "both" }),
+  ];
+  for (const path of [[], [walk("s", [[0, 6.5], [60, 6.5]], "sidewalk")]]) {
+    const { solids } = generate([...roads, ...path], flat);
+    for (const side of [-1, 1]) {
+      const rows = solids.flatMap((s) => s.positions).filter(([x, y, z]) => Math.abs(x - 30) < 1.5 && y > 0.14 && z * side > 0);
+      const back = rows.filter(([, , z]) => Math.abs(z) > 3.4);
+      assert.ok(back.length && back.every(([, , z]) => Math.abs(z) > 5.3), `side ${side}: ${back.map(([x, , z]) => [x.toFixed(2), z.toFixed(2)])}`);
+    }
+  }
+});

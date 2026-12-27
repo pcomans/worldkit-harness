@@ -98,15 +98,28 @@ where its edge meets a curb.
 Extend the curb into a single raised walk where that side has a sidewalk
 tag, a roughly parallel mapped sidewalk within 4 m or a nearby mapped
 crossing. The existing pedestrian path stays in the ground mesh. The walk
-follows the graded heights along both edges. Start with 2.4 m including
-the curb and narrow at obstructions, steep cross slopes and opposing
-edges. A curb alone can remain where a walk will not fit.
+follows the graded heights along both edges. It is 2.4 m wide including
+the curb. Where a mapped path runs along it, starting up to 3 m further
+out, the two are one pavement: the walk reaches over the path to its far
+side, or just onto it where that side is more than 8 m from the curb.
+A mapped path never blocks a walk; steps and platforms do. The walk narrows
+at other obstructions and steep cross slopes, and goes no further than
+halfway to another walk's curb: two walks meet in the middle of a median, and
+behind a block's corner. A curb alone can remain where a walk
+will not fit.
+
+In a park (`area_park` behind the curb) a road tagged `sidewalk=separate`
+gets the curb alone: the path there runs behind planting. A mapped
+`footway=sidewalk` within 4 m still brings the walk to the curb, and so
+does a crossing, for its landing. A bare curb shorter than 4 m between two
+walks carries the walk on.
 
 Round a corner only between two walkable edges. Average the outline
 over 4.5 m on either side of each sample near the turn. This pulls the
-walk back into the block.
-Check the resulting strip against pavement, paths, buildings, barriers,
-water, low decks and authored footprints before drawing it.
+walk back into the block. A sample whose average would lie in the roadway
+stays where it is: a street that narrows beside the corner bends that way.
+Check the resulting strip against pavement, buildings, barriers, water,
+low decks and authored footprints before drawing it.
 
 For each accepted rounded span, add the strip between the original road
 outline and the curb to the vehicle layer of the T0–T2 ground partition.
@@ -118,7 +131,10 @@ barriers stop at T2 too. The edges of elevated freeways are drawn at
 every level.
 
 At a mapped `footway=crossing`, drop the walk to 8 mm above the ground
-and flare back to its usual height over 1.8 m. On a freeway link, use a
+and flare back to its usual height over 1.8 m. Do the same where any other
+mapped path crosses the outline of the pavement. Where a path leaves a walk
+by its back or its end, the walk comes down to it in the same way, and the
+curb only where it is that close. On a freeway link, use a
 curb near the crossing (within 9 m of its footprint) before transitioning
 to a concrete barrier. These distances are visual defaults. A crossing
 recorded only as a point does not supply a crossing footprint.

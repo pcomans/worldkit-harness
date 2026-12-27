@@ -153,7 +153,8 @@ export function buildDecks({
     ...[...footUnderpasses.underpasses.flatMap((u) => u.aprons.map((a) => ({ footprint: a.pavement.polygon }))), ...entrances, ...vehicleEntrances, ...railRamps.mouths, ...roadMouths.fronts].map(e => ({ shape: [e.footprint] })),
     ...tubeOpenings.map(o => ({ shape: [o.polygon] })),
   ];
-  const { solids: borders, reports: roadEdges, cornerParts } = groundEdges({ roads: drawnRoads, ground, obstacles: edgeObstacles, decks: deckSurfaces });
+  const { solids: borders, reports: roadEdges, cornerParts } = groundEdges({ roads: drawnRoads, ground, obstacles: edgeObstacles, decks: deckSurfaces,
+    parks: all.areas.filter(a => a.material === "area_park").map(a => a.shape) });
   // T0 to T2, as the pavement drawn under them: every curb of a city in the far levels was most of their triangles.
   for (const solid of borders) supportSolids.push({ ...solid, support: true, through: 2 });
   console.log(`ground road edges: ${borders.length} inferred runs`);

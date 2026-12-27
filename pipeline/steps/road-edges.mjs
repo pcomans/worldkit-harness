@@ -5,7 +5,7 @@ import earcut from "earcut";
 import { ARC_CHORD_M, distanceToLine, bounds, clipToConvex, signedRingArea, orient, pointInMultiPolygon } from "../lib/geometry.mjs";
 import { freeway } from "../lib/freeway-supports.mjs";
 import { ClipType, combine, intersect } from "../lib/booleans.mjs";
-import { BoxIndex, distance, ON_EDGE_M } from "../lib/way-geometry.mjs";
+import { BoxIndex, distance, grow, ON_EDGE_M } from "../lib/way-geometry.mjs";
 import { slabRows } from "../lib/decks.mjs";
 import { compareSourceKeys } from "../lib/util.mjs";
 
@@ -180,12 +180,17 @@ const street = new Set(["primary", "secondary", "tertiary", "residential", "uncl
 const mix = (a, b, t) => a.map((x, i) => x + t * (b[i] - x));
 const normal = (a, b) => [(b[1] - a[1]) / distance(a, b), (a[0] - b[0]) / distance(a, b)];
 
+// Whether a path's line runs along the curb whose outward direction is given, not across it.
+function alongCurb(line, direction) {
+  const n = normal(...line);
+  return Math.abs(n[0] * direction[0] + n[1] * direction[1]) >= 0.85 * Math.hypot(...direction);
+}
+
 // A separate sidewalk may lie beyond the gutter. Require it to be
 // roughly parallel and on this side, so a cross street cannot supply it.
-function parallelSidewalk([x, y], direction, sidewalks) {
-  for (const line of sidewalks.near([x - 4, y - 4, x + 4, y + 4])) {
-    const n = normal(...line);
-    if (Math.abs(n[0] * direction[0] + n[1] * direction[1]) < 0.85) continue;
+function parallelSidewalk([x, y], direction, beside) {
+  for (const { line, sidewalk } of beside.near([x - 4, y - 4, x + 4, y + 4])) {
+    if (!sidewalk || !alongCurb(line, direction)) continue;
     if ((line[0][0] - x) * direction[0] + (line[0][1] - y) * direction[1] > 0 && distanceToLine([x, y], line) <= 4) return true;
   }
   return false;
@@ -193,8 +198,53 @@ function parallelSidewalk([x, y], direction, sidewalks) {
 
 function crossingDistance([x, y], crossings) {
   let gap = Infinity;
-  for (const { line, radius } of crossings.near([x, y, x, y])) gap = Math.min(gap, distanceToLine([x, y], line) - radius);
+  for (const c of crossings.near([x, y, x, y])) gap = Math.min(gap, distanceToLine([x, y], c.line) - c.radius);
   return gap;
+}
+
+// The walk's own width with its curb. A mapped path along the curb that starts
+// less than GAP_M past it is the back of the same pavement: the ground between
+// would be a strip no street has. WIDEST_M: a path that ends further out is
+// met, not covered.
+const CURB_M = 0.2, WALK_M = 2.4, GAP_M = 3, WIDEST_M = 8;
+
+// How far out along `direction` the walk goes at p: { far: over the nearest path beside it, near: just onto it }.
+function walkReach(p, direction, { beside, walked }) {
+  const reach = WALK_M + GAP_M, at = (m) => p.map((v, axis) => v + direction[axis] * m);
+  const along = beside.near(box([[[p, at(reach)]]])).filter(({ line }) => alongCurb(line, direction));
+  // The path the ray meets; past the end of every one, the end it just misses.
+  const nearest = (slack) => {
+    let best;
+    for (const { line: [a, b], radius } of along) {
+      const n = normal(a, b), across = n[0] * direction[0] + n[1] * direction[1];
+      const middle = ((a[0] - p[0]) * n[0] + (a[1] - p[1]) * n[1]) / across, half = radius / Math.abs(across), [x, y] = at(middle);
+      const s = (y - a[1]) * n[0] - (x - a[0]) * n[1];
+      if (s < -slack * radius || s > distance(a, b) + slack * radius || middle + half <= 0 || middle - half > reach) continue;
+      if (!best || middle - half < best.near) best = { near: middle - half, far: middle + half };
+    }
+    return best;
+  };
+  const path = nearest(1e-6) ?? nearest(1);
+  const near = path ? Math.max(WALK_M, path.near + 0.05) : WALK_M;
+  const far = !path || path.far > WIDEST_M ? near : Math.max(WALK_M, path.far);
+  // Never past the middle to another walk's curb: across a median or round the
+  // corner of a block, the walk there comes as far from its own side. The 2%
+  // and 5 cm are for its own curb, which may turn a little against `direction`
+  // and has a ledge where two pieces of a road join.
+  const own = (m) => {
+    const q = at(m);
+    return !walked.near([q[0] - m, q[1] - m, q[0] + m, q[1] + m]).some((curb) => distanceToLine(q, curb) < 0.98 * m - 0.05);
+  };
+  if (own(far)) return { near, far };
+  let [low, high] = [0, far];
+  while (high - low > 0.002) {
+    const m = (low + high) / 2;
+    if (own(m)) low = m;
+    else high = m;
+  }
+  // Back from the middle by that much again: the two do not overlap. A bare curb always fits.
+  low = Math.max(CURB_M, 0.99 * low - 0.03);
+  return { near: Math.min(near, low), far: low };
 }
 
 // Where the ground DROP_WITHIN_M past the edge lies DROP_M lower, a road without a curb gets a barrier: a car would roll down.
@@ -210,7 +260,13 @@ const UNPAVED = new Set(["unpaved", "gravel", "fine_gravel", "compacted", "dirt"
 // Lanes to a door or a parking space: what guards their edge is mapped, or nothing does.
 const TO_A_DOOR = new Set(["driveway", "parking_aisle", "alley", "drive-through", "emergency_access"]);
 
-function treatment(owner, p, direction, { sidewalks, crossings, standing }, ground) {
+// In a park the pavement mapped apart from a road runs behind planting, not along its curb.
+const inPark = (p, direction, parks) => {
+  const [x, y] = p.map((v, axis) => v + direction[axis] * WALK_M);
+  return parks.near([x, y, x, y]).some((shape) => pointInMultiPolygon([x, y], shape));
+};
+
+function treatment(owner, p, direction, { beside, crossings, standing, parks }, ground) {
   const { road, side } = owner,
     tags = road.feature.tags;
   if (tags.tunnel === "yes" || tags.ford === "yes") return {};
@@ -227,8 +283,9 @@ function treatment(owner, p, direction, { sidewalks, crossings, standing }, grou
   if (UNPAVED.has(tags.surface)) return {};
   const bare = () => (!TO_A_DOOR.has(tags.service) && (tags.highway !== "track" || tags.surface) && drops(p, direction, ground, standing) ? { kind: "barrier" } : {});
   if (!street.has(tags.highway) || ["no", "none", side === "left" ? "right" : "left"].includes(tag)) return bare();
-  const walk = ["yes", "both", "separate", side].includes(tag) || parallelSidewalk(p, direction, sidewalks) || crossing <= 4;
-  return walk || tags.highway === "residential" || tags.kerb ? { kind: "curb", walk } : bare();
+  const walk = ["yes", "both", side].includes(tag) || parallelSidewalk(p, direction, beside) || crossing <= 4 ||
+    (tag === "separate" && !inPark(p, direction, parks));
+  return walk || tag === "separate" || tags.highway === "residential" || tags.kerb ? { kind: "curb", walk } : bare();
 }
 
 // Reattach a boundary interval to the side of its source ribbon. Reject
@@ -298,28 +355,40 @@ function roundCorners(rows) {
       }
       if (length < radius) complete = false;
     }
-    if (complete) changes.push([row, sum.map((v) => v / (2 * radius))]);
+    if (complete) changes.push([i, sum.map((v) => v / (2 * radius))]);
   }
-  for (const [row, p] of changes) {
+  // Where the road narrows beside the corner, the average would lie in the
+  // roadway, and no curb could stand there: such a point stays.
+  const outward = ([i, p]) => {
+    const n = normal(at(i - 1).p, at(i + 1).p);
+    return (p[0] - at(i).p[0]) * n[0] + (p[1] - at(i).p[1]) * n[1] >= 0;
+  };
+  for (const [i, p] of changes.filter(outward)) {
+    const row = rows[i];
     row.corner = distance(row.p, p) > 0.01;
     row.p = p;
   }
 }
 
-function profile(row, ground, crossings) {
+// Raised again 0.55 m past a path's side, over 1.8 m.
+const raised = (gap) => Math.max(0, Math.min(1, (gap - 0.55) / 1.8));
+
+function profile(row, ground, { crossings, ramps }, exits) {
   const { t, w } = row;
   const outer = ground(row.at(w));
   const rise = (outer ?? row.z) - row.z;
   // Lower the whole crossing and flare back over 1.8 m on each side.
   // Allow a half station at each edge for interpolation between rows.
-  const gap = Math.min(crossingDistance(row.p, crossings), crossingDistance(row.at(w), crossings));
-  const scale = Math.max(0, Math.min(1, (gap - 0.55) / 1.8));
-  row.lowered = scale < 1 && row.walk;
-  const h = 0.008 + 0.142 * scale;
+  // So does any other path, where it crosses the curb.
+  const gap = Math.min(crossingDistance(row.p, crossings), crossingDistance(row.at(w), crossings), crossingDistance(row.p, ramps));
+  // The front and the back each come down to a path that leaves the walk.
+  const [front, back] = [row.p, row.at(w)].map((p) => raised(Math.min(gap, crossingDistance(p, exits))));
+  row.lowered = Math.min(front, back) < 1 && row.walk;
+  const [h, behind] = [front, back].map((scale) => 0.008 + 0.142 * scale);
   const curb = [
     [0, -0.18],
     [w, rise - 0.18],
-    [w, rise + h],
+    [w, rise + behind],
     [0.03, h],
     [0.005, h * 0.8],
     [0, h * 0.5],
@@ -335,33 +404,34 @@ function profile(row, ground, crossings) {
   return curb.map((p, i) => mix(p, barrier[i], t));
 }
 
-function indexRoads(roads, obstacles, decks) {
+function indexRoads(roads, obstacles, decks, parkShapes) {
   const joints = new Map(),
-    sidewalks = new BoxIndex(),
+    beside = new BoxIndex(),
     crossings = new BoxIndex(),
     paved = new BoxIndex();
   const owners = new BoxIndex(),
     blocked = new BoxIndex(),
     standing = new BoxIndex(),
+    parks = new BoxIndex(),
     pavement = [];
   for (const road of roads) {
     if (road.road_class !== "vehicle") {
-      if (road.feature.tags.footway === "sidewalk") {
-        const line = road.feature.line;
+      const { highway, footway } = road.feature.tags, path = highway !== "platform";
+      const line = road.feature.line,
+        radius = road.width_m / 2;
+      if (path && footway !== "crossing") {
         for (let i = 1; i < line.length; i++) {
           const segment = [line[i - 1], line[i]];
-          if (distance(...segment) > 0) sidewalks.add(box([[segment]]), segment);
+          if (distance(...segment) > 0) beside.add(grow(box([[segment]]), radius), { line: segment, radius, sidewalk: footway === "sidewalk" });
         }
       }
-      if (road.feature.tags.footway === "crossing") {
-        const line = road.feature.line,
-          radius = road.width_m / 2;
+      if (footway === "crossing") {
         crossings.add(
           box([[line]]).map((v, j) => v + (j < 2 ? -1 : 1) * (radius + 10)),
           { line, radius },
         );
       }
-      for (const shape of road.parts) blocked.add(box(shape), { shape, footway: road.feature.tags.footway });
+      for (const shape of road.parts) blocked.add(box(shape), { shape, path });
       continue;
     }
     for (const part of road.parts) {
@@ -388,6 +458,7 @@ function indexRoads(roads, obstacles, decks) {
   }
   for (const o of obstacles) blocked.add(box(o.shape), o);
   for (const o of obstacles) if (o.stands) standing.add(box(o.shape), o.shape);
+  for (const shape of parkShapes) parks.add(box(shape), shape);
   for (const { positions, groups } of decks) {
     for (const tri of groups[0]?.triangles ?? []) {
       const points = tri.map((i) => positions[i]);
@@ -395,7 +466,33 @@ function indexRoads(roads, obstacles, decks) {
       blocked.add(box(shape), { shape, low: Math.min(...points.map((p) => p[1])) });
     }
   }
-  return { owners, joints, sidewalks, crossings, paved, blocked, standing, pavement };
+  return { owners, joints, beside, crossings, paved, blocked, standing, parks, pavement };
+}
+
+// Where two segments cross.
+function crossingOf([a, b], [c, d]) {
+  const [u, v] = [orient(a, b, c), orient(a, b, d)];
+  if (u > 0 === v > 0 || orient(c, d, a) > 0 === orient(c, d, b) > 0) return null;
+  return mix(c, d, u / (u - v));
+}
+
+// Where a path beside a road crosses the outline: a piece of its line from
+// there outward, long enough to meet a curb rounded into the block.
+const RAMP_M = 1.5;
+function rampsAcross(outlines, { beside }) {
+  const ramps = new BoxIndex();
+  for (const ring of outlines) for (let i = 0; i < ring.length; i++) {
+    const edge = [ring[i], ring[(i + 1) % ring.length]], [a, b] = edge, bbox = box([[edge]]);
+    for (const { line, radius } of beside.near(bbox)) {
+      const from = crossingOf(edge, line);
+      if (!from) continue;
+      const end = line.find((p) => orient(a, b, p) <= 0), length = distance(from, end);
+      const piece = [from, length > RAMP_M ? mix(from, end, RAMP_M / length) : end];
+      // The curb flares back up within 3 m of a ramp's side.
+      ramps.add(grow(box([[piece]]), radius + 3), { line: piece, radius });
+    }
+  }
+  return ramps;
 }
 
 // Where a straight edge is stepped: at fixed lines of the plan, under a metre
@@ -416,14 +513,15 @@ function stations(a, b) {
   return low === a ? points : points.reverse();
 }
 
-// A barrier shorter than DROP_LONG_M guards nothing.
-function dropStubs(rows, stands, remove) {
+// The rows of each run of `stands` shorter than DROP_LONG_M, given to `change`
+// with the rows on either side of it.
+function changeStubs(rows, stands, change) {
   const at = (i) => rows[(i + rows.length) % rows.length], first = rows.findIndex((row) => !stands(row));
   if (first < 0) return;
   for (let i = first + 1; i < first + rows.length; i += 1) {
     let [end, length] = [i, 0];
     while (stands(at(end))) length += distance(at(end).p, at(end + 1).p), end += 1;
-    if (length < DROP_LONG_M) for (let j = i; j < end; j += 1) if (!freeway(at(j).road.feature.tags)) remove(at(j));
+    if (length < DROP_LONG_M) for (let j = i; j < end; j += 1) change(at(j), at(i - 1), at(end));
     i = Math.max(i, end);
   }
 }
@@ -464,7 +562,9 @@ function perimeterRows(outline, index, ground) {
       rows.push({ p, road: owner?.road, ...(owner && treatment(owner, mid, normal(a, b), index, ground)) });
     }
   }
-  dropStubs(rows, (row) => row.kind === "barrier", (row) => delete row.kind);
+  // A barrier that short guards nothing, and a bare curb that short between two walks is one more scrap.
+  changeStubs(rows, (row) => row.kind === "barrier", (row) => { if (!freeway(row.road.feature.tags)) delete row.kind; });
+  changeStubs(rows, (row) => row.kind === "curb" && !row.walk, (row, before, after) => { if (before.walk && after.walk) row.walk = true; });
   for (const row of rows) row.original = [row.p];
   roundCorners(rows);
   // Two small turns in succession often describe one corner. Avoid a
@@ -480,7 +580,17 @@ function perimeterRows(outline, index, ground) {
   return rows;
 }
 
-function placeSections(rows, ground) {
+// The curbs that carry a walk.
+function walkedCurbs(perimeters) {
+  const walked = new BoxIndex();
+  for (const rows of perimeters) rows.forEach((row, i) => {
+    const curb = [row.p, rows[(i + 1) % rows.length].p];
+    if (row.walk) walked.add(box([[curb]]), curb);
+  });
+  return walked;
+}
+
+function placeSections(rows, ground, index) {
   const count = rows.length;
   const at = (i) => rows[(i + count) % count];
 
@@ -489,8 +599,16 @@ function placeSections(rows, ground) {
       prev = at(i - 1),
       next = at(i + 1);
     row.z = ground(row.p);
-    const a = normal(prev.p, row.p),
-      b = normal(row.p, next.p);
+    // Where two ways join, the outline can turn slightly over a few
+    // centimetres. The back of a wide walk would fold there: read such a
+    // turn between points further off.
+    const beyond = (step) => {
+      for (let j = 1; j < count; j++) if (distance(at(i + step * j).p, row.p) >= 0.25) return at(i + step * j);
+      return at(i + step);
+    };
+    let a = normal(beyond(-1).p, row.p),
+      b = normal(row.p, beyond(1).p);
+    if (a[0] * b[0] + a[1] * b[1] < 0.95) [a, b] = [normal(prev.p, row.p), normal(row.p, next.p)];
     const d = 1 + a[0] * b[0] + a[1] * b[1];
     const dir = d < 0.4 ? null : [(a[0] + b[0]) / d, (a[1] + b[1]) / d];
     if (!dir) continue;
@@ -510,19 +628,21 @@ function placeSections(rows, ground) {
       }
     }
     row.t = t;
-    row.w = row.walk && prev.walk ? 2.4 : 0.2;
+    row.reach = walkReach(row.p, dir, index);
+    row.w = row.walk && prev.walk ? row.reach.far : CURB_M;
   }
 }
 
-function fitSections(rows, ground, { paved, blocked, crossings }) {
+function fitSections(rows, ground, index) {
+  const { paved, blocked } = index;
   // Neighbouring strips share the narrower section at their joint.
   // Keep the curb if only the back of the sidewalk is obstructed.
   for (let i = 0; i < rows.length; i++) {
     const a = rows[i],
       b = rows[(i + 1) % rows.length];
     if (!a.kind || !a.at || !b.at || a.z == null || b.z == null || distance(a.p, b.p) < 0.002) continue;
-    const clear = (w) => {
-      const strip = [a.p, a.at(w), b.at(w), b.p];
+    const clear = ([wa, wb]) => {
+      const strip = [a.p, a.at(wa), b.at(wb), b.p];
       if (strip.some((p, j) => orient(p, strip[(j + 1) % 4], strip[(j + 2) % 4]) <= 0)) return false;
       const shape = [[strip]];
       const za = ground(strip[1]),
@@ -530,25 +650,48 @@ function fitSections(rows, ground, { paved, blocked, crossings }) {
       if (za == null || zb == null) return false;
       // Reserve an equal width across a median. At a tight bend the
       // doubled offset may fold, so check each half independently.
-      const reserve = [a.p, a.at(2 * w), b.at(2 * w), b.p];
+      const reserve = [a.p, a.at(2 * wa), b.at(2 * wb), b.p];
       const zones = [strip, [reserve[0], reserve[1], reserve[3]], [reserve[0], reserve[2], reserve[3]]];
       if (paved.near(box([[reserve]])).some((r) => zones.some((z) => Math.abs(signedRingArea(clipToConvex(r, z))) > 1e-6)))
         return false;
-      if (a.walk && w > 0.45 && (Math.abs(za - a.z) > w * 0.18 || Math.abs(zb - b.z) > w * 0.18)) return false;
+      if (a.walk && wa > 0.45 && (Math.abs(za - a.z) > wa * 0.18 || Math.abs(zb - b.z) > wb * 0.18)) return false;
       return !blocked.near(box(shape)).some((o) => {
-        if (a.walk && ["sidewalk", "crossing"].includes(o.footway)) return false;
+        if (a.walk && o.path) return false;
         return !(o.low > Math.max(a.z, b.z) + 2) && intersect(shape, o.shape).length;
       });
     };
-    const min = a.kind === "barrier" ? 0.45 : 0.2;
-    if (!clear(min)) continue;
+    const min = a.kind === "barrier" ? 0.45 : CURB_M;
+    if (!clear([min, min])) continue;
     a.draw = true;
     if (!a.walk) continue;
-    const w = [2.4, 1.8, 1.2, 0.75, 0.4].find(clear) ?? min;
-    a.w = Math.min(a.w, w);
-    b.w = Math.min(b.w, w);
+    const own = [WALK_M, 1.8, 1.2, 0.75, 0.4, min].map((w) => [Math.min(w, a.reach.far), Math.min(w, b.reach.far)]);
+    const [wa, wb] = [[a.reach.far, b.reach.far], [a.reach.near, b.reach.near], ...own].find(clear);
+    a.w = Math.min(a.w, wa);
+    b.w = Math.min(b.w, wb);
   }
-  for (const row of rows) if (row.at && row.z != null) row.profile = profile(row, ground, crossings);
+}
+
+// Where a mapped path leaves the walks, by their backs or their ends, for ground they do not cover.
+const EXIT_M = 0.3;
+function walkExits(perimeters, { beside }) {
+  const strips = new BoxIndex(), sides = [], exits = new BoxIndex();
+  for (const rows of perimeters) for (let i = 0; i < rows.length; i++) {
+    const at = (k) => rows[(k + rows.length) % rows.length], [a, b] = [at(i), at(i + 1)];
+    if (!a.draw || !a.walk) continue;
+    const strip = [a.p, a.at(a.w), b.at(b.w), b.p];
+    strips.add(box([[strip]]), [[strip]]);
+    sides.push([strip[1], strip[2]]);
+    if (!at(i - 1).draw || !at(i - 1).walk) sides.push([strip[0], strip[1]]);
+    if (!b.draw || !b.walk) sides.push([strip[2], strip[3]]);
+  }
+  const covered = (p) => strips.near([...p, ...p]).some((strip) => pointInMultiPolygon(p, strip));
+  for (const side of sides) for (const { line, radius } of beside.near(box([[side]]))) {
+    const x = crossingOf(side, line);
+    // Only a path that goes on past the side, one way or the other.
+    if (!x || line.every((end) => distance(x, end) < EXIT_M || covered(mix(x, end, EXIT_M / distance(x, end))))) continue;
+    exits.add([x[0] - radius - 3, x[1] - radius - 3, x[0] + radius + 3, x[1] + radius + 3], { line: [x, x], radius });
+  }
+  return exits;
 }
 
 // Follow the same accepted spans as the curb, including across way
@@ -564,7 +707,7 @@ function cornerPavement(rows, blocked) {
     if (signedRingArea(ring) >= -1e-6) continue;
     const shape = [[ring.reverse()]];
     const obstacles = blocked.near(box(shape)).filter(o =>
-      !["sidewalk", "crossing"].includes(o.footway) && !(o.low > Math.max(a.z, b.z) + 2));
+      !o.path && !(o.low > Math.max(a.z, b.z) + 2));
     strips.push(...(obstacles.length ? combine(ClipType.Difference, shape, obstacles.flatMap(o => o.shape)) : shape));
   }
   return combine(ClipType.Union, strips, []).map(polygon => [polygon]);
@@ -576,16 +719,23 @@ function cornerPavement(rows, blocked) {
 const RUN_SQUARE_M = 256;
 const square = (p) => p.map((v) => Math.floor(v / RUN_SQUARE_M)).join();
 
-export function groundEdges({ roads, ground, obstacles = [], decks = [] }) {
-  const index = indexRoads(roads, obstacles, decks);
+export function groundEdges({ roads, ground, obstacles = [], decks = [], parks = [] }) {
+  const index = indexRoads(roads, obstacles, decks, parks);
+  const outlines = combine(ClipType.Union, index.pavement, []).flat();
+  index.ramps = rampsAcross(outlines, index);
   const cornerParts = [],
     runs = [];
-  for (const outline of combine(ClipType.Union, index.pavement, []).flat()) {
-    const rows = perimeterRows(outline, index, ground);
-    placeSections(rows, ground);
+  const perimeters = outlines.map((outline) => perimeterRows(outline, index, ground));
+  index.walked = walkedCurbs(perimeters);
+  for (const rows of perimeters) {
+    placeSections(rows, ground, index);
     fitSections(rows, ground, index);
+  }
+  const exits = walkExits(perimeters, index);
+  for (const rows of perimeters) {
+    for (const row of rows) if (row.at && row.z != null) row.profile = profile(row, ground, index, exits);
     // What is left of one between the obstacles.
-    dropStubs(rows, (row) => row.draw && row.kind === "barrier", (row) => delete row.draw);
+    changeStubs(rows, (row) => row.draw && row.kind === "barrier", (row) => { if (!freeway(row.road.feature.tags)) delete row.draw; });
     cornerParts.push(...cornerPavement(rows, index.blocked));
     let run = [];
     function finish() {
