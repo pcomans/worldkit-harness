@@ -1,0 +1,29 @@
+# Model a landmark for our world
+
+Model this building at the level of a modern AAA video game. It stands in our playable city as a grey box. Someone who knows the city should recognize it at once from the street and in the skyline, and still believe it when they walk up to the door.
+
+`site.json` names it. You model in Blender (Python, no display) and export a **building file**, the JSON our world build reads.
+
+**Deliver, in this folder**
+- `description.md`, first: what makes this building itself. Its masses and how they meet, storeys, bays and rhythm of openings by side, crown or roof, entrance, materials and colors. Say which photo shows what, what you know from elsewhere, and what is a guess. It's also kept as the city's description of this building, so correct it as you learn.
+- `model.py` with `build()`, and `make.py`, which writes `building.json`.
+- `building.json`, passing `node tools/check.mjs building.json`. These are the build's own checks.
+- `REPORT.md`, short: what still differs from the photos, what is guessed, how many triangles you used and what they bought, and what kept you from doing better.
+
+**What you have**
+- `photos/s*.jpg`, dated street photos; `-marked` shows the target between yellow lines, everything else darkened. Neighbors, trees and vehicles are not yours to model. The images are for reference only: nothing from them goes into the model as a texture.
+- `facts.txt` and `plan.png`: the map's outline with lettered sides, and heights from the laser survey. `site.json` has both as numbers, in the building's own frame, and every photo's camera in that frame. `article.txt`: the start of its encyclopedia article. Your own knowledge of a famous building is welcome; where it disagrees with a dated photo or the survey, those win.
+- `tools/shot.py` renders your model from the camera of each photo and puts the two side by side, in flat colors. The cameras are good to about a degree and a metre or two, about 2.5 m above their street.
+- `example/`: a finished house by the same route, with its report. `tools/export_building.py` is its general exporter; improve your copy if you need to.
+- `harness/docs/BUILDINGS.md` is the format, `harness/pipeline/kit/palette.json` the colors, most of which have a texture in the game. `harness/` is shared with the other agents here, so leave it as it is.
+
+**What must hold**
+- Building frame: metres, origin at `outline_in_frame[0]`, u along the first edge, v into the lot, z up from `fit.base.elevation_m`. Heights in the file can't be negative. The survey's `ground_elevation_m` is one number for the whole site, and streets slope. So set `fit.base.elevation_m` about 3 m below it and start the walls at z = 0. Survey heights are above `ground_elevation_m`: add those 3 m to get z.
+- Stay within 1.5 m of the outline. A solid with `"front_steps": true` and `"far": "none"` may reach 6 m, for steps only. Wide entrance stairs are part of what people recognize, so don't leave them out.
+- Closed solids. No two faces in one plane facing the same way: they flicker and are refused. Nothing thinner than about 5 mm.
+- `written.model` is `<model>`. Every part carries an evidence mark, as in the example: `measured` for the survey, `seen`, `inferred`, `plain` or `guess`.
+- Signs, murals and sculpture: model that they are there and roughly how they look. Don't copy an artwork or a logo closely; list what you simplified.
+
+**Where triangles go.** The game holds two versions of your building. The full one is there within about 200 m of the player, and all of it is drawn and collided with. Beyond that, each solid is replaced by what its `far` names, and that version is in view from half the city. So:
+- let several solids carry the real silhouette with `plan`, a flat-topped prism over their own outline, and give ornament `none`. The default, `bounds`, is a box, and is refused where it reaches past the outline. Keep the distant version to a few thousand triangles: `check.mjs` accepts more, but every landmark is loaded this way at once
+- near, `"geometry_budget": "unlimited"` is set. Earlier landmarks at this level used 250,000 to 300,000 and files of about 8 MB; the largest gains were entrances, stairs, window depth and what you see through glass at street level. We haven't measured yet how many of those a phone can hold, so spend where people walk up and look, and leave out faces nobody can see.
