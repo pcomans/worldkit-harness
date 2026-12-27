@@ -6,7 +6,18 @@ Model this building at the level of a modern AAA video game. It stands in our pl
 
 **Deliver, in this folder**
 - `description.md`, first: what makes this building itself. Its masses and how they meet, storeys, bays and rhythm of openings by side, crown or roof, entrance, materials and colors. Say which photo shows what, what you know from elsewhere, and what is a guess. It's also kept as the city's description of this building, so correct it as you learn.
-- `model.py` with `build()`, and `make.py`, which writes `building.json`.
+- `model.py` with `build(level=0)`, and `make.py`, which writes `building.json` from level 0.
+- Four detail levels from that one source, `build(0)` to `build(3)`, and `levels.json` with the triangles of each and `until_m`, how far away it still looks right:
+
+  | Level | Seen from about | Triangles, about | What it keeps |
+  |---|---|---|---|
+  | 0 | up to 40 m | as many as it needs | everything |
+  | 1 | 40 to 200 m | 50,000 | what you can make out across the street |
+  | 2 | 200 to 700 m | 8,000 | masses, bays, rows of windows as flat faces |
+  | 3 | beyond | 2,000 | the outline against the sky, the main colors |
+
+  You know which parts matter, so choose what each level drops, merges or redraws; Blender's decimate helps with curved parts and spoils flat ones. The numbers are a start, not a limit. Each level is a real mesh, so slopes and curves stay. Put `story/levels.jpg` beside the others: neighbours in the list side by side, from the distance where one takes over from the other.
+- `collision()` in `model.py`: what a player bumps into and stands on, as a mesh of its own. Walls, floors, stairs, arcades you can walk through, no ornament, about 3,000 triangles; say how many in `levels.json`. Make it of closed solids, under the same rules as the solids in `building.json`: the build is to read it in their place. Every collision triangle stays in the player's memory, and doors and passages that are open to the eye should be open to walk through.
 - `building.json`, passing `node tools/check.mjs building.json`. These are the build's own checks.
 - `REPORT.md`, short: what still differs from the photos, what is guessed, how many triangles you used and what they bought, and what kept you from doing better.
 
@@ -24,6 +35,6 @@ Model this building at the level of a modern AAA video game. It stands in our pl
 - `written.model` is `<model>`. Every part carries an evidence mark, as in the example: `measured` for the survey, `seen`, `inferred`, `plain` or `guess`.
 - Signs, murals and sculpture: model that they are there and roughly how they look. Don't copy an artwork or a logo closely; list what you simplified.
 
-**Where triangles go.** The game holds two versions of your building. The full one is there within about 200 m of the player, and all of it is drawn and collided with. Beyond that, each solid is replaced by what its `far` names, and that version is in view from half the city. So:
+**Where triangles go.** Our street structures already load one Blender level at a time by distance, and landmarks are to follow; that's what the four levels are for. Today's build still reads `building.json`: the full model within about 200 m of the player, all of it drawn and collided with, and beyond that whatever each solid's `far` names. So for `building.json`:
 - let several solids carry the real silhouette with `plan`, a flat-topped prism over their own outline, and give ornament `none`. The default, `bounds`, is a box, and is refused where it reaches past the outline. Keep the distant version to a few thousand triangles: `check.mjs` accepts more, but every landmark is loaded this way at once
 - near, `"geometry_budget": "unlimited"` is set. Earlier landmarks at this level used 250,000 to 300,000 and files of about 8 MB; the largest gains were entrances, stairs, window depth and what you see through glass at street level. We haven't measured yet how many of those a phone can hold, so spend where people walk up and look, and leave out faces nobody can see.

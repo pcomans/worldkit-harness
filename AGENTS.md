@@ -92,6 +92,16 @@ for maintenance and rebuilds. Never copy them as a starting point for a
 new model. Site measurements, membership and placement remain WorldKit
 inputs. See [detailed content](.claude/skills/detailed-content/SKILL.md).
 
+**A building's levels of detail are to be modeled in Blender: four meshes
+per model, each with the distance up to which it is used. The player loads
+the one in range.** Street structures work this way once
+[worldkit#289](https://github.com/pcomans/worldkit/pull/289) lands. Unique
+buildings follow, so [new ones bring their four
+levels](.claude/skills/sandbox-agents/landmark.md). Today a building file has
+two forms, switched with the tiles: whole in the finest tiles, which reach at
+least 200 m ([more by setting](player/README.md#level-of-detail)), and beyond
+with each solid replaced by what its [`far`](docs/BUILDINGS.md#volumes) names.
+
 ## Done is in the built world
 
 For a [building survey or grouping proposal](.claude/skills/family-discovery/SKILL.md),
