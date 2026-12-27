@@ -19,6 +19,7 @@ import { readOsmFeatures } from "../../pipeline/lib/osm.mjs";
 import { createProjection } from "../../pipeline/lib/projection.mjs";
 import { checkSurveyBounds, loadTerrainRaster } from "../../pipeline/lib/terrain-raster.mjs";
 import { fileDigest } from "../../pipeline/lib/file-inventory.mjs";
+import { processRuns } from "../../pipeline/lib/scratch.mjs";
 import { invariant, prettyJson, stableJson } from "../../pipeline/lib/util.mjs";
 import {
   GEOFABRIK_INDEX,
@@ -179,17 +180,6 @@ function removeStaleScratch(io, cacheDir) {
     if (pid == null || Number(pid) === process.pid || processRuns(Number(pid))) continue;
     rmSync(join(cacheDir, name), { recursive: true, force: true });
     io.note(`removed ${join(cacheDir, name)}: a dry run's scratch whose process (${pid}) no longer runs`);
-  }
-}
-
-// Whether a process of that id runs (signal 0 tests, sends nothing; EPERM:
-// it runs as another user).
-function processRuns(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
   }
 }
 

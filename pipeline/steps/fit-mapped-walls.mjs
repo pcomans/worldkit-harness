@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempDisposableSync, readFileSync, renameSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { placeSources } from "../lib/place.mjs";
 import { eptDatumOf } from "../lib/point-cloud.mjs";
 import { checkSurveyNodes, publishSolution, restoreSolution } from "../lib/shared-cache.mjs";
 import { digest } from "../lib/file-inventory.mjs";
+import { scratchFolder } from "../lib/scratch.mjs";
 import { solveFile, solverVersion } from "../lib/solve-cache.mjs";
 import { workerCount } from "../lib/worker-pool.mjs";
 import { isSurfaceWall } from "../walls/transfer/survey-plan.mjs";
@@ -86,7 +86,7 @@ export function fitMappedWalls({ site }) {
     console.log(`Wall fit inapplicable (${reason}). Standard map barriers remain.`);
     return null;
   }
-  const workspace = mkdtempDisposableSync(join(process.env.WK_SCRATCH || tmpdir(), "worldkit-walls-"));
+  const workspace = scratchFolder("walls");
   const root = workspace.path;
   try {
     const scene = join(root, "scene");

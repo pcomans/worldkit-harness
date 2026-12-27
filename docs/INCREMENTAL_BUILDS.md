@@ -119,7 +119,8 @@ running.
   pinned by `assets.lock.json`. Do not install other assets during a build.
 - The copy is made in `WK_SCRATCH`, or the system's temporary folder, and is
   removed when the build ends. A build stopped by a signal leaves its
-  `worldkit-code-…` folder behind.
+  `worldkit-code-…`, `worldkit-land-…` and `worldkit-walls-…` folders
+  behind. The next build removes them once their process no longer runs.
 
 [The test](../tests/code-copy.test.mjs) overwrites every pipeline file while
 a build runs, then compares its tiles and saved results with those of an

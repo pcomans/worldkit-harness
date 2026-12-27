@@ -8,7 +8,6 @@
 // folder says what it was made from. Without that folder it goes with the build.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deserialize, serialize } from "node:v8";
 import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib";
@@ -18,6 +17,7 @@ import { createProjection } from "./projection.mjs";
 import { createPlanLattice, indexOf as cellIndex, tileId } from "./quad-grid.mjs";
 import { quarterOwner } from "./quarter-owner.mjs";
 import { surveyHeightOf } from "./road-ground.mjs";
+import { scratchFolder } from "./scratch.mjs";
 import { openSurface } from "./shared-surface.mjs";
 import { round3 } from "./util.mjs";
 import { squareOfPoints } from "./world-tree.mjs";
@@ -90,7 +90,7 @@ export function landFolder(checkpoints = process.env.WK_CHECKPOINTS) {
   const kept = checkpoints ? join(checkpoints, "land") : null;
   const made = kept != null && existsSync(kept);
   if (kept) mkdirSync(checkpoints, { recursive: true });
-  let dir = made ? kept : mkdtempSync(kept ? join(checkpoints, ".land-") : join(process.env.WK_SCRATCH || tmpdir(), "worldkit-land-"));
+  let dir = made ? kept : kept ? mkdtempSync(join(checkpoints, ".land-")) : scratchFolder("land").path;
   if (!made) mkdirSync(join(dir, "tiles"));
   return {
     made,
