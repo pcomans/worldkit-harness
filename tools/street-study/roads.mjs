@@ -1,14 +1,18 @@
 // [Street study] The mapped streets of an area, for paint.py: every ground
 // vehicle road with the width the world build gives it, the crossings, and
 // the street points. A study tool: nothing in the build reads its output.
-//   node tools/street-study/roads.mjs <osmium geojsonseq export> <out.json> [place.json]
+//   node tools/street-study/roads.mjs <osmium geojsonseq export> <out.json> <place.json>
 import { readFileSync, writeFileSync } from "node:fs";
 import { roadWidth } from "../../pipeline/lib/classify.mjs";
+import { loadPlace, surveyWater } from "../../pipeline/lib/place.mjs";
 
+import { createProjection } from "../../pipeline/lib/projection.mjs";
 import { applyRoadSurveys } from "../../pipeline/lib/road-surveys.mjs";
+import { keepOffBanks, measureStreetRoom } from "../../pipeline/lib/street-room.mjs";
+import { loadPlaceTerrain } from "../../pipeline/lib/terrain-raster.mjs";
 
-const [from, to, place] = process.argv.slice(2);
-if (!from || !to) throw new Error("usage: node tools/street-study/roads.mjs <export.geojsonl> <out.json> [place.json]");
+const [from, to, placePath] = process.argv.slice(2);
+if (!from || !to || !placePath) throw new Error("usage: node tools/street-study/roads.mjs <export.geojsonl> <out.json> <place.json>");
 const out = { roads: [], crossings: [], points: [], buildings: [] };
 const buried = tags => (tags.tunnel && tags.tunnel !== "no") || Number(tags.layer) < 0;
 const raised = tags => (tags.bridge && tags.bridge !== "no") || Number(tags.layer) > 0;
@@ -23,8 +27,12 @@ for (const raw of readFileSync(from, "utf8").split("\n")) {
   else if (g.type === "Point" && POINTS.some((k) => tags[k])) out.points.push({ id, tags, at: g.coordinates });
   else if (g.type === "MultiPolygon" && tags.building && !buried(tags)) out.buildings.push(...g.coordinates.map((p) => p[0]));
 }
-// The surveys apply to every mapped way, as in the build, before the ways off the ground are left out.
-if (place) applyRoadSurveys(mapped, JSON.parse(readFileSync(place)).road_surveys ?? []);
+// The surveys and the room between sidewalks apply to every mapped way, as in the build, before the ways off the ground are left out.
+const place = loadPlace(placePath), { toPlan, toLonLat } = createProjection(place.origin), survey = loadPlaceTerrain(place, surveyWater(place));
+applyRoadSurveys(mapped, place.road_surveys ?? []);
+const inPlan = mapped.map(({ tags, line }) => ({ tags, line: line.map((p) => toPlan(p)) }));
+measureStreetRoom(inPlan);
+keepOffBanks(inPlan, (p) => survey.sampleLonLat(...toLonLat(p)));
 for (const { id, tags, line } of mapped) {
   if (buried(tags) || raised(tags) || tags.indoor === "yes") continue;
   const width = roadWidth(tags);

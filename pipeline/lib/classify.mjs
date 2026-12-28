@@ -66,6 +66,11 @@ export const STRUCTURE_WIDTHS_M = Object.freeze({
 // Exclusive upper bound on mapped and lane-derived road widths.
 export const MAX_ROAD_WIDTH_M = 50;
 export const SURVEY_WIDTH = "measured width, m";
+// The room between the sidewalks mapped on both sides (street-room.mjs), and
+// how far before a sidewalk's line the curb lies. Tried on the curb lines
+// two cities publish, one with planting between curb and sidewalk.
+export const SIDEWALK_ROOM = "room between sidewalks, m";
+export const CURB_BEFORE_SIDEWALK_M = 2;
 export const STEPS_WIDTH_M = 2;
 
 // Highway values on a line deliberately drawn as nothing, each with why
@@ -439,8 +444,13 @@ export function roadWidth(tags) {
     notRead.push(...lanes.keys.map((k) => `${k}=${tags[k]}`));
     lanes = untaggedLanes(tags);
   }
-  const width = round3(lanes.n * laneM + EDGE_M + extra);
-  const from = `${lanes.n} lane${lanes.n === 1 ? "" : "s"} (${lanes.from}) × ${laneM} m + ${EDGE_M} m${park ? ` + parking ${round3(park)} m` : ""}${bike ? ` + bike lanes ${round3(bike)} m` : ""}${said()}`;
+  const laned = lanes.n * laneM + EDGE_M + extra;
+  // The lanes say how narrow it can be; what more its sidewalks leave is
+  // untagged parking, one lane a side at most.
+  const room = tags[SIDEWALK_ROOM] - 2 * CURB_BEFORE_SIDEWALK_M;
+  const widened = room > laned;
+  const width = round3(widened ? Math.min(room, laned + 2 * PARKING_M.parallel) : laned);
+  const from = `${lanes.n} lane${lanes.n === 1 ? "" : "s"} (${lanes.from}) × ${laneM} m + ${EDGE_M} m${park ? ` + parking ${round3(park)} m` : ""}${bike ? ` + bike lanes ${round3(bike)} m` : ""}${widened ? `, widened to the room between its sidewalks (${tags[SIDEWALK_ROOM]} m less ${2 * CURB_BEFORE_SIDEWALK_M} m)` : ""}${said()}`;
   return { road_class: roadClass, width_m: width, from, not_read: notRead };
 }
 

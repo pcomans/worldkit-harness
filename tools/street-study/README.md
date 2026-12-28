@@ -38,7 +38,7 @@ cut short in the OSM extract can also end abruptly at the edge of the paint.
 
 | Files | From | Can be made again |
 | --- | --- | --- |
-| `<level>_<x>_<y>.webp`, `.dir.png`, `.detail.png`, `index.json`, `objects.json` | `roads.mjs`, then `paint.py`, for one area at a time | yes, from map data |
+| `<level>_<x>_<y>.webp`, `.dir.png`, `.detail.png`, `index.json`, `objects.json` | `roads.mjs`, then `paint.py`, for one area at a time | yes, from map data and the place's survey |
 | `rocks.json` | `rocks.py` | yes, from map data |
 | `waves.webp` | `waves.mjs` | yes |
 | `models/car-*.glb` | `cars.mjs`, from the street car kit of `pcomans/treasure-island` | yes, with that repository |
@@ -60,7 +60,7 @@ Needs `osmium`, `cwebp`, Node, and Python with numpy, scipy, pillow and shapely.
 ```sh
 osmium extract -b <west>,<south>,<east>,<north> -s smart <region>.osm.pbf -o area.osm.pbf
 osmium export area.osm.pbf -f geojsonseq -u type_id -o area.geojsonl
-node tools/street-study/roads.mjs area.geojsonl roads.json
+node tools/street-study/roads.mjs area.geojsonl roads.json place.json
 python tools/street-study/paint.py roads.json "$OUT" <west> <south> <east> <north>
 python tools/street-study/rocks.py area.geojsonl "$OUT"
 node tools/street-study/waves.mjs waves.png

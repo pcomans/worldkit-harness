@@ -146,7 +146,36 @@ the map puts on the carriageway beside them:
   carriageway; downtown, the 25 ways with one are 4.7 m narrower than the
   city's kerb lines without them (fable-road-widths STEPBACK, 2026-12-10).
 
-Where the numbers come from: the road-widths trial (world-harness-data,
+- **Room between sidewalks**: where a sidewalk (`footway=sidewalk`, on the
+  ground) is mapped on both sides along at least half a street, with no other
+  street before it, the median distance between the two lines less 2 m a side
+  is the room its curbs have (`street-room.mjs`). A street narrower by the
+  rule above is widened to it, by one parallel parking lane a side (4.4 m) at
+  most; it never narrows one. A piece of a named street without its own room
+  takes that of a measured piece it joins, the smaller of two, so its curb
+  does not jump; it hands it no further, and a carriageway with another
+  street before the sidewalk takes none. Where the wider street would reach
+  into a bank or over a drop (ground steeper than 1 in 2 between the edge the
+  rule above gives and the wider one, along its sides or round its ends), the
+  whole piece keeps the width of the rule above: the build levels a street's
+  full width and would cut the hill (`readPlaceMap`, `keepOffBanks`). Not for service roads and tracks.
+
+The map often leaves parking untagged. On the curb lines San Francisco and
+Washington publish (943 and 249 km of undivided street), the lane rule alone
+drew 52 % and 39 % of the length over 2 m too narrow; with the room 28 % and
+9 %, and 4 % and 8 % over 2 m too wide (median error 2.4 and 1.6 m before,
+1.1 and 1.0 m with it). Divided streets keep their widths. With a sidewalk on
+one side only the same step made Washington worse, so it is not taken. A
+cycle track mapped before the sidewalk does not stop the street: in both
+cities it lies between the curbs. Where tracks run behind the curb the street
+is drawn over them; no such city was measured. These figures were taken
+without the banks: in San Francisco they hold back 99 of 4,750 widened pieces,
+20 of 585 km. San Francisco's curb lines come from working drawings and can be
+metres off for one street. Against the curbs in the 2023 USGS survey (417
+streets) the average error falls from 3.3 to 1.6 m, and 64 % of the streets
+over 2 m too narrow become 21 %.
+
+Where the other numbers come from: the road-widths trial (world-harness-data,
 world-test-plan/trial-road-widths, NOTES.md) measured 18 stretches on a
 0.25 m aerial photo; the lane width and edge are round numbers between the
 constants tuned on each half of them (median error 2.4 m with the old class

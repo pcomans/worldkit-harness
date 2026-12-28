@@ -37,7 +37,7 @@ import { indexOf } from "./lib/quad-grid.mjs";
 import { loadPlace, surveyWater, validatePlace } from "./lib/place.mjs";
 import { placeLand } from "./lib/piers.mjs";
 import { createProjection } from "./lib/projection.mjs";
-import { readOsmFeatures } from "./lib/osm.mjs";
+import { readPlaceMap } from "./lib/osm.mjs";
 import { readAsDrawn } from "./lib/passages.mjs";
 import { findStructures } from "./lib/structures.mjs";
 import { sliceDraws } from "./lib/slice-draws.mjs";
@@ -77,13 +77,13 @@ refuseStagedBuild(buildDir, "the suspect finder");
 const place = loadPlace(placePath);
 validatePlace(place, { path: placePath });
 const projection = createProjection(place.origin);
+// The survey and the map as the build reads them.
+const survey = loadPlaceTerrain(place, surveyWater(place));
+const mapFeatures = readPlaceMap(place, projection, survey);
 // The place's land: its outline and accepted pier coverage
 // (piers.mjs placeLand), as the build reads it.
-const mapFeatures = [...readOsmFeatures(place.osm, projection, place.road_surveys)];
 const { land: clip } = placeLand(place, projection, mapFeatures, placePath);
 const G = place.terrain_grid_m;
-// The survey as the build reads it.
-const survey = loadPlaceTerrain(place, surveyWater(place));
 const atFoot = correctAsBuilt(survey, buildDir);
 const surface = createTerrainSurface({ raster: survey, projection, gridM: G });
 

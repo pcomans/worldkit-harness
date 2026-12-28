@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { intersect } from "../lib/booleans.mjs";
 import { area, centroid, pointInMultiPolygon, rectangle } from "../lib/geometry.mjs";
-import { readOsmFeatures } from "../lib/osm.mjs";
+import { readPlaceMap } from "../lib/osm.mjs";
 import { placeWater, surveyWater, validatePlace } from "../lib/place.mjs";
 import { placeLand } from "../lib/piers.mjs";
 import { blockCells, placeGridCells, readSeaRecord } from "../lib/place-cells.mjs";
@@ -142,7 +142,7 @@ export async function readSite({ run: { args, given, gradeTolerance, recipe, out
   const reserved = new Set((place.structures ?? []).flatMap(({ id, bench }) => [id, bench]));
   const structureFeatures = [];
   let mapFeatures = [];
-  for (const f of readOsmFeatures(place.osm, projection, place.road_surveys)) {
+  for (const f of readPlaceMap(place, projection, raster)) {
     const selected = reserved.has(f.source_key);
     if (selected) structureFeatures.push(f);
     if (!selected || retainForLand(f.tags)) mapFeatures.push(f);

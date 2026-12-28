@@ -12,6 +12,7 @@
 // Run `osmium export --show-errors` on the input to see them.
 
 import { applyRoadSurveys } from "./road-surveys.mjs";
+import { keepOffBanks, measureStreetRoom } from "./street-room.mjs";
 import { spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, readSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -87,6 +88,17 @@ export function readOsmFeatures(osmPath, projection, surveys) {
   return readOsmExport(exportGeoJsonSeq(osmPath), projection, surveys);
 }
 
+/**
+ * A place's map as the build reads it, for whoever goes by the width a street
+ * is drawn at: a street is no wider than its ground allows. raster: the
+ * place's survey (terrain-raster.mjs loadPlaceTerrain), before any correction.
+ */
+export function readPlaceMap(place, projection, raster) {
+  const features = readOsmFeatures(place.osm, projection, place.road_surveys);
+  keepOffBanks(features, (p) => raster.sampleLonLat(...projection.toLonLat(p)));
+  return features;
+}
+
 // The looks batch already holds osmium's export of the joined map.
 export function readOsmExport(lines, projection, surveys = []) {
   const roads = [];
@@ -111,5 +123,6 @@ export function readOsmExport(lines, projection, surveys = []) {
   }
   applyRoadSurveys(roads, surveys);
   for (const { id, tags, line } of roads) Object.assign(sources.get(id), { tags, line: projectLine(line, projection) });
+  measureStreetRoom([...sources.values()]);
   return [...sources.values()].sort((a, b) => compareSourceKeys(a.source_key, b.source_key));
 }

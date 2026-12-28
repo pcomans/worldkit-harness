@@ -5,8 +5,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readOsmExport } from "../pipeline/lib/osm.mjs";
+import { createProjection } from "../pipeline/lib/projection.mjs";
 import { classify, roadWidth, structureWidth } from "../pipeline/lib/classify.mjs";
 import { asDrawn } from "../pipeline/lib/passages.mjs";
+import { writeTerrain } from "./fixtures/synthetic/terrain.mjs";
 
 const original = [[0,0],[0,0.001],[0,0.002]];
 const line = [[0,0],[0.00001,0.001],[0,0.002]];
@@ -77,13 +79,31 @@ test("the street painter takes the surveys the build takes, and leaves bridges o
   const [map, place, out] = ["map.geojsonseq", "place.json", "out.json"].map(name => join(dir, name));
   const ground = { type: "Feature", id: "w1", ...JSON.parse(feature(1, original)) };
   const bridge = { ...ground, properties: { ...ground.properties, bridge: "yes" } };
-  writeFileSync(place, JSON.stringify({ road_surveys: [survey] }));
+  const origin = { lon: original[0][0], lat: original[0][1] };
+  writeFileSync(place, JSON.stringify({ origin, terrain: "terrain.tif", water_level_m: "none", road_surveys: [survey] }));
+  writeTerrain(join(dir, "terrain.tif"), () => 5, { origin });
   for (const [road, ids] of [[bridge, []], [ground, ["w1"]]]) {
     writeFileSync(map, JSON.stringify(road));
     execFileSync(process.execPath, ["tools/street-study/roads.mjs", map, out, place]);
     const { roads } = JSON.parse(readFileSync(out));
     assert.deepEqual(roads.map(r => r.id), ids);
     for (const r of roads) assert.equal(r.width_m, 3.4);
+  }
+  rmSync(dir, { recursive: true });
+});
+
+test("the street painter widens a street to its sidewalks, but not into a bank, as the build does", () => {
+  const dir = mkdtempSync(join(tmpdir(), "worldkit-painter-"));
+  const [map, place, out] = ["map.geojsonseq", "place.json", "out.json"].map(name => join(dir, name));
+  const origin = { lon: 0, lat: 0 }, { toLonLat } = createProjection(origin);
+  const way = (id, tags, y) => ({ type: "Feature", id, properties: { "@type": "way", "@id": Number(id.slice(1)), ...tags }, geometry: { type: "LineString", coordinates: [[-30, y], [30, y]].map(p => toLonLat(p)) } });
+  const walk = { highway: "footway", footway: "sidewalk" };
+  writeFileSync(map, [way("w1", { highway: "residential" }, 0), way("w2", walk, 7), way("w3", walk, -7)].map(f => JSON.stringify(f)).join("\n"));
+  writeFileSync(place, JSON.stringify({ origin, terrain: "terrain.tif", water_level_m: "none" }));
+  for (const [ground, width] of [[() => 5, 10], [(east, north) => 5 + 2 * Math.max(0, north - 3), 8]]) {
+    writeTerrain(join(dir, "terrain.tif"), ground, { origin });
+    execFileSync(process.execPath, ["tools/street-study/roads.mjs", map, out, place]);
+    assert.deepEqual(JSON.parse(readFileSync(out)).roads.map(r => r.width_m), [width]);
   }
   rmSync(dir, { recursive: true });
 });
