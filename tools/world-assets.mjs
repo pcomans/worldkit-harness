@@ -21,7 +21,7 @@ import { fileDigest, inventory, member, verify } from "../pipeline/lib/file-inve
 const ROOT = resolve(import.meta.dirname, "..");
 export const PIN = "assets.lock.json";
 /** The folders of a world's assets that hold nothing but pinned ones. */
-export const ASSET_DIRS = Object.freeze(["trees", "textures/swatches", "models/cars", "models/structures"]);
+export const ASSET_DIRS = Object.freeze(["trees", "textures/swatches", "models/cars", "models/structures", "models/street-objects"]);
 const STREETS = "streets";
 /** The folders of a checkout that hold nothing but its installed assets. */
 export const INSTALL_DIRS = Object.freeze([...ASSET_DIRS.map(dir => "assets/" + dir), "player/" + STREETS]);

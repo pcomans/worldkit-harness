@@ -18,7 +18,7 @@ export function reviewIssues({
   decks: { drawnDecks, deckSquare, deckFailures },
   buildings: { buildingsLifted },
   buildingLists: { heightEntries, heightFailures },
-  objects: { treeListFailures },
+  objects: { listFailures },
   issues: {
     viewField, outlineRange, maxMove, structureItems, wallItems, mapGeometryOf, coveredItems, movedItems, groundItems, holeItems, climbItems, stairItems, groundOf,
     sizeBeforeOf, patchGround,
@@ -150,7 +150,7 @@ export function reviewIssues({
     const deckProfileSquares = [...tree.deckProfileFolders.keys()].flatMap((key) => deckPlan.decks.filter((plan) => plan.key === key).map((plan) => ({ key, square: deckSquare(plan) })));
     const checkedTree = treeFailures(tree, { spots: [...spotItems.map((item) => ({ id: item.id, square: squareOf.get(item.id) })), ...heightSpots], pieces: pieceEntries, buildings: buildingCells, deckProfiles: deckProfileSquares, graded: graded != null, covers });
     worldFailures.push(...heightFailures);
-    worldFailures.push(...treeListFailures);
+    worldFailures.push(...listFailures);
     worldFailures.push(...deckFailures);
     worldFailures.push(...checkedTree.failures);
     worldNotChecked.push(...checkedTree.notChecked);

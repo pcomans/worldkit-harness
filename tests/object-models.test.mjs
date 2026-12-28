@@ -1,6 +1,6 @@
 // The street objects' models (pipeline/lib/object-models.mjs, docs/CHUNK_FORMAT.md, Street objects):
-// generators writing each variant as a solid in the building file's form
-// (vertices, triangle groups by colour with roughness and metallic), the
+// each variant a solid in the building file's form, the hydrants' modelled in
+// Blender, the others' generated (vertices, triangle groups by colour with roughness and metallic), the
 // library the build writes once per place. Each within its budget, closed
 // and facing outward, its front toward -Z, its sizes those of the
 // place's reference notes, the same bytes every time.
@@ -8,10 +8,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { BUDGETS, BURY_M, OBJECT_LIBRARY_VERSION, objectLibrary, variantSolid } from "../pipeline/lib/object-models.mjs";
+import { BUDGETS, BURY_M, OBJECT_LIBRARY_VERSION, objectLibrary, readSolids, variantSolid as solidOf } from "../pipeline/lib/object-models.mjs";
 import { closedSolidFaults, shells } from "../pipeline/lib/solid-checks.mjs";
 import { OBJECT_KINDS } from "../pipeline/lib/object-kinds.mjs";
 
+const SOLIDS = readSolids();
+const variantSolid = (kind, variant) => solidOf(kind, variant, SOLIDS);
 const meshOf = (solid) => ({ positions: solid.positions, triangles: solid.groups.flatMap((g) => g.triangles) });
 const triangles = (solid) => solid.groups.reduce((n, g) => n + g.triangles.length, 0);
 const span = (solid, axis) => [Math.min(...solid.positions.map((p) => p[axis])), Math.max(...solid.positions.map((p) => p[axis]))];
@@ -46,7 +48,7 @@ test("every variant of every modelled kind: within its kind's budget (the defaul
   }
 });
 
-test("the forms of the reference notes: L1 8.5 m with its head toward -Z at 2.4 m, galvanised; L2 two lanterns either side; the bench's seat toward -Z, its back 0.82 m; the hydrant 0.75 m, its pumper toward -Z", () => {
+test("the forms of the reference notes: L1 8.5 m with its head toward -Z at 2.4 m, galvanised; L2 two lanterns either side; the bench's seat toward -Z, its back 0.82 m; the hydrant 0.79 m, its pumper toward -Z", () => {
   const near = (a, b, tol, why) => assert.ok(Math.abs(a - b) <= tol, `${why}: ${a}, not ${b}`);
   const l1 = variantSolid("street_lamp", "L1");
   near(span(l1, 1)[1], 8.5, 0.15, "L1 height");
@@ -68,15 +70,17 @@ test("the forms of the reference notes: L1 8.5 m with its head toward -Z at 2.4 
   const backless = variantSolid("bench", "backless_metal");
   near(span(backless, 1)[1], 0.45, 0.03, "a backless bench's seat height");
   const hydrant = variantSolid("fire_hydrant", "white");
-  near(span(hydrant, 1)[1], 0.75, 0.04, "the hydrant's height");
-  // The reference's H1: a 0.32 m flange, a 0.25 m barrel, a 0.36 m lid, the front cap in rust.
-  const at = (y) => hydrant.positions.filter((p) => Math.abs(p[1] - y) < 1e-9).reduce((m, p) => Math.max(m, Math.hypot(p[0], p[2])), 0);
-  near(at(-0.3), 0.16, 0.001, "the flange's radius");
-  near(Math.max(...hydrant.positions.filter((p) => Math.abs(p[1] - 0.06) < 1e-9 && Math.hypot(p[0], p[2]) < 0.15).map((p) => Math.hypot(p[0], p[2]))), 0.125, 0.001, "the barrel's radius");
-  near(at(0.75), 0.18, 0.001, "the lid's radius");
-  assert.ok(hydrant.groups.some((g) => g.colour === "#66382a" && g.triangles.length >= 20), "the front cap in rust");
+  near(span(hydrant, 1)[1], 0.79, 0.04, "the hydrant's height");
   assert.ok(-span(hydrant, 2)[0] > span(hydrant, 2)[1] + 0.05, "its pumper toward -Z");
-  assert.deepEqual(variantSolid("fire_hydrant", "ochre").groups.map((g) => g.colour).sort(), ["#66382a", "#dba630", "#e5e3d9"]);
+  // The high-pressure one: taller, stouter, its top in the colour of its name, the rest as the others'.
+  const colours = (name) => variantSolid("fire_hydrant", name).groups.map((g) => g.colour);
+  const [blue, red, black] = ["high_blue", "high_red", "high_black"].map(colours);
+  for (const name of ["high_blue", "high_red", "high_black"]) {
+    const high = variantSolid("fire_hydrant", name);
+    near(span(high, 1)[1], 0.91, 0.04, `${name}: its height`);
+    assert.ok(span(high, 0)[1] - span(high, 0)[0] > 0.4, `${name}: its breadth`);
+  }
+  assert.equal(new Set([...blue, ...red, ...black]).size, new Set(blue).size + 2, "one colour each of its own");
 });
 
 // Made-up tree models: two of each variant, their sizes as a study's.
@@ -128,7 +132,7 @@ test("the library: every modelled kind and variant at its index, its collision s
   }
   assert.equal(JSON.stringify(objectLibrary(TREE_MODELS())), JSON.stringify(library));
   // Lamps and trees cast a shadow; the small objects do not.
-  assert.deepEqual(library.kinds.map((k) => [k.kind, k.draw_m, k.shadow]), [["street_lamp", 320, true], ["bench", 100, false], ["fire_hydrant", 70, false], ["tree", 400, true]]);
+  assert.deepEqual(library.kinds.map((k) => [k.kind, k.draw_m, k.shadow]), [["street_lamp", 320, true], ["bench", 100, false], ["fire_hydrant", 100, false], ["tree", 400, true]]);
   // The bench's form was guessed (no photo of one at the places); the lamps' and the hydrant's seen.
   assert.ok(library.kinds.find((k) => k.kind === "bench").variants.every((v) => v.form_evidence === "guess"));
   assert.ok(library.kinds.find((k) => k.kind === "fire_hydrant").variants.every((v) => v.form_evidence === "seen"));

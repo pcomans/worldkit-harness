@@ -7,9 +7,10 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { temporaryDir } from "./helpers.mjs";
 
 import { OBJECT_KINDS, objectKind } from "../pipeline/lib/object-kinds.mjs";
-import { FLAGS, chooseVariant, headingUnits, judgeObjects, readDirection } from "../pipeline/lib/street-objects.mjs";
+import { FLAGS, HYDRANT_BEHIND_M, chooseVariant, curbside, headingUnits, judgeObjects, readDirection } from "../pipeline/lib/street-objects.mjs";
 
 const box = (x0, y0, x1, y1) => [[[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]]];
 const point = (id, at, tags) => ({ id, at, tags });
@@ -21,9 +22,9 @@ const point = (id, at, tags) => ({ id, at, tags });
 // (x -100 to 100, y 0 to 200) but x below -100, outside the cells built.
 const SCENE = () => {
   const ways = [
-    { key: "w1", line: [[-90, 60], [90, 60]], vehicle: true, width_m: 6 },
-    { key: "w2", line: [[-90, 100], [90, 100]], vehicle: true, width_m: 6 },
-    { key: "w3", line: [[90, 108], [-90, 108]], vehicle: true, width_m: 6 },
+    { key: "w1", line: [[-90, 60], [90, 60]], vehicle: "street", width_m: 6 },
+    { key: "w2", line: [[-90, 100], [90, 100]], vehicle: "street", width_m: 6 },
+    { key: "w3", line: [[90, 108], [-90, 108]], vehicle: "street", width_m: 6 },
     { key: "w4", line: [[-90, 50], [90, 50]], vehicle: false, width_m: 2 },
   ];
   const ribbon = ({ line: [[x0, y], [x1]], width_m }) => box(Math.min(x0, x1), y - width_m / 2, Math.max(x0, x1), y + width_m / 2);
@@ -152,12 +153,13 @@ test("drawn where the map puts them: kind, variant, quarter, heading and its evi
   assert.match(o("n4").heading_from, /toward the vehicle road w3, 3\.5 m/u);
   // The straight mast: drawn as L1, its form a guess; its arm toward the street, south.
   assert.deepEqual([o("n5").variant, o("n5").evidence.form, o("n5").heading_deg, o("n5").flags], ["L1", "guess", 180, FLAGS.heading_guess | FLAGS.form_guess]);
-  // A hydrant has no heading rule: 0, recorded as a guess; white by default, a guess too; ochre by the palette.
-  assert.deepEqual([o("n6").heading_deg, o("n6").evidence.heading, o("n6").variant, o("n6").evidence.form], [0, "guess", "white", "guess"]);
-  assert.match(o("n6").heading_from, /no heading rule/u);
-  assert.deepEqual([o("n7").variant, o("n7").evidence.form, o("n7").flags], ["ochre", "palette", FLAGS.heading_guess]);
+  // A hydrant: at the curb, facing its street, south, both guesses by rule; white by default, a guess too; ochre by the palette.
+  assert.deepEqual([o("n6").at, o("n6").moved_m, o("n6").evidence.position], [[50, 63 + HYDRANT_BEHIND_M], 0.45, "guess"]);
+  assert.deepEqual([o("n6").heading_deg, o("n6").evidence.heading, o("n6").variant, o("n6").evidence.form], [180, "guess", "white", "guess"]);
+  assert.match(o("n6").heading_from, /faces the street w1 from its curb/u);
+  assert.deepEqual([o("n7").variant, o("n7").evidence.form, o("n7").flags], ["ochre", "palette", FLAGS.heading_guess | FLAGS.position_guess]);
   assert.deepEqual([o("n8").variant, o("n8").evidence.form], ["L2", "palette"]);
-  // Sorted by id, positions as mapped (nothing moved).
+  // Sorted by id, positions as mapped (nothing but the hydrants moved).
   assert.deepEqual(r.drawn.map((x) => x.id), ["n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8"]);
   assert.deepEqual(o("n4").at, [10, 104.5]);
 });
@@ -165,7 +167,7 @@ test("drawn where the map puts them: kind, variant, quarter, heading and its evi
 test("listed and not drawn, each with its reason and map id; the checks in their order; outside the cells built ignored; an unknown point ignored", () => {
   const r = judge([
     point("n20", [37, 77], { amenity: "bench" }),
-    point("n21", [0, 59], { emergency: "fire_hydrant" }),
+    point("n21", [0, 59], { highway: "street_lamp" }),
     point("n22", [-50, 80], { emergency: "fire_hydrant" }),
     point("n23", [60, 30], { amenity: "bench" }),
     point("n24", [-80, 30], { amenity: "bench", indoor: "yes" }),
@@ -178,7 +180,7 @@ test("listed and not drawn, each with its reason and map id; the checks in their
     // A building over water: the building first.
     point("n30", [-55, 85], { amenity: "bench" }),
     // A building over the street's edge: the building before the carriageway (the order, not only each check).
-    point("n31", [-72.5, 62.5], { emergency: "fire_hydrant" }),
+    point("n31", [-72.5, 62.5], { highway: "street_lamp" }),
     // 0.5 m outside the pond: the bench's 0.9 m disc reaches the water.
     point("n32", [-39.5, 75], { amenity: "bench" }),
     // 1 m outside the pond: drawn.
@@ -241,14 +243,15 @@ test("the place's palette (docs/PLACE.md, object_palette): read; refused naming 
 
 test("a piece with solids draws what stands on it; one of ground alone leaves the street's objects standing", () => {
   const hydrant = [{ id: "n900", at: [0, 54], tags: { emergency: "fire_hydrant" } }];
+  // Not moved out of it either: the piece draws its own.
   const on = (solids) => judge(hydrant, { ...SCENE(), pieces: [{ key: "dig", shape: box(-5, 52, 5, 65), solids }] });
   assert.deepEqual(on(1).listed.map((o) => o.reason), ["in_piece"]);
   assert.deepEqual([on(0).listed, on(0).drawn.map((o) => o.id)], [[], ["n900"]]);
 });
 
 test("what stands where the ground is cut out is listed: it has nothing to stand on", () => {
-  const hydrant = [{ id: "n900", at: [0, 54], tags: { emergency: "fire_hydrant" } }];
-  const { drawn, listed } = judge(hydrant, { ...SCENE(), openings: [{ key: "opening:stairs:w5", shape: box(-5, 52, 5, 65) }] });
+  const lamp = [{ id: "n900", at: [0, 54], tags: { highway: "street_lamp" } }];
+  const { drawn, listed } = judge(lamp, { ...SCENE(), openings: [{ key: "opening:stairs:w5", shape: box(-5, 52, 5, 65) }] });
   assert.deepEqual([drawn, listed.map((o) => o.reason)], [[], ["in_opening"]]);
   assert.match(listed[0].why, /opening:stairs:w5/u);
 });
@@ -259,4 +262,88 @@ test("a shape whose box the disc is clear of is not read edge by edge", () => {
   scene.buildings.unshift({ key: "far", box: { min_x: 5000, min_y: 5000, max_x: 5010, max_y: 5010 }, shape: { some: read, flatMap: read } });
   const { drawn, listed } = judge([point("n1", [50, 50], { highway: "street_lamp" })], scene);
   assert.equal(drawn.length + listed.length, 1);
+});
+
+test("on a sidewalk laid on the ground an object stands on its top, a tree on the ground under it", async () => {
+  const { standObjects, writeLand } = await import("../pipeline/lib/land-tiles.mjs");
+  const { parentTile, parseTileId, tileId } = await import("../pipeline/lib/quad-grid.mjs");
+  const dir = temporaryDir(), quarter = tileId(18, 83894, 186093), tile = parentTile(18, 83894, 186093);
+  // A level square of plan metres, its corners from (x0, 0) to (x1, 10), `height` above the sea.
+  const square = (x0, x1, height, more) => ({ positions: Float64Array.from([x0, height, 0, x1, height, 0, x1, height, -10, x0, height, -10]), normals: Float64Array.from(Array(4).fill([0, 1, 0]).flat()), indices: Int32Array.from([0, 1, 2, 0, 2, 3]), ...more });
+  const colored = (rgb) => ({ node: "pieces", feature: 0, group: 0, colors: Float32Array.from(Array(4).fill([...rgb, 1]).flat()) });
+  const inferred = [1, 128 / 255, 0];
+  const stage = { buildings: 0, palette: [["area:made up", "area_yard"]], parts: [
+    square(0, 40, 5, { node: "ground", feature: 0 }),
+    // A girder over the sidewalk, before it.
+    square(0, 10, 9, colored(inferred)), square(0, 10, 5.15, colored(inferred)),
+    // No sidewalks: a girder far over the ground, and a white slab.
+    square(10, 20, 9, colored(inferred)), square(20, 30, 5.15, colored([1, 1, 1])),
+  ] };
+  for (const at of [parseTileId(quarter), tile]) writeLand(dir, { opts: at, stage, barriers: [] });
+  const stand = (x, onWalk = true) => standObjects({ dir, tile, objects: [{ id: "n1", kind: "bench", at: [x, 5], quarter, levels: [0, 1], radius_m: 0.25, on_walk: onWalk }] })[0].heights.map(([, height]) => height);
+  assert.deepEqual([stand(5), stand(5, false), stand(15), stand(25), stand(35)], [[5.15, 5.15], [5, 5], [5, 5], [5, 5], [5, 5]]);
+});
+
+const HYDRANT = { emergency: "fire_hydrant" };
+const listedAs = (pressure, position_from = "inventory", top = null) => ({ pressure, top, top_from: top && "zone", position_from });
+
+test("a hydrant stands at the curb: moved off the roadway, out of a building and up to the street it is on, never across it; past its reach it stays and is judged there", () => {
+  const north = 63 + HYDRANT_BEHIND_M, south = 57 - HYDRANT_BEHIND_M;
+  const at = (id, p, more = {}, scene = SCENE()) => only(judge([{ id, at: p, tags: HYDRANT, ...more }], scene), id);
+  // On the drawn roadway, either side of its middle: to the curb of that side, facing the street.
+  assert.deepEqual([at("n1", [0, 61]).at, at("n1", [0, 61]).heading_deg], [[0, north], 180]);
+  assert.deepEqual([at("n1", [0, 59]).at, at("n1", [0, 59]).heading_deg], [[0, south], 0]);
+  // In a building behind the sidewalk: out to the curb.
+  const behind = { ...SCENE(), buildings: [{ key: "w10", shape: box(-5, 66, 5, 80) }] };
+  assert.deepEqual(at("n1", [0, 68], {}, behind).at, [0, north]);
+  // Its spot taken (a building up to the curb): along the street to the nearest free one.
+  const taken = { ...SCENE(), buildings: [{ key: "w10", shape: box(-2, 63.1, 5, 80) }] };
+  assert.deepEqual(at("n1", [0, 64], {}, taken).at, [-3, north]);
+  // 14.45 m from the curb: an ordinary one of an inventory is moved there; a mapped or a high-pressure one is not, and stays.
+  assert.deepEqual(at("i1", [0, 78], { hydrant: listedAs("low") }).at, [0, north]);
+  for (const hydrant of [listedAs("low", "map"), listedAs("high", "inventory", "red"), undefined]) {
+    const o = at("n1", [0, 78], { hydrant });
+    assert.deepEqual([o.at, o.moved_m, o.evidence.position, o.heading_deg], [[0, 78], undefined, "measured", 180]);
+  }
+  // One the map says is in the roadway is not moved, so not drawn; one on a deck is not moved off it; level=0 is the street.
+  assert.equal(only(judge([point("n1", [0, 61], { ...HYDRANT, "fire_hydrant:position": "lane" })]), "n1").reason, "on_carriageway");
+  assert.equal(at("n1", [60, 30], {}, { ...SCENE(), ways: [{ key: "w9", line: [[-90, 33], [90, 33]], vehicle: "street", width_m: 6 }] }).reason, "on_deck");
+  assert.equal(only(judge([point("n1", [0, 64], { ...HYDRANT, level: "0" })]), "n1").reason, undefined);
+  assert.equal(only(judge([point("n1", [0, 64], { ...HYDRANT, level: "1" })]), "n1").reason, "indoor");
+});
+
+test("two hydrants at one spot of the curb stand apart; a street's curb before a driveway's, a motorway's never", () => {
+  const two = judge([point("n1", [0, 64], HYDRANT), point("n2", [0, 65], HYDRANT)]).drawn.map((o) => o.at);
+  assert.ok(Math.hypot(two[0][0] - two[1][0], two[0][1] - two[1][1]) >= 1, JSON.stringify(two));
+  const ways = (near) => [{ key: "near", line: [[-50, 0], [50, 0]], width_m: 4, vehicle: near }, { key: "far", line: [[-50, 12], [50, 12]], width_m: 4, vehicle: "street" }];
+  const way = (near, y = 4) => curbside([0, y], ways(near), 8, () => false)?.way;
+  assert.deepEqual([way("street"), way("service"), way("other"), way(false)], ["near", "far", "far", "far"]);
+  assert.deepEqual([way("service", -5), way("other", -5)], ["near", undefined]);
+  // Beside the driveway, with the street at the end of its reach: the driveway's.
+  assert.equal(way("service", 2.2), "near");
+});
+
+test("a hydrant is not moved onto a lamp or a tree, nor onto a median while the street has another side", () => {
+  const lamp = point("n9", [0, 63.6], { highway: "street_lamp" });
+  const { at } = only(judge([point("n1", [0, 65], HYDRANT), lamp]), "n1");
+  assert.ok(Math.hypot(at[0], at[1] - 63.6) >= 0.5, JSON.stringify(at));
+  // Two carriageways 7 m wide, 5 m of median between them; the point is on the northern one, south of its middle.
+  const divided = [{ key: "north", line: [[-50, 12], [50, 12]], width_m: 7, vehicle: "street" }, { key: "south", line: [[-50, 0], [50, 0]], width_m: 7, vehicle: "street" }];
+  const on = (y, ways = divided) => curbside([0, y], ways, 15, () => false)?.at[1];
+  assert.equal(on(-1), -3.5 - HYDRANT_BEHIND_M);
+  assert.equal(on(13), 15.5 + HYDRANT_BEHIND_M);
+  assert.equal(on(11), 15.5 + HYDRANT_BEHIND_M);
+  assert.equal(on(11, [divided[0]]), 8.5 - HYDRANT_BEHIND_M);
+});
+
+test("a hydrant of the place's list looks as its network's do: high pressure by its top, low as the default or the palette's", () => {
+  const kind = objectKind(HYDRANT);
+  const pick = (hydrant, palette) => { const v = chooseVariant(kind, HYDRANT, palette, hydrant); return [v.variant, v.form]; };
+  assert.deepEqual(pick(listedAs("high", "map", "red"), "ochre"), ["high_red", "guess"]);
+  assert.deepEqual(pick({ ...listedAs("high", "map", "blue"), top_from: "map:bonnet:colour" }), ["high_blue", "tag"]);
+  // A colour the map gives and the variant has not is listed as not read.
+  const unread = (tags, hydrant) => chooseVariant(kind, { ...HYDRANT, ...tags }, null, hydrant).not_read;
+  assert.deepEqual(unread({ colour: "green", "bonnet:colour": "green" }, listedAs("high", "map", "red")), ["colour=green", "bonnet:colour=green"]);
+  assert.deepEqual([unread({ "bonnet:colour": "red" }, listedAs("high", "map", "red")), unread({ "bonnet:colour": "green" }, listedAs("low"))], [[], ["bonnet:colour=green"]]);
+  assert.deepEqual([pick(listedAs("low")), pick(listedAs("low"), "ochre"), pick(listedAs(null, "map"))], [["white", "guess"], ["ochre", "palette"], ["white", "guess"]]);
 });

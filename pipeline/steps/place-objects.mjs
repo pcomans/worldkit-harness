@@ -2,13 +2,21 @@ import { STRUCTURE, placeStructures, readStructures, supportShelters } from "../
 import { intersect } from "../lib/booleans.mjs";
 import { join } from "node:path";
 import { area, bounds, boundsOverlap, distanceToLine, pointInMultiPolygon, ribbonParts } from "../lib/geometry.mjs";
-import { OBJECT_KINDS } from "../lib/object-kinds.mjs";
+import { OBJECT_KINDS, objectKind } from "../lib/object-kinds.mjs";
+import { readSolids } from "../lib/object-models.mjs";
 import { parentTile, parseTileId, tileId } from "../lib/quad-grid.mjs";
 import { compareIds, headingUnits, judgeObjects, objectLooks } from "../lib/street-objects.mjs";
+import { hydrantPoints } from "../lib/derive-hydrants.mjs";
 import { treePoints } from "../lib/derive-trees.mjs";
 import { round3 } from "../lib/util.mjs";
-import { readTrees } from "../lib/world-tree.mjs";
+import { readHydrants, readTrees } from "../lib/world-tree.mjs";
 import { plantWoods } from "../lib/planted-trees.mjs";
+
+// What stands on a sidewalk's paving. A tree grows from the ground under it.
+const ON_WALK = new Set(["street_lamp", "bench", "fire_hydrant"]);
+
+// What a hydrant makes of a vehicle road (street-objects.mjs curbside).
+const roadKind = (highway) => (highway === "service" ? "service" : /^(motorway|track$)/u.test(highway) ? "other" : "street");
 
 /** Judges each street object against what the build draws, and stands it on
  * the finished land. Returns `objectsIn`: tile id -> its objects as the tile
@@ -22,8 +30,7 @@ export async function placeObjects({
   decks: { ownerAt, drawnDecks, drawnRoads },
 }) {
   // Every mapped point of a known kind in a full quarter (docs/CHUNK_FORMAT.md,
-  // Street objects), judged in that order, nothing moved; a kind without a
-  // model listed.
+  // Street objects), judged in that order; a kind without a model listed.
   const objectWorld = {
     quarterAt: ([x, y]) => ownerAt(x, y) ?? null,
     // Every drawn building once, from the map's list: a building drawn from
@@ -41,7 +48,7 @@ export async function placeObjects({
     decks: [...piers.decks.map(({ key, area: shape }) => ({ key, shape })), ...drawnDecks.flatMap((plan) => ribbonParts(plan.line, plan.width_m, plan.key).map((shape) => ({ key: plan.key, shape }))),
       ...features.filter((f) => f.tags.man_made === "bridge" && f.area).map((f) => ({ key: f.source_key, shape: f.area }))],
     carriageways: drawnRoads.filter((r) => r.road_class === "vehicle").flatMap((r) => r.parts.map((shape) => ({ key: r.feature.source_key, shape }))),
-    ways: drawnRoads.map((r) => ({ key: r.feature.source_key, line: r.feature.line, vehicle: r.road_class === "vehicle" })),
+    ways: drawnRoads.map((r) => ({ key: r.feature.source_key, line: r.feature.line, width_m: r.width_m, vehicle: r.road_class === "vehicle" && roadKind(r.feature.tags.highway) })),
     shores: water == null ? [] : clip.flatMap((polygon) => polygon.map((ring) => ({ key: "the sea", line: [...ring, ring[0]] }))),
     // The palette, and the game's tree models (docs/TREE_MODELS.md): each tree is drawn as one of its variant's.
     ...objectLooks(place, projection, assets && join(assets, "trees")),
@@ -51,7 +58,10 @@ export async function placeObjects({
   // the build refuses (failures) fail it.
   const treesRead = tree ? readTrees(tree, place.id) : null;
   const trees = treePoints(features.filter((f) => f.point && f.tags.natural === "tree"), treesRead, projection, (p) => objectWorld.quarterAt(p) != null && pointInMultiPolygon(p, clip));
-  const judged = judgeObjects([...features.filter((f) => f.point && f.tags.natural !== "tree").map((f) => ({ id: f.source_key, at: f.point, tags: f.tags })), ...trees.points], objectWorld);
+  // Its hydrants too, where it has a list of them (hydrantPoints).
+  const isHydrant = (f) => objectKind(f.tags)?.kind === "fire_hydrant";
+  const hydrants = hydrantPoints(features.filter((f) => f.point && isHydrant(f)), tree ? readHydrants(tree, place.id) : null, projection, (p) => objectWorld.quarterAt(p) != null && pointInMultiPolygon(p, clip));
+  const judged = judgeObjects([...features.filter((f) => f.point && f.tags.natural !== "tree" && !isHydrant(f)).map((f) => ({ id: f.source_key, at: f.point, tags: f.tags })), ...trees.points, ...hydrants.points], objectWorld);
   // The woods' trees, which no source places (docs/CHUNK_FORMAT.md, Planted trees).
   const planted = judgeObjects(plantWoods({
     areas, within: bounds(clip), inBuild: (p) => objectWorld.quarterAt(p) != null && pointInMultiPolygon(p, clip),
@@ -105,7 +115,7 @@ export async function placeObjects({
   const structureHeights = new Map();
   await workers.inOrder(jobs.length, (k) => ({
     name: `street objects of ${nameOf(jobs[k].tile)}`, task: "standObjects",
-    data: { dir: land.tiles, tile: jobs[k].tile, objects: jobs[k].objects.map(({ id, kind, at, quarter }) => ({ id, kind, at, quarter, levels: kinds.get(kind).levels, radius_m: kinds.get(kind).radius_m })) },
+    data: { dir: land.tiles, tile: jobs[k].tile, objects: jobs[k].objects.map(({ id, kind, at, quarter }) => ({ id, kind, at, quarter, levels: kinds.get(kind).levels, radius_m: kinds.get(kind).radius_m, on_walk: ON_WALK.has(kind) })) },
   }), (k, stood) => stood.forEach(({ water, heights }, i) => {
     const o = jobs[k].objects[i];
     if (water && o.kind === STRUCTURE.kind) throw Error(o.id + ": structure on water: " + water);
@@ -141,5 +151,5 @@ export async function placeObjects({
   // a colour no variant has): listed, never quietly overruled.
   const tagsNotRead = drawn.filter((o) => o.tags_not_read).map((o) => ({ id: o.id, kind: o.kind, tags: o.tags_not_read }));
   console.log(`street objects (todo.json objects, objects_listed, objects_by_kind): ${drawn.length} drawn (${guessed("heading")} with a guessed heading, ${guessed("form")} a guessed form, ${guessed("position")} a guessed position), ${judged.listed.length} listed, not drawn; ${tagsNotRead.length} with a tag not read (todo.json objects_tags_not_read): ${Object.entries(judged.counts).map(([kind, c]) => `${kind} ${c.drawn} drawn${Object.keys(c.listed).length ? ` (${Object.entries(c.listed).map(([why, n]) => `${n} ${why}`).join(", ")})` : ""}`).join("; ") || "none"}`);
-  return { structures, structurePads, objectsIn, drawn, listed: judged.listed, tagsNotRead, counts: judged.counts, treeModels: objectWorld.treeModels, treeListFailures: trees.failures, treeList: trees.list };
+  return { structures, solids: readSolids(assets), structurePads, objectsIn, drawn, listed: judged.listed, tagsNotRead, counts: judged.counts, treeModels: objectWorld.treeModels, listFailures: [...trees.failures, ...hydrants.failures], treeList: trees.list, hydrantList: hydrants.list };
 }

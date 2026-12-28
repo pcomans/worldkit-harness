@@ -1,10 +1,11 @@
-// The street objects' models (docs/CHUNK_FORMAT.md, Street objects): one generator per kind,
+// The street objects' models (docs/CHUNK_FORMAT.md, Street objects): the
+// hydrants modelled in Blender (readSolids); for the older kinds a generator,
 // each writing its variants as data in the building file's solid form
 // (docs/BUILDINGS.md, Solids: vertices, and triangles in groups by colour,
 // roughness and metallic), and the library the build writes once per place
 // (library.json) for the game to read. Sizes and colours are those of the
 // place's reference notes (wk-reference-research: lamps L1 and L2 seen in
-// dated photos, the hydrant seen, the bench GUESSED: no photo of one); the
+// dated photos, the bench GUESSED: no photo of one); the
 // bent mast is a tube along a quarter bend into a near-level arm, as in
 // treasure-island's street furniture kit.
 // Each model's frame: metres, +X to its right, +Y up, its front toward -Z,
@@ -17,6 +18,10 @@
 // closed and facing outward (solid-checks.mjs); a generator that breaks
 // one stops the build, naming the variant.
 
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
 import { LANDMARK, STRUCTURE, isLandmark } from "./structure-models.mjs";
 import { closedSolidFaults, signedVolume } from "./solid-checks.mjs";
 import { OBJECT_KINDS } from "./object-kinds.mjs";
@@ -25,17 +30,16 @@ import { round3 } from "./util.mjs";
 // Triangle budgets per kind: [floor, ceiling].
 // The ceiling holds for every variant; the floor for the default one (a
 // backless bench or a concrete block needs fewer and is not padded).
-export const BUDGETS = Object.freeze({ street_lamp: [150, 250], bench: [120, 200], fire_hydrant: [80, 150] });
+export const BUDGETS = Object.freeze({ street_lamp: [150, 250], bench: [120, 200], fire_hydrant: [80, 1500] });
 // How far below the model's ground plane its footings reach (metres).
 export const BURY_M = 0.3;
 
 // Surfaces as the reference notes name them. Galvanised steel: metallic,
-// matte; painted or powder-coated metal: paint, a dielectric; brass:
-// metal. The values are a guess within those words; timber and concrete
+// matte; painted or powder-coated metal: paint, a dielectric. The
+// values are a guess within those words; timber and concrete
 // are left to the game's own (absent).
 const GALVANISED = { roughness: 0.55, metallic: 0.7 };
 const PAINTED = { roughness: 0.5, metallic: 0 };
-const BRASS = { roughness: 0.45, metallic: 1 };
 const GLASS = { roughness: 0.15, metallic: 0 };
 
 // A solid being built: primitives, each a closed shell of its own (shells
@@ -189,41 +193,39 @@ function bench(variant) {
   return b.solid();
 }
 
-// H1: the pillar hydrant with a big flat lid and side valve stems
-// (reference notes, H1; white seen in 2023 and 2024 photos, the ochre of
-// the older streets read from treasure-island's dated photos): 0.75 m
-// to the lid's top, the pumper toward -Z.
-function hydrant(variant) {
-  const b = builder();
-  const white = { colour: "#e6e8ea", ...PAINTED };
-  const rust = { colour: "#66382a", ...PAINTED };
-  // The front cap in the reference's rust, so the pumper reads against the
-  // body (a dark rim and cap are its most visible part in the photos).
-  const [body, lid, caps, stems] = variant === "ochre"
-    ? [{ colour: "#dba630", ...PAINTED }, { colour: "#e5e3d9", ...PAINTED }, rust, rust]
-    : [white, white, rust, { colour: "#8a6a3a", ...BRASS }];
-  // The base flange (0.32 m across, 0.06 m tall, buried BURY_M), the barrel
-  // 0.25 m across to 0.70 m, the lid 0.36 m across to 0.75 m (the reference's
-  // H1 numbers).
-  b.tube(body, [[0, -BURY_M, 0], [0, 0.06, 0], [0, 0.06, 0], [0, 0.7, 0]], [0.16, 0.16, 0.125, 0.125], 8);
-  b.tube(lid, [[0, 0.7, 0], [0, 0.75, 0]], [0.18, 0.18], 8);
-  b.tube(caps, [[0, 0.38, -0.1], [0, 0.38, -0.245]], [0.075, 0.075], 6);
-  for (const side of [-1, 1]) {
-    b.tube(body, [[side * 0.1, 0.5, 0], [side * 0.205, 0.5, 0]], [0.04, 0.04], 3);
-    b.tube(stems, [[side * 0.2, 0.5, 0], [side * 0.305, 0.5, 0]], [0.02, 0.02], 3);
-  }
-  return b.solid();
+// A hydrant's variants: one model per form (studies/fire-hydrants), painted here.
+const WHITE = "#e6e4dc";
+const highTop = (top) => ({ form: "high", body: WHITE, top, fittings: WHITE });
+const HYDRANTS = Object.freeze({
+  white: { form: "low", body: "#e6e8ea", top: "#e6e8ea", fittings: "#e6e8ea" },
+  ochre: { form: "low", body: "#dba630", top: "#e5e3d9", fittings: "#66382a" },
+  high_blue: highTop("#1f57a4"), high_red: highTop("#b3262b"), high_black: highTop("#24262a"),
+});
+
+/** The solids modelled in Blender, from an asset folder (left out: this
+ * checkout's), each variant's painted parts in its colours: kind -> variant -> solid. */
+export function readSolids(assets = fileURLToPath(new URL("../../assets/", import.meta.url))) {
+  const path = join(assets, "models/street-objects/fire_hydrant.json");
+  if (!existsSync(path)) throw new Error(`${path} is missing: in a checkout, run node tools/world-assets.mjs install; a world built before it needs a build`);
+  const { version, forms } = JSON.parse(readFileSync(path, "utf8"));
+  if (version !== 1) throw new Error(`${path}: version ${version}, not 1: model it again (studies/fire-hydrants)`);
+  return {
+    fire_hydrant: Object.fromEntries(Object.entries(HYDRANTS).map(([name, { form, ...colours }]) => [name, {
+      positions: forms[form].positions,
+      groups: forms[form].groups.map(({ paint, ...group }) => (paint ? { colour: colours[paint], ...group } : group)),
+    }])),
+  };
 }
 
 const GENERATORS = Object.freeze({
   street_lamp: (v) => (v === "L1" ? lampL1() : lampL2()),
   bench,
-  fire_hydrant: hydrant,
 });
 // Per variant: how its form is known (docs/TERMINOLOGY.md: seen or
 // guess), the source, and its one simple collision shape (metres, the
 // reference notes' briefs), its centre stated in the model's frame
 // (`centre_m`), so the game places it as given and assumes nothing.
+const LOW = { shape: "cylinder", radius_m: 0.15, height_m: 0.79, centre_m: [0, 0.395, 0] };
 const ABOUT = Object.freeze({
   street_lamp: {
     L1: { form_evidence: "seen", source: "reference notes L1: TI new district, photosphere Jun 2026; sizes scaled from a stop sign", collision: { shape: "capsule", radius_m: 0.1, height_m: 8.5, centre_m: [0, 4.25, 0] } },
@@ -236,16 +238,16 @@ const ABOUT = Object.freeze({
         : { shape: "box", size_m: [1.8, 0.85, 0.6], centre_m: [0, 0.425, 0.025] },
   }])),
   fire_hydrant: {
-    white: { form_evidence: "seen", source: "reference notes H1: Commons photos 2023 and 2024; the water utility's fact sheet", collision: { shape: "cylinder", radius_m: 0.17, height_m: 0.75, centre_m: [0, 0.375, 0] } },
-    ochre: { form_evidence: "seen", source: "reference notes H1, the older streets' palette: read from the earlier project's dated photos (2025)", collision: { shape: "cylinder", radius_m: 0.17, height_m: 0.75, centre_m: [0, 0.375, 0] } },
+    white: { form_evidence: "seen", source: "dated street photos, 2020 to 2026; its height from common sizes", collision: LOW },
+    ochre: { form_evidence: "seen", source: "the older streets' palette, from dated photos (2025), on the white one's form", collision: LOW },
+    ...Object.fromEntries(["blue", "red", "black"].map((top) => [`high_${top}`, { form_evidence: "seen", source: "dated street photos, 2019 to 2026, and the water utility's fact sheet; its height from the people beside it", collision: { shape: "cylinder", radius_m: 0.21, height_m: 0.91, centre_m: [0, 0.455, 0] } }])),
   },
 });
 
 /** A variant's solid ({ positions, groups: [{ colour, roughness, metallic, triangles }] }), checked: refused, naming it, if over its kind's budget or not closed and facing outward. */
-export function variantSolid(kind, variant) {
-  const make = GENERATORS[kind];
-  if (!make || !ABOUT[kind]?.[variant]) throw new Error(`street objects: no model for ${kind} ${variant}`);
-  const solid = make(variant);
+export function variantSolid(kind, variant, solids) {
+  const solid = solids[kind] ? solids[kind][variant] : GENERATORS[kind]?.(variant);
+  if (!solid || !ABOUT[kind]?.[variant]) throw new Error(`street objects: no model for ${kind} ${variant}`);
   const n = solid.groups.reduce((sum, g) => sum + g.triangles.length, 0);
   if (n > BUDGETS[kind][1]) throw new Error(`street objects: ${kind} ${variant} has ${n} triangles, over its budget of ${BUDGETS[kind][1]}`);
   const faults = closedSolidFaults({ positions: solid.positions, triangles: solid.groups.flatMap((g) => g.triangles) });
@@ -263,12 +265,13 @@ export function variantSolid(kind, variant) {
  * docs/TREE_MODELS.md) its models, each the file the player reads
  * with its bytes and SHA-256, its sizes and its collision (its
  * trunk: a cylinder of the model's trunk radius up to the crown's base or 3 m).
- * `treeModels`: Map variant -> models (tree-models.mjs readTreeModels).
+ * `treeModels`: Map variant -> models (tree-models.mjs readTreeModels);
+ * `solids`: readSolids.
  */
 export const OBJECT_LIBRARY_VERSION = 3;
 export const OBJECT_LIBRARY_FILE = "library.json";
 
-export function objectLibrary(treeModels, structures = []) {
+export function objectLibrary(treeModels, structures = [], solids = readSolids()) {
   return {
     format: "world-harness/object-library", version: OBJECT_LIBRARY_VERSION,
     frame: "metres; +X right, +Y up, the front toward -Z; the anchor (the mapped node) at the origin on the ground. An object at heading h (degrees clockwise from north) is turned -h about +Y.",
@@ -289,7 +292,7 @@ export function objectLibrary(treeModels, structures = []) {
             }),
           };
         }
-        const solid = variantSolid(k.kind, v.name);
+        const solid = variantSolid(k.kind, v.name, solids);
         return { name: v.name, index: vi, selected_by: v.selected_by, ...ABOUT[k.kind][v.name], triangles: solid.groups.reduce((n, g) => n + g.triangles.length, 0), solid };
       }),
     })).concat([[STRUCTURE, structures.filter((v) => !isLandmark(v))], [LANDMARK, structures.filter(isLandmark)]].flatMap(([kind, variants]) => (variants.length

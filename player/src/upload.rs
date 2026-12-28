@@ -9,7 +9,7 @@ pub struct Submitted {
     pub images: HashSet<AssetId<Image>>,
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(test, target_arch = "wasm32"))]
 pub mod phone {
     use super::*;
     use crate::memory::uploads;
@@ -53,12 +53,39 @@ pub mod phone {
         }
         for (id, asset) in assets.extracted.extract_if(.., |(id, asset)| {
             !submitted.contains(id)
-                && !assets.modified.contains(id)
                 && A::asset_usage(asset) == RenderAssetUsages::RENDER_WORLD
                 && A::byte_len(asset).is_some_and(|size| size > 0)
         }) {
+            // A CPU-only texture promoted for drawing is marked modified even on
+            // its first upload. There is no prior GPU allocation to invalidate.
+            assets.modified.remove(&id);
             assets.added.remove(&id);
             queue.push_back((A::byte_len(&asset).unwrap(), item(id, asset)));
+        }
+    }
+
+    #[test]
+    fn a_modified_image_waits_only_on_its_first_upload() {
+        let id = AssetId::<Image>::default();
+        let mut submitted = HashSet::default();
+        let mut queue = Queue::default();
+        for live in [false, true] {
+            let mut changes = ExtractedAssets::<GpuImage>::default();
+            let mut image = Image::default();
+            image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+            changes.extracted.push((id, image));
+            // Bevy includes every extracted ID in added, including modified ones.
+            changes.added.insert(id);
+            changes.modified.insert(id);
+            if live {
+                submitted.insert(id);
+            }
+            enqueue(&mut changes, &mut submitted, &mut queue, Item::Picture);
+            assert_eq!(!queue.is_empty(), !live);
+            assert_eq!(!changes.extracted.is_empty(), live);
+            assert_eq!(changes.added.contains(&id), live);
+            assert_eq!(changes.modified.contains(&id), live);
+            queue.clear();
         }
     }
 

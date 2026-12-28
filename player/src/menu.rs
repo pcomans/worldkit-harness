@@ -218,6 +218,7 @@ fn credits(mut commands: Commands) {
         "",
         "USGS 3D Elevation Program",
         "DataSF, Bureau of Urban Forestry",
+        "San Francisco Department of Emergency Management",
         "",
         "WorldKit artwork, CC BY 4.0",
         "Microsoft Rocketbox, MIT",

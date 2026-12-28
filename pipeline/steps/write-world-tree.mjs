@@ -15,7 +15,7 @@ export function writeWorldTree({
   layers: { seaBuilt },
   writer: { ALL_LEVELS, worldTiles, waterCandidates, statsRows, keptOffSides },
   nearTiles: { startQuarters },
-  objects: { treeModels, structures },
+  objects: { treeModels, structures, solids },
 }) {
   const { option, out, water, projection, gridCells, codes } = site;
   const meshed = performance.now();
@@ -92,7 +92,7 @@ export function writeWorldTree({
   const worldWritten = writeWorld({ ...output, tiles, block: option("block") != null });
   // The street objects' models, once, beside tileset.json: the game reads
   // the tiles' objects against it (docs/CHUNK_FORMAT.md, Street objects).
-  writeFileSync(join(out, "tiles", OBJECT_LIBRARY_FILE), `${JSON.stringify(objectLibrary(treeModels, structures))}\n`);
+  writeFileSync(join(out, "tiles", OBJECT_LIBRARY_FILE), `${JSON.stringify(objectLibrary(treeModels, structures, solids))}\n`);
   console.log(`world tree: ${worldWritten.tiles} tiles, ${worldWritten.subtrees} subtrees in ${join(out, "tiles")}; every shared side the same in both tiles; points kept off a side, T0 to T4: ${keptOffSides.join(", ")}`);
 
   return { meshed, worldWritten, output };

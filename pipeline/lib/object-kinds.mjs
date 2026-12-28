@@ -39,10 +39,11 @@ export const OBJECT_KINDS = Object.freeze([
     ],
   }),
   Object.freeze({
-    kind: "fire_hydrant", tags: [["emergency", "fire_hydrant"]], model: true, radius_m: 0.25, levels: [0], draw_m: 70, shadow: false,
+    kind: "fire_hydrant", tags: [["emergency", "fire_hydrant"]], model: true, radius_m: 0.25, levels: [0], draw_m: 100, shadow: false,
     variants: [
-      { name: "white", default: true, selected_by: "colour=white; the default" },
+      { name: "white", default: true, selected_by: "the place's hydrant list: low pressure; colour=white; the default" },
       { name: "ochre", selected_by: "the place's palette only" },
+      ...["blue", "red", "black"].map((top) => ({ name: `high_${top}`, selected_by: `the place's hydrant list: high pressure, its top ${top}` })),
     ],
   }),
   // Known kinds without a model yet: listed by kind and count (no_model).

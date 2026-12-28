@@ -508,6 +508,10 @@ one outside the place's squares fails the build; the step removes those of
 the place's squares it no longer writes). **Harness versions before the
 trees refuse a tree holding `trees.json`.**
 
+**The place's fire hydrants** (docs/CHUNK_FORMAT.md, Hydrants):
+`hydrants.json`, written by `pipeline/derive-hydrants.mjs` under the same rules.
+**Harness versions before the hydrant lists refuse a tree holding one.**
+
 **Suspects.** The suspect finder (`node pipeline/suspects.mjs`, run after
 a build) writes its own lists beside these: each cell's `suspects.json` and
 `suspects.md`, each square's `suspects-summary.json` and `.md`, the root's

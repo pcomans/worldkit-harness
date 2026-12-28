@@ -1,14 +1,14 @@
 // The files of a place a build is given (tools/main-build.mjs): the place's
 // folder, its world and the assets pin, at one commit of the places.
 //
-// Buildings and trees stand on the land and never change it. A building's
+// Buildings, trees and hydrants stand on the land and never change it. A building's
 // folder says something about that building alone, which stands in the cells
-// its coverage names (docs/WORLD.md, The folders); a tree list holds one
-// cell's trees, or one that stands on that cell's border. A block's build
+// its coverage names (docs/WORLD.md, The folders); a tree or hydrant list holds
+// one cell's, or one that stands on that cell's border. A block's build
 // holds its own cells and those round it, and is given those of the cells it
 // holds, no others: so an edit to one asks for the blocks that hold it to be
 // built again, and a rule that reads one farther off fails for want of it. Of
-// every tree list it is given all but the trees: without them it could not
+// every such list it is given all but what it lists: without them it could not
 // tell a tree the list lacks from a place with no list. The assets pin (models
 // and textures) and the recipe's object_palette and paint_shares say how they look. Every other
 // file is the land's, and given to every block: a bridge's or a road's may
@@ -21,8 +21,9 @@ import { posix } from "node:path";
 import { cellsRound } from "../../pipeline/lib/place-cells.mjs";
 import { createProjection } from "../../pipeline/lib/projection.mjs";
 import { createPlanLattice, parseTileId, tileId } from "../../pipeline/lib/quad-grid.mjs";
+import { CELL_CONTENTS } from "../../pipeline/lib/world-tree.mjs";
 
-const ON_LAND = /^(?:(?:(\d+)\/(\d+)\/(\d+)\/)?buildings\/[^/]+(?=\/)|selections\/[^/]+\/(\d+)\/(\d+)\/(\d+)\/trees\.json$)/u;
+const ON_LAND = /^(?:(?:(\d+)\/(\d+)\/(\d+)\/)?buildings\/[^/]+(?=\/)|selections\/[^/]+\/(\d+)\/(\d+)\/(\d+)\/(?:trees|hydrants)\.json$)/u;
 const ASSETS = "assets.lock.json";
 const digest = (files) => createHash("sha256").update(files.map(([path, blob]) => `${path}\0${blob}\n`).sort().join("")).digest("hex");
 
@@ -30,10 +31,10 @@ const digest = (files) => createHash("sha256").update(files.map(([path, blob]) =
  * repo's files for a build of `place` (its folder) at `commit`; block:
  * 14/<x>/<y>, or none for the whole place. Returns { shared: the digest of
  * the land's files, look: of what every block is given that the land is not,
- * onLand: { a building's folder or a tree list: { cells, sha256 } } of those
+ * onLand: { a building's folder or a cell's list: { cells, sha256 } } of those
  * the build is given, paths: what to take from the commit, without: the
- * folders under them it is not given, treeless: the lists it is given without
- * their trees }.
+ * folders under them it is not given, emptied: the lists it is given without
+ * what they list }.
  */
 export function placeFiles(repo, commit, place, block) {
   const git = (args, input) => execFileSync("git", args, { cwd: repo, input, maxBuffer: 256 << 20, stdio: ["pipe", "pipe", "pipe"] });
@@ -63,10 +64,10 @@ export function placeFiles(repo, commit, place, block) {
       folders.get(folder).files.push([path, blob]);
     }
   }
-  // Every coverage and tree list in one go: a place has thousands of buildings.
-  const isTrees = (folder) => folder.endsWith("trees.json");
-  const asked = [...folders].filter(([folder, { cell }]) => !cell || isTrees(folder)).map(([folder, { files }]) => {
-    if (isTrees(folder)) return [folder, files[0][1]];
+  // Every coverage and cell's list in one go: a place has thousands of buildings.
+  const listOf = (folder) => CELL_CONTENTS[posix.basename(folder)];
+  const asked = [...folders].filter(([folder, { cell }]) => !cell || listOf(folder)).map(([folder, { files }]) => {
+    if (listOf(folder)) return [folder, files[0][1]];
     const found = files.find(([path]) => path === `${folder}/coverage.json`);
     if (!found) throw new Error(`${folder}: no coverage.json: which cells does it cover? (docs/WORLD.md, The folders)`);
     return [folder, found[1]];
@@ -76,23 +77,23 @@ export function placeFiles(repo, commit, place, block) {
   for (let i = 0, at = 0; i < asked.length; i += 1) {
     const end = said.indexOf("\n", at), size = Number(said.toString("utf8", at, end).split(" ")[2]);
     const [folder] = asked[i], body = JSON.parse(said.toString("utf8", end + 1, end + 1 + size));
-    if (isTrees(folder)) {
-      const { trees: _t, digest: _d, ...rest } = body;
+    if (listOf(folder)) {
+      const { [listOf(folder)]: _, digest: _d, ...rest } = body;
       look.push([folder, JSON.stringify(rest)]);
     } else coverage.set(folder, body);
     at = end + 1 + size + 1;
   }
-  // The grid's lines are rounded to the millimetre: a tree on one may be drawn in the cell beside its list's.
+  // The grid's lines are rounded to the millimetre: what stands on one may be drawn in the cell beside its list's.
   const beside = (cell) => {
     const { x, y } = parseTileId(cell);
     return [-1, 0, 1].flatMap((j) => [-1, 0, 1].map((i) => tileId(16, (x + i + 2 ** 17) % 2 ** 17, y + j)));
   };
   const held = block ? new Set(cellsRound(block, createPlanLattice(createProjection(recipe.origin)))) : null;
-  const onLand = {}, without = [], treeless = [];
+  const onLand = {}, without = [], emptied = [];
   for (const [folder, { cell, files }] of folders) {
-    const cells = !cell ? coverage.get(folder) : isTrees(folder) ? beside(cell) : [cell];
-    if (held && !cells.some((c) => held.has(c))) (isTrees(folder) ? treeless : without).push(folder);
+    const cells = !cell ? coverage.get(folder) : listOf(folder) ? beside(cell) : [cell];
+    if (held && !cells.some((c) => held.has(c))) (listOf(folder) ? emptied : without).push(folder);
     else onLand[folder] = { cells, sha256: digest(files) };
   }
-  return { shared: digest(shared), look: digest(look), onLand, paths, without, treeless };
+  return { shared: digest(shared), look: digest(look), onLand, paths, without, emptied };
 }

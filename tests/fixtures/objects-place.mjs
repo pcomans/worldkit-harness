@@ -70,13 +70,13 @@ export const WAYS = [
   // A building over the two-way street's north edge (y 62 to 68; the ribbon to y 63).
   { id: 13, points: box(-75, 62, -70, 68), tags: { building: "yes" } },
 ];
-// Each object: its node id, plan point, tags, and what the build makes of it.
+// Each object: its node id, plan point, tags, and what the build makes of it (stands: where, if it is moved: a hydrant, to its curb).
 export const OBJECTS = [
   { id: 101, at: [20, 52.5], tags: { amenity: "bench" }, drawn: { kind: 1, variant: 0, heading: 180, flags: 3 } },
   { id: 102, at: [-20, 45], tags: { amenity: "bench", direction: "37", backrest: "no", material: "wood" }, drawn: { kind: 1, variant: 3, heading: 37, flags: 0 } },
   { id: 103, at: [-37, 80], tags: { amenity: "bench" }, drawn: { kind: 1, variant: 0, heading: 270, flags: 3 } },
   { id: 104, at: [37, 77], tags: { amenity: "bench" }, listed: "inside_building" },
-  { id: 105, at: [0, 59], tags: { emergency: "fire_hydrant" }, listed: "on_carriageway" },
+  { id: 105, at: [0, 59], tags: { emergency: "fire_hydrant" }, stands: [0, 56.45], drawn: { kind: 2, variant: 0, heading: 0, flags: 3 } },
   { id: 106, at: [10, 104.5], tags: { highway: "street_lamp", lamp_mount: "bent_mast" }, drawn: { kind: 0, variant: 0, heading: 0, flags: 1 } },
   { id: 107, at: [-20, 66], tags: { highway: "street_lamp", lamp_mount: "straight_mast" }, drawn: { kind: 0, variant: 0, heading: 180, flags: 3 } },
   { id: 108, at: [-50, 80], tags: { emergency: "fire_hydrant" }, listed: "on_water" },
@@ -86,12 +86,12 @@ export const OBJECTS = [
   { id: 112, at: [5, 30], tags: { man_made: "surveillance" } },
   { id: 113, at: [-0.5, 40], tags: { amenity: "bench" }, drawn: { kind: 1, variant: 0, heading: 0, flags: 3 }, cell: WEST_CELL },
   { id: 114, at: [0.5, 40], tags: { amenity: "bench" }, drawn: { kind: 1, variant: 0, heading: 0, flags: 3 }, cell: EAST_CELL },
-  { id: 115, at: [50, 64], tags: { emergency: "fire_hydrant" }, drawn: { kind: 2, variant: 0, heading: 0, flags: 3 } },
-  { id: 116, at: [80, 65], tags: { emergency: "fire_hydrant" }, drawn: { kind: 2, variant: 1, heading: 0, flags: 1 } },
+  { id: 115, at: [50, 64], tags: { emergency: "fire_hydrant" }, stands: [50, 63.55], drawn: { kind: 2, variant: 0, heading: 180, flags: 3 } },
+  { id: 116, at: [80, 65], tags: { emergency: "fire_hydrant" }, stands: [80, 63.55], drawn: { kind: 2, variant: 1, heading: 180, flags: 1 } },
   { id: 117, at: [80, 113.5], tags: { highway: "street_lamp" }, drawn: { kind: 0, variant: 1, heading: 180, flags: 1 } },
   { id: 118, at: [52, 66], tags: { amenity: "bench", backrest: "yes", material: "metal" }, drawn: { kind: 1, variant: 0, heading: 180, flags: 1 } },
   // In the building over the street's edge: both checks hold; the building is first.
-  { id: 119, at: [-72.5, 62.5], tags: { emergency: "fire_hydrant" }, listed: "inside_building" },
+  { id: 119, at: [-72.5, 62.5], tags: { highway: "street_lamp" }, listed: "inside_building" },
   // 0.5 m outside the pond: its disc reaches the water.
   { id: 120, at: [-39.5, 75], tags: { amenity: "bench" }, listed: "on_water" },
   // In the hollow under the water level, a dry pit: on its ground.
@@ -100,6 +100,8 @@ export const OBJECTS = [
   { id: 122, at: [-70, DRY_EDGE], tags: { amenity: "bench" }, drawn: { kind: 1, variant: 0, heading: 0, flags: 3 } },
   // On the steep hill (over 1 in 2 here): its level-0 and level-1 heights each its own tile's ground.
   { id: 123, at: [80, 30], tags: { highway: "street_lamp", lamp_mount: "bent_mast" }, drawn: { kind: 0, variant: 0, heading: 0, flags: 1 }, steep: true },
+  // In the roadway, as the map says: not moved to the curb.
+  { id: 124, at: [-30, 60.5], tags: { emergency: "fire_hydrant", "fire_hydrant:position": "lane" }, listed: "on_carriageway" },
 ];
 export const PALETTE = [{ name: "east-end", outline: box(70, 55, 95, 115).slice(0, -1), street_lamp: "L2", fire_hydrant: "ochre" }];
 

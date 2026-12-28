@@ -60,7 +60,7 @@ function nearestWithin(points, others) {
   });
 }
 
-const lonLat7 = ([lon, lat]) => [Number(lon.toFixed(7)), Number(lat.toFixed(7))];
+export const lonLat7 = ([lon, lat]) => [Number(lon.toFixed(7)), Number(lat.toFixed(7))];
 const byKey = (a, b) => (a.source_key < b.source_key ? -1 : a.source_key > b.source_key ? 1 : 0);
 
 /**
@@ -180,33 +180,36 @@ export function treePoints(mapTrees, treesRead, projection, inBuild) {
     const why = "the place has no tree list: derive the trees (node pipeline/derive-trees.mjs)";
     return { points: [], listed: mapTrees.map((f) => ({ id: f.source_key, plan: f.point, reason: "no_tree_list", why })), failures: treesRead?.failures ?? [], list: null };
   }
-  const failures = [...treesRead.failures];
-  const mapOf = new Map(mapTrees.map((f) => [f.source_key, f]));
-  const entries = [...treesRead.entries.values()];
+  const { found, failures, list } = fromList(mapTrees, treesRead, projection, inBuild, { word: "tree", step: "node pipeline/derive-trees.mjs" });
   const points = [];
   const listed = [];
-  for (const t of entries) {
-    const plan = projection.toPlan(t.at);
-    if (t.map_key != null) {
-      const f = mapOf.get(t.map_key);
-      if (!f) {
-        failures.push(`${t.file}: ${t.map_key} is no tree of the map now: derive the trees again (node pipeline/derive-trees.mjs)`);
-        continue;
-      }
-      const off = Math.hypot(f.point[0] - plan[0], f.point[1] - plan[1]);
-      if (off > MOVED_M) {
-        failures.push(`${t.file}: the map's tree ${t.map_key} stands ${round3(off)} m from where the list has it (the map moved it): derive the trees again (node pipeline/derive-trees.mjs)`);
-        continue;
-      }
-    }
-    if (t.flags.includes("stacked")) {
-      listed.push({ id: t.source_key, plan, reason: "position_unknown", why: `the inventory writes this tree at one spot with others (${t.inventory_id}): where each stands is not known` });
-      continue;
-    }
-    points.push(treePoint(t, plan));
+  for (const { entry: t, plan } of found) {
+    if (t.flags.includes("stacked")) listed.push({ id: t.source_key, plan, reason: "position_unknown", why: `the inventory writes this tree at one spot with others (${t.inventory_id}): where each stands is not known` });
+    else points.push(treePoint(t, plan));
   }
-  const inList = new Set(entries.map((t) => t.map_key).filter((k) => k != null));
-  const missing = mapTrees.filter((f) => !inList.has(f.source_key) && inBuild(f.point));
-  for (const f of missing) failures.push(`the map's tree ${f.source_key} (plan ${f.point.map(round3).join(", ")}) is not in the place's tree list (${treesRead.files.join(", ")}): derive the trees again (node pipeline/derive-trees.mjs)`);
-  return { points, listed, failures, list: { files: treesRead.files, survey: treesRead.survey, trees: entries.length } };
+  return { points, listed, failures, list: { files: list.files, survey: list.survey, trees: list.entries } };
+}
+
+/**
+ * A place's list of points (its trees, its hydrants: readDerivedFiles) held
+ * against the map's own now: `mapped` its points [{ source_key, point }],
+ * `word` what one is, `step` the command that derives the list. Returns {
+ * found: [{ entry, plan, feature (the map's, or undefined) }], failures (a
+ * mapped one the list lacks in a quarter built, one of the list's gone from the
+ * map or moved), list: { files, survey, entries } }.
+ */
+export function fromList(mapped, read, projection, inBuild, { word, step }) {
+  const failures = [...read.failures], found = [];
+  const again = `derive the ${word}s again (${step})`;
+  const mapOf = new Map(mapped.map((f) => [f.source_key, f]));
+  for (const entry of read.entries.values()) {
+    const plan = projection.toPlan(entry.at), feature = mapOf.get(entry.map_key);
+    const off = feature ? Math.hypot(feature.point[0] - plan[0], feature.point[1] - plan[1]) : 0;
+    if (entry.map_key != null && !feature) failures.push(`${entry.file}: ${entry.map_key} is no ${word} of the map now: ${again}`);
+    else if (off > MOVED_M) failures.push(`${entry.file}: the map's ${word} ${entry.map_key} stands ${round3(off)} m from where the list has it (the map moved it): ${again}`);
+    else found.push({ entry, plan, feature });
+  }
+  const inList = new Set([...read.entries.values()].map((t) => t.map_key));
+  for (const f of mapped) if (!inList.has(f.source_key) && inBuild(f.point)) failures.push(`the map's ${word} ${f.source_key} (plan ${f.point.map(round3).join(", ")}) is not in the place's ${word} list (${read.files.join(", ")}): ${again}`);
+  return { found, failures, list: { files: read.files, survey: read.survey, entries: read.entries.size } };
 }

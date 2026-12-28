@@ -16,7 +16,7 @@ import { test } from "node:test";
 
 import { blockIn, BUILD_ARGS, buildingCode, HEAP, dataDigest, inputKey, landKey, keepNewest, lockedBuild, lookup, mainBuild, readStore, toolchainNow } from "../tools/main-build.mjs";
 import { squarePath } from "../pipeline/lib/quad-grid.mjs";
-import { readGenerated, writeTreesFiles } from "../pipeline/lib/world-tree.mjs";
+import { readGenerated, writeDerivedFiles } from "../pipeline/lib/world-tree.mjs";
 import { pinOf } from "../tools/world-assets.mjs";
 import { ownEnv } from "./own-env.mjs";
 
@@ -194,12 +194,13 @@ test("a block (--block): passed to the build, in the key and the record; the loo
   }
 });
 
-// A made-up tree list as the derive step writes it.
-function treeList(square, trees, survey = "made up") {
-  using dir = mkdtempDisposableSync(join(tmpdir(), "trees-"));
-  writeTreesFiles(dir.path, [{ square, survey, trees }], { placeSquares: new Set() });
-  return readFileSync(join(dir.path, squarePath(square), "trees.json"), "utf8");
+// A made-up tree or hydrant list as its derive step writes it.
+function cellList(kind, square, entries, survey = "made up") {
+  using dir = mkdtempDisposableSync(join(tmpdir(), "list-"));
+  writeDerivedFiles(kind, dir.path, [{ square, survey, [kind]: entries }], { placeSquares: new Set() });
+  return readFileSync(join(dir.path, squarePath(square), `${kind}.json`), "utf8");
 }
+const treeList = (...list) => cellList("trees", ...list);
 
 test("an edit to a building or a tree asks for the blocks that hold it to be built again, no others: each is given those in its cells and those round it", async () => {
   // Blocks side by side, [13653, 11833] and the next but one; buildings by the cells they stand in.
@@ -209,7 +210,8 @@ test("an edit to a building or a tree asks for the blocks that hold it to be bui
   const [inNear, inRing, spanning, inFar] = [folder(cell(1), "w1"), folder(cell(4), "w2"), folder(`15/${2 * 13653 + 1}/${2 * 11833}`, "w3"), folder(cell(9), "w4")];
   const coverage = JSON.stringify([cell(2), cell(3)]);
   const trees = (square) => `made-up-place/world/selections/made-up-place/${square}/trees.json`;
-  const w = world({ ...Object.fromEntries([inNear, inRing, spanning, inFar].map((f) => [`${f}/look.json`, "{}"])), [`${spanning}/coverage.json`]: coverage, [trees(cell(5))]: treeList(cell(5), ["oak"]), [trees(cell(6))]: treeList(cell(6), ["elm"]), "made-up-place/world/wall-purposes.json": "{}" });
+  const hydrants = trees(cell(6)).replace("trees.json", "hydrants.json");
+  const w = world({ ...Object.fromEntries([inNear, inRing, spanning, inFar].map((f) => [`${f}/look.json`, "{}"])), [`${spanning}/coverage.json`]: coverage, [trees(cell(5))]: treeList(cell(5), ["oak"]), [trees(cell(6))]: treeList(cell(6), ["elm"]), [hydrants]: cellList("hydrants", cell(6), ["pillar"]), "made-up-place/world/wall-purposes.json": "{}" });
   try {
     const both = async () => [await w.run("ok", { block: near }), await w.run("ok", { block: far })];
     const first = await both();
@@ -224,9 +226,10 @@ test("an edit to a building or a tree asks for the blocks that hold it to be bui
     w.commit(w.placesUp, trees(cell(6)), treeList(cell(6), ["fir"]));
     const planted = await both();
     assert.deepEqual(planted.map((r) => r.state), ["reused", "built"]);
-    // Of the other lists a block gets all but the trees: that they are there, and of which survey.
+    // Of the other lists a block gets all but what they list: that they are there, and of which survey.
     const lists = (r) => [cell(5), cell(6)].map((c) => readGenerated(join(r.dir, "places", trees(c)))).map((l) => [l.survey, l.trees]);
     assert.deepEqual(planted.map(lists), [[["made up", ["oak"]], ["made up", []]], [["made up", []], ["made up", ["fir"]]]]);
+    assert.deepEqual(planted.map((r) => readGenerated(join(r.dir, "places", hydrants)).hydrants), [[], ["pillar"]]);
     w.commit(w.placesUp, trees(cell(6)), treeList(cell(6), ["fir"], "another"));
     assert.deepEqual((await both()).map((r) => r.state), ["built", "built"]);
     // Everything else is every block's.

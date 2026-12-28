@@ -417,7 +417,8 @@ position guessed),
 (the model's uniform size, positive: 1 for the harness's own models, a
 tree's from its trunk, docs/TREE_MODELS.md, Sizes) and `at`, the anchor in
 tile coordinates as a light's [east fraction u, height in metres, south
-fraction v], standing on the ground that level's mesh draws. The reader
+fraction v], standing on the ground that level's mesh draws, or on the
+sidewalk on it (docs/CHUNK_FORMAT.md, Street objects, Height). The reader
 turns the model -heading about +Y, scales it by `scale` in metres (not by
 the tile's frame) and places it at `at`; at level 0 it gives it the
 library's collision shape at that scale. The writer refuses an entry with

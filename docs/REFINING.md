@@ -69,6 +69,7 @@ measurement method changes. Each writes into the world tree.
 | [Roof forms](HEIGHTS.md#roof-shapes) | `node pipeline/derive-roof-shapes.mjs "$PLACE/place.json" "$CLOUD" --survey="$SURVEY"` | `roof-shapes.json` |
 | [Decks and ground beneath](DECKS.md) | `node pipeline/derive-decks.mjs "$PLACE/place.json" "$CLOUD" --survey="$SURVEY"` | `decks.json` |
 | [Trees](CHUNK_FORMAT.md#street-objects) | `node pipeline/derive-trees.mjs "$PLACE/place.json" --inventory="$TREES" --reader=datasf-street-trees` (the inventory optional) | `trees.json` |
+| [Hydrants](CHUNK_FORMAT.md#street-objects) | `node pipeline/derive-hydrants.mjs "$PLACE/place.json" --inventory="$HYDRANTS" --reader=sfdem-hydrants --tops="$TOPS"` | `hydrants.json` |
 
 `CLOUD` is the local point-cloud directory. `SURVEY` is the survey JSON
 with the acquisition date and vertical datum. See the

@@ -87,7 +87,7 @@ import { createHash } from "node:crypto";
 import { cacheRoot, ensureDownloads, snapshotData } from "../pipeline/lib/shared-cache.mjs";
 import { fileDigest as fileHash } from "../pipeline/lib/file-inventory.mjs";
 import { inventory } from "../pipeline/lib/file-inventory.mjs";
-import { emptyTrees } from "../pipeline/lib/world-tree.mjs";
+import { emptyList } from "../pipeline/lib/world-tree.mjs";
 import { tmpdir, totalmem } from "node:os";
 import { mkdtempDisposableSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -364,9 +364,9 @@ function keyed({ harness, harnessSha, placesSha, places, place, data, toolchain,
       data = snapshotData(downloads);
     }
   }
-  const { paths, without, treeless, ...files } = placeFiles(places, placesSha, place, block);
+  const { paths, without, emptied, ...files } = placeFiles(places, placesSha, place, block);
   const inputs = { harness: harnessSha, places: placesSha, place, ...files, data: dataDigest(data), toolchain, flags: buildFlags({ block, start }) };
-  return { inputs, key: inputKey(inputs), downloads, assets, paths, without, treeless };
+  return { inputs, key: inputKey(inputs), downloads, assets, paths, without, emptied };
 }
 
 /** The lookup (header): the line of the build of the current mains, or with
@@ -392,7 +392,7 @@ export function lookup({ harness = ROOT, places, place, data, store, block, star
 export async function mainBuild({ harness = ROOT, places, place, data, store, block, start, env = process.env, command, budgetMin, captureMeshes = false, say = console.log, keep = KEEP, toolchain = toolchainNow(), wallToolchain = wallEnvironment }) {
   if (captureMeshes && [process.env,env].some(vars=>Object.keys(vars).some(k=>/BLOB_READ_WRITE_TOKEN|VERCEL_OIDC_TOKEN|VERCEL_TOKEN/.test(k))))
     throw Error("The capture job must not receive upload credentials");
-  const { inputs, key, downloads, assets, paths, without, treeless } = keyed({ harness, env, wallToolchain, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, block, start });
+  const { inputs, key, downloads, assets, paths, without, emptied } = keyed({ harness, env, wallToolchain, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, block, start });
   if (captureMeshes) {
     if (!downloads || !assets) throw Error("Mesh capture requires pinned downloads and assets");
     if (existsSync(store) && readdirSync(store).length) throw Error("Mesh capture requires a fresh empty store. Refusing reuse.");
@@ -443,7 +443,7 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, bl
     archive(inputs.places, join(runDir, "places"), places, paths);
     for (const folder of without) rmSync(join(runDir, "places", folder), { recursive: true });
     try {
-      for (const list of treeless) emptyTrees(join(runDir, "places", list));
+      for (const list of emptied) emptyList(join(runDir, "places", list));
     } catch (e) {
       return fail(e.message);
     }

@@ -14,6 +14,11 @@ import { tileStage, triangulate } from "./tile-meshes.mjs";
 import { tileGlb } from "./tiles3d-write.mjs";
 import { checkedSurface } from "../walls/ground.mjs";
 
+// The colour of what the build inferred, how level a sidewalk's top is and how far from the ground at most (as the player's tile.rs).
+const INFERRED = [255, 128, 0];
+const LEVEL = 0.8;
+const WALK_M = 0.5;
+
 const fileOf = (dir, { L, x, y }) => join(dir, [L, x, y].join("-") + ".zst");
 
 /** Writes one tile of the land, and returns it. The boxes the wall fit read are left out. */
@@ -155,6 +160,21 @@ function partOf(part, triangles) {
   return { ...part, positions: Float64Array.from(positions), normals: Float64Array.from(normals), indices: Int32Array.from(indices) };
 }
 
+// The level tops of the sidewalks a stage lays on its ground (road-edges.mjs groundEdges), as groundUnder reads a mesh:
+// of its solids, the triangles in the colour of what the build inferred.
+function walksOf(stage) {
+  const vertices = [], triangles = [];
+  for (const { node, positions, normals, colors, indices } of stage.parts) {
+    if (node !== "pieces" || !colors) continue;
+    for (let t = 0; t < indices.length; t += 3) {
+      const corners = [indices[t], indices[t + 1], indices[t + 2]];
+      if (!corners.every((v) => normals[3 * v + 1] > LEVEL && INFERRED.every((c, k) => Math.abs(colors[4 * v + k] - c / 255) < 1e-3))) continue;
+      triangles.push({ key: "walk", corners: corners.map((v) => vertices.push({ point: [positions[3 * v] * 1000, -positions[3 * v + 2] * 1000], height: positions[3 * v + 1] }) - 1) });
+    }
+  }
+  return { vertices, triangles };
+}
+
 /** How much deeper than the ground at its trunk a tree stands on a slope
  * (metres it climbs to the metre): so that roots ROOTS_M long meet the ground
  * downhill too. Its model reaches ROOTS_DEEP_M below its own ground already. */
@@ -162,18 +182,22 @@ const ROOTS_M = 1.3, ROOTS_DEEP_M = 0.3, SUNK_MOST_M = 2;
 export const treeSunk = (slope) => Math.min(SUNK_MOST_M, Math.max(0, slope * ROOTS_M - ROOTS_DEEP_M));
 
 /** Where street objects ({ id, kind, at (plan metres), quarter, levels,
- * radius_m }) stand on the land in one level 1 tile, in their order: {
+ * radius_m, on_walk }) stand on the land in one level 1 tile, in their order: {
  * heights: [[tile id, height to a tenth of a millimetre]] by level, the finest
- * first; a tree on a steep slope deeper, treeSunk }, or { water: why } for one whose disc meets the sea its quarter
+ * first; on the sidewalk laid there, for one with on_walk, and a tree on a
+ * steep slope deeper, treeSunk }, or { water: why } for one whose disc meets the sea its quarter
  * draws. Only that quarter is read: the sea drawn past its side is not seen
  * (the sea past the place's land is: place-objects.mjs seaAt). */
 export function standObjects({ dir, tile, objects }) {
   const meshes = new Map();
   const mesh = (id) => {
-    if (!meshes.has(id)) meshes.set(id, checkedSurface(readLand(dir, parseTileId(id)).stage, { name: id }));
+    if (!meshes.has(id)) {
+      const { stage } = readLand(dir, parseTileId(id));
+      meshes.set(id, { ...checkedSurface(stage, { name: id }), walks: walksOf(stage) });
+    }
     return meshes.get(id);
   };
-  return objects.map(({ id, kind, at, quarter, levels, radius_m }) => {
+  return objects.map(({ id, kind, at, quarter, levels, radius_m, on_walk: onWalk }) => {
     const wet = keysInDisc(mesh(quarter), at, radius_m).find((key) => key.startsWith("sea"));
     if (wet) return { water: `the drawn water (${wet}) within ${radius_m} m of its anchor` };
     let sunk = null; // as deep at every level
@@ -182,7 +206,10 @@ export function standObjects({ dir, tile, objects }) {
       const under = groundUnder(mesh(name), at);
       if (!under) throw new Error(`street object ${id} (${kind}) at plan ${at.join(", ")}: no ground under it in tile ${name}`);
       sunk ??= kind === "tree" ? treeSunk(under.slope) : 0;
-      return [name, Math.round((under.height - sunk) * 10000) / 10000];
+      const { vertices, triangles } = mesh(name).walks;
+      const walks = onWalk ? triangles.map((t) => groundUnder({ vertices, triangles: [t] }, at)).filter((w) => w && Math.abs(w.height - under.height) < WALK_M) : [];
+      const height = Math.max(under.height, ...walks.map((w) => w.height));
+      return [name, Math.round((height - sunk) * 10000) / 10000];
     }) };
   });
 }

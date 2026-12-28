@@ -2,7 +2,7 @@
 // place of tests/fixtures/objects-place.mjs built, graded, twice. Every
 // mapped lamp, bench and hydrant drawn in the T0 tile of the quarter
 // holding its anchor (the lamps in its T1 tile too), at the mapped
-// position on the drawn ground, with its kind, variant, heading and
+// position (a hydrant at its curb) on the drawn ground, with its kind, variant, heading and
 // evidence flags; every refused one listed with its reason and map id; a
 // known kind without a model listed; an unknown point nowhere; no object
 // in a T2 to T4 tile; the library written; the same bytes from both builds.
@@ -88,9 +88,10 @@ test("street objects end to end: drawn where mapped on the drawn ground, listed 
   for (const o of OBJECTS.filter((x) => x.drawn)) {
     const id = `n${o.id}`;
     const record = drawn.get(id);
-    // Where the map puts it (its node as the map file holds it: within a centimetre of the fixture's plan point).
-    near(record.position[0], o.at[0], 0.01, `${id} x`);
-    near(record.position[2], -o.at[1], 0.01, `${id} z`);
+    // Where the map puts it (its node as the map file holds it: within a centimetre of the fixture's plan point), a hydrant at its curb.
+    const [east, north] = o.stands ?? o.at;
+    near(record.position[0], east, 0.01, `${id} x`);
+    near(record.position[2], -north, 0.01, `${id} z`);
     const [x, , z] = record.position;
     const plan = [x, -z];
     // In its quarter's T0 tile, on that tile's own ground (the drawn, graded ground) to the tiles'

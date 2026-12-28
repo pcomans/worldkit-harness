@@ -30,7 +30,7 @@ import { parseGlb } from "./glb-read.mjs";
 import { joinedKey } from "./join-blocks.mjs";
 import { PALETTE } from "./look-file.mjs";
 import { KIND_INDEX, objectKind } from "./object-kinds.mjs";
-import { OBJECT_LIBRARY_FILE, objectLibrary } from "./object-models.mjs";
+import { OBJECT_LIBRARY_FILE, objectLibrary, readSolids } from "./object-models.mjs";
 import { readOsmFeatures } from "./osm.mjs";
 import { openingPlan, readAsDrawn } from "./passages.mjs";
 import { loadPlace } from "./place.mjs";
@@ -238,7 +238,7 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
   }
   const looks = objectLooks(place, projection, join(out, "assets/trees"));
   const structures = readStructures(join(out, "assets"));
-  const library = `${JSON.stringify(objectLibrary(looks.treeModels, structures))}\n`;
+  const library = `${JSON.stringify(objectLibrary(looks.treeModels, structures, readSolids(join(out, "assets"))))}\n`;
   const before = json(join(from, "tiles", OBJECT_LIBRARY_FILE)), after = JSON.parse(library);
   refuseOtherKinds(before, after);
   refuseMovedLandmarks(before, after);

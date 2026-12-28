@@ -314,9 +314,10 @@ A build directory holds:
 
 ## Street objects
 
-The street lamps, benches and fire hydrants the map has are drawn at their
-mapped positions as our own low-polygon models in a San Francisco look; no
-rule places any object the map does not have, and nothing is moved. They are
+The street lamps, benches and fire hydrants of the map, and the trees and
+hydrants of the place's lists (Trees and Hydrants, below), are drawn as our own
+low-polygon models in a San Francisco look. No rule makes one up, and nothing
+is moved but a hydrant, to its curb. They are
 judged and placed once the land is finished
 ([place-objects.mjs](../pipeline/steps/place-objects.mjs)), so changing them
 never changes it, and written into its tiles (docs/TILES3D_FORMAT.md, Street
@@ -334,7 +335,7 @@ the harness's own models came first, the tree (Trees, below) last.
 |---|---|---|---|---|---|
 | `street_lamp` | `highway=street_lamp` | 0.25 m | T0, T1 | 320 m | `L1` galvanised bent mast (`lamp_mount=bent_mast`; the default), `L2` slate-blue pole with two lanterns (the palette only) |
 | `bench` | `amenity=bench` | 0.9 m | T0 | 100 m | `back_metal` (the default), `back_wood`, `backless_metal`, `backless_wood` (`backrest`, `material`), `concrete` (`material=concrete`) |
-| `fire_hydrant` | `emergency=fire_hydrant` | 0.25 m | T0 | 70 m | `white` (`colour=white`; the default), `ochre` (the palette only) |
+| `fire_hydrant` | `emergency=fire_hydrant` | 0.25 m | T0 | 100 m | `white` (low pressure in the place's hydrant list, `colour=white`; the default), `ochre` (the palette only), `high_blue`, `high_red`, `high_black` (high pressure in the list, by the colour of its top) |
 | `tree` | `natural=tree`, from the place's tree list, and planted by rule in mapped woods | 0.3 m | T0, T1 | 400 m | one per modelled species or named hybrid, `unknown` (no species, or one with no study; the default) |
 
 Listed by kind and count, no model yet: `waste_basket`,
@@ -359,7 +360,7 @@ listed with its reason and map id, not drawn:
 
 1. not in a full quarter of the build: ignored (as every feature outside);
 2. a kind without a model: `no_model`;
-3. `indoor=yes` or any `level` tag: `indoor`;
+3. `indoor=yes` or any `level` tag (but a hydrant's `level=0`): `indoor`;
 4. a drawn building (a map box or a building file): `inside_building`;
 5. the footprint of a hand-made piece with solids (the piece draws what
    stands there): `in_piece`. A piece of ground alone keeps the objects on it;
@@ -384,7 +385,9 @@ that reads heights would draw them, later. Structural pier footprints participat
 
 **Height**: the ground the tile draws under the anchor, read from that
 finished tile, its walls placed (land-tiles.mjs `standObjects`): at T0 the
-drawn, graded ground, at T1 its own ground (within its tolerance).
+drawn, graded ground, at T1 its own ground (within its tolerance). A lamp, a
+bench or a hydrant stands on the sidewalk the build lays on that ground, where
+there is one; a tree grows from the ground under it.
 A tree on ground steeper than 0.23 m to the metre stands deeper, 2 m at
 most, so that no root hangs in the air downhill: the roots of a big tree
 reach about 1.3 m from the trunk and 0.3 m down.
@@ -395,8 +398,8 @@ it): a `direction` tag in degrees or a compass point, measured; else, a
 guess by rule: a bench faces the nearest drawn road or path within 30 m,
 or water within 25 m (a water area, or the sea's edge) when that is
 nearer (the idea of MapNG's benchFacing.js, MIT); a lamp's arm points to
-the nearest vehicle road's centre line within 50 m; a hydrant has no rule
-and is drawn at 0. A guessed heading or form is drawn in normal colours,
+the nearest vehicle road's centre line within 50 m; a hydrant faces the street
+whose curb it stands at, else as a lamp does. A guessed heading or form is drawn in normal colours,
 the object listed as guessed in the build's data. A `direction`
 outside 0 to 360 or not a number or compass point is not read: the rule
 gives the heading and the tag is listed. A tag that selects no variant
@@ -406,8 +409,9 @@ drawn, its form a guess, the tag listed (`tags_not_read`).
 
 **The build's data** (`todo.json`): `objects`, every drawn object (map id,
 kind, variant, quarter and cell, world position, heading, where its
-heading and form come from, and its evidence: position measured, or a
-guess for a planted tree, height the drawn ground, heading and form measured, tag, palette or guess);
+heading and form come from, and its evidence: position measured, or a guess
+(flag 8) for a planted tree and for a hydrant moved to its curb, by `moved_m`, height
+the drawn ground, its sidewalk included, heading and form measured, tag, palette or guess);
 `objects_listed`, every one not drawn with its reason and why; and
 `objects_by_kind`, per kind the drawn count and the listed counts by
 reason; and `objects_tags_not_read`, every drawn object with a tag no rule
@@ -467,6 +471,49 @@ by the hash, its size a guess (`evidence.size` `guess`, flag 4). Its record
 in `todo.json` `objects` carries `tree`: its `dbh_cm`, `position_from`,
 `species_from` and `inventory_id`, and `model_from`; `tree_list` names the
 list read.
+
+**Hydrants.** A place can have a list of its fire hydrants, one
+`hydrants.json` per T2 cell of the world tree, which the build then places
+instead of the map's points. First the inventory is downloaded, once, then
+the derive step joins it to the map's (`emergency=fire_hydrant` points):
+
+    node tools/fetch-hydrants.mjs <reader> <file>
+    node pipeline/derive-hydrants.mjs <place.json> --inventory=<file> --reader=<reader> [--tops=<file>] [--world=<tree>]
+
+The reader (`pipeline/lib/hydrant-inventory.mjs`) names the publisher's map
+service, its layers and columns, which rows are no hydrant of the street, and how far
+its positions can be off; `sfdem-hydrants` reads San Francisco's two networks,
+published by its Department of Emergency Management. A mapped hydrant and a
+record within that distance are one hydrant, the pairs first that are nearest for
+how far off the record can be, each in one pair at most (one the map gives a
+blue, red or black `bonnet:colour` is no low-pressure record): it stands where the map has it, on the network the
+inventory says. The rest of both lists are hydrants of their own.
+
+A high-pressure hydrant's top has a colour: the map's `bonnet:colour`, else
+that of the first zone of the `--tops` file it is in (`evidence`, and `zones` of
+`top`, optional `outline` and optional `above_m`, the ground's height), its form then a
+guess. The colour is paint: each form is modelled once
+([studies/fire-hydrants](../studies/fire-hydrants/README.md)) and
+`object-models.mjs` `HYDRANTS` paints the variants.
+
+Each hydrant in the list: `source_key` (the map key, or `inventory:<id>`),
+`at`, `pressure` (`high`, `low`, or null for a mapped one no record matches),
+`top`, `top_from` (`map:bonnet:colour` or `zone`), `position_from`, `map_key`,
+`inventory_id` and `apart_m`. The file's `survey` and `sources`, and when a
+build refuses it, are as a tree list's; `sources.tops` holds the tops file. In
+`todo.json` a drawn one carries `hydrant`, and `hydrant_list` names the list
+read. A place without a list has the map's own hydrants: not every town
+publishes an inventory.
+
+A hydrant is put at the curb (`street-objects.mjs` `curbside`), on the side of
+the street it is on: its middle 0.55 m behind the drawn road's edge, at the
+nearest spot where none of the checks above holds, no other object stands and no
+other hydrant within 1 m. It moves 8 m at most, or 15 m for a
+low-pressure one only the inventory has. A service way's curb counts as 5 m
+farther than a street's; a motorway's and a track's never count. Where its side
+is a median (another street within 8 m behind it), it goes across the street. One with no such spot stays
+where it is, and the checks judge it there. So do one tagged
+`fire_hydrant:position` other than `sidewalk`, and one in a piece or on a deck.
 
 **Planted trees.** No source says where in a wood each tree stands, so a
 rule plants the areas drawn as `area_wood`
@@ -528,10 +575,9 @@ world](TREE_MODELS.md#new-trees-in-a-finished-world)). For the others, a
 wider model needs `radius_m` raised and the place rebuilt (the position
 checks read the radius), and its `collision` updated: the position
 checks' radius and the collision shape are two separate numbers, and
-neither follows the solid by itself. Each variant is made by a
-generator, checked at every build (within its kind's budget, closed and
+neither follows the solid by itself. Each variant is checked at every build (within its kind's budget, closed and
 facing outward) or the build stops naming it. Budgets: lamp 150 to 250
-triangles, bench 120 to 200, hydrant 80 to 150 (the floor for the default
+triangles, bench 120 to 200, hydrant 80 to 1,500 (the floor for the default
 variant only: a backless bench and a concrete block need fewer). The lamp
 draws the same model at T1: about 190 triangles is cheap at that range.
 

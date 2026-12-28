@@ -184,6 +184,7 @@ for (const { id, material, roughness } of [...SWATCHES.swatches, ...(SWATCHES.fi
   writeFileSync(join(dir, "texture.json"), JSON.stringify({ format: SWATCH_TEXTURE_FORMAT, version: 1, swatch: id, tile_m: 1, roughness_mean: roughness }));
   for (const map of SWATCH_MAPS) writeFileSync(join(dir, `${map}.png`), "made up");
 }
+cpSync(fileURLToPath(new URL("../assets/models/street-objects", import.meta.url)), join(ASSETS, "models/street-objects"), { recursive: true });
 mkdirSync(SELECTION, { recursive: true });
 // A wood beside the footway, whose trees a rule plants, with wide stairs through it.
 writeObjectsPlace(STREET, { ways: [...WAYS, { id: 14, points: [[-60, 12], [88, 12], [88, 46], [-60, 46], [-60, 12]], tags: { natural: "wood" } }, { id: 15, points: [[-30, 14], [-30, 44]], tags: { highway: "steps", width: "12" } }, ...BUILDINGS] });
