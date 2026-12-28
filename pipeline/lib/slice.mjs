@@ -852,8 +852,8 @@ function partitionBoundaries({ N, X0, Y0, PG: G, cells, words, owned, layerKeys 
   return out;
 }
 
-// The ground a mesh draws at a plan point (metres): { height, key } of its
-// first ground triangle holding the point (not the skirt or the sea past
+// The ground a mesh draws at a plan point (metres): { height, slope (metres
+// it climbs to the metre), key } of its first ground triangle holding the point (not the skirt or the sea past
 // the outline), the height interpolated in its plane; null where none
 // does. The street objects stand on it (land-tiles.mjs standObjects).
 export function groundUnder({ vertices, triangles }, p) {
@@ -864,7 +864,9 @@ export function groundUnder({ vertices, triangles }, p) {
     const u = ((b[0] - p[0]) * (c[1] - p[1]) - (b[1] - p[1]) * (c[0] - p[0])) / d;
     const v = ((c[0] - p[0]) * (a[1] - p[1]) - (c[1] - p[1]) * (a[0] - p[0])) / d;
     if (u < -1e-9 || v < -1e-9 || u + v > 1 + 1e-9) continue;
-    return { key, height: u * vertices[corners[0]].height + v * vertices[corners[1]].height + (1 - u - v) * vertices[corners[2]].height };
+    const [ha, hb, hc] = corners.map((i) => vertices[i].height);
+    const slope = Math.hypot((hb - ha) * (c[1] - a[1]) - (hc - ha) * (b[1] - a[1]), (hc - ha) * (b[0] - a[0]) - (hb - ha) * (c[0] - a[0])) / Math.abs(d);
+    return { key, slope, height: u * ha + v * hb + (1 - u - v) * hc };
   }
   return null;
 }

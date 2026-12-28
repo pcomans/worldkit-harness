@@ -44,6 +44,8 @@ pub struct StreetObject {
     pub kind: usize,
     pub variant: usize,
     pub model: usize,
+    /// What of it is a guess, a bit each (docs/CHUNK_FORMAT.md).
+    pub flags: u8,
     /// 65536ths of a turn clockwise from north.
     pub heading: u32,
     pub scale: f32,

@@ -15,9 +15,10 @@ import { round3 } from "./util.mjs";
 
 // The evidence flags of an object in the tile (docs/CHUNK_FORMAT.md, Tiles,
 // Objects): its heading from a rule (or none), and its form from the
-// default variant (no tag or palette entry chose it). Its position is
-// always the map's node and its height the drawn ground under it.
-export const FLAGS = Object.freeze({ heading_guess: 1, form_guess: 2, size_guess: 4 });
+// default variant (no tag or palette entry chose it). Its position is the
+// map's node, or a guess (a planted tree, planted-trees.mjs), and its height
+// the drawn ground under it.
+export const FLAGS = Object.freeze({ heading_guess: 1, form_guess: 2, size_guess: 4, position_guess: 8 });
 // How far a bench looks for a way to face, and for water (nearer than the
 // way); how far a lamp looks for a vehicle road to reach its arm over.
 export const BENCH_WAY_M = 30;
@@ -105,10 +106,11 @@ const bearing = (p, q) => {
   return Math.round((((deg % 360) + 360) % 360) * 10) / 10 % 360;
 };
 const rings = (shape) => shape.flatMap((polygon) => polygon.map((ring) => [...ring, ring[0]]));
+export const discNearBox = (p, r, box) => p[0] + r >= box.min_x && p[0] - r <= box.max_x && p[1] + r >= box.min_y && p[1] - r <= box.max_y;
 // Whether a disc (centre p, radius r) meets a multipolygon: p inside it, or
 // one of its rings nearer than r.
-function discMeets(p, r, shape, box = bounds(shape)) {
-  if (p[0] + r < box.min_x || p[0] - r > box.max_x || p[1] + r < box.min_y || p[1] - r > box.max_y) return false;
+export function discMeets(p, r, shape, box = bounds(shape)) {
+  if (!discNearBox(p, r, box)) return false;
   return pointInMultiPolygon(p, shape) || rings(shape).some((ring) => distanceToLine(p, ring) < r);
 }
 const metres = (d) => `${round3(Math.round(d * 10) / 10)} m`;
@@ -159,26 +161,31 @@ export function objectLooks(place, projection, dir) {
  * be chosen again in a finished world (update-world.mjs).
  */
 export function drawnAs(kind, p, world) {
-  const area = world.palette.find((a) => a.choices[kind.kind] != null && pointInMultiPolygon(p.at, a.shape));
-  const variant = chooseVariant(kind, p.tags, area ? area.choices[kind.kind] : null);
+  const area = p.planted ? null : world.palette.find((a) => a.choices[kind.kind] != null && pointInMultiPolygon(p.at, a.shape));
+  const variant = p.planted
+    ? { variant: p.planted.variant, index: kind.variants.findIndex((v) => v.name === p.planted.variant), form: "guess", why: "planted by rule in a mapped wood", not_read: [] }
+    : chooseVariant(kind, p.tags, area ? area.choices[kind.kind] : null);
   const heading = headingOf(kind, p.tags, p.at, world, p.id);
   // A tree's model: one of its variant's (docs/TREE_MODELS.md) by its trunk's size.
   let model = { index: 0, scale: 1, size: null, from: null };
   if (kind.kind === "tree") {
     const models = world.treeModels?.get(variant.variant);
     if (!models) throw new Error(`tree ${p.id}: no models of ${variant.variant} given (tree-models.mjs readTreeModels)`);
-    model = chooseTreeModel(models, p.tree?.dbh_cm ?? null, p.id, [...world.treeModels.values()].flat());
+    model = p.planted
+      ? { ...chooseTreeModel([models[p.planted.model]], null, p.id), index: p.planted.model, from: "one of those with room to stand, by its id" }
+      : chooseTreeModel(models, p.tree?.dbh_cm ?? null, p.id, [...world.treeModels.values()].flat());
   }
   const notRead = [...(p.tags.direction != null && readDirection(p.tags.direction) == null ? [`direction=${p.tags.direction}`] : []), ...variant.not_read];
-  const flags = (heading.guess ? FLAGS.heading_guess : 0) | (variant.form === "guess" ? FLAGS.form_guess : 0) | (model.size === "guess" ? FLAGS.size_guess : 0);
+  const flags = (heading.guess ? FLAGS.heading_guess : 0) | (variant.form === "guess" ? FLAGS.form_guess : 0) | (model.size === "guess" ? FLAGS.size_guess : 0) | (p.planted ? FLAGS.position_guess : 0);
   return {
     id: p.id, kind: kind.kind, kind_index: KIND_INDEX.get(kind.kind), variant: variant.variant, variant_index: variant.index, model_index: model.index, scale: model.scale,
     heading_deg: heading.deg, heading_from: heading.from, form_from: area && variant.form === "palette" ? `${variant.why} (area ${area.name})` : variant.why, flags,
     ...(model.from ? { model_from: model.from } : {}),
-    evidence: { position: "measured", height: "the drawn ground", heading: heading.guess ? "guess" : "measured", form: variant.form, ...(model.size ? { size: model.size } : {}) },
+    evidence: { position: p.planted ? "guess" : "measured", height: "the drawn ground", heading: heading.guess ? "guess" : "measured", form: variant.form, ...(model.size ? { size: model.size } : {}) },
     ...(notRead.length ? { tags_not_read: notRead } : {}),
     // A tree's size and where its position and species came from (the tree list).
     ...(p.tree ? { tree: p.tree } : {}),
+    ...(p.planted ? { wood: p.planted.wood } : {}),
   };
 }
 
@@ -268,7 +275,7 @@ export function judgeObjects(points, world) {
 }
 
 // Map ids in order: by type (n, w, r) then number; anything else (a tree
-// list's inventory:<id>) as text, before them.
+// list's inventory:<id>, a planted tree's square) as text.
 export function compareIds(a, b) {
   const [ma, mb] = [/^([nwr])(\d+)$/u.exec(a), /^([nwr])(\d+)$/u.exec(b)];
   if (ma && mb) return "nwr".indexOf(ma[1]) - "nwr".indexOf(mb[1]) || Number(ma[2]) - Number(mb[2]);

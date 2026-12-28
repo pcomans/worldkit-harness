@@ -333,7 +333,7 @@ the harness's own models came first, the tree (Trees, below) last.
 | `street_lamp` | `highway=street_lamp` | 0.25 m | T0, T1 | 320 m | `L1` galvanised bent mast (`lamp_mount=bent_mast`; the default), `L2` slate-blue pole with two lanterns (the palette only) |
 | `bench` | `amenity=bench` | 0.9 m | T0 | 100 m | `back_metal` (the default), `back_wood`, `backless_metal`, `backless_wood` (`backrest`, `material`), `concrete` (`material=concrete`) |
 | `fire_hydrant` | `emergency=fire_hydrant` | 0.25 m | T0 | 70 m | `white` (`colour=white`; the default), `ochre` (the palette only) |
-| `tree` | `natural=tree`, from the place's tree list only | 0.3 m | T0, T1 | 400 m | one per modelled species or named hybrid, `unknown` (no species, or one with no study; the default) |
+| `tree` | `natural=tree`, from the place's tree list, and planted by rule in mapped woods | 0.3 m | T0, T1 | 400 m | one per modelled species or named hybrid, `unknown` (no species, or one with no study; the default) |
 
 Listed by kind and count, no model yet: `waste_basket`,
 `bicycle_parking`, `bollard`, `drinking_water`, `picnic_table`,
@@ -383,6 +383,9 @@ that reads heights would draw them, later. Structural pier footprints participat
 **Height**: the ground the tile draws under the anchor, read from that
 finished tile, its walls placed (land-tiles.mjs `standObjects`): at T0 the
 drawn, graded ground, at T1 its own ground (within its tolerance).
+A tree on ground steeper than 0.23 m to the metre stands deeper, 2 m at
+most, so that no root hangs in the air downhill: the roots of a big tree
+reach about 1.3 m from the trunk and 0.3 m down.
 No ground there fails the build, naming the object.
 
 **Heading** (degrees clockwise from north; the model's front, -Z, faces
@@ -401,8 +404,8 @@ drawn, its form a guess, the tag listed (`tags_not_read`).
 
 **The build's data** (`todo.json`): `objects`, every drawn object (map id,
 kind, variant, quarter and cell, world position, heading, where its
-heading and form come from, and its evidence: position measured, height
-the drawn ground, heading and form measured, tag, palette or guess);
+heading and form come from, and its evidence: position measured, or a
+guess for a planted tree, height the drawn ground, heading and form measured, tag, palette or guess);
 `objects_listed`, every one not drawn with its reason and why; and
 `objects_by_kind`, per kind the drawn count and the listed counts by
 reason; and `objects_tags_not_read`, every drawn object with a tag no rule
@@ -462,6 +465,29 @@ by the hash, its size a guess (`evidence.size` `guess`, flag 4). Its record
 in `todo.json` `objects` carries `tree`: its `dbh_cm`, `position_from`,
 `species_from` and `inventory_id`, and `model_from`; `tree_list` names the
 list read.
+
+**Planted trees.** No source says where in a wood each tree stands, so a
+rule plants the areas drawn as `area_wood`
+([planted-trees.mjs](../pipeline/lib/planted-trees.mjs)). The plan is cut
+into squares of 11 m and each holds at most one tree, off its middle by a
+hash of the square. So the same wood always gets the same trees, and blocks
+built apart agree. That is 83 trees to the hectare: in 19 woods of one
+city a laser survey shows 57 to 113 tree tops to the hectare, 79 in the
+middle one.
+
+- **None** stands within 1.5 m of a building, road, path, flight of stairs,
+  deck or mapped wall or fence, within 4 m of a tree of the place's list or
+  another drawn object, where a smaller mapped area covers the wood, or
+  where any other object would be refused (above; only these are listed).
+- **Its kind** is drawn from the shares the place gives its woods
+  (docs/PLACE.md, `object_palette`, `wood`), of needle trees or broadleaved
+  ones alone where the wood's `leaf_type` says so. Where the place gives
+  none it is `unknown`.
+- **Its model** is one of its kind's by a hash. Beside a building it is one
+  whose crown has room, or no tree.
+
+Everything about it is a guess: `evidence.position` is `guess` (flag 8), its
+record names the `wood`, and the player's debug view draws it orange.
 
 **The library** (`tiles/library.json`, beside `tileset.json`, the one file
 the game reads the objects' models from; `pipeline/lib/object-models.mjs`),

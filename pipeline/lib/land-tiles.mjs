@@ -155,10 +155,16 @@ function partOf(part, triangles) {
   return { ...part, positions: Float64Array.from(positions), normals: Float64Array.from(normals), indices: Int32Array.from(indices) };
 }
 
+/** How much deeper than the ground at its trunk a tree stands on a slope
+ * (metres it climbs to the metre): so that roots ROOTS_M long meet the ground
+ * downhill too. Its model reaches ROOTS_DEEP_M below its own ground already. */
+const ROOTS_M = 1.3, ROOTS_DEEP_M = 0.3, SUNK_MOST_M = 2;
+export const treeSunk = (slope) => Math.min(SUNK_MOST_M, Math.max(0, slope * ROOTS_M - ROOTS_DEEP_M));
+
 /** Where street objects ({ id, kind, at (plan metres), quarter, levels,
  * radius_m }) stand on the land in one level 1 tile, in their order: {
  * heights: [[tile id, height to a tenth of a millimetre]] by level, the finest
- * first }, or { water: why } for one whose disc meets the sea its quarter
+ * first; a tree on a steep slope deeper, treeSunk }, or { water: why } for one whose disc meets the sea its quarter
  * draws. Only that quarter is read: the sea drawn past its side is not seen
  * (the sea past the place's land is: place-objects.mjs seaAt). */
 export function standObjects({ dir, tile, objects }) {
@@ -170,11 +176,13 @@ export function standObjects({ dir, tile, objects }) {
   return objects.map(({ id, kind, at, quarter, levels, radius_m }) => {
     const wet = keysInDisc(mesh(quarter), at, radius_m).find((key) => key.startsWith("sea"));
     if (wet) return { water: `the drawn water (${wet}) within ${radius_m} m of its anchor` };
+    let sunk = null; // as deep at every level
     return { heights: [...levels].sort().map((level) => {
       const name = level === 0 ? quarter : tileId(tile.L, tile.x, tile.y);
       const under = groundUnder(mesh(name), at);
       if (!under) throw new Error(`street object ${id} (${kind}) at plan ${at.join(", ")}: no ground under it in tile ${name}`);
-      return [name, Math.round(under.height * 10000) / 10000];
+      sunk ??= kind === "tree" ? treeSunk(under.slope) : 0;
+      return [name, Math.round((under.height - sunk) * 10000) / 10000];
     }) };
   });
 }

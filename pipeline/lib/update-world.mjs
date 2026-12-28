@@ -3,7 +3,10 @@
 // Where a tree stands and how it is turned come from the place's list and its
 // id, not from its kind: so a tree in a tile is found again in the list by its
 // spot and heading, and its kind, model and size are chosen again as the build
-// chooses them (street-objects.mjs drawnAs).
+// chooses them (street-objects.mjs drawnAs). A tree planted by rule
+// (planted-trees.mjs) keeps its kind and model, which its wood and its
+// neighbours gave it: with models of other crowns a build would choose again,
+// so that is refused.
 //
 // A building's design never changes the land. So a building that has a
 // landmark's model now takes the place of what was drawn of it, in the one
@@ -31,10 +34,11 @@ import { OBJECT_LIBRARY_FILE, objectLibrary } from "./object-models.mjs";
 import { readOsmFeatures } from "./osm.mjs";
 import { openingPlan, readAsDrawn } from "./passages.mjs";
 import { loadPlace } from "./place.mjs";
+import { squareTree } from "./planted-trees.mjs";
 import { createProjection } from "./projection.mjs";
 import { T_LEVELS, contentUri, gridX, tileAt, tileId } from "./quad-grid.mjs";
 import { replaceBuilding } from "./replace-building.mjs";
-import { drawnAs, headingUnits, objectLooks } from "./street-objects.mjs";
+import { FLAGS, drawnAs, headingUnits, objectLooks } from "./street-objects.mjs";
 import { LANDMARK, isLandmark, landmarkObject, readStructures, retainForLand } from "./structure-models.mjs";
 import { readSwatchLibrary, tileMaterials } from "./swatch-library.mjs";
 import { MATERIALS } from "./tile-meshes.mjs";
@@ -50,9 +54,11 @@ const modelOf = (buildingFile) => JSON.parse(buildingFile).model;
 
 /** What finds a tree's entry: (tile, the object in it) -> the same object as
  * its listed tree is drawn now. entries: the place's tree list; looks:
- * street-objects.mjs objectLooks. Refused: a tree no entry, or more than one,
- * stands for. */
-export function treeFinder(entries, projection, looks) {
+ * street-objects.mjs objectLooks; worn: the world's own library's variant of an
+ * object. Refused: a tree no entry, or more than one, stands for, and a planted
+ * one whose kind a build would choose its model from by other crowns. */
+export function treeFinder(entries, projection, looks, worn) {
+  const crowns = (models) => models.map((m) => m.crown_radius_m).join();
   const bySpot = new Map();
   for (const t of entries) {
     if (stacked(t)) continue; // never drawn
@@ -64,7 +70,13 @@ export function treeFinder(entries, projection, looks) {
   return ({ L, x, y }, object) => {
     const [west, south, east, north] = tileLinesMm(L, x, y, projection), [u, , v] = object.at;
     const spot = [west + u * (east - west), north - v * (north - south)].map(Math.round).join();
-    const found = (bySpot.get(spot) ?? []).map((p) => drawnAs(objectKind(p.tags), p, looks)).filter((o) => headingUnits(o.heading_deg) === object.heading);
+    const planted = () => {
+      const p = squareTree([west + u * (east - west), north - v * (north - south)].map((mm) => mm / 1000)), { name: variant, models } = worn(object);
+      if (p.at.map((n) => Math.round(n * 1000)).join() !== spot) throw new Error(`tile ${tileId(L, x, y)}: the rule plants no tree at ${spot} (plan mm), where the world has one: that needs a build`);
+      if (crowns(looks.treeModels.get(variant) ?? []) !== crowns(models)) throw new Error(`tile ${tileId(L, x, y)}: ${p.id} is a ${variant}, whose models are others in number or in the reach of their crowns than when the world was built: that needs a build`);
+      return [{ ...p, tags: { natural: "tree" }, planted: { variant, model: object.model } }];
+    };
+    const found = (object.flags & FLAGS.position_guess ? planted() : bySpot.get(spot) ?? []).map((p) => drawnAs(objectKind(p.tags), p, looks)).filter((o) => headingUnits(o.heading_deg) === object.heading);
     if (found.length !== 1) throw new Error(`tile ${tileId(L, x, y)}: ${found.length || "no"} trees of the place's list stand at ${spot} (plan mm) turned as the tree there: the world was built from another list`);
     const [{ variant_index: variant, model_index: model, flags, scale }] = found;
     return { ...object, variant, model, flags, scale };
@@ -237,8 +249,9 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
     tiles[name] = digest(bytes);
   };
   write(OBJECT_LIBRARY_FILE, library);
-  const find = treeFinder(lists.entries.values(), projection, looks);
-  const nameIn = ({ kinds }, { kind, variant }) => kinds.find((k) => k.index === kind).variants[variant].name;
+  const variantIn = ({ kinds }, { kind, variant }) => kinds.find((k) => k.index === kind).variants[variant];
+  const nameIn = (library, tree) => variantIn(library, tree).name;
+  const find = treeFinder(lists.entries.values(), projection, looks, (tree) => variantIn(before, tree));
   const changed = new Set();
   for (const name of Object.keys(tiles)) {
     const [, side, L, x, y] = /^([we])\/t\/(17|18)\/(\d+)\/(\d+)\.glb$/u.exec(name) ?? [];

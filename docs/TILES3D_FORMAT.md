@@ -411,7 +411,8 @@ a [landmark](STRUCTURE_MODELS.md#landmarks) at every level. Each entry
 has exactly `kind`, `variant` and `model` (whole numbers: the kind's index
 in the kind table, the variant's index and, for a tree, its model's index
 among the variant's in `library.json`; 0 for the harness's own models),
-`flags` (whole: 1 heading guessed, 2 form guessed, 4 size guessed),
+`flags` (whole: 1 heading guessed, 2 form guessed, 4 size guessed, 8
+position guessed),
 `heading` (65536ths of a turn clockwise from north, 0 to 65535), `scale`
 (the model's uniform size, positive: 1 for the harness's own models, a
 tree's from its trunk, docs/TREE_MODELS.md, Sizes) and `at`, the anchor in

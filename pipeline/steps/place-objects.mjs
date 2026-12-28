@@ -8,6 +8,7 @@ import { compareIds, headingUnits, judgeObjects, objectLooks } from "../lib/stre
 import { treePoints } from "../lib/derive-trees.mjs";
 import { round3 } from "../lib/util.mjs";
 import { readTrees } from "../lib/world-tree.mjs";
+import { plantWoods } from "../lib/planted-trees.mjs";
 
 /** Judges each street object against what the build draws, and stands it on
  * the finished land. Returns `objectsIn`: tile id -> its objects as the tile
@@ -17,7 +18,7 @@ export async function placeObjects({
   site: { structureFeatures, gridIdAt, assets, place, water, projection, clip, piers },
   world: { tree, pieces },
   layers: { features, areas, buildings, allBuildings },
-  plans: { tubeOpenings },
+  plans: { stairs, tubeOpenings },
   decks: { ownerAt, drawnDecks, drawnRoads },
 }) {
   // Every mapped point of a known kind in a full quarter (docs/CHUNK_FORMAT.md,
@@ -51,6 +52,19 @@ export async function placeObjects({
   const treesRead = tree ? readTrees(tree, place.id) : null;
   const trees = treePoints(features.filter((f) => f.point && f.tags.natural === "tree"), treesRead, projection, (p) => objectWorld.quarterAt(p) != null && pointInMultiPolygon(p, clip));
   const judged = judgeObjects([...features.filter((f) => f.point && f.tags.natural !== "tree").map((f) => ({ id: f.source_key, at: f.point, tags: f.tags })), ...trees.points], objectWorld);
+  // The woods' trees, which no source places (docs/CHUNK_FORMAT.md, Planted trees).
+  const planted = judgeObjects(plantWoods({
+    areas, within: bounds(clip), inBuild: (p) => objectWorld.quarterAt(p) != null && pointInMultiPolygon(p, clip),
+    buildings: objectWorld.buildings,
+    taken: [...objectWorld.pieces, ...objectWorld.openings, ...objectWorld.decks, ...stairs.map((s) => ({ shape: [s.footprint] })), ...drawnRoads.flatMap((r) => r.parts.map((shape) => ({ shape })))],
+    lines: features.filter((f) => f.line && f.tags.barrier).map((f) => f.line), standing: judged.drawn.map((o) => o.at), palette: objectWorld.palette, treeModels: objectWorld.treeModels,
+  }), objectWorld);
+  for (const what of ["drawn", "listed"]) judged[what].push(...planted[what]);
+  for (const { drawn, listed } of Object.values(planted.counts)) {
+    const count = (judged.counts.tree ??= { drawn: 0, listed: {} });
+    count.drawn += drawn;
+    for (const [why, n] of Object.entries(listed)) count.listed[why] = (count.listed[why] ?? 0) + n;
+  }
   const structures = readStructures(assets);
   const { placements } = placeStructures(structureFeatures, place.structures, structures);
   const structurePads = [];
@@ -126,6 +140,6 @@ export async function placeObjects({
   // A tag on a drawn object that no rule reads (a direction outside 0 to 360,
   // a colour no variant has): listed, never quietly overruled.
   const tagsNotRead = drawn.filter((o) => o.tags_not_read).map((o) => ({ id: o.id, kind: o.kind, tags: o.tags_not_read }));
-  console.log(`street objects (todo.json objects, objects_listed, objects_by_kind): ${drawn.length} drawn (${guessed("heading")} with a guessed heading, ${guessed("form")} a guessed form), ${judged.listed.length} listed, not drawn; ${tagsNotRead.length} with a tag not read (todo.json objects_tags_not_read): ${Object.entries(judged.counts).map(([kind, c]) => `${kind} ${c.drawn} drawn${Object.keys(c.listed).length ? ` (${Object.entries(c.listed).map(([why, n]) => `${n} ${why}`).join(", ")})` : ""}`).join("; ") || "none"}`);
+  console.log(`street objects (todo.json objects, objects_listed, objects_by_kind): ${drawn.length} drawn (${guessed("heading")} with a guessed heading, ${guessed("form")} a guessed form, ${guessed("position")} a guessed position), ${judged.listed.length} listed, not drawn; ${tagsNotRead.length} with a tag not read (todo.json objects_tags_not_read): ${Object.entries(judged.counts).map(([kind, c]) => `${kind} ${c.drawn} drawn${Object.keys(c.listed).length ? ` (${Object.entries(c.listed).map(([why, n]) => `${n} ${why}`).join(", ")})` : ""}`).join("; ") || "none"}`);
   return { structures, structurePads, objectsIn, drawn, listed: judged.listed, tagsNotRead, counts: judged.counts, treeModels: objectWorld.treeModels, treeListFailures: trees.failures, treeList: trees.list };
 }

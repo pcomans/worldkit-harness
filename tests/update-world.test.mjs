@@ -44,14 +44,14 @@ const commit = (repo, ...paths) => {
 };
 
 /** Models of every kind, `height` times as tall as they are thick. */
-function writeModels(height) {
+function writeModels(height, crown_radius_m = 2) {
   const variants = {};
   for (const { name } of OBJECT_KINDS.find((k) => k.kind === "tree").variants) {
     mkdirSync(join(ASSETS, "trees", name), { recursive: true });
     variants[name] = (name === "unknown" ? [null] : [12, 20, 45]).map((dbh_cm, i) => {
       const file = `${name}/${i}.glb`, bytes = `${name} ${i} ${height}`;
       writeFileSync(join(ASSETS, "trees", file), bytes);
-      return { file, bytes: bytes.length, sha256: digest(bytes), seed: dbh_cm && i, dbh_cm, height_m: dbh_cm ? height * Math.sqrt(dbh_cm) : 6, crown_radius_m: 2, trunk_radius_m: 0.2, bark_triangles: 1, cards: 1 };
+      return { file, bytes: bytes.length, sha256: digest(bytes), seed: dbh_cm && i, dbh_cm, height_m: dbh_cm ? height * Math.sqrt(dbh_cm) : 6, crown_radius_m, trunk_radius_m: 0.2, bark_triangles: 1, cards: 1 };
     });
   }
   writeFileSync(join(ASSETS, "trees/models.json"), JSON.stringify({ format: "world-harness/tree-models", version: 1, variants }));
@@ -185,11 +185,14 @@ for (const { id, material, roughness } of [...SWATCHES.swatches, ...(SWATCHES.fi
   for (const map of SWATCH_MAPS) writeFileSync(join(dir, `${map}.png`), "made up");
 }
 mkdirSync(SELECTION, { recursive: true });
-writeObjectsPlace(STREET, { ways: [...WAYS, ...BUILDINGS] });
+// A wood beside the footway, whose trees a rule plants, with wide stairs through it.
+writeObjectsPlace(STREET, { ways: [...WAYS, { id: 14, points: [[-60, 12], [88, 12], [88, 46], [-60, 46], [-60, 12]], tags: { natural: "wood" } }, { id: 15, points: [[-30, 14], [-30, 44]], tags: { highway: "steps", width: "12" } }, ...BUILDINGS] });
 {
   const place = readJson(join(STREET, "place.json"));
   assert.equal(PALETTE.length, 1);
   place.object_palette[0].tree = "olive";
+  const [west, south] = projection.toLonLat([-100, 0]), [east, north] = projection.toLonLat([100, 50]);
+  place.object_palette.push({ name: "woods", outline: [[west, south], [east, south], [east, north], [west, north]], wood: { ginkgo: 3, monterey_pine: 1 } });
   writeFileSync(join(STREET, "place.json"), JSON.stringify({ ...place, world: "world" }));
 }
 writeFileSync(join(SELECTION, "frame.json"), JSON.stringify({ format: "world-harness/world-frame", version: 1, place: "objects-test", origin: ORIGIN, note: "made up" }));
@@ -217,7 +220,17 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   const out = join(root, "updated");
   const said = updateWorld({ from: was, out, root: PLACES, world: now, assets: ASSETS, harness: "b".repeat(40) });
   assert.deepEqual(said.kinds.filter(([a, b]) => a !== b).sort(), [["unknown", "ginkgo", 1], ["unknown", "monterey_cypress", 1], ["unknown", "monterey_pine", 1]]);
-  assert.equal(said.trees, 7);
+  const planted = readJson(join(root, "now/todo.json")).objects.filter((o) => o.wood === "w14");
+  assert.ok(planted.length > 20 && planted.every((o) => o.evidence.position === "guess"), `${planted.length} planted`);
+  assert.deepEqual([...new Set(planted.map((o) => o.variant))].sort(), ["ginkgo", "monterey_pine"]);
+  // None on the stairs, nor beside a bench or lamp of the map.
+  assert.equal(readJson(join(root, "now/todo.json")).stairs?.length, 1);
+  const others = readJson(join(root, "now/todo.json")).objects.filter((o) => o.kind !== "tree");
+  for (const { id, position: [x, , z] } of planted) {
+    assert.ok(Math.abs(x + 30) >= 7.4 || -z < 12.6 || -z > 45.4, `${id} at ${x}, ${-z} is on the stairs`);
+    for (const { id: other, position: at } of others) assert.ok(Math.hypot(at[0] - x, at[2] - z) >= 4, `${id} is at ${other}`);
+  }
+  assert.equal(said.trees, 7 + planted.length);
   assert.deepEqual(said.left, []);
   assert.deepEqual(said.landmarks.sort(), ["w30", "w34", "w35", "w36"]);
   assert.deepEqual(inventory(join(out, "assets")), inventory(join(root, "now/assets")));
@@ -273,6 +286,12 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
     assert.throws(() => update(was), new RegExp(`trees.json: ${key} came, went or moved`));
   }
   writeList(NOW);
+  commit(PLACES);
+  // Models with other crowns: beside a house a build would plant other trees.
+  writeModels(3, 2.5);
+  commit(PLACES);
+  assert.throws(() => update(was), /planted:-?\d+,-?\d+ is a (?:ginkgo|monterey_pine), whose models are others/);
+  writeModels(3);
   commit(PLACES);
   // A world whose record does not name the list it was built from.
   writeList(NOW.with(4, [[20, 54.5], "Olea europaea", 44]));

@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { area, orient } from "../pipeline/lib/geometry.mjs";
 import { groundCheck, groundCheckFailures } from "../pipeline/lib/ground-check.mjs";
-import { painted, readLand, withBuildings, writeLand } from "../pipeline/lib/land-tiles.mjs";
+import { painted, readLand, standObjects, withBuildings, writeLand } from "../pipeline/lib/land-tiles.mjs";
 import { tileStage } from "../pipeline/lib/tile-meshes.mjs";
 import { checkedSurface } from "../pipeline/walls/ground.mjs";
 import { temporaryDir } from "./helpers.mjs";
@@ -15,11 +15,11 @@ const heightAt = (x, y) => 5 + x / 10 - y / 20;
 const square = (w, s, e, n) => [[[[w, s], [e, s], [e, n], [w, n]]]];
 const drawn = (buildings, ground) => tileStage({ palette: [], vertices: [], triangles: [], barriers: [], pieces: [], decks: [], objects: [], ...ground, buildings }, { level: 0, rect, skirt_m: 0.55, name: "made up" });
 
-function land(buildings = []) {
+function land(buildings = [], heightOf = heightAt) {
   const vertices = [], triangles = [];
   for (const [w, e, key] of [[0, 40, "terrain"], [40, 50, "road:residential"], [50, 100, "terrain"]]) {
     const base = vertices.length;
-    for (const [x, y] of [[w, 0], [e, 0], [e, 100], [w, 100]]) vertices.push({ point: [x * 1000, y * 1000], height: heightAt(x, y) });
+    for (const [x, y] of [[w, 0], [e, 0], [e, 100], [w, 100]]) vertices.push({ point: [x * 1000, y * 1000], height: heightOf(x, y) });
     triangles.push({ key, corners: [base, base + 1, base + 2] }, { key, corners: [base, base + 2, base + 3] });
   }
   return drawn(buildings, { palette: [{ key: "terrain", material: "terrain" }, { key: "road:residential", material: "road_vehicle" }], vertices, triangles });
@@ -99,4 +99,17 @@ test("the land forgets the boxes its walls were fitted against, and takes the re
   assert.deepEqual(bare, { ...land(), buildings: 0 });
   assert.deepEqual(withBuildings(bare, rect, { buildings: [box(30)], pieces: [], objects: [], pads: [] }), land([box(30)]));
   assert.equal(withBuildings(bare, rect, { buildings: [], pieces: [], objects: [], pads: [] }), bare);
+});
+
+test("a tree on a steep slope stands deep enough for its roots to meet the ground downhill, nothing else does", () => {
+  // The slope's climb to the metre -> how much deeper: its roots reach 1.3 m from the trunk and 0.3 m down.
+  for (const [climb, sunk] of [[0.2, 0], [1, 1], [3, 2]]) {
+    const dir = temporaryDir();
+    const quarter = "18/83882/186123", [L, x, y] = quarter.split("/").map(Number), heightOf = (e) => 5 + e * climb;
+    writeLand(dir, { opts: { L, x, y }, stage: land([], heightOf), barriers: [] });
+    const object = { id: "n1", at: [20, 30], quarter, levels: [0], radius_m: 0.3 };
+    const [tree, lamp] = standObjects({ dir, tile: { L: 17, x: x >> 1, y: y >> 1 }, objects: [{ ...object, kind: "tree" }, { ...object, kind: "street_lamp" }] }).map(({ heights }) => heights[0][1]);
+    assert.ok(Math.abs(lamp - heightOf(20)) < 1e-3, `a lamp at ${lamp} m on a slope of ${climb}`);
+    assert.ok(Math.abs(lamp - tree - sunk) < 1e-3, `a tree at ${tree} m, a lamp at ${lamp} m on a slope of ${climb}`);
+  }
 });

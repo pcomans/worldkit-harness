@@ -463,7 +463,7 @@ fn debug(mut commands: Commands) {
         &mut commands,
         panel,
         "False colors",
-        "Marks unknown trees and guessed ground. Reloads the world around you.",
+        "Marks unknown and guessed trees, and guessed ground. Reloads the world around you.",
         &[
             ("Off", Does::Debug(|d| d.unknown = false)),
             ("On", Does::Debug(|d| d.unknown = true)),

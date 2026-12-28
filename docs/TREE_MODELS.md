@@ -116,6 +116,9 @@ build gives. Only these files change:
 - `tiles/library.json`
 - `assets/trees/`
 
+A tree planted by rule in a wood is in no list: it keeps its kind and the
+number of its model, and gets that model as it is now.
+
 The same command puts [new landmarks](STRUCTURE_MODELS.md#a-landmark-in-a-finished-world)
 in. Ground, all other buildings and all other assets stay as they were built.
 Where the places repository has newer ones, the command names them at the end:
@@ -129,6 +132,9 @@ It stops, naming the reason, at what only a build can answer:
 
 - A tree was added, taken out or moved: the build decides which of those are
   drawn and how high they stand.
+- A planted tree's kind has more or fewer models than when the world was
+  built, or one whose crown reaches further or less: a build may give the
+  tree another.
 - Another kind of street object differs from the world's, or how far off
   trees are drawn and how much room they need.
 - The world's tiles are of another format than this checkout writes. Run the

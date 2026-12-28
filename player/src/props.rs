@@ -159,6 +159,9 @@ const DRAWN: RenderAssetUsages = RenderAssetUsages::RENDER_WORLD;
 /// What a tree of unknown kind looks like in play: plain, green and close to the stand-in's height.
 const GENERIC: &str = "brisbane_box/";
 
+/// The bit of an object's flags that says its place is a guess (docs/TILES3D_FORMAT.md).
+const PLACE_GUESSED: u8 = 8;
+
 #[derive(Resource, Default)]
 pub struct Props(
     HashMap<(usize, usize, usize), Source>,
@@ -176,6 +179,8 @@ pub struct Props(
     /// By touch, the one size that stands for all of its species: 145 models take more memory than a
     /// phone gives a page.
     HashMap<(usize, usize), usize>,
+    /// In false colours: the orange of a tree that stands where a rule planted it.
+    Option<Handle<StandardMaterial>>,
 );
 
 /// Fills in a tree when its file arrives. The parts are taken out of the file, and the file let go:
@@ -449,6 +454,13 @@ impl Props {
             ))
         };
         let (plain_bark, plain_green) = (plain("bark", 0.32, 0.27, 0.22), plain("grass", 0.27, 0.38, 0.17));
+        let [r, g, b] = crate::tile::INFERRED;
+        let orange = show_unknown.then(|| {
+            materials.add(StandardMaterial {
+                base_color: Color::linear_rgb(r, g, b),
+                ..default()
+            })
+        });
         let far_bark = finishes.tint("bark", StandardMaterial::default());
         let mut out = HashMap::default();
         let mut generic = Vec::new();
@@ -577,6 +589,7 @@ impl Props {
             show_unknown,
             reaches,
             one_size,
+            orange,
         ))
     }
 
@@ -692,13 +705,15 @@ impl Props {
                     bark,
                     stem,
                     crowns,
-                    colours: [brown, leaves, trunk],
+                    colours,
                     known: _,
                     height_m: _,
                     draw_m,
                     shadow,
                     collision,
                 } => {
+                    let guessed = self.7.as_ref().filter(|_| o.flags & PLACE_GUESSED != 0);
+                    let [brown, leaves, trunk] = colours.each_ref().map(|own| guessed.unwrap_or(own));
                     if !*asked {
                         *asked = true;
                         self.2.push((key, server.load(file.clone()), None));

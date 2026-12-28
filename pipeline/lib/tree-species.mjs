@@ -58,7 +58,7 @@ const streetTrees = [
   ["brush_cherry", "syzygium paniculatum"],
   ["japanese_maple", "acer palmatum"],
   ["blue_gum", "eucalyptus globulus"],
-].map(([variant, ...taxa]) => ({ variant, study: "studies/street-trees", taxa }));
+].map(([variant, ...taxa]) => ({ variant, study: "studies/street-trees", taxa, ...(variant === "chinese_juniper" ? { needles: true } : {}) }));
 
 export const TREE_ASSETS = Object.freeze([
   { variant: "london_plane", study: "studies/london-plane", taxa: ["platanus x hispanica", "platanus x acerifolia", "platanus hispanica", "platanus acerifolia"] },
@@ -70,8 +70,8 @@ export const TREE_ASSETS = Object.freeze([
   { variant: "southern_magnolia", study: "studies/southern-magnolia", taxa: ["magnolia grandiflora"] },
   { variant: "swamp_myrtle", study: "studies/swamp-myrtle", taxa: ["tristaniopsis laurina"] },
   { variant: "blackwood_acacia", study: "studies/blackwood-acacia", taxa: ["acacia melanoxylon"] },
-  { variant: "monterey_pine", study: "studies/monterey-pine", taxa: ["pinus radiata"] },
-  { variant: "monterey_cypress", study: "studies/monterey-cypress", taxa: ["cupressus macrocarpa", "hesperocyparis macrocarpa"] },
+  { variant: "monterey_pine", needles: true, study: "studies/monterey-pine", taxa: ["pinus radiata"] },
+  { variant: "monterey_cypress", needles: true, study: "studies/monterey-cypress", taxa: ["cupressus macrocarpa", "hesperocyparis macrocarpa"] },
   ...streetTrees,
 ].map((a) => Object.freeze({ ...a, taxa: Object.freeze(a.taxa) })));
 

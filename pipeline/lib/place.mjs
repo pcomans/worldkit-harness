@@ -204,6 +204,11 @@ function checkPlace(place, files) {
       const kinds = Object.keys(area).filter((key) => key !== "name" && key !== "outline");
       invariant(kinds.length > 0, `${label} names no kind's variant`);
       for (const key of kinds) {
+        if (key === "wood") {
+          const variants = OBJECT_KINDS.find((k) => k.kind === "tree").variants.map((v) => v.name), shares = Object.entries(area.wood ?? {});
+          invariant(shares.length > 0 && shares.every(([variant, share]) => variants.includes(variant) && Number.isFinite(share) && share > 0), `${label}.wood must give kinds of tree their shares, each a number above 0: { "<one of ${variants.join(", ")}>": 3, ... }`);
+          continue;
+        }
         const kind = OBJECT_KINDS.find((k) => k.kind === key && k.model);
         invariant(kind, `${label}.${key} is not a street object's kind with a model (${OBJECT_KINDS.filter((k) => k.model).map((k) => k.kind).join(", ")})`);
         invariant(kind.variants.some((v) => v.name === area[key]), `${label}.${key} "${area[key]}" is not one of its variants (${kind.variants.map((v) => v.name).join(", ")})`);

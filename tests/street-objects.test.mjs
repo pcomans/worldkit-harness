@@ -227,6 +227,7 @@ test("the place's palette (docs/PLACE.md, object_palette): read; refused naming 
   const ring = [[-30, 40], [-29.999, 40], [-29.999, 40.001]];
   const check = (palette) => validatePlace({ ...base, object_palette: palette }, { files: false });
   check([{ name: "a", outline: ring, street_lamp: "L2", fire_hydrant: "ochre" }]);
+  check([{ name: "a", outline: ring, wood: { blue_gum: 15.9, monterey_pine: 8.4 } }]);
   for (const [palette, why] of [
     [[{ name: "a", outline: ring, lamp: "L2" }], /object_palette\[0\]\.lamp is not a street object's kind with a model/u],
     [[{ name: "a", outline: ring, waste_basket: "x" }], /object_palette\[0\]\.waste_basket is not a street object's kind with a model/u],
@@ -234,6 +235,7 @@ test("the place's palette (docs/PLACE.md, object_palette): read; refused naming 
     [[{ name: "a", outline: ring, street_lamp: "L2" }, { name: "a", outline: ring, fire_hydrant: "white" }], /object_palette\[1\]\.name "a" is used twice/u],
     [[{ name: "a", outline: ring }], /object_palette\[0\] names no kind's variant/u],
     [[], /object_palette must be a non-empty array/u],
+    ...[{ made_up: 1 }, { blue_gum: 0 }, {}, null].map((wood) => [[{ name: "a", outline: ring, wood }], /object_palette\[0\]\.wood must give kinds of tree their shares/u]),
   ]) assert.throws(() => check(palette), why);
 });
 

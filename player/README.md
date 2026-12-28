@@ -113,7 +113,7 @@ Esc, then Debug, shows what helps to find faults in the world. In the browser,
 | Camera command (`camera`) | Where the camera is, as `--at` takes it (`?at=` in the browser). With `--shot` it takes this view again; without, you start there on foot |
 | Tile outlines (`tiles`, L) | The tiles drawn now, a color for each level |
 | Highlight holes (`holes`, P) | Bright green where the ground is missing |
-| False colors (`unknown`) | A plain ball for trees of unknown species, and orange for ground the build guessed |
+| False colors (`unknown`) | A plain ball for trees of unknown species, and orange for trees and ground the build guessed |
 | Level of detail | [How far away things are drawn how finely](#level-of-detail) |
 | Open this view in | Street View or Google Earth, in the web browser |
 
