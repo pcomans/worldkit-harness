@@ -606,6 +606,10 @@ every wall (`ground-hits.mjs`) and leaves out the building's own
 (`ground-at-buildings.mjs`): those up to 2.5 m outside a wall, on a surface
 that goes on inside at the same height, ends in a step, and hardly goes on past those 2.5 m
 (at most 15 % of the hits there are as high), with what is left of that surface's edge.
+Not where that surface is a terrace a wall holds up: the hit lies no more than 12 m, along hits at the same height, from an
+edge of it 3 to 5 m out that runs on for 4 m or more without coming within those 2.5 m. No outline is off by so much, and the edge of
+most landings before a door is shorter.
+So a terrace is ground where it narrows too.
 That floor is looked for up to 8 m round the hit. Where the laser hit next to nothing of it, as under most
 towers, a strip at the wall counts too if it is level (four in five of its hits within 0.2 m) and stands over open, even ground
 (20 hits or more, within 1.5 m of each other), and hardly any ground within 8 m lies as high (5 % of the hits): a podium on a street,
@@ -618,7 +622,9 @@ passage or a cliff at a wall is real where the laser hit it, and holding the
 ground at a wall to a plane through the ground farther out buried or flattened them.
 
 What this does not know. A surface no more than 2.5 m wide between a wall and a drop, level with
-the building's own floor, is taken for the building's even where it is a real terrace.
+the building's own floor, is taken for the building's even where it is a real terrace, where it is that narrow for over 12 m from its wider part, or nowhere 3 m wide.
+A deck level with a real terrace it meets, with a landing whose edge past those 2.5 m spans about 4 m, or with a wide ramp
+that falls gently, is taken for ground up to 12 m on. So is a deck 2.5 to 3 m wide with any landing that reaches farther out.
 So is a level ledge that narrow over a flat street, where nothing was hit inside.
 A ledge that narrow at another height than the floor stays, and is drawn as steep ground.
 Under a deck, a dense hedge or a roof's edge the laser hit nothing, and the

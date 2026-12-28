@@ -49,6 +49,14 @@ const WIDE = 0.05;
 // Nor does the strip, followed from hit to hit (this far apart, this much up or down) for so many metres, lead out past
 // the outline's error: a narrow footpath over a street does.
 const HIT_M = 1, RISE_M = 0.2, FOLLOW_M = 12;
+// A surface level with the floor is a terrace, not the building's, where its edge lies this far out, past any outline's error,
+const TERRACE_M = 3;
+// and runs on for so many metres, never as near as an outline is off by: the edge of a landing before a door does not.
+const RUN_M = 4;
+// Hits are taken in order of their way from an edge, so much at a time.
+const RING_M = 0.1;
+// Whether an edge runs on is asked once for the hits of a square this wide.
+const SQUARE_M = 0.5;
 // A surface known for a building's is its own this far on.
 const SPREAD_M = 1.5;
 // A surface ends where a lower one lies this near.
@@ -59,7 +67,7 @@ const MARGIN_M = 1.5;
 const AGREE_M = 0.2;
 
 // A building that is gone: the ground on its site is drawn between that at its walls, one height a metre of wall. They count by the inverse square of their distance, less from the first of these on, not at all from the second.
-const FADE_M = 60, SITE_M = 98;
+const FADE_M = 80, SITE_M = 92;
 // Then each pixel drawn settles to the mean of the four beside it, over and over, as often as pixels fit in this:
 // the site meets the ground round it without a seam, and nothing farther than this from a pixel counts.
 const SETTLE_M = 10;
@@ -72,7 +80,7 @@ const STOOD = 0.5;
 const GONE = ["demolished", "razed", "removed", "destroyed", "was"].map((state) => `${state}:building`);
 
 // From a pixel to a hit, along that hit's surface to what tells whose it is, and from there to a wall.
-export const AT_BUILDINGS_REACH_M = AT_BUILDINGS.from_m + MARGIN_M + SPREAD_M + Math.max(AT_BUILDINGS.floor_m, FOLLOW_M) + END_M + AT_BUILDINGS.from_m;
+export const AT_BUILDINGS_REACH_M = AT_BUILDINGS.from_m + MARGIN_M + SPREAD_M + Math.max(AT_BUILDINGS.floor_m, FOLLOW_M + SQUARE_M + RUN_M + END_M) + END_M + AT_BUILDINGS.from_m;
 // From a pixel of a gone building's site over those it settles with to a wall and a hit, and from there as above: the first from_m of that is here from a hit to those beyond a light well.
 const SITE_REACH_M = SETTLE_M + SITE_M + AT_BUILDINGS.from_m + AT_BUILDINGS_REACH_M;
 
@@ -205,6 +213,56 @@ export function hitIndex(hits, kept) {
 }
 
 /**
+ * The hits on terraces, also where one is no wider than an outline is off by:
+ * those no more than FOLLOW_M, along hits at one height, from an edge
+ * TERRACE_M out that runs on for RUN_M. The shortest way counts, so
+ * the hits' order does not matter.
+ */
+function terraces(hits, off, index, all) {
+  const { outline_m, same_m, steepest } = AT_BUILDINGS, z = (k) => hits[3 * k + 2], spot = (k) => [hits[3 * k], hits[3 * k + 1]];
+  const some = (of, k, r, test) => { let is = false; of.near(...spot(k), r, (q, d) => { is ||= test(q, d); }); return is; };
+  const out = all.filter((k) => off[k] > outline_m), beyond = hitIndex(hits, out);
+  const edges = out.filter((k) => some(beyond, k, END_M, (q, d) => off[q] > off[k] && z(k) - z(q) > same_m + steepest * d)), edge = hitIndex(hits, edges);
+  // Followed from edge hit to edge hit: two short edges that face each other are not one. Asked once for the hits of a square.
+  const runsOn = ({ x, y, h, near }) => {
+    const seen = new Set(near);
+    for (const p of seen) {
+      let far = false;
+      edge.near(...spot(p), HIT_M, (q) => {
+        const metres = Math.hypot(hits[3 * q] - x, hits[3 * q + 1] - y);
+        if (metres > RUN_M + END_M || Math.abs(z(q) - h) > same_m) return;
+        seen.add(q);
+        far ||= metres >= RUN_M;
+      });
+      if (far) return true;
+    }
+    return false;
+  };
+  const squares = new Map(), levels = new Map(), found = new Set();
+  // Farther out, an edge is a street's or a hill's as well.
+  for (const k of edges) if (off[k] > TERRACE_M && off[k] <= TERRACE_M + END_M) {
+    const [i, j, level] = [hits[3 * k] / SQUARE_M, hits[3 * k + 1] / SQUARE_M, z(k) / same_m].map(Math.round), key = `${i},${j},${level}`;
+    if (!squares.has(key)) squares.set(key, { x: i * SQUARE_M, y: j * SQUARE_M, h: level * same_m, level, near: [] });
+    squares.get(key).near.push(k);
+  }
+  for (const square of squares.values()) if (runsOn(square)) levels.set(square.level, [...(levels.get(square.level) ?? []), ...square.near]);
+  for (const [level, starts] of levels) {
+    // Nearest first, in rings: a hit whose way gets shorter moves to its new ring, or to the end of this one.
+    const way = new Map(starts.map((k) => [k, 0])), ring = (metres) => Math.floor(metres / RING_M), rings = Array.from({ length: ring(FOLLOW_M) + 1 }, () => new Set());
+    for (const k of starts) rings[0].add(k);
+    for (const here of rings) for (const p of here) index.near(...spot(p), HIT_M, (q, d) => {
+      const metres = way.get(p) + d, before = way.get(q);
+      if (off[q] <= 0 || metres > FOLLOW_M || metres >= before || Math.abs(z(q) - z(p)) > RISE_M || Math.abs(z(q) - level * same_m) > same_m) return;
+      if (before != null) rings[ring(before)].delete(q);
+      way.set(q, metres);
+      rings[ring(metres)].add(q);
+    });
+    for (const k of way.keys()) found.add(k);
+  }
+  return found;
+}
+
+/**
  * Parts the ground hits round some buildings: { ground (hits on the ground),
  * wrong (a building's own, and those under it on another level), away (farther
  * from every wall than toWall() looks) }, indices of
@@ -224,6 +282,8 @@ export function partHits(hits, toWall) {
   const close = all.filter((k) => off[k] > 0 && off[k] <= outline_m);
   for (const k of close) index.near(...spot(k), END_M, (q, d) => { if (off[q] > off[k] && z(k) - z(q) > same_m + steepest * d) ends[k] = 1; });
   const drops = hitIndex(hits, close.filter((k) => ends[k]));
+  const terrace = terraces(hits, off, index, all);
+  // Where no floor was hit there is no height to hold the strip to: it is the building's only if it leads nowhere at all.
   const leadsOut = (from) => {
     const seen = new Set([from]), [x, y] = spot(from);
     let out = 0;
@@ -251,7 +311,7 @@ export function partHits(hits, toWall) {
       else if (off[q] > 0 && up > -2 * same_m) { strip += 1; flat += Math.abs(up) < LEVEL_M; }
     });
     if (past < FEW || on > past * GOES_ON) return false;
-    if ([near, far].some(({ floor, level }) => level >= FEW && level >= floor / 2)) return true;
+    if ([near, far].some(({ floor, level }) => level >= FEW && level >= floor / 2)) return !terrace.has(k);
     return far.floor < FEW && strip >= FEW && flat >= strip * MOSTLY && past >= OPEN && high - low < EVEN_M && wide <= around * WIDE && !leadsOut(k);
   });
   // The rest of that surface: few hits inside are near its far edge, and a street may climb past its end.

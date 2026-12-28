@@ -8,6 +8,7 @@ import { correctAsBuilt, correctSurvey, goneBuilding, groundAtBuildings, partHit
 import { groundHits } from "../pipeline/lib/ground-hits.mjs";
 import { rectangle } from "../pipeline/lib/geometry.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
+import { round3 } from "../pipeline/lib/util.mjs";
 import { toSource, WEB_MERCATOR, writeEpt } from "./fixtures/point-cloud.mjs";
 import { temporaryDir } from "./helpers.mjs";
 
@@ -103,6 +104,34 @@ test("ground the laser hit at a wall stays as surveyed, whatever its shape", () 
     assert.equal(moved, 0, what);
     assert.deepEqual(after.heights, before.heights, what);
   }
+});
+
+// The building's own hits on the west side of a house 60 m long, whose floor lies at 9 m, over a street at 5 m.
+function ownWest(hitAt, order = (hits) => hits) {
+  const long = rectangle(14, 10, 26, 70), out = (x, y) => Math.hypot(Math.max(14 - x, 0, x - 26), Math.max(10 - y, 0, y - 70)), hits = [];
+  for (let x = 0.2; x < 40; x += 0.4) for (let y = 0.2; y < 80; y += 0.4) hits.push([x, y, out(x, y) === 0 ? 9 : hitAt(x, y, out(x, y))]);
+  const flat = Float32Array.from(order(hits).flat());
+  return partHits(flat, wallDistance([long], 8)).wrong.map((k) => [flat[3 * k], flat[3 * k + 1]]).filter(([x, y]) => x < 14 && y > 12 && y < 68).map((p) => p.map(round3).join()).sort();
+}
+
+test("a terrace level with the floor is ground where it is narrow too, for 12 m from its wider part", () => {
+  const narrow = (metres) => (x, y, out) => (x < 14 && out < (Math.abs(y - 40) < metres / 2 ? 1.7 : 3.5) ? 9 : 5);
+  assert.deepEqual(ownWest(narrow(20)), []);
+  const far = ownWest(narrow(30));
+  assert.ok(far.length > 50 && far.every((p) => Math.abs(p.split(",")[1] - 40) < 7));
+  assert.deepEqual(ownWest(narrow(30), (hits) => hits.toReversed()), far);
+});
+
+test("a deck stays the building's beside landings, a stair and a ramp", () => {
+  const beside = (hitAt) => ownWest(hitAt).filter((p) => Math.abs(p.split(",")[1] - 40) > 5), deck = beside((x, y, out) => (out < 1.7 ? 9 : 5));
+  assert.ok(deck.length > 400);
+  const ramp = (x, y) => (Math.abs(y - 40) < 1 && x < 12.3 ? Math.max(5, 9 - (12.3 - x) * 0.4) : 5);
+  assert.deepEqual(beside((x, y, out) => (out < 1.7 ? 9 : ramp(x, y))), deck);
+  assert.deepEqual(beside((x, y, out) => (out < (Math.abs(y - 40) < 1.5 ? 3.5 : 1.7) ? 9 : 5)), deck);
+  // Two landings 5 m apart, and a stair 6 m wide straight out: short edges that face each other are not one long edge.
+  assert.deepEqual(beside((x, y, out) => (out < (Math.abs(Math.abs(y - 40) - 2.5) < 1 ? 3.5 : 1.7) ? 9 : 5)), deck);
+  const stair = (x, y) => (Math.abs(y - 40) < 3 && x < 12.3 ? Math.max(5, 9 - 0.15 * Math.ceil((12.3 - x) / 0.35)) : 5);
+  assert.deepEqual(beside((x, y, out) => (out < 1.7 ? 9 : stair(x, y))), deck);
 });
 
 test("ground the laser never hit is left as surveyed", () => {
