@@ -86,6 +86,12 @@ fn overgrown(p: vec2<f32>) -> f32 {
     return smoothstep(0.34, 0.50, stains(p / 11.0 + 60.0));
 }
 
+// How far ivy and brush cover a slope that is not mown, by the upward part of its normal. The same sum as `unmown` in verge.rs.
+fn unmown(p: vec2<f32>, up: f32) -> f32 {
+    let steep = 1.0 - smoothstep(0.55, 0.93, up);
+    return min(smoothstep(0.0, 0.3, steep + 2.0 * (stains(p / 6.0 + 71.0) - 0.5)), smoothstep(0.0, 0.1, steep));
+}
+
 // How much of a line of this half-width covers the pixel, by distance from it.
 fn line(d: f32, half_width: f32, pixel: f32) -> f32 {
     return clamp((half_width - abs(d)) / pixel + 0.5, 0.0, 1.0) * min(1.0, 2.0 * half_width / pixel);
@@ -267,7 +273,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let face_dx = vec3<f32>(dx.x, -rise.x, dx.y);
     let face_dy = vec3<f32>(dy.x, -rise.y, dy.y);
     // Too steep to be paved or mown: a bank of rock and earth.
-    let bank = select(1.0 - smoothstep(0.77, 0.88, in.world_normal.y), 1.0, street.kind == 11u);
+    let bank = select(unmown(plan, in.world_normal.y), 1.0, street.kind == 11u);
     if street.kind == 5u {
         let flat = normalize(cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz)));
         colour = rock(flat, on_face, face_dx, face_dy, grime);
@@ -275,12 +281,16 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         bumpy = 0.0;
     } else if street.kind == 10u {
         colour = mix(colour, vec3<f32>(1.0, 0.21586, 0.0), bank);
-    } else if (street.kind == 9u || street.kind == 11u) && bank > 0.0 {
-        // Weeds and ivy hold on where they can, and leave the steepest of it bare: about two parts green for
-        // one that is bare, as aerial photos show such ground among houses.
+    } else if (street.kind == 3u || street.kind == 9u || street.kind == 11u) && bank > 0.0 {
+        // Green where ivy and shrubs stand, and bare between them and where it is steepest.
         let normal = normalize(in.world_normal);
         let around = on_face.xz + on_face.y * vec2<f32>(0.6, -0.8);
-        let holds = smoothstep(0.15, 0.70, normal.y) + 1.6 * (stains(around / 3.7 + 31.0) - 0.5);
+        var holds = overgrown(plan) * smoothstep(0.30, 0.55, normal.y);
+        if street.kind != 3u {
+            // Unmapped, weeds hold on between them too: about two parts green for one that is bare, as aerial
+            // photos show such ground among houses.
+            holds = max(holds, smoothstep(0.15, 0.70, normal.y) + 1.6 * (stains(around / 3.7 + 31.0) - 0.5));
+        }
         let grown = smoothstep(0.4, 0.6, holds + (0.5 - near.a) * 0.4);
         var face_colour = vec3<f32>(0.0);
         if grown < 1.0 {

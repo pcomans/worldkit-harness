@@ -33,16 +33,7 @@ their `model.py`, not set in a font, so they look crude up close. On
 2026-12-27 at least 40 of 103 models had such an alphabet of their own, and
 25 used a real font. The owner wants this fixed, but not now.
 
-Why it happened: the modelers worked from a brief and a copy of `docs/`,
-`pipeline/` and `tools/`. Neither the brief nor those docs asked for a font.
-The advice against drawn alphabets had left the
-[lettering skill](../.claude/skills/fonts-in-hero-models/SKILL.md) in an
-earlier shortening, and since new models are made in Blender the skill names
-[hero-lettering.mjs](../pipeline/lib/hero-lettering.mjs) for old signs only,
-without saying what to use instead.
-
-What to use: Blender's own text objects, which take a font file and give the
-letters depth. Not checked yet: that such text passes the build's checks for
-closed solids. To lift this, say so in that skill and under Landmarks in
-[STRUCTURE_MODELS.md](STRUCTURE_MODELS.md), then set the signs of the affected
-models again in fonts that match their dated photos.
+[Blender lettering](STRUCTURE_MODELS.md#raised-lettering) now produces
+font-based meshes checked through both exporters. Existing models still
+need their signs reset against dated photos. Check each sign in its own
+font and placement, since touching strokes can fail the closed-solid check.

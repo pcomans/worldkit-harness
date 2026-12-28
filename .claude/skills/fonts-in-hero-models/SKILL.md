@@ -11,6 +11,10 @@ wording in game at its intended viewing distance. Identify any approximation.
 Author new lettering with the [Blender model](../../../AGENTS.md#model-in-blender).
 Keep the font source, version and file hash with the design.
 
+Use [Blender lettering](../../../docs/STRUCTURE_MODELS.md#raised-lettering)
+for raised signs. Avoid building an alphabet from strokes. Check the lettering
+as a closed solid and inspect the spaces inside letters at each visible level.
+
 ## Maintaining existing WorldKit signs
 
 [WorldKit’s lettering functions](../../../pipeline/lib/hero-lettering.mjs)

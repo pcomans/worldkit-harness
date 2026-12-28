@@ -4,6 +4,9 @@ Model this building at the level of a modern AAA video game. It stands in our pl
 
 `site.json` names it. You model in Blender (Python, no display) and export a **building file**, the JSON our world build reads.
 
+Set signs in a matching font with [Blender lettering](../../../docs/STRUCTURE_MODELS.md#raised-lettering).
+Avoid alphabets assembled from strokes. Record the font and any approximation.
+
 **Deliver, in this folder**
 - `description.md`, first: what makes this building itself. Its masses and how they meet, storeys, bays and rhythm of openings by side, crown or roof, entrance, materials and colors. Say which photo shows what, what you know from elsewhere, and what is a guess. It's also kept as the city's description of this building, so correct it as you learn.
 - `model.py` with `build(level=0)`, and `make.py`, which writes `building.json` from level 0.

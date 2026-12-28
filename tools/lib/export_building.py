@@ -114,3 +114,57 @@ def solid(objects, *, id, ev, far, materials, to_frame=tuple, swatch=None,
     if made_by:
         result["made_by"] = made_by
     return result
+
+
+def lettering(text, *, font, material, height, depth, spacing=1, resolution=3):
+    """Link a raised sign mesh. Its origin is the centre of the back, +Z faces out.
+
+    Dimensions are metres. Spacing is Blender's character spacing (1 is normal).
+    """
+    from pathlib import Path
+    from fontTools.ttLib import TTFont
+
+    if not text.strip() or not text.isprintable():
+        raise ValueError(f"expected one printable line of lettering, got {text!r}")
+    if not all(isfinite(x) and x > 0 for x in (height, depth)):
+        raise ValueError(f"{text!r}: expected positive finite height and depth")
+    path = Path(font).expanduser().resolve(strict=True)
+    with TTFont(path, lazy=True) as face:
+        cmap = face.getBestCmap() or {}
+        for char in text:
+            if ord(char) not in cmap:
+                raise ValueError(f"{path}: missing {char!r} (U+{ord(char):04X}) in {text!r}")
+
+    curve = bpy.data.curves.new(text, "FONT")
+    obj = bpy.data.objects.new(text, curve)
+    try:
+        curve.font = bpy.data.fonts.load(str(path), check_existing=True)
+        curve.body = text
+        curve.resolution_u = resolution
+        curve.space_character = spacing
+        if curve.resolution_u != resolution or not np.isclose(curve.space_character, spacing):
+            raise ValueError(f"{text!r}: resolution or spacing outside Blender's range")
+        curve.extrude = 0.5
+        curve.materials.append(material)
+        bpy.context.collection.objects.link(obj)
+        graph = bpy.context.evaluated_depsgraph_get()
+        mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(graph))
+    finally:
+        bpy.data.objects.remove(obj, do_unlink=True)
+        bpy.data.curves.remove(curve)
+
+    # Fit the visible ink, independent of side bearings, ascenders and baseline.
+    points = np.empty((len(mesh.vertices), 3), dtype=np.float32)
+    mesh.vertices.foreach_get("co", points.ravel())
+    if not len(points) or not np.ptp(points[:, 1]):
+        bpy.data.meshes.remove(mesh)
+        raise ValueError(f"{path}: no visible lettering for {text!r}")
+    low, high = points.min(0), points.max(0)
+    points[:, :2] -= (low[:2] + high[:2]) / 2
+    points[:, :2] *= height / (high[1] - low[1])
+    points[:, 2] = (points[:, 2] - low[2]) * depth / (high[2] - low[2])
+    mesh.vertices.foreach_set("co", points.ravel())
+    mesh.update()
+    sign = bpy.data.objects.new(text, mesh)
+    bpy.context.collection.objects.link(sign)
+    return sign

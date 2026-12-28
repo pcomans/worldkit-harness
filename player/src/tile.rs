@@ -137,7 +137,7 @@ impl AssetLoader for TileLoader {
         let (mut grass, mut wells) = default();
         if self.streets && id.level == FINEST {
             let size = id.size_m().as_vec2();
-            grass = crate::verge::patches(&ground, size, crate::street::offset(id));
+            grass = crate::verge::patches(&ground, &tile.built, size, crate::street::offset(id));
             wells = tile
                 .objects
                 .iter()
@@ -197,6 +197,8 @@ pub struct Unpacked {
     #[serde(with = "plain")]
     ground: Vec<[Vec3; 3]>,
     covers: Vec<Cover>,
+    /// What stands over it (`verge::built_over`). Only in the finest tiles.
+    built: Vec<f32>,
     #[serde(with = "plain")]
     shore: Vec<[Vec3; 3]>,
     colliders: Vec<SharedShape>,
@@ -256,7 +258,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
             part.lay(shift);
         }
         let mut parts: Vec<_> = parts.into_iter().collect();
-        let (mut ground, mut shore) = (vec![], vec![]);
+        let (mut ground, mut shore, mut built) = (vec![], vec![], vec![]);
         if STREETS {
             // First, so that all that stands and grows does so on the rock.
             cliffs(&mut parts, id);
@@ -269,6 +271,14 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
                     corners.map(|t| t.map(|i| p.positions[i as usize]))
                 })
                 .collect();
+            if id.level == FINEST {
+                let solid = |s: &Surface| !crate::street::is_ground(&s.name) && !crate::street::is_water(&s.name);
+                let solids = parts.iter().filter(|(s, _)| solid(s)).flat_map(|(_, p)| {
+                    let corners = p.indices.as_chunks::<3>().0.iter();
+                    corners.map(|t| t.map(|i| p.positions[i as usize]))
+                });
+                built = crate::verge::built_over(solids, id.size_m().as_vec2());
+            }
         }
         let (ground, covers) = ground.into_iter().unzip();
         // Each lets go of its corners as it is packed, before the solids take their room.
@@ -298,6 +308,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
             parts,
             ground,
             covers,
+            built,
             shore,
             colliders,
             fixtures: fixtures(extras, id)?,
@@ -1203,6 +1214,7 @@ mod tests {
             }],
             ground: vec![[Vec3::ZERO, Vec3::Z, Vec3::X]],
             covers: vec![Cover::Lawn],
+            built: vec![],
             shore: vec![],
             colliders: vec![SharedShape::trimesh(points.clone(), vec![[0, 2, 1], [1, 2, 3]]).unwrap()],
             objects: vec![],

@@ -1,5 +1,5 @@
 {
-  "commit": "cc3fc7f912d88d1f9e9b1cdcbf9c15444e9100da",
+  "commit": "4a042cf9d39e31d30dd6a7bb4a19168e615373c2",
   "files": {
     "models/cars/car-crossover-hero-wheel.glb": "f5e4583fb600ed79738924502941a79ebb7db02e955661e39bc1d548b2bd958f",
     "models/cars/car-crossover-hero.glb": "9ebdca478e29baea8a2712b2ab72ad3ef3afdc2143068a3fba0f2dba69f8a930",
@@ -3129,7 +3129,7 @@
     "streets/models/stop-sign.glb": "e2efddb224af570bfebe55eec141fdac8fc16c450a67881e14c52064e6a46c08",
     "streets/models/traffic-signal.glb": "514b90b47871cf3ab2b6b93dd00aae39a2c738af5f4ace0d7e46cca7a6ad63d5",
     "streets/models/trash-can.glb": "b6784f30fe3adecc714e4da11923bd04402c99e630fab640bdacf4ebce6df135",
-    "streets/models/undergrowth.glb": "3241248b024e4b0e1ea77c7659424fb947d387d66885c6b53a5a43d8c586a6a5",
+    "streets/models/undergrowth.glb": "4c976f19ad213da090246f4a731d9a7a965495e6921d1b9c5327fb4f774cf1f0",
     "streets/models/utility-cabinet.glb": "841f29242553ae74950c061304feba1987c2b368f713bc4bac18a615689bbfcb",
     "streets/objects.json": "bfb65d991013a0f4a83631809041f9af5a4d61eb66b5cbff5c9de2ec76e50bbd",
     "streets/rocks.json": "27544d43d89572b8f71ba3ccc9b3b47645c07726c677ad076fd57fd438c10f11",

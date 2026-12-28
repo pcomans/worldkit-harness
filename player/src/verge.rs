@@ -6,7 +6,7 @@
 //! texture takes over unseen.
 //!
 //! The map says where woods and scrub are, and nothing of where in them a plant stands: the ivy, shrubs
-//! and bushes are inferred.
+//! and bushes are inferred. So is the brush on slopes too steep to mow, which no map tells of.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -32,6 +32,13 @@ const SHRUB_FAR_M: f32 = 110.0;
 /// The chance of a shrub on a square metre of a wood, and of scrub, before they crowd in thickets.
 const SHRUBS: f32 = 0.06;
 const BUSHES: f32 = 0.06;
+/// The same on a slope left to brush, where one stands against the next.
+const BRUSH: f32 = 0.32;
+/// How far a slope is left to itself (`unmown`) where ivy covers it, and where shrubs do.
+const IVY: f32 = 0.15;
+const BRUSH_FROM: f32 = 0.5;
+/// The upward part of the normal of the steepest ground that ivy and shrubs hold on to.
+const STEEPEST: f32 = 0.45;
 /// The model of the ivy and the shrubs (tools/street-study/undergrowth.py).
 pub const UNDERGROWTH: &str = "undergrowth";
 const VARIANTS: usize = 4;
@@ -103,6 +110,22 @@ pub fn overgrown(p: Vec2) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// How far a slope is left to itself: `up` is the upward part of its normal. 0 is mown, which ends at about
+/// 28 degrees; over `IVY` ivy covers it, over `BRUSH_FROM` shrubs too, and what is between is long grass.
+/// Brush is half of it at 43 degrees and nearly all past 50, as laser heights over seven city
+/// parks show; ivy and long grass are as low as a lawn to a laser. The same sum as `unmown` in street.wesl.
+pub fn unmown(p: Vec2, up: f32) -> f32 {
+    let q = p / 6.0 + 71.0;
+    let n = noise(q) * 0.5 + noise(q * 2.7 + 17.0) * 0.3 + noise(q * 7.1 + 5.0) * 0.2;
+    let t = ((up - 0.55) / 0.38).clamp(0.0, 1.0);
+    let steep = 1.0 - t * t * (3.0 - 2.0 * t);
+    if steep > 0.05 {
+        (steep + 2.0 * (n - 0.5)).max(0.01)
+    } else {
+        0.0
+    }
+}
+
 /// From 0 to 1, by chance. In whole numbers, which every machine works out alike: the same sum as
 /// `hash` in street.wesl.
 fn hash(cell: IVec2) -> f32 {
@@ -120,20 +143,62 @@ fn noise(p: Vec2) -> f32 {
     row(0).lerp(row(1), u.y)
 }
 
+/// The half metres of the plan that a triangle covers, each with its height there. None if it is upright.
+fn half_metres([a, b, c]: &[Vec3; 3], mut each: impl FnMut(IVec2, f32)) {
+    let n = (b - a).cross(c - a);
+    if n.y.abs() < 1e-6 {
+        return;
+    }
+    let (low, high) = (a.min(*b).min(*c).xz() * 2.0, a.max(*b).max(*c).xz() * 2.0);
+    for x in low.x.ceil() as i32..=high.x.floor() as i32 {
+        for z in low.y.ceil() as i32..=high.y.floor() as i32 {
+            let at = Vec2::new(x as f32, z as f32) / 2.0;
+            let side = |p: &Vec3, q: &Vec3| (q.xz() - p.xz()).perp_dot(at - p.xz()) * n.y.signum();
+            if side(a, b) <= 1e-3 && side(b, c) <= 1e-3 && side(c, a) <= 1e-3 {
+                each(IVec2::new(x, z), a.y - ((at.x - a.x) * n.x + (at.y - a.z) * n.z) / n.y);
+            }
+        }
+    }
+}
+
+/// Where a half metre of a tile of this size stands in `built_over`. None outside the tile.
+fn index(cell: IVec2, size: Vec2) -> Option<usize> {
+    let last = (size * 2.0).floor().as_ivec2();
+    let inside = cell.cmpge(IVec2::ZERO).all() && cell.cmple(last).all();
+    inside.then(|| (cell.y * (last.x + 1) + cell.x) as usize)
+}
+
+/// How high the highest thing built stands over each half metre of a tile: buildings, decks and walls.
+/// Below everything where there is none.
+pub fn built_over(built: impl IntoIterator<Item = [Vec3; 3]>, size: Vec2) -> Vec<f32> {
+    let all = (size * 2.0).floor().as_ivec2() + 1;
+    let mut heights = vec![f32::MIN; (all.x * all.y) as usize];
+    for triangle in built {
+        half_metres(&triangle, |cell, y| {
+            if let Some(i) = index(cell, size) {
+                heights[i] = heights[i].max(y);
+            }
+        });
+    }
+    heights
+}
+
 /// Lays square metres of grass over the lawns of a tile, and of ivy over its woods. One is laid only
 /// where its middle and corners are all open ground, so that no blade hangs over a kerb and ivy only by
-/// a leaf. What lies highest counts: a sidewalk can lie on a lawn. Shrubs keep off by their own width.
-pub fn patches(ground: &[Triangle], size: Vec2, offset: Vec2) -> Vec<Patch> {
+/// a leaf. What lies highest counts: a sidewalk can lie on a lawn, and what was built over it (`built_over`).
+/// Shrubs keep off by their own width.
+pub fn patches(ground: &[Triangle], built: &[f32], size: Vec2, offset: Vec2) -> Vec<Patch> {
     // Half metres, from the tile's corner.
     let mut tops: HashMap<IVec2, (f32, Vec3, Option<Growth>, Cover)> = default();
     for ([a, b, c], cover) in ground {
         // Grass leaves the steepest banks bare, ivy hardly any.
+        let mown = matches!(cover, Cover::Lawn | Cover::Rough | Cover::Meadow | Cover::Unknown);
         let (growth, steepest) = match cover {
             Cover::Lawn => (Some(Growth::Mown), 0.8),
             Cover::Rough | Cover::Marsh => (Some(Growth::Rough), 0.8),
             Cover::Meadow => (Some(Growth::Dry), 0.7),
             Cover::Scrub => (Some(Growth::Dry), 0.45),
-            Cover::Wood => (Some(Growth::Ivy), 0.45),
+            Cover::Wood => (Some(Growth::Ivy), STEEPEST),
             _ => (None, 0.0),
         };
         let n = (b - a).cross(c - a);
@@ -141,24 +206,31 @@ pub fn patches(ground: &[Triangle], size: Vec2, offset: Vec2) -> Vec<Patch> {
             continue;
         }
         let up = (n * n.y.signum()).normalize();
-        let (low, high) = (a.min(*b).min(*c).xz() * 2.0, a.max(*b).max(*c).xz() * 2.0);
-        for x in low.x.ceil() as i32..=high.x.floor() as i32 {
-            for z in low.y.ceil() as i32..=high.y.floor() as i32 {
-                let at = Vec2::new(x as f32, z as f32) / 2.0;
-                let side = |p: &Vec3, q: &Vec3| (q.xz() - p.xz()).perp_dot(at - p.xz()) * n.y.signum();
-                if side(a, b) <= 1e-3 && side(b, c) <= 1e-3 && side(c, a) <= 1e-3 {
-                    let y = a.y - ((at.x - a.x) * n.x + (at.y - a.z) * n.z) / n.y;
-                    let top = (y, up, growth.filter(|_| up.y > steepest), *cover);
-                    let old = tops.entry(IVec2::new(x, z)).or_insert(top);
-                    if y > old.0 {
-                        *old = top;
-                    }
-                }
+        half_metres(&[*a, *b, *c], |cell, y| {
+            let left = if mown && up.y > STEEPEST {
+                unmown(cell.as_vec2() / 2.0 + offset, up.y)
+            } else {
+                0.0
+            };
+            let growth = match cover {
+                _ if left > IVY => Some(Growth::Ivy),
+                Cover::Lawn | Cover::Rough if left > 0.0 => Some(Growth::Rough),
+                _ => growth.filter(|_| up.y > steepest),
+            };
+            let top = (y, up, growth, *cover);
+            let old = tops.entry(cell).or_insert(top);
+            if y > old.0 {
+                *old = top;
             }
-        }
+        });
     }
     let heights: HashMap<IVec2, (f32, Vec3, Growth, Cover)> = tops
         .into_iter()
+        .filter(|(at, top)| {
+            index(*at, size)
+                .and_then(|i| built.get(i))
+                .is_none_or(|over| *over <= top.0)
+        })
         .filter_map(|(at, (y, up, growth, cover))| Some((at, (y, up, growth?, cover))))
         .collect();
     let last = (size * 2.0).floor().as_ivec2();
@@ -192,7 +264,9 @@ pub fn patches(ground: &[Triangle], size: Vec2, offset: Vec2) -> Vec<Patch> {
         let variant = (chance * 97.0) as usize % VARIANTS;
         // Shrubs crowd in thickets.
         let crowd = 0.2 + 5.0 * (noise(spot / 7.0 + 90.0) - 0.45).max(0.0) * (1.2 - sparse);
+        let brush = wood && unmown(spot, up.y) > BRUSH_FROM;
         let shrubs = match cover {
+            _ if brush => BRUSH * (1.0 - sparse),
             Cover::Wood => SHRUBS * crowd,
             Cover::Scrub => BUSHES * (crowd + 0.8) * (1.0 - sparse),
             _ => 0.0,
@@ -202,7 +276,9 @@ pub fn patches(ground: &[Triangle], size: Vec2, offset: Vec2) -> Vec<Patch> {
             out.push(Patch {
                 place: Transform {
                     translation: Vec3::new(place.x, y - 0.1, place.y),
-                    rotation: Quat::from_rotation_y(chance * TAU),
+                    // Upright on a slope, its downhill side would hang in the air.
+                    rotation: Quat::from_rotation_arc(Vec3::Y, Vec3::Y.lerp(*up, 0.8).normalize())
+                        * Quat::from_rotation_y(chance * TAU),
                     scale: Vec3::splat(0.6 + 0.7 * hash(cell + 77)),
                 },
                 growth: Growth::Shrub,
@@ -563,7 +639,7 @@ mod tests {
         app.insert_resource(verge)
             .init_resource::<Viewer>()
             .add_systems(Update, grow);
-        let lawn = Lawn::new(patches(&lawn(Cover::Lawn), Vec2::splat(80.0), Vec2::ZERO));
+        let lawn = Lawn::new(patches(&lawn(Cover::Lawn), &[], Vec2::splat(80.0), Vec2::ZERO));
         let tile = app.world_mut().spawn((GlobalTransform::IDENTITY, lawn)).id();
         app.world_mut().resource_mut::<Viewer>().position = Vec3::new(40., 65., 40.);
         app.update();
@@ -581,7 +657,7 @@ mod tests {
 
     #[test]
     fn grass_keeps_to_the_lawn_and_off_worn_ground() {
-        let grown = patches(&lawn(Cover::Lawn), Vec2::splat(80.0), Vec2::ZERO);
+        let grown = patches(&lawn(Cover::Lawn), &[], Vec2::splat(80.0), Vec2::ZERO);
         assert!(
             grown.len() > 3200 && grown.len() < 6400,
             "{} of 6400 square metres",
@@ -592,7 +668,7 @@ mod tests {
             assert!(at.x >= 0.5 && at.x <= 79.5 && at.z >= 0.5 && at.z <= 79.5 && (at.y - 2.0).abs() < 0.01);
             assert!(worn(at.xz()) <= 0.75, "grass on worn ground at {at}");
         }
-        assert!(patches(&lawn(Cover::Paved), Vec2::splat(80.0), Vec2::ZERO).is_empty());
+        assert!(patches(&lawn(Cover::Paved), &[], Vec2::splat(80.0), Vec2::ZERO).is_empty());
     }
 
     #[test]
@@ -605,7 +681,7 @@ mod tests {
         ];
         let ground = lawn(Cover::Lawn);
         for ground in [[&ground[..], &slab].concat(), [&slab, &ground[..]].concat()] {
-            let grown = patches(&ground, Vec2::splat(80.0), Vec2::ZERO);
+            let grown = patches(&ground, &[], Vec2::splat(80.0), Vec2::ZERO);
             assert!(grown.len() > 3000, "{} of 6160 square metres", grown.len());
             for patch in &grown {
                 let x = patch.place.translation.x;
@@ -616,7 +692,7 @@ mod tests {
 
     #[test]
     fn woods_are_overgrown_in_patches() {
-        let grown = patches(&lawn(Cover::Wood), Vec2::splat(80.0), Vec2::ZERO);
+        let grown = patches(&lawn(Cover::Wood), &[], Vec2::splat(80.0), Vec2::ZERO);
         let count = |growth| grown.iter().filter(|p| p.growth == growth).count();
         assert_eq!(count(Growth::Mown) + count(Growth::Rough), 0);
         let (ivy, shrubs) = (count(Growth::Ivy), count(Growth::Shrub));
@@ -627,7 +703,7 @@ mod tests {
     #[test]
     fn scrub_has_bushes_in_dry_grass_a_marsh_reeds_and_a_court_nothing() {
         let count = |cover, growth| {
-            let grown = patches(&lawn(cover), Vec2::splat(80.0), Vec2::ZERO);
+            let grown = patches(&lawn(cover), &[], Vec2::splat(80.0), Vec2::ZERO);
             grown.iter().filter(|p| p.growth == growth).count()
         };
         let (bushes, shrubs) = (count(Cover::Scrub, Growth::Shrub), count(Cover::Wood, Growth::Shrub));
@@ -641,7 +717,74 @@ mod tests {
         assert_eq!(count(Cover::Meadow, Growth::Shrub), 0);
         let reeds = count(Cover::Marsh, Growth::Rough);
         assert!(reeds > 1600 && reeds < 5900, "reeds on {reeds} of 6400 square metres");
-        assert!(patches(&lawn(Cover::Kept), Vec2::splat(80.0), Vec2::ZERO).is_empty());
+        assert!(patches(&lawn(Cover::Kept), &[], Vec2::splat(80.0), Vec2::ZERO).is_empty());
+    }
+
+    #[test]
+    fn slopes_too_steep_to_mow_are_left_to_brush() {
+        // Of open ground in seven parks, the share under brush at each angle, by laser.
+        for (degrees, share) in [
+            (5.0, 0.0),
+            (22.0, 0.05),
+            (32.0, 0.12),
+            (37.0, 0.25),
+            (45.0, 0.65),
+            (55.0, 0.95),
+        ] {
+            let up = f32::to_radians(degrees).cos();
+            let brush =
+                (0..40_000).filter(|i| unmown(Vec2::new((i % 200) as f32, (i / 200) as f32) * 2.0, up) > BRUSH_FROM);
+            let found = brush.count() as f32 / 40_000.0;
+            assert!(
+                (found - share).abs() < 0.06,
+                "{found} at {degrees} degrees, not {share}"
+            );
+        }
+        let count = |cover, degrees: f32, growth| {
+            let mut ground = lawn(cover);
+            for corner in ground.iter_mut().flat_map(|t| &mut t.0) {
+                corner.y += corner.x * degrees.to_radians().tan();
+            }
+            let grown = patches(&ground, &[], Vec2::splat(80.0), Vec2::ZERO);
+            grown.iter().filter(|p| p.growth == growth).count()
+        };
+        for cover in [Cover::Lawn, Cover::Rough, Cover::Unknown] {
+            assert_eq!(count(cover, 5.0, Growth::Shrub), 0, "{cover:?}");
+            assert!(count(cover, 50.0, Growth::Shrub) > 600, "{cover:?}");
+        }
+        // No steep lawn is bare paint: ivy or long grass, but where even they leave gaps.
+        let low = |degrees| count(Cover::Lawn, degrees, Growth::Ivy) + count(Cover::Lawn, degrees, Growth::Rough);
+        assert!(low(40.0) > 2500 && low(5.0) == 0, "{} and {}", low(40.0), low(5.0));
+        assert!(count(Cover::Lawn, 50.0, Growth::Mown) == 0 && count(Cover::Unknown, 5.0, Growth::Ivy) == 0);
+        // A roof over the western half keeps all of it bare, and a cellar under the rest nothing.
+        let mut ground = lawn(Cover::Unknown);
+        for corner in ground.iter_mut().flat_map(|t| &mut t.0) {
+            corner.y += corner.x * 50f32.to_radians().tan();
+        }
+        let floor = |from: f32, y: f32| {
+            let p = |x: f32, z: f32| Vec3::new(from + x, y, z);
+            [
+                [p(0.0, 0.0), p(0.0, 80.0), p(40.0, 0.0)],
+                [p(40.0, 80.0), p(40.0, 0.0), p(0.0, 80.0)],
+            ]
+        };
+        let size = Vec2::splat(80.0);
+        let built = built_over([floor(0.0, 60.0), floor(40.0, 1.0)].concat(), size);
+        let grown = patches(&ground, &built, size, Vec2::ZERO);
+        assert!(grown.len() > 1000, "{}", grown.len());
+        for patch in &grown {
+            let clear = if patch.growth == Growth::Shrub { 41.5 } else { 40.5 };
+            assert!(
+                patch.place.translation.x > clear,
+                "{:?} under a roof",
+                patch.place.translation
+            );
+        }
+        assert!(count(Cover::Wood, 50.0, Growth::Shrub) > 3 * count(Cover::Wood, 5.0, Growth::Shrub));
+        assert_eq!(
+            count(Cover::Kept, 50.0, Growth::Shrub) + count(Cover::Soil, 50.0, Growth::Shrub),
+            0
+        );
     }
 
     #[test]
@@ -649,7 +792,14 @@ mod tests {
         // One tile that is all wood, and one whose wood ends ten metres short of its far edges.
         let nearest = |size: f32| {
             (0..40)
-                .flat_map(|k| patches(&lawn(Cover::Wood), Vec2::splat(size), Vec2::new(k as f32 * 80.0, 0.0)))
+                .flat_map(|k| {
+                    patches(
+                        &lawn(Cover::Wood),
+                        &[],
+                        Vec2::splat(size),
+                        Vec2::new(k as f32 * 80.0, 0.0),
+                    )
+                })
                 .filter(|p| p.growth == Growth::Shrub)
                 .map(|p| 80.0 - p.place.translation.x)
                 .fold(f32::MAX, f32::min)

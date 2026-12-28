@@ -21,11 +21,13 @@ from mathutils import Vector
 BLOOMING, BROAD, FINE, GLOSSY = (0, .5), (.5, .5), (0, 0), (.5, 0)
 # Height, half the width, leaves and hue of each shrub.
 SHRUBS = [
-    (1.05, .95, FINE, (.80, .86, .70)),
-    (1.70, 1.15, BROAD, (.48, .60, .46)),
+    (1.05, .95, FINE, (1., .90, .58)),
+    (1.70, 1.15, BROAD, (.62, .76, .52)),
     (.80, 1.10, GLOSSY, (.95, 1., .80)),
-    (2.20, 1.05, FINE, (.66, .76, .64)),
+    (2.20, 1.05, FINE, (.72, .84, .62)),
 ]
+# The hue of each square metre of ivy: fresh, in shade, turning, and fresh again.
+IVY = [(.86, 1., .68), (.76, .88, .76), (1., .96, .62), (.80, .96, .64)]
 
 
 class Cards:
@@ -60,7 +62,7 @@ class Cards:
         bpy.context.scene.collection.objects.link(bpy.data.objects.new(name, mesh))
 
 
-def ivy(seed, cards, size):
+def ivy(seed, hue, cards, size):
     r = Random(seed)
     plant = Cards((0, 0, -1.2))
     columns = round(sqrt(cards) + .49)
@@ -70,9 +72,9 @@ def ivy(seed, cards, size):
         y = ((k // columns + r.random()) / rows - .5) * 1.05
         z = .05 + .17 * r.random() ** 1.6
         face = Vector((r.uniform(-.55, .55), r.uniform(-.55, .55), 1)).normalized()
-        light = .34 + 1.5 * z + .16 * r.random()
+        light = .42 + 1.7 * z + .18 * r.random()
         plant.add(Vector((x, y, z)), face, size * r.uniform(.8, 1.3), size * r.uniform(.8, 1.3),
-                  FINE, (light * .74, light * .84, light * .76), r.uniform(0, tau))
+                  FINE, tuple(min(1., h * light) for h in hue), r.uniform(0, tau))
     return plant
 
 
@@ -95,7 +97,7 @@ def shrub(seed, high, half, mat, hue, cards, size):
         light = (.38 + .62 * (z / high) ** .8) * r.uniform(.85, 1.15) * (.4 + .6 * depth)
         face = Vector((out.x + r.uniform(-.35, .35), out.y + r.uniform(-.35, .35), out.z * .8 + .25)).normalized()
         plant.add(Vector((x + out.x * wide * depth, y + out.y * wide * depth, z)), face, size * r.uniform(.8, 1.3),
-                  size * r.uniform(.7, 1.1), mat, tuple(h * light for h in hue), r.uniform(-.6, .6))
+                  size * r.uniform(.7, 1.1), mat, tuple(min(1., h * light) for h in hue), r.uniform(-.6, .6))
     return plant
 
 
@@ -137,8 +139,8 @@ def main():
     with tempfile.TemporaryDirectory() as scratch:
         made = leaves(atlas, Path(scratch))
         for v in range(4):
-            ivy(100 + v, 25, .34).build(f"a-ivy-{v}-a-near", made)
-            ivy(100 + v, 7, .66).build(f"a-ivy-{v}-b-far", made)
+            ivy(100 + v, IVY[v], 25, .34).build(f"a-ivy-{v}-a-near", made)
+            ivy(100 + v, IVY[v], 7, .66).build(f"a-ivy-{v}-b-far", made)
         for v, kind in enumerate(SHRUBS):
             shrub(200 + v, *kind, 90, .5).build(f"b-shrub-{v}-a-near", made)
             shrub(200 + v, *kind, 22, .95).build(f"b-shrub-{v}-b-far", made)

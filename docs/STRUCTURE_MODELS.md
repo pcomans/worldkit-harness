@@ -143,6 +143,43 @@ fills in its own frame, Y up) and no collision boxes.
 the GLBs, the catalogue entry and `placed.json`, the building file to put in
 the place. It refuses a source whose `building.json` is not its level 0.
 
+### Raised lettering
+
+Set signs in a font that matches dated photographs. Drawing an alphabet from
+bars loses the shapes of the letters up close. In a landmark's `model.py`,
+use [lettering](../tools/lib/export_building.py) with a Blender material
+named for the swatch. The landmark exporter puts `tools/lib` on the Python
+path. Standalone scripts need that directory too.
+
+```python
+from math import radians
+from export_building import lettering
+
+sign = lettering("HALL 08", font="~/.worldkit-cache/fonts/OpenSans-SemiBold.ttf",
+                 material=brass, height=0.6, depth=0.06, spacing=1.1, resolution=3)
+sign.rotation_euler.x = radians(90)  # reads from the -Y side
+sign.location = (0, -2, 4)
+```
+
+The helper uses a Blender text object and returns a linked mesh. Include it
+in `build(level)` where legible and omit it from `collision()`. Edit the line
+in the source and regenerate. Height measures visible ink in metres. Before
+rotation the back is centred at the origin in XY and the face is at +Z depth.
+Spacing is Blender character spacing (1 by default). Resolution controls
+curve subdivisions. Inspect the counters and spacing after reducing detail.
+Run the usual `solid()` check on the placed sign for the level 0 building file.
+Touching strokes can fail it. Check the offending glyph and font or increase
+spacing between letters. Keep the check intact.
+
+Install `fonttools` alongside `bpy` in the authoring Python for glyph checks.
+Use a licensed local TTF and record its source, version and SHA-256 with the
+model. Only regeneration needs the font. To check the example font through
+both the closed-solid and GLB exporters, run
+
+```sh
+"$WK_PYTHON" tests/blender_lettering.py ~/.worldkit-cache/fonts/OpenSans-SemiBold.ttf
+```
+
 ### A landmark in a finished world
 
 A building's design never changes the land, so a new landmark needs no build.

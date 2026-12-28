@@ -52,9 +52,9 @@ In order, each reached by making the harness better (AGENTS.md, The goal):
 - **Make typography a first-class capability of the harness.** Match letter
   shapes, spacing and placement to dated references. Keep signs legible
   on foot and while driving as tiles stream and levels of detail change.
-  - **Extruded lettering for every hero modeler.** Make it possible to
-    turn font outlines into raised letters with physical depth for building
-    names, monuments and other architectural details.
+  - [Raised lettering](STRUCTURE_MODELS.md#raised-lettering) is available in
+    Blender. [Existing signs](KNOWN_LIMITATIONS.md#hand-drawn-letters-on-landmarks)
+    still need matching fonts.
   - **Sharp text throughout the world.** [World tiles](TILES3D_FORMAT.md) have no text field. If tiles gain text
     support, render their labels from distance fields (MSDF).
     This should work for any tile, including freestanding street signs
