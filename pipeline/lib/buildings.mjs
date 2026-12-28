@@ -51,8 +51,9 @@ export const finishedGround = (survey, heightAt) => ({
 // the box, or past its roof. The safety net: where the wall left standing on
 // the uphill side (the roof minus the highest ground point of the outline)
 // would be shorter than UPHILL_WALL_SHARE of the given height, the roof is
-// lifted to that highest ground point plus that share of the height. The
-// outline, the foot and the ground are never changed, and the map is not
+// lifted to that highest ground point plus that share of the height, but no
+// higher than the survey's laser saw the building's top, where it saw the
+// given roof or more: then the short uphill wall is real. The outline, the foot and the ground are never changed, and the map is not
 // overridden in silence: every lift is recorded (liftRecord) and the build
 // lists it (docs/WORLD.md, The generated lists).
 
@@ -65,6 +66,8 @@ export const UPHILL_WALL_SHARE = 0.5;
 // roof its given height makes (or passes it) is listed as "height and
 // ground disagree": the given height cannot stand on that ground.
 export const GROUND_REACHES_ROOF_M = 0.5;
+// The laser saw the given roof where its top is no more than this under it.
+const SEEN_ROOF_M = 1;
 
 // The tiles store a building's height in decimetres (tile-meshes.mjs): a
 // smaller lift may not show in the drawn box, and its sentence says so.
@@ -77,7 +80,9 @@ export const HEIGHT_SOURCES = Object.freeze({ osm_height: "the map's height tag"
 
 /**
  * The box a building is drawn as: profile (groundProfile: its lowest and
- * highest outline ground), given ({ height_m, height_rule }: buildingHeight).
+ * highest outline ground), given ({ height_m, height_rule }: buildingHeight;
+ * seen_top_m: the building's top as the laser saw it, where it did:
+ * roof-heights.mjs chooseHeight).
  * Returns { base_elevation_m (the lowest outline ground), height_m (the
  * box's, roof − foot), lift (null, or the numbers of the lift: liftRecord's
  * fields without the building's key) }. A box the net does not lift has the
@@ -90,7 +95,9 @@ export function boxOnSlope(profile, given) {
   const givenRoof = low + height;
   const least = UPHILL_WALL_SHARE * height;
   if (givenRoof - high >= least) return { base_elevation_m: low, height_m: height, lift: null };
-  const roof = high + least;
+  const seen = given.seen_top_m ?? null;
+  const held = seen == null || seen < givenRoof - SEEN_ROOF_M ? Infinity : Math.max(givenRoof, seen, high + GROUND_REACHES_ROOF_M);
+  const roof = Math.min(high + least, held);
   // The map's own height (a tag or levels), not a guess or a measurement.
   const tagged = given.height_rule === "osm_height" || given.height_rule === "osm_levels";
   const disagree = high >= givenRoof - GROUND_REACHES_ROOF_M;
@@ -104,7 +111,7 @@ export function boxOnSlope(profile, given) {
       // The uphill wall the given height leaves: negative where the ground
       // passes the roof.
       given_uphill_wall_m: round3(givenRoof - high),
-      given_roof_m: round3(givenRoof), roof_m: round3(roof), lift_m: round3(roof - givenRoof),
+      given_roof_m: round3(givenRoof), roof_m: round3(roof), lift_m: round3(roof - givenRoof), ...(held < high + least ? { seen_top_m: round3(seen) } : {}),
     },
   };
 }
@@ -117,7 +124,7 @@ export function liftText(key, lift) {
   const source = lift.height_rule === "osm_levels" ? `${HEIGHT_SOURCES.osm_levels} (${round3(lift.height_m / METRES_PER_LEVEL)} levels at ${METRES_PER_LEVEL} m)` : HEIGHT_SOURCES[lift.height_rule];
   const ground = `the ground along its outline rises ${lift.rise_m} m (from ${lift.lowest_ground_m} to ${lift.highest_ground_m} m)`;
   const small = lift.lift_m < TILE_HEIGHT_STEP_M / 2 ? ` (a lift below the tiles' resolution of ${TILE_HEIGHT_STEP_M} m: the drawn box may not show it)` : "";
-  const drawn = `the build draws its roof at ${lift.roof_m} m (the highest outline ground + ${UPHILL_WALL_SHARE * 100} % of its height), ${lift.lift_m} m over the ${lift.given_roof_m} m the given height makes from its lowest ground${small}; its outline, foot and ground are as they were, and the map is not changed`;
+  const drawn = `the build draws its roof at ${lift.roof_m} m (${lift.seen_top_m == null ? `the highest outline ground + ${UPHILL_WALL_SHARE * 100} % of its height` : `held down where the survey's laser saw its top, ${lift.seen_top_m} m: no higher than that, its given roof or ${GROUND_REACHES_ROOF_M} m over the highest outline ground`}), ${lift.lift_m} m over the ${lift.given_roof_m} m the given height makes from its lowest ground${small}; its outline, foot and ground are as they were, and the map is not changed`;
   if (lift.class === "height_and_ground_disagree") {
     const reach = lift.given_uphill_wall_m <= 0 ? `${round3(-lift.given_uphill_wall_m)} m over` : `to within ${lift.given_uphill_wall_m} m of`;
     const whose = lift.tagged ? "a conflict in the map's data: the height it gives cannot stand on this ground"

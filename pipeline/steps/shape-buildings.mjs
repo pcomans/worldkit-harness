@@ -113,7 +113,7 @@ export function shapeBuildings({ site, world, layers, files: { fileBuildings }, 
           outline: f.fit.outline,
           courtyards: f.fit.courtyards ?? [],
           base: { elevation_m: round3(box.base_elevation_m), ev: baseEvidence.get(f.key) },
-          height: { m: round3(box.height_m), ev: heightEv(takenOf.get(f.key).height_rule, Boolean(box.lift)) },
+          height: { m: round3(box.height_m), ev: heightEv(takenOf.get(f.key).height_rule, Boolean(box.lift?.lift_m)) },
         };
         const { raw, listed, parking } = generateMember(f.member, { ...site, groundHeight });
         const building = readBuildingFile(raw, `${f.folder}/member.json, generated`);
@@ -219,14 +219,14 @@ export function shapeBuildings({ site, world, layers, files: { fileBuildings }, 
         const refused = inLookParts.listed.refused.find((x) => x.key === f.key);
         let members = [];
         let base = { elevation_m: round3(box.base_elevation_m), ev: baseEvidence.get(f.key) };
-        let height = { m: round3(box.height_m), ev: heightEv(takenOf.get(f.key).height_rule, Boolean(box.lift)) };
+        let height = { m: round3(box.height_m), ev: heightEv(takenOf.get(f.key).height_rule, Boolean(box.lift?.lift_m)) };
         if (inParts) {
           const roofs = inParts.parts.filter((p) => p.roof).map((p) => p.key);
           if (roofs.length) throw new Error(`${f.key}: its roof part${roofs.length > 1 ? "s" : ""} ${roofs.join(", ")} (building:part=roof): a look dresses walls (NOT YET BUILT for a roof part)`);
           for (const p of inParts.parts.filter((x) => !x.drawn)) listed.push({ what: "parts", reason: `the member ${p.key} is not drawn by the build (${p.note ?? "no span"}): no piece of the look stands for it` });
           members = inParts.parts.filter((p) => p.drawn).map((p) => {
             const [[outline, ...courtyards], ...more] = partShapes.get(p.key).footprint.map((polygon) => polygon.map(openRing));
-            return { id: p.key, outline, courtyards, ...(more.length ? { more } : {}), lo_m: p.lo_m, hi_m: p.hi_m, levels: levelsOf(partShapes.get(p.key).feature.tags), ev: heightEv(p.by, Boolean(p.lift)) };
+            return { id: p.key, outline, courtyards, ...(more.length ? { more } : {}), lo_m: p.lo_m, hi_m: p.hi_m, levels: levelsOf(partShapes.get(p.key).feature.tags), ev: heightEv(p.by, Boolean(p.lift?.lift_m)) };
           });
           base = { elevation_m: inParts.foot_m, ev: base.ev };
           height = { m: inParts.outline.hi_m, ev: heightEv(inParts.outline.by, false) };

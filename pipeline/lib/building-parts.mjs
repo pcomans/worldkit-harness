@@ -342,7 +342,7 @@ export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, b
       // The never-buried net (buildings.mjs boxOnSlope), as for a box: over the building's foot, up to the part's own highest ground.
       let lift = null;
       if (span.drawable && span.lo_m === 0 && !isRoof) {
-        const net = boxOnSlope({ base_elevation_m: foot, max_elevation_m: high }, { height_m: span.hi_m, height_rule: span.by });
+        const net = boxOnSlope({ base_elevation_m: foot, max_elevation_m: high }, { height_m: span.hi_m, height_rule: span.by, seen_top_m: takenOf.get(key).seen_top_m });
         if (net.lift) [lift, span] = [net.lift, { ...span, hi_m: round3(net.height_m) }];
       }
       // A part reaching past its outline (inside by PART_INSIDE_SHARE): drawn inside it only, the rest said.
@@ -397,7 +397,7 @@ export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, b
       parts: parts.map((p) => ({ key: p.key, at: insidePoint(p.footprint), area_m2: round3(area(p.footprint)), lo_m: p.span.lo_m, hi_m: p.span.hi_m, base_m: abs(p.span.lo_m), top_m: abs(p.span.hi_m), by: p.span.by, height_state: heightState(p.span.by), roof: p.roof, drawn: p.span.drawable,
         ...(p.outside_m2 ? { outside_m2: p.outside_m2 } : {}), ...(p.span.note ? { note: p.span.note } : {}), ...(p.lift ? { lift: p.lift } : {}) })),
       bands: bands.map((x) => ({ lo_m: x.lo_m, hi_m: x.hi_m, area_m2: round3(area(x.plan)), polygons: x.plan.length })),
-      text: `${key}: drawn in ${bands.length} band${bands.length === 1 ? "" : "s"} from its ${parts.length} part${parts.length === 1 ? "" : "s"}: its outline ${spanText(outline)} where no part stands (${restM2} m²${rest.slivers_m2 ? `; ${rest.slivers_m2} m² of it in pieces under ${SLIVER_M} m wide, where its parts and it do not quite meet, not drawn` : ""}); ${parts.map((p) => `${p.key} ${spanText(p.span)}${outsideText(p)}${p.span.note ? ` (${p.span.note})` : ""}${p.lift ? ` (lifted ${p.lift.lift_m} m: never buried)` : ""}`).join("; ")}`,
+      text: `${key}: drawn in ${bands.length} band${bands.length === 1 ? "" : "s"} from its ${parts.length} part${parts.length === 1 ? "" : "s"}: its outline ${spanText(outline)} where no part stands (${restM2} m²${rest.slivers_m2 ? `; ${rest.slivers_m2} m² of it in pieces under ${SLIVER_M} m wide, where its parts and it do not quite meet, not drawn` : ""}); ${parts.map((p) => `${p.key} ${spanText(p.span)}${outsideText(p)}${p.span.note ? ` (${p.span.note})` : ""}${p.lift?.lift_m ? ` (lifted ${p.lift.lift_m} m: never buried)` : ""}`).join("; ")}`,
     });
   }
   // A part whose building this build does not draw (a piece replaces it, its ground is water): listed with it.

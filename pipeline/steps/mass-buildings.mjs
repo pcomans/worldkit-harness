@@ -85,14 +85,14 @@ export function shapeMasses({
       declared: declaration ?? null,
     }) : null;
     if (choice) heightChoices.set(key, choice);
-    const taken = choice ? { height_m: choice.height_m, height_rule: choice.height_rule } : given;
+    const taken = choice ? { height_m: choice.height_m, height_rule: choice.height_rule, seen_top_m: choice.seen_top_m } : given;
     takenOf.set(key, taken);
     // A roof (rule e) is a slab under its top on its posts: no raised base, never lifted by the net.
     if (roofTagged(feature.tags)) return [key, { base_elevation_m: profile.base_elevation_m, height_m: taken.height_m, lift: null }];
     const raised = raisedBase(feature.tags, taken);
     if (!raised) return [key, boxOnSlope(profile, taken)];
     raisedOf.set(key, raised);
-    const box = boxOnSlope(profile, { height_m: raised.height_m, height_rule: taken.height_rule });
+    const box = boxOnSlope(profile, { ...taken, height_m: raised.height_m });
     const base = profile.base_elevation_m + raised.base_m;
     return [key, { ...box, base_elevation_m: base, height_m: box.base_elevation_m + box.height_m - base, raised: true, ground_over_base_m: profile.max_elevation_m - base }];
   }));

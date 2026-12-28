@@ -192,6 +192,16 @@ test("precedence: a changed outline, a declaration and a map newer than the surv
   assert.equal(choose({}, { base: 10 - GROUND_MOVED_M }).reason, "map_differs");
   // The ground beside a building is corrected after it was measured: the survey is still the same one.
   assert.equal(choose({}, { base: 8, surveyed: 10 }).reason, "map_differs");
+  // The top the laser saw, for the never-buried net: none where it measured another building, or open ground.
+  const top = (...a) => choose(...a).seen_top_m;
+  assert.equal(top({ top_m: 7.5 }), 17.5);
+  assert.equal(top({ top_m: 7.5, middle_spread_m: 9 }), 17.5, "whatever its roof is trusted for");
+  assert.equal(top({ top_m: 7.5, ground_share: 0.6 }), 17.5, "a roof all over it, many of whose returns are called ground");
+  assert.equal(top({ top_m: 7.5, roof_cells: 100 }), null, "a shrub on open ground is no roof");
+  assert.equal(top({ top_m: null }), null);
+  assert.equal(top({ top_m: 7.5 }, { digest: "sha256:ffffffffffffffffffffffffffffffff" }), null);
+  assert.equal(top({ top_m: 7.5 }, { tags: { building: "yes", start_date: "2030" } }), null);
+  assert.equal(top({ top_m: 7.5 }, { declared: { reason: "a storey added since", folder: "f" } }), null);
   // A lift of a survey height is no conflict in the map.
   const lifted = boxOnSlope({ base_elevation_m: 10, max_elevation_m: 14.8 }, { height_m: 5, height_rule: "survey" });
   assert.equal(lifted.lift.tagged, false);

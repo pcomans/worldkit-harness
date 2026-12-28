@@ -279,8 +279,19 @@ decides, `chooseHeight`):
    for noise; listed as "within 1 m").
 
 The never-buried net (`pipeline/lib/buildings.mjs`, docs/WORLD.md) then
-applies, unchanged, to whatever height was chosen; a lift of a measured
-height is said to be one ("the survey's measured roof").
+applies to whatever height was chosen; a lift of a measured
+height is said to be one ("the survey's measured roof"). It lifts no roof
+past the top the laser saw (`seen_top_m`: `top_m` over the measurement's
+own ground), if that is at most 1 m under the given roof or over it: the
+short uphill wall is then real. Half a metre of wall always stays over the
+highest ground. This top counts even where the roof is not trusted, since
+the trust rules ask which level is the roof and the net only how high
+anything stood. It does not count for a changed outline, a building newer
+than the survey or one with a declaration, nor where the laser saw a
+roof on under 80 % of its cells: a shrub on open ground is no roof. One case
+stays open: on a steep lot that was empty when surveyed and built on since,
+with no `start_date` in the map, weeds and cars uphill can pass for a roof, and
+the new building is then raised less than it should be.
 
 ## Declaring "keep the map's height"
 

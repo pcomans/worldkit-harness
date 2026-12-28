@@ -59,6 +59,26 @@ test("the net: flat ground and gentle slopes exactly as before; lifted only wher
   assert.deepEqual([big.base_elevation_m, big.height_m, big.lift.roof_m, big.lift.lift_m, big.lift.given_uphill_wall_m, big.lift.class], [0, 23, 23, 17, -14, "height_and_ground_disagree"]);
 });
 
+test("the net stops at the roof the survey saw, where that bears the given height out", () => {
+  const seen = (high, height, top) => boxOnSlope({ base_elevation_m: 10, max_elevation_m: high }, { height_m: height, height_rule: "osm_height", seen_top_m: top });
+  // 8 m on ground rising 6 m: the net alone draws 20 m.
+  assert.equal(seen(16, 8, null).lift.roof_m, 20);
+  // The laser's top is the given roof: drawn as given, and still listed.
+  const given = seen(16, 8, 18.1);
+  assert.deepEqual([given.height_m, given.lift.roof_m, given.lift.lift_m, given.lift.seen_top_m], [8.100000000000001, 18.1, 0.1, 18.1]);
+  assert.equal(seen(16, 8, 17.2).height_m, 8, "a top within a metre under it is the same roof");
+  assert.match(liftRecord("w1", given.lift, {}).text, /draws its roof at 18.1 m \(held down where the survey's laser saw its top, 18.1 m: no higher than that, its given roof or 0.5 m over the highest outline ground\), 0.1 m over the 18 m/u);
+  // A higher top: up to it, and never past the net's own.
+  assert.equal(seen(16, 8, 19).lift.roof_m, 19);
+  assert.deepEqual(seen(16, 8, 30).lift, { ...seen(16, 8, null).lift });
+  // A building the laser did not see like that (built since, say): the net's.
+  assert.equal(seen(16, 8, 16.9).lift.roof_m, 20);
+  // Never under the ground: half a metre stays over the highest.
+  assert.equal(seen(18.4, 8, 18.1).lift.roof_m, 18.4 + GROUND_REACHES_ROOF_M);
+  // Where the net has nothing to do, neither has the laser.
+  assert.deepEqual(seen(11, 8, 25), { base_elevation_m: 10, height_m: 8, lift: null });
+});
+
 test("the net's two kinds: the ground reaching the given roof (within 0.5 m) from a height tag (a conflict in the map's data) or the default guess; lifted with the given roof still above the ground", () => {
   // A 3 m height tag, ground rising 2.6 m: within 0.4 m of the roof.
   const tag = box(10, 12.6, 3);

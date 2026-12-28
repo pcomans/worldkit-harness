@@ -287,9 +287,10 @@ map buildings names neither, and the finder says so.
 
   **The never-buried net.** The build lifts a box's roof where the uphill
   wall would be under half its given height, to the highest ground of its
-  outline + half that height (docs/CHUNK_FORMAT.md, `building`), and lists
+  outline + half that height, or to the top the laser saw if that is lower
+  (docs/CHUNK_FORMAT.md, `building`; docs/HEIGHTS.md), and lists
   each lift in `todo.json` `buildings_lifted` (and, in a tree, the cell
-  lists, docs/WORLD.md). So the ground reaches more than half of every
+  lists, docs/WORLD.md). So the ground reaches half or more of every
   lifted box by construction. The finder reads that list and keeps three
   things apart:
   - **a lifted building** is listed as **explained** by the net (its
@@ -735,7 +736,7 @@ problems; it never fails on them.
 | `crossfall` | 0.08 | Signal 3: a vehicle road tilted across more than this |
 | `bury_m` | 1 | Signal 3: the ground beside a wall raised this far over the survey (also: the least the ground reaches up a box, and past it the ground is building_buried's) |
 | `over_roof_m` | 0.25 | Signal 3: the drawn ground this far over a box's roof |
-| `cover_share` | 0.5 | Signal 3: the drawn ground more than this share of the way up a box (the never-buried net leaves an uphill wall of half the given height: a lifted building is explained by the net) |
+| `cover_share` | 0.5 | Signal 3: the drawn ground more than this share of the way up a box (the never-buried net leaves an uphill wall of half the given height, or less where the laser saw the top lower: a lifted building is explained by the net) |
 | `deck_near_m` | 5 | A ground finding read against the survey this close to a mapped deck is less sure |
 | `gap_min_m` | 0.2 | Signal 2: a barrier's end this far … |
 | `gap_max_m` | 10 | … to this far short of what it seems to close on is worth a look |

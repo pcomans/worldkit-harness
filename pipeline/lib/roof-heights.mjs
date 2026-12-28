@@ -298,7 +298,9 @@ export function chooseHeight({ key, given, m, base, surveyed = base, digest, tag
   const text = used === "survey"
     ? `${key}: height from the survey, ${height} m: ${HEIGHT_REASONS[reason].words}${reason === "reviewed" ? ` (${declared.folder}: ${declared.reason})` : ""}; ${mapWords(given)}; ${surveyWords}${reason === "stepped_default" ? "; drawn as one box at its typical roof" : ""}${reason === "stepped_map_under" ? `; drawn as one box at its typical roof: the map's ${given.height_m} m lies more than ${MAP_TOLERANCE_M} m under its lowest level, ${lowLevel} m (the level under a fifth of its cells)` : ""}`
     : `${key}: the map's height kept, ${given.height_m} m: ${HEIGHT_REASONS[reason].words}${why ? ` (${why})` : ""}; ${mapWords(given)}; ${surveyWords}`;
-  return { height_m: height, height_rule: used === "survey" ? "survey" : given.height_rule, ...numbers, text };
+  // The building's top as the laser saw it (absolute), for the never-buried net: whatever its roof is trusted for, if the laser saw this building there: a roof on nearly all of it, not a shrub on open ground.
+  const seen = m.top_m == null || coverageOf(m) < MIN_COVERAGE || declared || reason === "outline_changed" || newer ? null : round3(m.ground_m + m.top_m);
+  return { height_m: height, height_rule: used === "survey" ? "survey" : given.height_rule, seen_top_m: seen, ...numbers, text };
 }
 
 // --- The heights file -------------------------------------------------------
