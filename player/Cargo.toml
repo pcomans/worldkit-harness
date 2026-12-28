@@ -12,6 +12,8 @@ bevy = { version = "0.20.1", default-features = false, features = [
 bevy_rapier3d = { version = "0.37.0", default-features = false, features = ["dim3", "async-collider"] }
 # Meshopt in Rust: the C++ crate does not compile for the browser.
 bevy_3d_tiles_prepare = "0.3.2"
+# Its simplifier, in Rust for the same reason. "experimental" is the feature that holds it.
+meshopt-rs = { version = "0.1.2", features = ["experimental"] }
 base64 = "0.23.1"
 bytemuck = "1.25"
 ktx2 = "0.5"

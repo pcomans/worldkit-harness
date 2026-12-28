@@ -121,16 +121,37 @@ sampled every 3 s. iOS itself noted 1,657 MB for a moment in five minutes of
 walking, driving and flying: samples miss the short peaks.
 The player before it peaked between 1,600 and 1,976 MB on the same phone.
 
-**Moving while the city still loads is the worst case**, measured on
-2026-12-26. Before positions were packed, iOS ended three of five such starts,
-where all four that stood still held. On a Mac the same start peaks 300 to
-450 MB above standing still, for a second or two: a tile whose building has
-547,000 triangles of collision is unpacked. A triangle of collision takes some
-90 bytes for as long as its tile is near. The median tile has 11,000 of them.
+**Arriving somewhere dense is the worst case**, by driving off while the city
+still loads or by teleport. On 2026-12-27 jumps between places downtown ended
+the page within a second of arriving: it held 1,700 to 1,800 MB, and several
+large tiles were unpacked at once on top of that. One building of 547,000
+triangles, drawn and solid from the same mesh, took a worker to 154 MB and more
+before, and came over as 96 MB. What helped:
 
-What did not help: one or two workers in place of three (the peak stays, the
-load takes longer), coarser tiles (some 40 MB, since a phone starts coarse) and
-a nearer horizon (under 30 MB).
+- **Solids of more than 30,000 triangles are simplified** in the worker, to
+  within about 5 cm ([tile.rs](../player/src/tile.rs)): 108,000 are left of
+  those 547,000. A triangle of collision takes some 90 bytes for as long as its
+  tile is near, and four buildings held 60 % of all of them downtown. It has to
+  be done one primitive at a time: the simplifier takes 130 bytes a triangle
+  while it works, and at first that undid the gain.
+- **Two workers by touch in place of three** ([workers.js](../player/web/workers.js)):
+  each needs 60 to 80 MB for an ordinary large tile. This had not helped while
+  one tile alone made the peak. The cover lifts about 1 s later.
+
+Five jumps in a row then held four times out of four, at 1,814 to 1,909 MB at
+most. **Twelve in a row did not**: one of two runs ended on the tenth jump. The
+player before ended twice within 80 s of the same twelve. With three workers, or
+with solids simplified whole, runs of five still ended.
+
+So it is still too close to the limit. What is left at such a moment is mostly
+what stays: some 820 MB of meshes and textures, and 440 MB that the program has
+used once, which does not grow from jump to jump. The drawn half of that
+building, 1.2 million corners, is for the building's model to lose.
+
+What did not help: giving a large tile the workers to itself (one run of three
+still ended on the tenth jump), letting the place one left go at once instead of after 1 s,
+simplifying ordinary solids too, coarser tiles (some 40 MB, since a phone starts
+coarse) and a nearer horizon (under 30 MB).
 
 ## How long it takes to show the world
 
@@ -311,13 +332,16 @@ local server, sending a line of JSON a few times a second with
 
 `CARGO_PROFILE_WEB_LTO=off CARGO_PROFILE_WEB_CODEGEN_UNITS=16
 CARGO_PROFILE_WEB_INCREMENTAL=true` with a target folder of its own builds
-again in about 23 s instead of 13 minutes. The program is larger, so a run
+again in about 23 s instead of 13 minutes. Set `WK_WORLD_CHANNEL` and
+`WK_PLACES` as for a release: without them the page stops at its first step. The program is larger, so a run
 that survives is good news and a death may be the build's own. Judge memory on
 the full build. Keep a folder for each build, so that an old one can be run
 beside the new one.
 
 ## What misled us
 
+- **One run that held.** The first fix passed the first order of jumps and died
+  twice in the next. Try several orders, several times.
 - **Guessing by size.** Cliffs, trees, grass and textures were each blamed for
   deaths that came from buffers made every frame and from the stones of one
   shore. Name who makes the memory before changing anything.

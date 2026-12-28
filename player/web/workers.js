@@ -1,5 +1,7 @@
 // The player's hands off the drawing thread: its own program, running again in a few workers.
 const HANDS = 3;
+// By touch: each may need 80 MB for a moment, and a page on a phone has little to spare.
+const HANDS_TOUCH = 2;
 // An idle hand keeps the memory it has. It is let go after this long.
 const REST_MS = 2000;
 const waiting = [];
@@ -9,7 +11,7 @@ let hired = 0;
 export function away(program, job, bytes, fingers) {
   return new Promise((done, failed) => {
     waiting.push({ job, bytes, fingers, done, failed });
-    if (!idle.length && hired < HANDS) hire(program);
+    if (!idle.length && hired < (fingers ? HANDS_TOUCH : HANDS)) hire(program);
     share();
   });
 }

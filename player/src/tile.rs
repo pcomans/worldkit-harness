@@ -18,6 +18,7 @@ use bevy::{
 };
 use bevy_3d_tiles_prepare::meshopt::decode_buffer_view;
 use bevy_rapier3d::prelude::Collider;
+use meshopt_rs::simplify::simplify;
 use rapier3d::geometry::{SharedShape, TriMeshFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -831,14 +832,19 @@ impl<'a> Glb<'a> {
     /// A solid for `node`'s mesh: its triangles, or the hull of its points.
     fn collider(&self, node: &Value, hull: bool) -> Result<Option<SharedShape>, Error> {
         let (mut points, mut triangles) = (Vec::new(), Vec::new());
-        for primitive in self.item("meshes", &node["mesh"])?["primitives"]
-            .as_array()
-            .into_iter()
-            .flatten()
-        {
+        let primitives = self.item("meshes", &node["mesh"])?["primitives"].as_array();
+        let mut corners = 0;
+        for primitive in primitives.into_iter().flatten() {
+            let count = &self.item("accessors", &primitive["indices"])?["count"];
+            corners += count.as_u64().ok_or("an accessor has no count")?;
+        }
+        for primitive in primitives.into_iter().flatten() {
             let first = points.len() as u32;
-            let positions = self.positions(node, primitive)?;
-            let indices = self.indices(&primitive["indices"])?;
+            let mut positions = self.positions(node, primitive)?;
+            let mut indices = self.indices(&primitive["indices"])?;
+            if !hull && corners > 3 * LARGE_SOLID {
+                (positions, indices) = simpler(&positions, &indices);
+            }
             if hull {
                 points.extend(indices.iter().filter_map(|i| positions.get(*i as usize)));
             } else {
@@ -855,6 +861,37 @@ impl<'a> Glb<'a> {
         }
         Ok(Some(solid(points, triangles)?))
     }
+}
+
+/// A solid of more triangles than this is simplified: each takes some 90 bytes for as long as its tile is near.
+/// Ground, of up to 22,000 in the first world, has to stay as it is: simplified, it would no longer meet
+/// the next tile's.
+const LARGE_SOLID: u64 = 30_000;
+/// About how far that may move its faces. Parts thinner than this may go.
+const SOLID_ERROR_M: f32 = 0.05;
+
+/// The same surface in fewer triangles. It takes some 130 bytes a triangle while it works, so a solid is
+/// handed over one primitive at a time.
+fn simpler(positions: &[Vec3], indices: &[u32]) -> (Vec<Vec3>, Vec<u32>) {
+    // Only triangles that share their corners can be joined.
+    let (mut corners, mut at) = (Vec::new(), HashMap::new());
+    let shared: Vec<_> = indices
+        .iter()
+        .map(|i| {
+            let corner = positions[*i as usize];
+            *at.entry(corner.to_array().map(f32::to_bits)).or_insert_with(|| {
+                corners.push(corner);
+                corners.len() as u32 - 1
+            })
+        })
+        .collect();
+    let bounds = Aabb::enclosing(&corners).unwrap_or_default();
+    let points: Vec<_> = corners.iter().map(|p| p.to_array()).collect();
+    let mut fewer = vec![0; shared.len()];
+    let error = SOLID_ERROR_M / (2.0 * bounds.half_extents.max_element());
+    let count = simplify(&mut fewer, &shared, &points, 0, error);
+    fewer.truncate(count);
+    (corners, fewer)
 }
 
 /// A corner is drawn once for each face that meets there. A solid needs it once.
@@ -1101,6 +1138,32 @@ mod tests {
         let solid = solid(square.to_vec(), vec![[0, 2, 1], [3, 5, 4]]).unwrap();
         assert_eq!(solid.as_trimesh().unwrap().vertices().len(), 4);
         assert_eq!(solid.as_trimesh().unwrap().indices().len(), 2);
+    }
+
+    #[test]
+    fn a_simpler_solid_still_stands_where_it_stood() {
+        // A floor of 10 cm squares, rough by 2 cm, that rises by 1 m half way.
+        const SIDE: u32 = 100;
+        let height = |x: u32, z: u32| if x > SIDE / 2 { 1.0 } else { 0.0 } + ((x * 7 + z * 13) % 3) as f32 * 0.01;
+        let (mut points, mut indices) = (Vec::new(), Vec::new());
+        for (x, z) in (0..SIDE).flat_map(|x| (0..SIDE).map(move |z| (x, z))) {
+            let first = points.len() as u32;
+            for (x, z) in [(x, z), (x, z + 1), (x + 1, z), (x + 1, z + 1)] {
+                points.push(Vec3::new(x as f32 * 0.1, height(x, z), z as f32 * 0.1));
+            }
+            indices.extend([0, 1, 2, 2, 1, 3].map(|i| first + i));
+        }
+        let (points, indices) = simpler(&points, &indices);
+        let count = indices.len() / 3;
+        assert!(count < 2_000, "{count} triangles of 20,000 are left");
+        let solid = solid(points, indices.as_chunks::<3>().0.to_vec()).unwrap();
+        for (x, stands) in [(1.03, 0.01), (4.52, 0.01), (5.53, 1.01), (9.04, 1.01)] {
+            for z in [0.51, 4.97, 9.42] {
+                let down = rapier3d::parry::query::Ray::new(Vec3::new(x, 3.0, z), Vec3::NEG_Y);
+                let found = 3.0 - solid.cast_local_ray(&down, 5.0, true).expect("no hole");
+                assert!((found - stands).abs() < 0.06, "{found} at {x}, {z}");
+            }
+        }
     }
 
     #[test]
