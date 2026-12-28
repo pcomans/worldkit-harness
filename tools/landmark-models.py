@@ -134,5 +134,12 @@ if __name__ == "__main__":
         entry = landmark(Path(made), known, swatches, name, Path(source).resolve())
         for lod in entry["lods"]:
             (Path(made) / lod["file"]).replace(library / lod["file"])
-    catalogue["variants"] = [v for v in catalogue["variants"] if v["name"] != name] + [entry]
+    # Finished tiles refer to a landmark by index. Re-export in its original slot.
+    variants = catalogue["variants"]
+    for i, variant in enumerate(variants):
+        if variant["name"] == name:
+            variants[i] = entry
+            break
+    else:
+        variants.append(entry)
     file.write_text(json.dumps(catalogue, indent=2) + "\n")
