@@ -4,8 +4,7 @@ import { bounds, boundsOverlap } from "../lib/geometry.mjs";
 import { PALETTE } from "../lib/look-file.mjs";
 import { tileId, tilesUnder } from "../lib/quad-grid.mjs";
 import { LEVELS } from "../lib/slice.mjs";
-import { LANDMARK, isLandmark } from "../lib/structure-models.mjs";
-import { headingUnits } from "../lib/street-objects.mjs";
+import { isLandmark, landmarkObject } from "../lib/structure-models.mjs";
 import { readSwatchLibrary, tileMaterials } from "../lib/swatch-library.mjs";
 import { MATERIALS } from "../lib/tile-meshes.mjs";
 
@@ -27,11 +26,7 @@ export async function addBuildings({
   const at = (names, of) => names.flatMap((name) => of.get(name) ?? []);
   const landmarks = structures.filter(isLandmark);
   // Of its own building's tile at every level, however far it reaches: drawn once, and in one block of a joined world.
-  const placed = ({ key, model }) => {
-    const variant_index = landmarks.findIndex((v) => v.name === model.name);
-    if (variant_index < 0) throw new Error(`${key}: the asset library has no landmark model ${model.name}`);
-    return { kind_index: LANDMARK.index, variant_index, model_index: 0, flags: 0, heading: headingUnits(model.heading_deg), scale: 1, position: model.position };
-  };
+  const placed = ({ key, model }) => landmarkObject(key, model, landmarks);
   const own = ({ L, x, y }) => {
     const level = 18 - L;
     const names = L === 18 ? [tileId(L, x, y)] : tilesUnder(L, x, y, 18).map((u) => tileId(18, u.x, u.y));

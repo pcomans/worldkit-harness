@@ -142,3 +142,28 @@ fills in its own frame, Y up) and no collision boxes.
 `tools/landmark-models.py` makes all of this from a landmark's Blender source:
 the GLBs, the catalogue entry and `placed.json`, the building file to put in
 the place. It refuses a source whose `building.json` is not its level 0.
+
+### A landmark in a finished world
+
+A building's design never changes the land, so a new landmark needs no build.
+Merge its models into the asset library and its building file and the new
+`assets.lock.json` into the places repository. Then give the finished world both:
+
+```
+WK_WORLD_ROOT=<places checkout> node pipeline/update-world.mjs <finished world> <output-dir>
+```
+
+The [update](../pipeline/lib/update-world.mjs) reads and fits the building file
+as the build does. In the tile of the building's middle at each of the five
+levels it takes out what was drawn of the building, near and far, with its
+collision and lights, and puts in the model, its collision and its lights
+([replace-building.mjs](../pipeline/lib/replace-building.mjs)). A mapped
+building of its own inside the outline stays. The place's map (`osm` in
+`place.json`) is needed; its survey is not.
+
+Buildings beside the landmark keep the look they had. A build would choose a
+guessed look again, because windows leave out a wall that a neighbour covers.
+
+These need a build, and the command says so: a passage through the building, a
+building drawn as one with its neighbour, a landmark whose building file changed
+after it was drawn, and one that left the library or changed its place in it.

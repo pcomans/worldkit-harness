@@ -6,13 +6,19 @@ import { fileURLToPath } from "node:url";
 import { roadWidth } from "./classify.mjs";
 import { ringFault } from "./pieces.mjs";
 import { area as shapeArea, signedRingArea, pointInRing } from "./geometry.mjs";
-import { FLAGS } from "./street-objects.mjs";
+import { FLAGS, headingUnits } from "./street-objects.mjs";
 import { OBJECT_KINDS } from "./object-kinds.mjs";
 
 export const STRUCTURE = { kind: "structure", index: OBJECT_KINDS.length, radius_m: 0.25, levels: [0, 1], shadow: true };
 /** A single building's model. Every tile level carries it, so it is in view as far as its last distance level reaches. */
 export const LANDMARK = { kind: "landmark", index: OBJECT_KINDS.length + 1, radius_m: 0.25, levels: [0, 1, 2, 3, 4], shadow: true };
 export const isLandmark = (variant) => variant.config?.family === "landmark";
+/** A building's landmark ({ name, heading_deg, position }: building-draw.mjs) as an object of its tile. landmarks: the library's. */
+export function landmarkObject(key, model, landmarks) {
+  const variant_index = landmarks.findIndex((v) => v.name === model.name);
+  if (variant_index < 0) throw new Error(`${key}: the asset library has no landmark model ${model.name}`);
+  return { kind_index: LANDMARK.index, variant_index, model_index: 0, flags: 0, heading: headingUnits(model.heading_deg), scale: 1, position: model.position };
+}
 const positive = (n) => Number.isFinite(n) && n > 0;
 const triple = (a, check) => Array.isArray(a) && a.length === 3 && a.every(check);
 

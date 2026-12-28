@@ -1,0 +1,42 @@
+// [Build the world] Gives a finished world the trees and landmark models of now, without building it again.
+//
+//   WK_WORLD_ROOT=<places checkout> node pipeline/update-world.mjs <finished world> <output-dir>
+//
+// The finished world is blocks joined as one (join-blocks.mjs). The trees'
+// kinds are this checkout's (lib/tree-species.mjs); their species and sizes,
+// the buildings' files, and the pin of all models (read from WK_ASSETS), those
+// of WK_WORLD_ROOT. Both must be committed: complete.json names the commits.
+// The output is the same world with the trees a build would give it now, and
+// with every building that has got a landmark's model since drawn by it. No
+// ground is made or read: a building's design never changes the land. The
+// files are the same but for library.json, the trees' entries in the finest
+// two levels of tiles, the one tile of each level such a building is in
+// (lib/update-world.mjs), assets/trees/ and assets/models/structures/.
+// tools/world-release.mjs publishes it as it does the first.
+// What only a build can answer is refused: a tree that came, went or moved, a
+// change to another kind of street object, a passage through a new landmark.
+// Whatever else changed in WK_WORLD_ROOT since the world was built, another
+// building's look say, is not in the output: it is named at the end.
+
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+
+import { updateWorld } from "./lib/update-world.mjs";
+
+const [from, out] = process.argv.slice(2);
+const root = process.env.WK_WORLD_ROOT;
+if (!from || !out || !root) {
+  console.error("usage: WK_WORLD_ROOT=<places checkout> node pipeline/update-world.mjs <finished world> <output-dir>");
+  process.exit(2);
+}
+const commitOf = (repo) => {
+  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+  const edited = git("status", "--porcelain");
+  if (edited) throw new Error(`Commit first, the world's record names the commit. ${repo} has edits:\n${edited}`);
+  return git("rev-parse", "HEAD");
+};
+const { trees, landmarks, tiles, of, kinds, left } = updateWorld({ from, out, root, world: commitOf(root), assets: process.env.WK_ASSETS, harness: commitOf(join(import.meta.dirname, "..")) });
+const others = kinds.filter(([was, is]) => was !== is);
+console.log(`updated the world: ${tiles} of ${of} tiles changed; ${trees} trees stand in it, ${others.reduce((sum, [, , n]) => sum + n, 0)} are of another kind now; landmarks in place of buildings: ${landmarks.join(", ") || "none"}`);
+for (const [was, is, n] of others) console.log(`  ${n} ${was} -> ${is}`);
+if (left.length) console.log(`not in it, for that takes a build: ${left.length} other files that changed since the world was built\n  ${left.slice(0, 20).join("\n  ")}${left.length > 20 ? `\n  and ${left.length - 20} more` : ""}`);

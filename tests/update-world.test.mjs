@@ -1,11 +1,12 @@
-// New tree kinds in a finished world (pipeline/update-trees.mjs): a made-up
-// street built with the trees of before and brought up to date is, file for
-// file, the street built with the trees of now.
+// New tree kinds and landmarks in a finished world (pipeline/update-world.mjs):
+// a made-up street built with the trees of before and brought up to date is,
+// file for file, the street built with the trees of now. Where a landmark's
+// model takes a building's place, the tiles draw and collide the same.
 
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -15,12 +16,17 @@ import { joinedKey } from "../pipeline/lib/join-blocks.mjs";
 import { KIND_INDEX, OBJECT_KINDS } from "../pipeline/lib/object-kinds.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
 import { FLAT_SWATCH_MATERIALS, SWATCH_MAPS, SWATCH_TEXTURE_FORMAT } from "../pipeline/lib/swatch-library.mjs";
-import { refuseOtherKinds, updateWorld } from "../pipeline/lib/update-trees.mjs";
-import { writeTreesFiles } from "../pipeline/lib/world-tree.mjs";
+import { refuseMovedLandmarks, refuseOtherKinds, updateWorld } from "../pipeline/lib/update-world.mjs";
+import { fitRecord } from "../pipeline/lib/look-facade.mjs";
+import { readTile } from "../pipeline/lib/glb-read.mjs";
+import { gridX } from "../pipeline/lib/quad-grid.mjs";
+import { LANDMARK } from "../pipeline/lib/structure-models.mjs";
+import { squareOfPoints, writeTreesFiles } from "../pipeline/lib/world-tree.mjs";
 import SWATCHES from "../pipeline/kit/palette.json" with { type: "json" };
 import { pinOf } from "../tools/world-assets.mjs";
 import { pack } from "../tools/world-release.mjs";
-import { EAST_CELL, ORIGIN, PALETTE, WEST_CELL, writeObjectsPlace } from "./fixtures/objects-place.mjs";
+import { boxesSolid } from "./fixtures/building-files.mjs";
+import { EAST_CELL, ORIGIN, PALETTE, WAYS, WEST_CELL, writeObjectsPlace } from "./fixtures/objects-place.mjs";
 import { temporaryDir } from "./helpers.mjs";
 
 const BUILD = fileURLToPath(new URL("../pipeline/build-slice.mjs", import.meta.url));
@@ -51,6 +57,86 @@ function writeModels(height) {
   writeFileSync(join(ASSETS, "trees/models.json"), JSON.stringify({ format: "world-harness/tree-models", version: 1, variants }));
   commit(ASSETS);
   writeFileSync(join(PLACES, "assets.lock.json"), JSON.stringify(pinOf(ASSETS)));
+}
+
+/** The library's landmarks, in this order. */
+function writeLandmarks(...names) {
+  const dir = join(ASSETS, "models/structures");
+  mkdirSync(dir, { recursive: true });
+  const variants = names.map((name) => ({
+    name, config: { family: "landmark" }, collision: [], bounds_m: [[0, 0, -20], [20, 12, 0]],
+    lods: [40, 200, 700, 20000].map((until_m, i) => {
+      const file = `${name}-${i}.glb`;
+      writeFileSync(join(dir, file), file);
+      return { file, bytes: file.length, sha256: digest(file), triangles: 1, until_m };
+    }),
+  }));
+  writeFileSync(join(dir, "library.json"), JSON.stringify({ version: 1, variants }));
+  commit(ASSETS);
+  writeFileSync(join(PLACES, "assets.lock.json"), JSON.stringify(pinOf(ASSETS)));
+}
+
+// Beside each other and sharing a wall: a building in parts, with a shed of
+// its own inside its outline, and its neighbour. Then one with its own file,
+// one no more than a box, near and far, and one too small to be drawn far off.
+const ring = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+const closed = (points) => [...points, points[0]];
+const HALL = ring(70, 14, 92, 40), TOWER = ring(-98, 12, -78, 26), KIOSK = ring(-60, 14, -50, 24), HUT = ring(-40, 14, -34, 20);
+const BUILDINGS = [
+  { id: 30, points: closed(HALL), tags: { building: "yes", height: "8" } },
+  { id: 31, points: closed(ring(74, 18, 84, 30)), tags: { "building:part": "yes", height: "20" } },
+  { id: 32, points: closed(ring(86, 32, 90, 36)), tags: { building: "shed", height: "5", layer: "1" } },
+  { id: 33, points: closed(ring(92, 14, 99, 40)), tags: { building: "shed", height: "8" } },
+  { id: 34, points: closed(TOWER), tags: { building: "yes", height: "9" } },
+  { id: 35, points: closed(KIOSK), tags: { building: "shed", height: "4" } },
+  { id: 36, points: closed(HUT), tags: { building: "shed", height: "4" } },
+];
+/** A building's own file, a box `height` tall with a light before its door, drawn by the library's `model` if it names one. */
+const folderOf = (id, outline) => join(STREET, "world", squareOfPoints(projection, outline), "buildings", `w${id}`);
+function writeBuilding(id, outline, height, model) {
+  const { ring: _, ...fit } = fitRecord(outline), key = `w${id}`, dir = folderOf(id, outline);
+  mkdirSync(dir, { recursive: true });
+  const [w, d] = [outline[1][0] - outline[0][0], outline[2][1] - outline[1][1]];
+  writeFileSync(join(dir, "building.json"), JSON.stringify({
+    format: "worldkit/building", version: 1, key: { map_id: key, snapshot: "2026-01-15" }, written: { model: "made up", date: "2026-12-27", description: "made up" },
+    fit: { outline: { ...fit.outline, ev: "measured: made up" }, members: [], stands_on: "ground", base: { elevation_m: 6, ev: "measured: made up" } },
+    frame: { origin: "e0.start", u_along: ["e0"] },
+    volumes: [{ id: "body", kind: "solid", ...boxesSolid([[[0, 0, 0], [w, d, height]]]), ...(model && { far: "none" }), ev: "measured: made up" }],
+    lights: [{ at: [w / 2, -1.5, 3], rgb: [255, 200, 100], energy: 5, range_m: 6, ev: "inferred: made up" }],
+    ...(model && { model }),
+  }));
+}
+
+/** What a tile draws and what it is solid with, however its file is laid out. */
+function shown(dir, name) {
+  const [, side, L, x, y] = /^([we])\/t\/(\d+)\/(\d+)\/(\d+)\.glb$/u.exec(name);
+  const tile = readTile(readFileSync(join(dir, name)), { L: +L, x: gridX(side, +L, +x), y: +y });
+  const drawn = tile.meshes().flatMap((m) => m.primitives.flatMap((p) => Array.from({ length: p.indices.length / 3 }, (_, t) => {
+    const at = [0, 1, 2].map((c) => p.indices[3 * t + c]), { key, material } = tile.features[p.feature_ids[at[0]]];
+    return { what: ["drawn", m.kind, p.material.name, key, material, p.colors ? p.colors.subarray(4 * at[0], 4 * at[0] + 4) : ""].join(), corners: at.map((v) => [...p.p.subarray(3 * v, 3 * v + 3)]) };
+  })));
+  const solid = tile.collision().flatMap((c) => {
+    const what = ["solid", c.kind, c.shape, c.layer, c.body, c.unseen].join();
+    return c.shape === "convex" ? c.points.map((p) => ({ what: `${what},${c.points.length}`, corners: [p] })) : c.faces.map((corners) => ({ what, corners }));
+  });
+  const { objects = [], lights = [] } = tile.json.asset.extras;
+  return { faces: [...drawn, ...solid], hulls: tile.collision().filter((c) => c.shape === "convex").length, objects: objects.map((o) => JSON.stringify(o)).sort(), lights: lights.map((l) => JSON.stringify(l)).sort(), water: tile.water_mask && digest(tile.water_mask) };
+}
+
+/** The same faces, turned the same way round: a corner may lie a step of its tile's elsewhere. */
+function sameShown({ faces, ...rest }, { faces: wanted, ...wantedRest }, name) {
+  assert.deepEqual(rest, wantedRest, name);
+  assert.equal(faces.length, wanted.length, name);
+  const middle = ({ corners }) => [0, 1, 2].map((a) => corners.reduce((sum, p) => sum + p[a], 0) / corners.length);
+  const left = Map.groupBy(wanted, (f) => [f.what, ...middle(f).map(Math.floor)].join());
+  const near = (p, q) => Math.hypot(...p.map((v, a) => v - q[a])) < 0.12;
+  for (const f of faces) {
+    const [x, y, z] = middle(f).map((v) => [...new Set([v - 0.12, v, v + 0.12].map(Math.floor))]);
+    const cells = x.flatMap((i) => y.flatMap((j) => z.map((k) => left.get([f.what, i, j, k].join()) ?? [])));
+    const cell = cells.find((list) => list.some((g) => f.corners.some((_, turn) => f.corners.every((p, k) => near(p, g.corners[(k + turn) % g.corners.length])))));
+    assert.ok(cell, `${name}: only the updated world has ${JSON.stringify(f)}`);
+    cell.splice(cell.findIndex((g) => f.corners.some((_, turn) => f.corners.every((p, k) => near(p, g.corners[(k + turn) % g.corners.length])))), 1);
+  }
 }
 
 /** The place's list: [plan point, species, trunk, flags], each named by its place in the list. */
@@ -99,7 +185,7 @@ for (const { id, material, roughness } of [...SWATCHES.swatches, ...(SWATCHES.fi
   for (const map of SWATCH_MAPS) writeFileSync(join(dir, `${map}.png`), "made up");
 }
 mkdirSync(SELECTION, { recursive: true });
-writeObjectsPlace(STREET);
+writeObjectsPlace(STREET, { ways: [...WAYS, ...BUILDINGS] });
 {
   const place = readJson(join(STREET, "place.json"));
   assert.equal(PALETTE.length, 1);
@@ -110,12 +196,19 @@ writeFileSync(join(SELECTION, "frame.json"), JSON.stringify({ format: "world-har
 
 test("a finished world is given new tree kinds, sizes and models: file for file the world built with them", { timeout: 900_000 }, async () => {
   writeModels(2);
+  writeLandmarks("old-tower");
   writeList(BEFORE);
+  writeBuilding(34, TOWER, 9);
   const then = commit(PLACES);
   const pinned = git(ASSETS, "rev-parse", "HEAD");
   git(PLACES, "worktree", "add", "-q", "--detach", THEN);
   writeModels(3);
+  writeLandmarks("old-tower", "made-up-hall", "made-up-tower");
   writeList(NOW);
+  writeBuilding(30, HALL, 12, "made-up-hall");
+  writeBuilding(34, TOWER, 11, "made-up-tower");
+  writeBuilding(35, KIOSK, 5, "made-up-hall");
+  writeBuilding(36, HUT, 5, "made-up-hall");
   const now = commit(PLACES);
   await Promise.all([build(THEN, join(root, "then")), build(PLACES, join(root, "now"))]);
   const finishedThen = (name, places) => finished(name, join(root, "then"), places, pinned);
@@ -126,17 +219,24 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   assert.deepEqual(said.kinds.filter(([a, b]) => a !== b).sort(), [["unknown", "ginkgo", 1], ["unknown", "monterey_cypress", 1], ["unknown", "monterey_pine", 1]]);
   assert.equal(said.trees, 7);
   assert.deepEqual(said.left, []);
-  for (const part of ["tiles", "assets"]) assert.deepEqual(inventory(join(out, part)), inventory(join(root, "now", part)), part);
+  assert.deepEqual(said.landmarks.sort(), ["w30", "w34", "w35", "w36"]);
+  assert.deepEqual(inventory(join(out, "assets")), inventory(join(root, "now/assets")));
+  const [made, built] = [join(out, "tiles"), join(root, "now/tiles")].map((dir) => ({ dir, files: inventory(dir) }));
+  assert.deepEqual(Object.keys(made.files), Object.keys(built.files));
+  const other = Object.keys(made.files).filter((name) => made.files[name] !== built.files[name]);
+  const holds = (dir, name) => JSON.parse(shown(dir, name).objects.find((o) => JSON.parse(o).kind === LANDMARK.index) ?? "null");
+  assert.ok(other.length > 5 && other.every((name) => holds(built.dir, name)), other.join());
+  for (const name of other) sameShown(shown(made.dir, name), shown(built.dir, name), name);
   assert.deepEqual(readJson(join(out, "world.json")), readJson(join(root, "now/world.json")));
   const [before, after] = [was, out].map((dir) => inventory(join(dir, "tiles")));
   const changed = Object.keys(after).filter((name) => after[name] !== before[name]);
   assert.ok(changed.includes("library.json"));
   assert.equal(changed.length, said.tiles + 1);
-  assert.ok(said.tiles > 4 && changed.every((name) => name === "library.json" || /\/t\/1[78]\//u.test(name)), changed.join());
+  assert.ok(said.tiles > 4 && changed.every((name) => name === "library.json" || /\/t\/1[78]\//u.test(name) || other.includes(name)), changed.join());
 
   // The release tool takes it, and says which commits its trees are of.
   const manifest = readJson(join(pack(out, join(root, "releases")), "release.json"));
-  assert.deepEqual([manifest.harness, manifest.world, manifest.trees], [HARNESS, [then], { harness: "b".repeat(40), world: now, assets: git(ASSETS, "rev-parse", "HEAD") }]);
+  assert.deepEqual([manifest.harness, manifest.world, manifest.updated], [HARNESS, [then], { harness: "b".repeat(40), world: now, assets: git(ASSETS, "rev-parse", "HEAD") }]);
 
   // Brought up to date again with no new trees, no tile changes, and what takes a build is named.
   const swatch = `textures/swatches/${SWATCHES.swatches.find(({ material }) => !FLAT_SWATCH_MATERIALS.includes(material)).id}/normal.png`;
@@ -145,9 +245,27 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   writeFileSync(join(STREET, "notes.md"), "made up");
   const again = updateWorld({ from: out, out: join(root, "again"), root: PLACES, world: commit(PLACES, "street/notes.md", "assets.lock.json"), assets: ASSETS, harness: "b".repeat(40) });
   assert.equal(again.tiles, 0);
+  assert.deepEqual(again.landmarks, []); // they stand already
   assert.deepEqual(again.left, ["street/notes.md", `assets/${swatch}`]);
 
+  // A landmark that stands in the world is not changed or taken away by an update.
+  writeBuilding(35, KIOSK, 7, "made-up-hall");
+  const taller = commit(PLACES);
   const update = (from, world = git(PLACES, "rev-parse", "HEAD")) => updateWorld({ from, out: join(root, `refused-${Math.random()}`), root: PLACES, world, assets: ASSETS, harness: HARNESS });
+  assert.throws(() => update(out, taller), /w35: the building file of a landmark that stands in the world changed since/);
+  git(PLACES, "checkout", "-q", then, "--", relative(PLACES, folderOf(34, TOWER)));
+  writeBuilding(35, KIOSK, 5, "made-up-hall");
+  const reverted = commit(PLACES);
+  assert.throws(() => update(out, reverted), /w34: the building file of a landmark that stands in the world changed since/);
+  writeBuilding(34, TOWER, 11, "made-up-tower");
+  // A path through a new landmark: only a build knows the room it has.
+  const map = join(STREET, "place.osm"), mapped = readFileSync(map), drawn = temporaryDir();
+  writeObjectsPlace(drawn, { ways: [...WAYS, ...BUILDINGS, { id: 40, points: [[-55, 10], [-55, 28]], tags: { highway: "footway", tunnel: "building_passage" } }] });
+  cpSync(join(drawn, "place.osm"), map);
+  commit(PLACES);
+  assert.throws(() => update(was), /runs through w35/);
+  writeFileSync(map, mapped);
+  commit(PLACES);
   // A list with a tree more, less or moved: only a build knows where it stands.
   for (const [trees, key] of [[[...NOW, [[-30, 54], null, 9]], "inventory:9"], [NOW.slice(0, -1), "inventory:8"], [NOW.with(4, [[20, 54.5], "Olea europaea", 44]), "inventory:4"]]) {
     writeList(trees);
@@ -172,4 +290,12 @@ test("a library that differs in more than the trees' variants is refused", () =>
   const having = (index, change) => ({ ...library, kinds: library.kinds.map((k) => (k.index === index ? { ...k, ...change } : k)) });
   refuseOtherKinds(library, having(tree, { variants: ["c", "d"] }));
   for (const now of [having(tree, { radius_m: 2 }), having(other, { variants: ["c"] }), { ...library, version: 3 }]) assert.throws(() => refuseOtherKinds(library, now), /needs a build/);
+});
+
+test("landmarks may be added to the library, and those of the world keep their numbers", () => {
+  const having = (...names) => ({ kinds: names.length ? [{ index: LANDMARK.index, variants: names.map((name, index) => ({ name, index })) }] : [] });
+  refuseMovedLandmarks(having(), having("a"));
+  refuseMovedLandmarks(having("a", "b"), having("a", "b", "c"));
+  assert.throws(() => refuseMovedLandmarks(having("a", "b"), having("c", "a", "b")), /the landmarks a, b of the world went or moved/);
+  assert.throws(() => refuseMovedLandmarks(having("a", "b"), having("a")), /the landmark b of the world/);
 });

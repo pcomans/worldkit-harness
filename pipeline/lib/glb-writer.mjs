@@ -27,7 +27,8 @@ export class GltfWriter {
    * decompression and before any filter is undone: for the OCTAHEDRAL filter
    * the filtered bytes). opts: stride (vertex attributes), target, and, for a
    * view to compress, mode ("ATTRIBUTES", "TRIANGLES", "INDICES"), count
-   * (elements), filter ("OCTAHEDRAL" or none).
+   * (elements), filter ("OCTAHEDRAL" or none), and encoded, where it is
+   * compressed already (of `bytes` only the length counts then).
    */
   view(bytes, opts = {}) {
     this.views.push({ bytes, ...opts });
@@ -56,7 +57,7 @@ export class GltfWriter {
       const view = {};
       if (compressing && v.mode) {
         const size = v.mode === "ATTRIBUTES" ? v.stride : v.bytes.length / v.count;
-        const encoded = MeshoptEncoder.encodeGltfBuffer(v.bytes, v.count, size, v.mode, 0);
+        const encoded = v.encoded ?? MeshoptEncoder.encodeGltfBuffer(v.bytes, v.count, size, v.mode, 0);
         const at = put(encoded);
         const fat = align(fallback);
         fallback = fat + v.bytes.length;

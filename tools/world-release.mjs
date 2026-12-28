@@ -166,13 +166,13 @@ export function previewId(directory) {
 
 // Each block's build checked its own data and assets, and the join that they
 // were the same for all. The joined world's own files are checked as they are packed.
-// trees: the commits its trees are of, once they were updated (update-trees.mjs).
-function packJoined(directory, store, option, {key,joined,trees,harness,data,toolchain,flags,verdict,release}) {
+// updated: the commits its trees and landmarks are of, once they were updated (update-world.mjs).
+function packJoined(directory, store, option, {key,joined,updated,harness,data,toolchain,flags,verdict,release}) {
   if (option !== (verdict ? "--preview="+key : undefined))
     throw Error(verdict ? "Not a successful world ("+verdict+"): give --preview="+key : "A successful world is no preview");
   const {assets,files,downloads} = release;
   return publish(directory, store, {harness,world:[...new Set(joined.map(({places}) => places))],assets,downloads,dataDigest:data.sha256,toolchain,flags,files,
-    preview:verdict ? {id:key,verdict} : undefined,joined,trees});
+    preview:verdict ? {id:key,verdict} : undefined,joined,updated});
 }
 
 export function pack(directory, store, option) {
@@ -209,7 +209,7 @@ export function publish(build, store, provenance) {
     verify(dest,files[name]);
   }
   validate(root,files);
-  const manifest = JSON.stringify({version:2,harness,world,assets,downloads,dataDigest:provenance.dataDigest,toolchain,flags,files,preview:provenance.preview,joined:provenance.joined,trees:provenance.trees})+"\n";
+  const manifest = JSON.stringify({version:2,harness,world,assets,downloads,dataDigest:provenance.dataDigest,toolchain,flags,files,preview:provenance.preview,joined:provenance.joined,updated:provenance.updated})+"\n";
   const id = digest(manifest);
   writeFileSync(join(root,"release.json"),manifest);
   if (!existsSync(join(store,id))) renameSync(root,join(store,id));

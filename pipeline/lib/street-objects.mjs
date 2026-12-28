@@ -156,7 +156,7 @@ export function objectLooks(place, projection, dir) {
  * How a point of a kind with a model is drawn, wherever it stands: its fields
  * in judgeObjects's `drawn` but `at`, `quarter` and `cell`. Of `world` a tree
  * reads the palette and the tree models alone, so its kind, model and size can
- * be chosen again in a finished world (update-trees.mjs).
+ * be chosen again in a finished world (update-world.mjs).
  */
 export function drawnAs(kind, p, world) {
   const area = world.palette.find((a) => a.choices[kind.kind] != null && pointInMultiPolygon(p.at, a.shape));

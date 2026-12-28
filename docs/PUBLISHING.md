@@ -62,6 +62,8 @@ its `preview-id` names the blocks and every file.
 New tree kinds, models or sizes need no build: [update the trees of the
 finished world](TREE_MODELS.md#new-trees-in-a-finished-world) and pack the result. Players
 then download only the tiles with changed trees and the models they meet.
+The same goes for a [landmark in place of a
+building](STRUCTURE_MODELS.md#a-landmark-in-a-finished-world).
 
 Before publishing, play the packed world in the player that will open it
 and compare the weight of its tiles with the live release. Every session

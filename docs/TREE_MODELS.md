@@ -101,11 +101,11 @@ places repository the new `assets.lock.json` and any corrected species or
 trunk sizes. Then:
 
 ```
-WK_WORLD_ROOT=<places checkout> node pipeline/update-trees.mjs <finished world> <output-dir>
+WK_WORLD_ROOT=<places checkout> node pipeline/update-world.mjs <finished world> <output-dir>
 ```
 
 A tree's spot and heading come from the place's tree list and its id, not
-from its kind. So the [update](../pipeline/lib/update-trees.mjs) finds each
+from its kind. So the [update](../pipeline/lib/update-world.mjs) finds each
 tree of the tiles again in the list and chooses its kind, model and size
 with the function the build uses (`drawnAs` in
 [street-objects.mjs](../pipeline/lib/street-objects.mjs)). Where only the
@@ -116,12 +116,14 @@ build gives. Only these files change:
 - `tiles/library.json`
 - `assets/trees/`
 
-Ground, buildings and all other assets stay as they were built. Where the
-places repository has newer ones, the command names them at the end: they
-wait for the next build. `complete.json` keeps the record of the build and
-names in `trees` the commits the trees are from. The finished world is
-[blocks joined as one](WORLD.md#building-in-blocks). [Publish](PUBLISHING.md) it
-as you would the build. A world can be updated again and again.
+The same command puts [new landmarks](STRUCTURE_MODELS.md#a-landmark-in-a-finished-world)
+in. Ground, all other buildings and all other assets stay as they were built.
+Where the places repository has newer ones, the command names them at the end:
+they wait for the next build. `complete.json` keeps the record of the build and
+names in `updated` the commits the trees and landmarks are from. The finished
+world is [blocks joined as one](WORLD.md#building-in-blocks).
+[Publish](PUBLISHING.md) it as you would the build. A world can be updated again
+and again.
 
 It stops, naming the reason, at what only a build can answer:
 
