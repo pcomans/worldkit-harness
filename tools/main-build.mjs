@@ -46,8 +46,8 @@
 // own folder under the machine lock (lockedBuild). The
 // build is complete when it exits 0, or exits 1 with its verdict as its last
 // line (its own checks failed, its files written: compare-builds
-// buildResult), wrote files, and the data's digest taken again afterwards is
-// unchanged; then complete.json is written and the folder renamed to
+// buildResult), wrote files, and the data's digest taken again afterwards,
+// reading what was touched meanwhile, is unchanged; then complete.json is written and the folder renamed to
 // <key>/. A run that loses that rename (another completed the key first)
 // discards its copy. Anything else is NOT COMPLETE, with why, in
 // failed.json; the next run builds it again in its own folder. If main
@@ -84,7 +84,7 @@
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cacheRoot, ensureDownloads, snapshotData } from "../pipeline/lib/shared-cache.mjs";
+import { cacheRoot, ensureDownloads, fileDigests, snapshotData } from "../pipeline/lib/shared-cache.mjs";
 import { fileDigest as fileHash } from "../pipeline/lib/file-inventory.mjs";
 import { inventory } from "../pipeline/lib/file-inventory.mjs";
 import { emptyList } from "../pipeline/lib/world-tree.mjs";
@@ -204,31 +204,38 @@ function wallEnvironment(env, harness, revision) {
   return JSON.parse(execFileSync("python3", ["-IB", join(ROOT, "pipeline/walls/regular.py"), "--toolchain"], {env, input, encoding:"utf8"}));
 }
 
-/** The digest of a place's data folder, links followed: {files, sha256},
- * the SHA-256 of every file's path and the SHA-256 of its bytes, nested
- * files too, in path order. Refused when not there, holding no file, or
- * holding something neither file nor folder (a broken link). */
-export function dataDigest(dir) {
+/** A place's data folder, links followed, nested files too: each file's path
+ * -> {sha, the SHA-256 of its bytes; stamp, which any write to it changes}.
+ * known(path, stamp): the SHA-256 of a file that need not be read, or
+ * undefined. Refused when not there, holding no file, or holding something
+ * neither file nor folder (a broken link). */
+export function dataFiles(dir, known = () => undefined) {
   if (!existsSync(dir)) throw new Error(`the data folder ${dir} is not there`);
-  const lines = [];
+  const files = new Map();
   const walk = (d, rel) => {
     for (const n of readdirSync(d).sort()) {
       const p = join(d, n);
       const r = rel ? `${rel}/${n}` : n;
-      let s;
-      try {
-        s = statSync(p);
-      } catch {
-        s = null;
-      }
+      const s = statSync(p, { bigint: true, throwIfNoEntry: false });
       if (s?.isDirectory()) walk(p, r);
-      else if (s?.isFile()) lines.push(`${r}\t${fileHash(p)}`);
-      else throw new Error(`${p}: neither a file nor a folder (a broken link?): the data folder ${dir} is not whole`);
+      else if (s?.isFile()) {
+        const stamp = [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join();
+        files.set(r, { stamp, sha: known(r, stamp) });
+      } else throw new Error(`${p}: neither a file nor a folder (a broken link?): the data folder ${dir} is not whole`);
     }
   };
   walk(dir, "");
-  if (lines.length === 0) throw new Error(`the data folder ${dir} holds no file`);
-  return { files: lines.length, sha256: createHash("sha256").update(lines.join("\n")).digest("hex") };
+  if (files.size === 0) throw new Error(`the data folder ${dir} holds no file`);
+  const unread = [...files].filter(([, f]) => f.sha === undefined);
+  const digests = fileDigests(unread.map(([r]) => join(dir, r)));
+  unread.forEach(([, f], i) => { f.sha = digests[i]; });
+  return files;
+}
+
+/** The digest of dataFiles: {files, sha256}, the SHA-256 of every file's path
+ * and the SHA-256 of its bytes, in path order. */
+export function dataDigest(files) {
+  return { files: files.size, sha256: createHash("sha256").update([...files].map(([r, { sha }]) => `${r}\t${sha}`).join("\n")).digest("hex") };
 }
 
 /** The command that builds `placeJson` into `out` with the harness tree
@@ -348,7 +355,7 @@ function keyed({ harness, harnessSha, placesSha, places, place, data, toolchain,
   // Inspect the exact requested world commit, even in a dirty checkout.
   const git = (...args) => execFileSync("git", args, { cwd: places, maxBuffer: 64 << 20 });
   const assets = git("ls-tree", "--name-only", placesSha, "assets.lock.json").length > 0;
-  let downloads;
+  let downloads, pinned = {};
   const names = git("ls-tree", "--name-only", placesSha + ":" + place).toString().split("\n");
   if (names.includes("downloads.lock.json") && !names.includes("sources.json"))
     throw Error("downloads.lock.json requires sources.json in the same world revision");
@@ -362,11 +369,14 @@ function keyed({ harness, harnessSha, placesSha, places, place, data, toolchain,
         writeFileSync(join(work.path,name), get(name));
       downloads = ensureDownloads(join(work.path,"place.json"));
       data = snapshotData(downloads);
+      // ensureDownloads has just read them all, and the build does so again before it uses them.
+      pinned = JSON.parse(get("downloads.lock.json")).files;
     }
   }
   const { paths, without, emptied, ...files } = placeFiles(places, placesSha, place, block);
-  const inputs = { harness: harnessSha, places: placesSha, place, ...files, data: dataDigest(data), toolchain, flags: buildFlags({ block, start }) };
-  return { inputs, key: inputKey(inputs), downloads, assets, paths, without, emptied };
+  const read = dataFiles(data, (name) => pinned[name]);
+  const inputs = { harness: harnessSha, places: placesSha, place, ...files, data: dataDigest(read), toolchain, flags: buildFlags({ block, start }) };
+  return { inputs, key: inputKey(inputs), read, downloads, assets, paths, without, emptied };
 }
 
 /** The lookup (header): the line of the build of the current mains, or with
@@ -392,7 +402,7 @@ export function lookup({ harness = ROOT, places, place, data, store, block, star
 export async function mainBuild({ harness = ROOT, places, place, data, store, block, start, env = process.env, command, budgetMin, captureMeshes = false, say = console.log, keep = KEEP, toolchain = toolchainNow(), wallToolchain = wallEnvironment }) {
   if (captureMeshes && [process.env,env].some(vars=>Object.keys(vars).some(k=>/BLOB_READ_WRITE_TOKEN|VERCEL_OIDC_TOKEN|VERCEL_TOKEN/.test(k))))
     throw Error("The capture job must not receive upload credentials");
-  const { inputs, key, downloads, assets, paths, without, emptied } = keyed({ harness, env, wallToolchain, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, block, start });
+  const { inputs, key, read, downloads, assets, paths, without, emptied } = keyed({ harness, env, wallToolchain, harnessSha: originMain(harness), placesSha: originMain(places), places, place, data, toolchain, block, start });
   if (captureMeshes) {
     if (!downloads || !assets) throw Error("Mesh capture requires pinned downloads and assets");
     if (existsSync(store) && readdirSync(store).length) throw Error("Mesh capture requires a fresh empty store. Refusing reuse.");
@@ -493,7 +503,8 @@ export async function mainBuild({ harness = ROOT, places, place, data, store, bl
     // Before its result: a land it saved is kept even if the buildings failed.
     let after;
     try {
-      after = dataDigest(data);
+      // Only what was touched meanwhile is read again.
+      after = dataDigest(dataFiles(data, (name, stamp) => (read.get(name)?.stamp === stamp ? read.get(name).sha : undefined)));
     } catch (e) {
       return discard(`the data could not be read again after the build: ${e.message}`);
     }

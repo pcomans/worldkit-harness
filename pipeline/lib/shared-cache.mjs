@@ -126,13 +126,18 @@ function checkFile(path,hash) {
   if (!lstatSync(path).isFile() || fileDigest(path) !== hash) throw Error("Changed download: " + path);
 }
 
-/** Objects are named by their content. All are read, many at a time. */
-function checkObjects(paths) {
-  if (!paths.length) return;
+/** The SHA-256 of each file, read many at a time (file-digests.mjs). */
+export function fileDigests(paths) {
+  if (!paths.length) return [];
   const run = spawnSync(process.execPath,[join(import.meta.dirname,"file-digests.mjs")],
     {input: JSON.stringify(paths), encoding: "utf8", maxBuffer: 1 << 30, env: {...process.env, UV_THREADPOOL_SIZE: "64"}});
-  if (run.status !== 0) throw Error("Could not read the downloads: " + (run.error?.message ?? run.stderr));
-  const digests = JSON.parse(run.stdout);
+  if (run.status !== 0) throw Error("Could not read the data: " + (run.error?.message ?? run.stderr));
+  return JSON.parse(run.stdout);
+}
+
+/** Objects are named by their content. All are read. */
+function checkObjects(paths) {
+  const digests = fileDigests(paths);
   for (const [i,path] of paths.entries())
     if (!lstatSync(path).isFile() || digests[i] !== basename(path)) throw Error("Changed download: " + path);
 }

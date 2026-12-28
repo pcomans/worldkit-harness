@@ -9,12 +9,13 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempDisposableSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempDisposableSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { blockIn, BUILD_ARGS, buildingCode, HEAP, dataDigest, inputKey, landKey, keepNewest, lockedBuild, lookup, mainBuild, readStore, toolchainNow } from "../tools/main-build.mjs";
+import { blockIn, BUILD_ARGS, buildingCode, HEAP, dataDigest, dataFiles, inputKey, landKey, keepNewest, lockedBuild, lookup, mainBuild, readStore, toolchainNow } from "../tools/main-build.mjs";
 import { squarePath } from "../pipeline/lib/quad-grid.mjs";
 import { readGenerated, writeDerivedFiles } from "../pipeline/lib/world-tree.mjs";
 import { pinOf } from "../tools/world-assets.mjs";
@@ -61,7 +62,8 @@ const TOOLS = { node: "v0.0.0-made-up", osmium: "osmium version 0.0.0-made-up" }
  * places, a data folder, a store, and helpers to move main, run and look up. */
 function world(placesFiles = {}) {
   const root = mkdtempSync(join(tmpdir(), "worldkit-main-build-"));
-  const git = (cwd, ...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...a], { cwd, encoding: "utf8" }).trim();
+  // No maintenance: a commit starts it in the background, where it packs the files the next clone is copying.
+  const git = (cwd, ...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", "-c", "maintenance.auto=false", ...a], { cwd, encoding: "utf8" }).trim();
   const repo = (name, files) => {
     const up = join(root, `${name}-up`);
     mkdirSync(up);
@@ -271,23 +273,70 @@ test("the toolchain: node's version and osmium's first line", () => {
 });
 
 test("the data's digest: every file's bytes, nested ones too; refused when missing or empty", () => {
-  const w = world();
+  const w = world(), digest = () => dataDigest(dataFiles(w.data));
   try {
-    const d0 = dataDigest(w.data);
-    assert.equal(d0.files, 3);
+    const d0 = digest();
+    // Written out: another way to take it gives every build another key and leaves its saved land behind.
+    assert.deepEqual(d0, { files: 3, sha256: "fecececf51f80ca582a8dbdf8a115fe7412c57ce81c28f71ef01c6fab8b3e3ab" });
     writeFileSync(join(w.data, "terrain.tif"), "made-up terraiN");
-    const d1 = dataDigest(w.data);
+    const d1 = digest();
     assert.notEqual(d1.sha256, d0.sha256, "a file's bytes, same size");
     writeFileSync(join(w.data, "cloud", "tiles", "0-0-0.laz"), "made-up pointS");
-    const d2 = dataDigest(w.data);
+    const d2 = digest();
     assert.notEqual(d2.sha256, d1.sha256, "a nested file's bytes, same size");
     writeFileSync(join(w.data, "cloud", "tiles", "0-0-1.laz"), "more points");
-    const d3 = dataDigest(w.data);
+    const d3 = digest();
     assert.equal(d3.files, 4);
     assert.notEqual(d3.sha256, d2.sha256, "a nested file added");
-    assert.throws(() => dataDigest(join(w.root, "no-such")), /no-such.*not there/);
+    assert.throws(() => dataFiles(join(w.root, "no-such")), /no-such.*not there/);
     mkdirSync(join(w.root, "empty"));
-    assert.throws(() => dataDigest(join(w.root, "empty")), /empty.*no file/);
+    assert.throws(() => dataFiles(join(w.root, "empty")), /empty.*no file/);
+  } finally {
+    w.done();
+  }
+});
+
+test("data read once is read again only where it was touched, whatever its size and date say", () => {
+  const w = world();
+  try {
+    const tile = join(w.data, "cloud", "tiles", "0-0-0.laz");
+    utimesSync(tile, 1e9, 1e9); // whole seconds: a date that can be put back exactly
+    const first = dataFiles(w.data);
+    // The digest a file is given when it is not read tells the two apart.
+    const again = () => [...dataFiles(w.data, (name, stamp) => (first.get(name)?.stamp === stamp ? "not read" : undefined))].filter(([, f]) => f.sha !== "not read").map(([name, f]) => [name, f.sha]);
+    assert.deepEqual(again(), []);
+    writeFileSync(tile, "made-up pointS");
+    utimesSync(tile, 1e9, 1e9);
+    assert.deepEqual(again(), [["cloud/tiles/0-0-0.laz", createHash("sha256").update("made-up pointS").digest("hex")]]);
+    writeFileSync(join(w.data, "more.laz"), "more");
+    assert.deepEqual(again().map(([name]) => name), ["cloud/tiles/0-0-0.laz", "more.laz"]);
+  } finally {
+    w.done();
+  }
+});
+
+test("pinned data: the key is that of its bytes, and data changed during the build is seen", async (t) => {
+  const sha = (text) => createHash("sha256").update(text).digest("hex");
+  const bytes = { "map.osm.pbf": "made-up map", "terrain.tif": "made-up terrain" };
+  const files = Object.fromEntries(Object.entries(bytes).map(([name, text]) => [name, sha(text)]));
+  const w = world({
+    "made-up-place/place.json": JSON.stringify({ id: "made-up-place", osm: "data/map.osm.pbf", terrain: "data/terrain.tif", origin: { lon: -30, lat: 40 }, world: "world" }),
+    "made-up-place/sources.json": "{}",
+    "made-up-place/downloads.lock.json": JSON.stringify({ sources: sha("{}"), files }),
+  });
+  try {
+    const cache = join(w.root, "cache");
+    t.mock.property(process, "env", { ...process.env, WK_CACHE_ROOT: cache, WK_CACHE_REMOTE: "" });
+    mkdirSync(join(cache, "objects"), { recursive: true });
+    for (const text of Object.values(bytes)) writeFileSync(join(cache, "objects", sha(text)), text);
+    const built = await w.run();
+    assert.equal(built.state, "built", w.lines.join("\n"));
+    rmSync(join(w.data, "cloud"), { recursive: true }); // what is left there are the same two files
+    assert.deepEqual(record(built.dir).data, dataDigest(dataFiles(w.data)));
+    w.commit(w.placesUp, "README.md", "another commit");
+    w.commit(w.harnessUp, "README.md", "another build");
+    const env = ownEnv({ FAKE_BUILD: "change-data", FAKE_BUILD_RUNS: join(w.root, "runs.log"), FAKE_BUILD_DATA: join(cache, "objects", files["terrain.tif"]) });
+    assert.match((await w.run("change-data", { env })).why, /data.*changed during the build/);
   } finally {
     w.done();
   }
