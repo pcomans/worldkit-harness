@@ -274,7 +274,7 @@ class Surface:
         self.stations = np.array(stations, int)  # Of each line.
         self.openings = sh.STRtree(sh.linestrings(missing) if missing else [])
 
-    def protect_edges(self, neighbours, portals):
+    def protect_edges(self, neighbours, portals, behind_doors):
         """Share the pavement, cuts in the ground and shores across tile boundaries.
 
         The bank sharing an edge may be on another tile. Include every level
@@ -282,8 +282,10 @@ class Surface:
         A shore is every point of the water, and of the upright faces
         ("skirt") where the land meets the sea outside: these have two
         heights at one plan point, and the sea may have no tile here.
+        Held as the pavement is: the ground raised behind a garage's door, a
+        hollow in the fit's own survey (ground-behind-doors.mjs).
         """
-        cuts = [sh.Polygon(ring, holes) for ring, *holes in portals]
+        cuts, behind = ([sh.Polygon(ring, holes) for ring, *holes in shapes] for shapes in (portals, behind_doors))
         roads = []
         self.shore = set()
         for land in neighbours:
@@ -299,7 +301,7 @@ class Surface:
                 faces = np.reshape(part["indices"], (-1, 3))
                 roads.extend(sh.polygons(xy[faces]))
         self.roads = sh.STRtree(roads)
-        self.grade = sh.STRtree(self.outside_walls(roads)), sh.STRtree(cuts)
+        self.grade = sh.STRtree([*self.outside_walls(roads), *behind]), sh.STRtree(cuts)
 
     def outside_walls(self, roads):
         """The pavement without what lies inside a wall's body: a road that

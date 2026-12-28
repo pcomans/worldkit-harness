@@ -73,7 +73,7 @@ test("a short bank that starts at a garage's door is walled up to its frame, and
   // A wide ramp too, its door as the planner sets it.
   const wide = { feature: { source_key: "w1", line: [[0, 0], [30, 0]], tags: { highway: "service" } }, road_class: "vehicle", width_m: 8, parts: ribbonParts([[0, 0], [30, 0]], 8, "w1") };
   const height = (x, y) => Math.max(0, x) * 0.15 + (x > 0.99 && x < 4.01 ? 2 * Math.max(0, Math.min(1, Math.abs(y) - 4)) : 0);
-  const { gates: [gate] } = planVehicleEntrances({ features: [{ source_key: "n1", point: [0, 0], tags: { amenity: "parking_entrance" } }, wide.feature], roads: [wide], buildings: [{ drawn: [[[[-9, -5], [-1, -5], [-1, 5], [-9, 5]]]] }], openings: [], height, inPlace: () => true });
+  const { gates: [gate] } = planVehicleEntrances({ features: [{ source_key: "n1", point: [0, 0], tags: { amenity: "parking_entrance" } }, wide.feature], roads: [wide], buildings: [{ drawn: [[[[-9, -5], [-1, -5], [-1, 5], [-9, 5]]]] }], openings: [], garages: new Set(), height, inPlace: () => true });
   assert.equal(plan(height, { roads: [wide], doors: [{ way: "w1", at: gate.middle }] }).length, 2);
   assert.deepEqual(at(5), []); // away from the frame
   assert.deepEqual(plan((x, y) => (x >= 1 && x <= 2 ? bank(2, 1)(x, y) : 0), { doors: [{ way: "w1", at: [0, 0] }] }), []); // a post, no wall
@@ -414,7 +414,7 @@ test("a garage ramp is walled on both sides, round its bend, and its door keeps 
   for (const line of [[[0, 0], [20, 0]], [[20, 0], [0, 0]], CURVED]) {
     const { ramp, height } = rampAt(line);
     const door = { source_key: "n1", point: [0, 0], tags: { amenity: "parking_entrance" } };
-    const { gates: [gate] } = planVehicleEntrances({ features: [door, ramp.feature], roads: [ramp], buildings: [], openings: [], height, inPlace: () => true });
+    const { gates: [gate] } = planVehicleEntrances({ features: [door, ramp.feature], roads: [ramp], buildings: [], openings: [], garages: new Set(), height, inPlace: () => true });
     const walls = plan(height, { roads: [ramp], doors: [{ way: "w1", at: gate.middle }], ...inTheWay({ ...none, openings: [gate.footprint] }) });
     assert.deepEqual(walls.map((w) => w.report.side).sort(), ["left", "right"]);
     for (const wall of walls) {

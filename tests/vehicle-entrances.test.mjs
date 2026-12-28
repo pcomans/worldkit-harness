@@ -9,7 +9,7 @@ const lane = { source_key: "w2", line: [[20, 0], [0, 0]], tags: { highway: "serv
 const house = { drawn: [[[[-9, -4], [-1, -4], [-1, 4], [-9, 4]]]] };
 const planned = (node = door, way = lane, extra = {}, more = []) => planVehicleEntrances({
   features: [node, way, ...more], roads: [{ feature: way, road_class: "vehicle", width_m: 5 }],
-  buildings: [], openings: [], height: (x, y) => x * 0.15 + y * 0.03, inPlace: () => true, ...extra,
+  buildings: [], openings: [], height: (x, y) => x * 0.15 + y * 0.03, inPlace: () => true, garages: new Set(), ...extra,
 });
 function plan(node, way, { buildings = [], ...extra } = {}, more) {
   const { gates, left } = planned(node, way, { ...extra, buildings: [house, ...buildings] }, more);
@@ -160,6 +160,21 @@ test("an opening is set into its bank: ground that rises only farther back, or o
 test("the guard stands on the ground right behind the opening, not on a hill farther back", () => {
   const { gates: [gate] } = planned(door, lane, { height: (x) => (x < 0 ? 3 - 0.5 * x : x * 0.15) });
   assert.ok(Math.abs(Math.max(...gate.solids.map((s) => heights(s)[1])) - (3.5 + 1.05)) < 1e-3);
+});
+
+test("over a garage a roof covers the ground that climbs to the street behind the opening, flush with the street", () => {
+  const climbing = { height: (x) => (x < 0 ? Math.min(4, -2.2 * x) : x * 0.15) };
+  const reach = (gate) => gate.solids.filter((s) => Math.min(...s.positions.map((p) => p[0])) < -1.9);
+  const [bank, garage] = [new Set(), new Set(["w2"])].map((garages) => planned(door, lane, { ...climbing, garages }).gates[0]);
+  assert.deepEqual([reach(bank).length, reach(garage).length], [0, 1]);
+  closed(garage);
+  const [bottom, top] = heights(reach(garage)[0]);
+  assert.ok(Math.abs(top - (4 - 0.05)) < 1e-3 && bottom < 0, `${bottom} to ${top}`);
+  assert.match(garage.report.invented, /roof/u);
+  // None past the place's edge.
+  assert.equal(reach(planned(door, lane, { ...climbing, garages: new Set(["w2"]), inPlace: ([x]) => x > -1.5 }).gates[0]).length, 0);
+  // The guard stands on the roof.
+  assert.ok(Math.abs(Math.max(...garage.solids.map((s) => heights(s)[1])) - (4 + 1.05)) < 1e-3);
 });
 
 test("a bank that starts at the road's very edge does not lift the ramp's foot", () => {

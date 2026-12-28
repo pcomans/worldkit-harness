@@ -42,7 +42,7 @@ SOUTH = [quad(0, "water", "sea:outside", (0, 4), (-1, 0), SEA),
          quad(1, "ground", "bank", (4, 8), (-1, 0), BANK)]
 
 
-def fitted(tile, rect, neighbours, walls=(((0, 0.5), (8, 0.5)),), thick=(0.4,)):
+def fitted(tile, rect, neighbours, walls=(((0, 0.5), (8, 0.5)),), thick=(0.4,), held=()):
     """The tile's heights by part once a wall beside it lifts the bank."""
     surface = Surface.__new__(Surface)
     surface.half = np.array(thick) / 2
@@ -53,7 +53,7 @@ def fitted(tile, rect, neighbours, walls=(((0, 0.5), (8, 0.5)),), thick=(0.4,)):
          "gradePinned", "peak"), 0) | {"missingByTile": {}}
     lift = [[[-9, -9, FITTED], [30, -9, FITTED], [-9, 30, FITTED]]]
     surface.zone = lambda rect: np.array(lift, float)
-    surface.protect_edges(iter(neighbours), [])
+    surface.protect_edges(iter(neighbours), [], held)
     record = {"id": "17/0/0", "L": 17, "rect": (np.array(rect) * 1000).tolist()}
     edits = {e["part"]: e["positions"] for e in surface.tile(record, tile)}
     return {p["part"]: np.reshape(edits.get(p["part"], p["positions"]), (-1, 3))
@@ -85,6 +85,18 @@ class WallShores(unittest.TestCase):
         alone = fitted(NORTH, [0, 0, 8, 1], [NORTH])
         self.assertEqual(height(alone[0], 0, 0), [BANK])
         self.assertEqual(sorted(height(alone[2], 0, 0)), [SEA, BANK])
+
+    def test_ground_the_build_holds_stays_and_the_wall_moves_the_rest(self):
+        """The ground raised behind a garage's door, where the fit's survey has a hollow."""
+        bank = [NORTH[0], NORTH[1]]
+        ground = fitted(bank, [0, 0, 8, 1], [bank], held=[[[[-1, -1], [1, -1], [1, 2], [-1, 2]]]])
+        self.assertEqual(height(ground[0], 0, 1), [BANK])
+        self.assertEqual(height(ground[1], 8, 1), [FITTED])
+
+    def test_it_stays_on_its_own_side_of_a_wall(self):
+        beyond = fitted([NORTH[0]], [0, 0, 8, 1], [[NORTH[0]]], held=[[[[-1, -1], [5, -1], [5, 0.4], [-1, 0.4]]]])
+        self.assertEqual(height(beyond[0], 0, 0), [BANK])
+        self.assertEqual(height(beyond[0], 0, 1), [FITTED])
 
     def test_a_bank_beside_a_lake_in_the_next_tile_is_held(self):
         # A lake has no upright face: only the next tile knows of the water.

@@ -100,10 +100,32 @@ export function doorsAtFoot(mapFeatures, heightAt) {
   return moved;
 }
 
+/** Of `ways`, those that run over the garage behind a door, so that the smear dips them too: they pass behind the door
+ * and not in front of it, and wherever they leave the smear they are as high as the ground over the garage. One that
+ * ends in the smear goes on in another of them. */
+function waysOver(ways, { inSmear, inWay, placed, level }) {
+  const joined = (a, b) => a.line.some((p) => inSmear(placed(p)) && b.line.some((q) => String(q) === String(p)));
+  const stations = new Map(ways.map((road) => [road, road.line.flatMap((q, k, { [k - 1]: p }) => {
+    const n = p ? Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 0.5)) : 1;
+    return Array.from({ length: n }, (_, i) => (i === n - 1 ? q : [p[0] + ((q[0] - p[0]) * (i + 1)) / n, p[1] + ((q[1] - p[1]) * (i + 1)) / n]));
+  })]));
+  const goesOn = (road, among) => {
+    const line = stations.get(road), spots = line.map(placed), within = spots.map(inSmear);
+    return line.every((p, k) => !within[k] || (!(spots[k][0] <= 0 && inWay(spots[k])) && [k - 1, k + 1].every((n) => (
+      line[n] ? within[n] || level(line[n]) : among.some((other) => other !== road && other.line.some((q) => String(q) === String(p)))))));
+  };
+  for (let n = Infinity; ways.length < n;) { n = ways.length; ways = ways.filter((road, _, among) => goesOn(road, among)); }
+  // Of a path in pieces, one at least crosses the ramp's own width: the others may lie beside it.
+  const over = new Set(ways.filter((road) => stations.get(road).map(placed).some((s) => inSmear(s) && inWay(s))));
+  for (const road of over) for (const other of ways) if (joined(road, other)) over.add(other);
+  return [...over];
+}
+
 /** Raises one survey's grid (terrain-raster.mjs gridAt()) behind the doors;
- * roads: the ways and rails on the ground, { way, line, half_m }, never raised;
+ * roads: the ways and rails on the ground, { way, line, half_m }, raised only where they cross over the garage;
  * built(p): whether a building or water is there. Returns [{ way, level_m, most_m (0: nothing raised),
- * end: { way, polygon }, where that road's end moves no ground (ground-field.mjs) }]. */
+ * end: { way, polygon }, where that road's end moves no ground (ground-field.mjs), behind: the raised area as
+ * wide as the ramp, which the walls' fit leaves as it is, fading out where the raising does (walls/transfer/patch.py), over: the ways that run over the garage }]. */
 export function groundBehindDoors({ raster, toPlan, toLonLat, doors, roads, built, settings = BEHIND_DOORS }) {
   const { smear_m, level_m, settled_m, hollow_m, side_m } = settings;
   reach(level_m + RAMP_CLIMB_M[1], "the survey behind a garage's door");
@@ -140,16 +162,23 @@ export function groundBehindDoors({ raster, toPlan, toLonLat, doors, roads, buil
     // Halfway, a smear is still climbing. Level ground there is a yard.
     const near = middle(0.5, 1);
     if (near != null && half < level - settled_m && half - near < hollow_m / 2) continue;
-    const wide = half_m + 2 * side_m, corners = [[0, -wide], [0, wide], [smear_m + 1, -wide], [smear_m + 1, wide]].map(([s, u]) => pixelOf(spot(s, u)));
+    const placed = (p) => [-((p[0] - at[0]) * out[0] + (p[1] - at[1]) * out[1]), (p[1] - at[1]) * out[0] - (p[0] - at[0]) * out[1]];
+    const wide = half_m + 2 * side_m;
+    const far = wide + smear_m, box = [at[0] - far, at[1] - far, at[0] + far, at[1] + far];
+    const over = waysOver(index.near(box).filter((road) => road.way !== way), {
+      inSmear: ([back, u]) => back > -far && back < smear_m + 1 && Math.abs(u) < far, inWay: ([, u]) => Math.abs(u) < wide, placed,
+      level: (p) => (survey(p) ?? -Infinity) >= (levelAt(placed(p)[1]) ?? Infinity) - hollow_m,
+    });
+    const corners = [[0, -wide], [0, wide], [smear_m + 1, -wide], [smear_m + 1, wide]].map(([s, u]) => pixelOf(spot(s, u)));
     const [cs, rs] = [0, 1].map((axis) => corners.map((c) => c[axis]));
     let most = 0;
     const own = [];
     for (let r = Math.min(...rs); r <= Math.max(...rs); r += 1) for (let c = Math.min(...cs); c <= Math.max(...cs); c += 1) {
       const p = toPlan([raster.left + (c + 0.5) * raster.dx, raster.top - (r + 0.5) * raster.dy]), h = raster.value(c, r);
-      const back = -((p[0] - at[0]) * out[0] + (p[1] - at[1]) * out[1]), u = (p[1] - at[1]) * out[0] - (p[0] - at[0]) * out[1], aside = Math.abs(u);
+      const [back, u] = placed(p), aside = Math.abs(u);
       if (h == null || back < behind_m || back > smear_m + 1 || aside >= wide || built(p)) continue;
       if (onLoop(door, p)) continue;
-      if (index.near([p[0], p[1], p[0], p[1]]).some((road) => road.way !== way && !behindDoor(road.way, p) && distanceToLine(p, road.line) < road.half_m + 1)) continue;
+      if (index.near([p[0], p[1], p[0], p[1]]).some((road) => road.way !== way && !over.includes(road) && !behindDoor(road.way, p) && distanceToLine(p, road.line) < road.half_m + 1)) continue;
       const top = levelAt(u);
       if (top == null || h >= top) continue;
       const to = h + (top - h) * Math.min(1, (wide - aside) / side_m, smear_m + 1 - back);
@@ -159,7 +188,8 @@ export function groundBehindDoors({ raster, toPlan, toLonLat, doors, roads, buil
     // Where the survey is sharp there is no hollow to fill, and the road's end is held all the same.
     if (most < hollow_m) [own.length, most] = [0, 0];
     for (const [c, r, to] of own) { const key = `${c},${r}`; if (!(writes.get(key)?.[2] >= to)) writes.set(key, [c, r, to]); }
-    raised.push({ way, level_m: level, most_m: most, end: { way, polygon: [[spot(-END_M, -wide), spot(PAST_M, -wide), spot(PAST_M, wide), spot(-END_M, wide)]] } });
+    raised.push({ way, level_m: level, most_m: most, end: { way, polygon: [[spot(-END_M, -wide), spot(PAST_M, -wide), spot(PAST_M, wide), spot(-END_M, wide)]] },
+      behind: [[spot(behind_m, -half_m), spot(smear_m + 1, -half_m), spot(smear_m + 1, half_m), spot(behind_m, half_m)]], over: over.map((road) => road.way) });
   }
   for (const [c, r, to] of writes.values()) raster.correct(c, r, to);
   return raised;

@@ -167,7 +167,8 @@ A split wall has one coverage entry under its original map ID.
 Lengths exclude unsurveyed continuations outside the place. The structure
 count refers to connected groups after clipping.
 `surface.gradePinned` counts neighbouring vertex entries held at the
-existing grade by pavement and tunnel cuts. The count includes repeated
+existing grade by pavement, tunnel cuts and the ground raised behind a
+garage's door. The count includes repeated
 entries at tile edges and across levels. It excludes the pavement itself.
 `surface.waterPinned` counts entries held at a shore, whichever tile the
 water is in.

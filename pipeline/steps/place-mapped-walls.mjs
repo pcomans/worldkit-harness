@@ -14,6 +14,7 @@ export async function placeMappedWalls({ workers, fit, site, layers, plans, wall
     origin: site.place.origin, clip: site.builtLand, barrierLines: walls.barrierLines,
     ...(site.builtLand !== site.wholeLand && { placeClip: site.wholeLand }),
     tubeOpenings: plans.tubeOpenings.map(o => o.polygon),
+    behindDoors: site.garages.map((r) => r.behind),
     openings: layers.openings, materials: MATERIALS,
   }, { tiles: writer.worldTiles, metadata: null });
   const stock = join(root, "stock"), dir = join(root, "placement");

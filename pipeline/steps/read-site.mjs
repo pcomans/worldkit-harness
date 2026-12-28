@@ -274,7 +274,7 @@ export async function readSite({ run: { args, given, gradeTolerance, recipe, out
   console.log(`the survey beside buildings (docs/GRADING.md): ${hits ? `${corrected.beside.moved} of its pixels moved over 0.1 m, the most ${round3(corrected.beside.most_m)} m, by ${hits.length / 3} ground hits` : `left as it is (${reason})`}`);
   for (const { source_key, moved, most_m, left } of corrected.gone) console.log(`the survey where ${source_key} stood (docs/GRADING.md; todo.json gone_buildings): the map says it is gone; ${moved} pixels INVENTED from the ground round it, by ${round3(most_m)} m at most${left ? `; ${left} left as surveyed, too far from any ground hit` : ""}`);
   if (corrected.goneTooLong.length) console.log(`buildings the map says are gone, longer than two blocks both see, their ground LEFT as surveyed (docs/GRADING.md): ${corrected.goneTooLong.join(", ")}`);
-  for (const { way, level_m, most_m } of corrected.raised) console.log(`the survey behind the garage door of ${way} (docs/GRADING.md): ${most_m ? `raised to ${round3(level_m)} m, by ${round3(most_m)} m at most` : `stands at ${round3(level_m)} m, nothing raised`}`);
+  for (const { way, level_m, most_m, over } of corrected.raised) console.log(`the survey behind the garage door of ${way} (docs/GRADING.md): ${most_m ? `raised to ${round3(level_m)} m, by ${round3(most_m)} m at most${over.length ? `, under ${over.join(", ")} too` : ""}` : `stands at ${round3(level_m)} m, nothing raised`}`);
   const unmapped = hits && steep ? findUnmappedWalls({ spots: steep, heightAt: surveyAt, hits: open, taken: takenByMap(about, decks, [...everyPiece.map(({ ground }) => ground.footprint), ...corrected.gone.map(({ area }) => area)]) }) : { walls: [], left: {} };
   mapFeatures.push(...unmapped.walls);
   console.log(`walls the map lacks (docs/MAPPED_WALLS.md; todo.json unmapped_walls): ${hits && steep ? `${unmapped.walls.length} lines, ${round3(unmapped.walls.reduce((sum, w) => sum + w.found.length_m, 0))} m, INVENTED on measured steps; steep spots left as they are: ${Object.entries(unmapped.left).map(([why, n]) => `${n} ${why}`).join(", ") || "none"}` : `not looked for (${reason ?? "not a graded build"})`}`);
@@ -293,7 +293,7 @@ export async function readSite({ run: { args, given, gradeTolerance, recipe, out
   const startable = codes;
 
   return {
-    assets, structureFeatures, downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, surveyBases, garageEnds: corrected.raised.map((r) => r.end), surveyCorrected: corrected, groundSeen: corrected.ground, unmappedWalls: unmapped.walls, goneBuildings: corrected.gone, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
+    assets, structureFeatures, downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, surveyBases, garageEnds: corrected.raised.map((r) => r.end), garages: corrected.raised.filter((r) => r.most_m), surveyCorrected: corrected, groundSeen: corrected.ground, unmappedWalls: unmapped.walls, goneBuildings: corrected.gone, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
     elsewhere, wholeLand, outline, terrainClip, piers, placeCodes, lattice, seaArea, seaCodes, seaRects, gridIdAt, deckInPlace, isSea, keepOffOf, rectM, gridCells, builtIds,
     inBuilt, inPlace, codes, startable, tree, everyPiece,
   };

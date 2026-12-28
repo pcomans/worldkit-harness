@@ -680,7 +680,13 @@ names each door it did this for. A door mapped on the step itself, 0.5 m or more
 over the lowest ground up to 2 m in front of it, moves there with its road's end
 (`doorsAtFoot`), and the build names the road. The road's end at such a door, a hollow behind it or not, keeps its height and
 moves no other ground (`ends` in `ground-field.mjs`): the door holds the step, not
-a bank. Ways, rails, water and buildings there keep the survey.
+a bank. Ways, rails, water and buildings there keep the survey, but for a way or
+rail that runs over the garage, whose dip is the smear's: near the door it passes
+behind it and not in front, and where it leaves the smear (5 m behind the door, or
+4 m past the raised ground on either side) it lies less than 0.5 m under the level
+there. It may be mapped in pieces. The build names it. The
+walls' fit reads the survey as flown, hollow and all, and leaves the raised ground
+[as it is](MAPPED_WALLS.md#reading-the-result).
 
 **Nothing beyond the mapped width.** Nothing past an end node is read,
 nothing inside a host, and nothing beyond the mapped width: a region's

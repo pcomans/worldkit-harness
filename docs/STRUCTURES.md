@@ -360,7 +360,9 @@ Dated street photos of such ramps show a dark opening under a concrete
 beam, and low concrete walls round the ramp that keep people from falling
 in. So it gets a dark opening, 2.65 m high, or as low as 2.1 m where less
 fits under the ground right behind it, and its beam goes on 1.05 m over that ground as
-a guard. The walls beside the ramp carry the same guard. Where the highest ground
+a guard. The walls beside the ramp carry the same guard. Where the survey behind the door
+was [raised to the level over the garage](GRADING.md), the drawn ground climbs to it over its first
+one or two metres: the garage's roof covers them, solid from the ramp's foot, to 2 m behind the door and 5 cm under that level. Where the highest ground
 behind stands less than 1.3 m over the ramp's foot, not even 2.1 m and the beam
 fit under a guard. Where the ground within 3 m behind its middle rises less than
 1 m, the opening would stand by itself. In both cases nothing is drawn, and the entrance is listed in `todo.json` under `vehicle_entrances_left_out`, with why.

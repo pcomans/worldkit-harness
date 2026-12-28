@@ -67,6 +67,34 @@ test("a road beside the door and the ground under a building keep their heights"
   }
 });
 
+test("ground under a path that runs over the garage is raised with the rest; under one that comes in low, or ends there, it stays", () => {
+  const paths = (...lines) => lines.map((line, k) => ({ source_key: `w${k + 3}`, line, tags: { highway: "footway" } }));
+  const low = (x, y) => dug(3)(x, y) - (y > 44 && x > 40 && x < 43 ? 1 : 0), across = [[41.5, 20], [41.5, 60]];
+  for (const [height, ways, over] of [
+    [dug(3), paths(across), ["w3"]],
+    [dug(3), paths([[48.5, 28], [41.5, 40], [34.5, 52]].map(([x, y]) => [x + 2, y])), ["w3"]], // aslant
+    [dug(3), paths([[41.5, 20], [41.5, 40]], [[41.5, 40], [50, 44]]), ["w3", "w4"]], // mapped in two pieces
+    [dug(3), paths([[41.5, 20], [41.5, 46]], [[41.5, 46], [41.5, 60]]), ["w3", "w4"]], // the pieces meet beside the ramp
+    [dug(3), paths(across, [[20, 47], [60, 47]]), ["w3"]], // one alongside the ramp
+    [low, paths(across), []],
+    [dug(3), paths([[41.5, 20], [41.5, 42]]), []],
+    [dug(3), paths([[41.5, 20], [41.5, 40]], [[41.5, 40], [38, 40]]), []], // on down to the ramp
+    [dug(3), paths([[41.5, 60], [41.5, 30], [36, 30], [36, 60]]), []], // and back in front of the door
+  ]) {
+    const raster = surveyed(height), [raised] = raise(raster, [DOOR, RAMP, ...ways]);
+    assert.deepEqual(raised.over, over);
+    for (const x of [41.25, 42.25]) assert.equal(raster.at(x, 40.25) > 4.9, over.length > 0, `${JSON.stringify(ways[0].line)}, ${x}: ${raster.at(x, 40.25)}`);
+  }
+});
+
+test("the walls' fit holds no ground beside the raised strip that the survey still smears", () => {
+  const wide = (x, y) => dug(3)(x, Math.abs(y - 40) > 9 ? y : 40), raster = surveyed(wide), [{ behind }] = raise(raster, [DOOR, RAMP]);
+  const side = Math.max(...behind[0].map(([, y]) => y));
+  // It holds all of it up to half a metre past the area, and fades out over 2 m (walls/transfer/patch.py).
+  assert.ok(raster.at(41.75, side + 0.25) > 4.9, `${raster.at(41.75, side + 0.25)}`);
+  assert.ok(raster.at(41.75, side + 1.75) > wide(41.75, side + 1.75), `held as the survey has it at ${side + 1.75}`);
+});
+
 test("on a slope across the ramp the ground keeps its slope, and a cliff at the door is no ramp", () => {
   const raster = surveyed((x, y) => dug(3)(x, y) + (y - 40) * 0.2);
   assert.equal(raise(raster, [DOOR, RAMP]).length, 1);

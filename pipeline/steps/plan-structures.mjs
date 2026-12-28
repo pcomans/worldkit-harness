@@ -150,6 +150,7 @@ export function planStructures({ site, world, layers, terrain }) {
   }
   const { gates: vehicleEntrances, left: vehicleEntrancesLeft } = planVehicleEntrances({
     features, inPlace, height: groundHeight, roads: all.roads, buildings: allBuildings, openings: tubeOpenings,
+    garages: new Set(site.garages.map((r) => r.way)),
   });
   for (const gate of vehicleEntrances) console.log("vehicle entrance", gate.report);
   for (const end of vehicleEntrancesLeft) console.log("vehicle entrance not built", end);
