@@ -78,10 +78,11 @@ function writeLandmarks(...names) {
 
 // Beside each other and sharing a wall: a building in parts, with a shed of
 // its own inside its outline, and its neighbour. Then one with its own file,
-// one no more than a box, near and far, and one too small to be drawn far off.
+// one no more than a box, near and far, one too small to be drawn far off, and
+// one that a landmark's model draws from the start.
 const ring = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const closed = (points) => [...points, points[0]];
-const HALL = ring(70, 14, 92, 40), TOWER = ring(-98, 12, -78, 26), KIOSK = ring(-60, 14, -50, 24), HUT = ring(-40, 14, -34, 20);
+const HALL = ring(70, 14, 92, 40), TOWER = ring(-98, 12, -78, 26), KIOSK = ring(-60, 14, -50, 24), HUT = ring(-40, 14, -34, 20), DOME = ring(-72, 14, -64, 22);
 const BUILDINGS = [
   { id: 30, points: closed(HALL), tags: { building: "yes", height: "8" } },
   { id: 31, points: closed(ring(74, 18, 84, 30)), tags: { "building:part": "yes", height: "20" } },
@@ -90,16 +91,17 @@ const BUILDINGS = [
   { id: 34, points: closed(TOWER), tags: { building: "yes", height: "9" } },
   { id: 35, points: closed(KIOSK), tags: { building: "shed", height: "4" } },
   { id: 36, points: closed(HUT), tags: { building: "shed", height: "4" } },
+  { id: 37, points: closed(DOME), tags: { building: "yes", height: "9" } },
 ];
-/** A building's own file, a box `height` tall with a light before its door, drawn by the library's `model` if it names one. */
+/** A building's own file, a box `height` tall on `base` with a light before its door, drawn by the library's `model` if it names one. */
 const folderOf = (id, outline) => join(STREET, "world", squareOfPoints(projection, outline), "buildings", `w${id}`);
-function writeBuilding(id, outline, height, model) {
+function writeBuilding(id, outline, height, model, base = 6) {
   const { ring: _, ...fit } = fitRecord(outline), key = `w${id}`, dir = folderOf(id, outline);
   mkdirSync(dir, { recursive: true });
   const [w, d] = [outline[1][0] - outline[0][0], outline[2][1] - outline[1][1]];
   writeFileSync(join(dir, "building.json"), JSON.stringify({
     format: "worldkit/building", version: 1, key: { map_id: key, snapshot: "2026-01-15" }, written: { model: "made up", date: "2026-12-27", description: "made up" },
-    fit: { outline: { ...fit.outline, ev: "measured: made up" }, members: [], stands_on: "ground", base: { elevation_m: 6, ev: "measured: made up" } },
+    fit: { outline: { ...fit.outline, ev: "measured: made up" }, members: [], stands_on: "ground", base: { elevation_m: base, ev: "measured: made up" } },
     frame: { origin: "e0.start", u_along: ["e0"] },
     volumes: [{ id: "body", kind: "solid", ...boxesSolid([[[0, 0, 0], [w, d, height]]]), ...(model && { far: "none" }), ev: "measured: made up" }],
     lights: [{ at: [w / 2, -1.5, 3], rgb: [255, 200, 100], energy: 5, range_m: 6, ev: "inferred: made up" }],
@@ -203,6 +205,7 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   writeLandmarks("old-tower");
   writeList(BEFORE);
   writeBuilding(34, TOWER, 9);
+  writeBuilding(37, DOME, 9, "old-tower");
   const then = commit(PLACES);
   const pinned = git(ASSETS, "rev-parse", "HEAD");
   git(PLACES, "worktree", "add", "-q", "--detach", THEN);
@@ -213,6 +216,7 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   writeBuilding(34, TOWER, 11, "made-up-tower");
   writeBuilding(35, KIOSK, 5, "made-up-hall");
   writeBuilding(36, HUT, 5, "made-up-hall");
+  writeBuilding(37, DOME, 10, "made-up-tower", 8); // another model, higher up
   const now = commit(PLACES);
   await Promise.all([build(THEN, join(root, "then")), build(PLACES, join(root, "now"))]);
   const finishedThen = (name, places) => finished(name, join(root, "then"), places, pinned);
@@ -233,7 +237,7 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   }
   assert.equal(said.trees, 7 + planted.length);
   assert.deepEqual(said.left, []);
-  assert.deepEqual(said.landmarks.sort(), ["w30", "w34", "w35", "w36"]);
+  assert.deepEqual(said.landmarks.sort(), ["w30", "w34", "w35", "w36", "w37"]);
   assert.deepEqual(inventory(join(out, "assets")), inventory(join(root, "now/assets")));
   const [made, built] = [join(out, "tiles"), join(root, "now/tiles")].map((dir) => ({ dir, files: inventory(dir) }));
   assert.deepEqual(Object.keys(made.files), Object.keys(built.files));
@@ -262,15 +266,38 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   assert.deepEqual(again.landmarks, []); // they stand already
   assert.deepEqual(again.left, ["street/notes.md", `assets/${swatch}`]);
 
-  // A landmark that stands in the world is not changed or taken away by an update.
-  writeBuilding(35, KIOSK, 7, "made-up-hall");
-  const taller = commit(PLACES);
-  const update = (from, world = git(PLACES, "rev-parse", "HEAD")) => updateWorld({ from, out: join(root, `refused-${Math.random()}`), root: PLACES, world, assets: ASSETS, harness: HARNESS });
-  assert.throws(() => update(out, taller), /w35: the building file of a landmark that stands in the world changed since/);
-  git(PLACES, "checkout", "-q", then, "--", relative(PLACES, folderOf(34, TOWER)));
+  // A landmark that stands is drawn as its file is now, and back again.
+  const update = (from, name = `refused-${Math.random()}`) => updateWorld({ from, out: join(root, name), root: PLACES, world: git(PLACES, "rev-parse", "HEAD"), assets: ASSETS, harness: HARNESS });
+  writeBuilding(35, KIOSK, 7, "made-up-hall", 9);
+  commit(PLACES);
+  assert.deepEqual(update(out, "raised").landmarks, ["w35"]);
+  const raised = Object.keys(made.files).filter((name) => fileDigest(join(root, "raised/tiles", name)) !== made.files[name]);
+  assert.equal(raised.length, 5);
+  for (const name of raised) assert.equal(holds(join(root, "raised/tiles"), name).at[1], 9);
   writeBuilding(35, KIOSK, 5, "made-up-hall");
-  const reverted = commit(PLACES);
-  assert.throws(() => update(out, reverted), /w34: the building file of a landmark that stands in the world changed since/);
+  commit(PLACES);
+  assert.deepEqual(update(join(root, "raised"), "lowered").landmarks, ["w35"]);
+  for (const name of raised) sameShown(shown(join(root, "lowered/tiles"), name), shown(made.dir, name), name);
+  // A building whose file lost its light in an update that left it out: the light is in the world until its model comes.
+  const plain = (path) => writeFileSync(path, JSON.stringify({ ...readJson(path), lights: undefined }));
+  writeBuilding(34, TOWER, 9);
+  plain(join(folderOf(34, TOWER), "building.json"));
+  commit(PLACES);
+  assert.ok(update(was, "dark").left.some((path) => path.endsWith("/w34/building.json")));
+  writeBuilding(34, TOWER, 11, "made-up-tower");
+  commit(PLACES);
+  update(join(root, "dark"), "lit");
+  for (const name of other) sameShown(shown(join(root, "lit/tiles"), name), shown(made.dir, name), name);
+  // One that is no landmark any more, and one that is not in its tile as its file of then says.
+  git(PLACES, "checkout", "-q", then, "--", relative(PLACES, folderOf(34, TOWER)));
+  commit(PLACES);
+  assert.throws(() => update(out), /w34: no landmark's model draws it any more/);
+  writeBuilding(34, TOWER, 11, "made-up-tower");
+  writeBuilding(37, DOME, 9, "old-tower", 7);
+  const never = commit(PLACES);
+  writeBuilding(37, DOME, 10, "made-up-tower", 8);
+  commit(PLACES);
+  assert.throws(() => update(finishedThen("never", never)), /w37: the landmark is not in it as its building file of then puts it there/);
   writeBuilding(34, TOWER, 11, "made-up-tower");
   // A path through a new landmark: only a build knows the room it has.
   const map = join(STREET, "place.osm"), mapped = readFileSync(map), drawn = temporaryDir();

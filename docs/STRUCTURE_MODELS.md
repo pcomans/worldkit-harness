@@ -208,12 +208,15 @@ as the build does. In the tile of the building's middle at each of the five
 levels it takes out what was drawn of the building, near and far, with its
 collision and lights, and puts in the model, its collision and its lights
 ([replace-building.mjs](../pipeline/lib/replace-building.mjs)). A mapped
-building of its own inside the outline stays. The place's map (`osm` in
+building of its own inside the outline stays. A landmark that already stands
+is replaced the same way when its building file changed: it can stand higher,
+turn or take another model. The tile must hold it exactly as the file of then
+puts it there. The place's map (`osm` in
 `place.json`) is needed; its survey is not.
 
 Buildings beside the landmark keep the look they had. A build would choose a
 guessed look again, because windows leave out a wall that a neighbour covers.
 
 These need a build, and the command says so: a passage through the building, a
-building drawn as one with its neighbour, a landmark whose building file changed
-after it was drawn, and one that left the library or changed its place in it.
+building drawn as one with its neighbour, a landmark that is a plain building
+again, and one that left the library or changed its place in it.

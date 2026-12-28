@@ -1,6 +1,9 @@
 // One building of a finished tile replaced by a landmark's model
-// (update-world.mjs). What the tile holds of everything else keeps its bytes:
-// only the primitives the old building is in are written again, without it.
+// (update-world.mjs), or a landmark by what its file says of it now. What the
+// tile holds of everything else keeps its bytes: only the primitives the old
+// building is in are written again, without it.
+
+import { isDeepStrictEqual } from "node:util";
 
 import { MeshoptDecoder } from "meshoptimizer";
 
@@ -96,14 +99,46 @@ function landmarkTile(tile, { near, object }, projection, materials) {
  * key, footprint (its map outline, plan metres), others (footprints of the
  * mapped buildings inside it that are drawn on their own: they stay), lamps
  * (where its lights stood: [east, height, south]), near (its solids to collide
- * with), object (its model's entry, at a plan position) }. A small building is
- * not drawn in the coarse tiles: the model is added there all the same.
+ * with), object (its model's entry, at a plan position), stood ({ near, object }
+ * of the landmark it was before, or null) }. A small building is not drawn in
+ * the coarse tiles: the model is added there all the same.
  * Returns the bytes. Refused: a finest tile without the old building or one of
- * its lights, and a tile that draws it as one with another.
+ * its lights, a tile that draws it as one with another, and one that does not
+ * hold the landmark `stood` exactly.
  */
-export function replaceBuilding(bytes, tile, { key, footprint, others, lamps, near, object }, { projection, materials }) {
+export function replaceBuilding(bytes, tile, { key, footprint, others, lamps, near, object, stood }, { projection, materials }) {
   const where = `tile ${tileId(tile.L, tile.x, tile.y)}: ${key}`;
-  const { writer, raw } = reopen(bytes), J = writer.json, extras = J.asset.extras;
+  const opened = reopen(bytes);
+  if (stood) takeOutLandmark(opened.writer, bytes, landmarkTile(tile, stood, projection, materials), tile, where);
+  else takeOutBuilding(opened, bytes, tile, { key, footprint, others, lamps }, projection, where);
+  graft(opened.writer, landmarkTile(tile, { near, object }, projection, materials));
+  prune(opened.writer);
+  return opened.writer.finish();
+}
+
+/** Takes the landmark that the tile `landmark` holds alone out of the tile `bytes` being written. */
+function takeOutLandmark(writer, bytes, landmark, tile, where) {
+  const J = writer.json, extras = J.asset.extras, [here, alone] = [bytes, landmark].map((b) => readTile(b, tile));
+  const missing = () => new Error(`${where}: the landmark is not in it as its building file of then puts it there: that needs a build`);
+  for (const name of ["objects", "lights"]) for (const one of alone.json.asset.extras[name] ?? []) {
+    const i = (extras[name] ?? []).findIndex((o) => isDeepStrictEqual(o, one));
+    if (i < 0) throw missing();
+    extras[name].splice(i, 1);
+    if (!extras[name].length) delete extras[name];
+  }
+  const shapesOf = (read) => read.collision().filter((c) => c.unseen);
+  const shapes = shapesOf(here);
+  for (const { faces } of shapesOf(alone)) {
+    const i = shapes.findIndex((c) => isDeepStrictEqual(c.faces, faces));
+    if (i < 0) throw missing();
+    const [{ node }] = shapes.splice(i, 1);
+    J.nodes[0].children = J.nodes[0].children.filter((c) => c !== node);
+  }
+}
+
+/** Takes a building that the tile draws itself, and its lights, out of the tile `bytes` being written. */
+function takeOutBuilding({ writer, raw }, bytes, tile, { key, footprint, others, lamps }, projection, where) {
+  const J = writer.json, extras = J.asset.extras;
   const [west, south, east, north] = tileLinesMm(tile.L, tile.x, tile.y, projection);
   const rings = footprint.flat();
   const depth = (p) => { // metres inside the outline, below 0 outside
@@ -198,9 +233,6 @@ export function replaceBuilding(bytes, tile, { key, footprint, others, lamps, ne
     }
     if (!extras.lights?.length) delete extras.lights;
   }
-  graft(writer, landmarkTile(tile, { near, object }, projection, materials));
-  prune(writer);
-  return writer.finish();
 }
 
 function indices(writer, list, vertices, mode) {
