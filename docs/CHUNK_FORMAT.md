@@ -156,7 +156,9 @@ the map puts on the carriageway beside them:
   does not jump; it hands it no further, and a carriageway with another
   street before the sidewalk takes none. Where the wider street would reach
   into a bank or over a drop (ground steeper than 1 in 2 between the edge the
-  rule above gives and the wider one, along its sides or round its ends), the
+  rule above gives and the wider one, along its sides or round its ends), or
+  beside the street over ground more than 2 m above or below its middle (a planted
+  mound), the
   whole piece keeps the width of the rule above: the build levels a street's
   full width and would cut the hill (`readPlaceMap`, `keepOffBanks`). Not for service roads and tracks.
 
@@ -169,7 +171,7 @@ one side only the same step made Washington worse, so it is not taken. A
 cycle track mapped before the sidewalk does not stop the street: in both
 cities it lies between the curbs. Where tracks run behind the curb the street
 is drawn over them; no such city was measured. These figures were taken
-without the banks: in San Francisco they hold back 99 of 4,750 widened pieces,
+without the banks: in San Francisco they hold back 107 of 4,750 widened pieces,
 20 of 585 km. San Francisco's curb lines come from working drawings and can be
 metres off for one street. Against the curbs in the 2023 USGS survey (417
 streets) the average error falls from 3.3 to 1.6 m, and 64 % of the streets

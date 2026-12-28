@@ -87,6 +87,19 @@ test("a street keeps today's width where the wider one would reach into a bank o
   assert.equal(widthOn(bank(1.5), 6.5), 8);
   // A wall right behind today's edge, well inside the wider street.
   assert.equal(widthOn(([, y]) => (y > 4.5 ? 3 : 0), 8.2), 8);
+  // A planted mound 3 m long whose foot is inside today's edge, up to the build's own limit for moved ground.
+  const mound = (height, from = 3, to = 7) => ([x, y]) => (x > 51 && x < 54 && y > from && y < to ? height : 0);
+  assert.equal(widthOn(mound(2.5)), 8);
+  assert.equal(widthOn(mound(-2.5)), 8);
+  assert.equal(widthOn(mound(1.5)), 10);
+  // On the other side; between the two edges; only on the wider one; inside today's.
+  assert.equal(widthOn(mound(2.5, -7, -3)), 8);
+  assert.equal(widthOn(mound(2.5, 4.3, 4.7)), 8);
+  assert.equal(widthOn(mound(2.5, 5.05, 7), 7.1), 8);
+  assert.equal(widthOn(mound(2.5, 2, 3.5)), 10);
+  // Steeper across than any street may lean, and a steep street, which climbs as far ahead of its end.
+  assert.equal(widthOn(([, y]) => 0.45 * y), 8);
+  assert.equal(widthOn(([x]) => 0.45 * x), 10);
   // Either rounded end of the street, against a hill ahead or at its corner.
   assert.equal(widthOn(([x]) => 2 * Math.max(0, x - 104)), 8);
   assert.equal(widthOn(([x]) => 2 * Math.max(0, -4 - x)), 8);

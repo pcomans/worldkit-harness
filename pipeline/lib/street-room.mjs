@@ -3,22 +3,25 @@
 // parking or lanes untagged, the lane rule draws it too narrow; its
 // sidewalks still show where it ends.
 import { classify, roadWidth, SIDEWALK_ROOM } from "./classify.mjs";
+import { MAX_MOVE_M } from "./way-check.mjs";
 import { BoxIndex, boxOf } from "./way-geometry.mjs";
 
 const STATION_M = 10;
 const REACH_M = 25;
 // Steeper than any street: a bank, a wall or a drop.
 const BANK_SLOPE = 0.5;
+// A planter in the street can be this short.
+const MOUND_STATION_M = 2;
 
 const grounded = ({ bridge, tunnel, layer }) => [bridge, tunnel].every((v) => v == null || v === "no") && (layer == null || Number(layer) === 0);
 
-// The points every STATION_M along a line, each with the street's direction there.
-function* stationsOf(line) {
-  let next = STATION_M / 2, from = 0;
+// The points every `step` metres along a line, each with the street's direction there.
+function* stationsOf(line, step) {
+  let next = step / 2, from = 0;
   for (let i = 1; i < line.length; i++) {
     const [a, b] = [line[i - 1], line[i]], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const u = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
-    for (; next < from + length; next += STATION_M) yield { p: [a[0] + (next - from) * u[0], a[1] + (next - from) * u[1]], u };
+    for (; next < from + length; next += step) yield { p: [a[0] + (next - from) * u[0], a[1] + (next - from) * u[1]], u };
     from += length;
   }
 }
@@ -59,7 +62,7 @@ export function measureStreetRoom(ways) {
   for (const { tags, line } of streets) {
     const rooms = [];
     let stations = 0, shared = 0;
-    for (const { p, u } of stationsOf(line)) {
+    for (const { p, u } of stationsOf(line, STATION_M)) {
       const sides = [[-u[1], u[0]], [u[1], -u[0]]].map((n) => ({ walk: reach(sidewalks, p, n), other: reach(others, p, n) }));
       stations++;
       if (sides.some(({ walk, other }) => other < walk)) shared++;
@@ -82,8 +85,9 @@ export function measureStreetRoom(ways) {
 
 /**
  * Takes the room back from each street it would widen into a bank or over a
- * drop, along its sides or round its ends: the build levels a street's whole
- * width, so it would cut the hill or fill the drop. `heightAt` is the survey's
+ * drop, along its sides or round its ends, or where the ground it adds beside
+ * the street lies farther from the street's middle than the build may move it: the build levels a street's
+ * whole width, so it would cut the hill or fill the drop. `heightAt` is the survey's
  * height at a point of the plan, or null where it holds none; no ground is
  * built there.
  */
@@ -98,11 +102,21 @@ export function keepOffBanks(ways, heightAt) {
       const [a, b] = [inner, wide].map((m) => heightAt([p[0] + m * n[0], p[1] + m * n[1]]));
       return a != null && b != null && Math.abs(b - a) > BANK_SLOPE * (wide - inner);
     };
-    const beside = [...stationsOf(line)].some(({ p, u }) => bank(p, [-u[1], u[0]]) || bank(p, [u[1], -u[0]]));
+    // A mound's foot can lie inside today's edge, with no step at the new one.
+    // Only beside the street: ahead, a steep hill climbs as far.
+    const mound = (p, n) => {
+      const street = heightAt(p);
+      for (let m = wide; street != null && m >= inner; m -= 0.5) {
+        const h = heightAt([p[0] + m * n[0], p[1] + m * n[1]]);
+        if (h != null && Math.abs(h - street) > MAX_MOVE_M) return true;
+      }
+      return false;
+    };
+    const beside = (inWay, step) => [...stationsOf(line, step)].some(({ p, u }) => inWay(p, [-u[1], u[0]]) || inWay(p, [u[1], -u[0]]));
     const ahead = [[line[0], line[1]], [line.at(-1), line.at(-2)]].some(([end, before]) => {
       const out = Math.atan2(end[1] - before[1], end[0] - before[0]);
       return [-90, -60, -30, 0, 30, 60, 90].some((turn) => bank(end, [Math.cos(out + turn * Math.PI / 180), Math.sin(out + turn * Math.PI / 180)]));
     });
-    if (beside || ahead) delete tags[SIDEWALK_ROOM];
+    if (beside(bank, STATION_M) || beside(mound, MOUND_STATION_M) || ahead) delete tags[SIDEWALK_ROOM];
   }
 }
