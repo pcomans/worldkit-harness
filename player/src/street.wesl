@@ -92,6 +92,11 @@ fn unmown(p: vec2<f32>, up: f32) -> f32 {
     return min(smoothstep(0.0, 0.3, steep + 2.0 * (stains(p / 6.0 + 71.0) - 0.5)), smoothstep(0.0, 0.1, steep));
 }
 
+// How far ground that the map says nothing about is planted: it is too steep to be paved. The same sum as `planted` in verge.rs.
+fn planted(p: vec2<f32>, up: f32) -> f32 {
+    return smoothstep(0.0, 1.0, (0.985 - up) / 0.034 + 0.8 * (stains(p / 3.0 + 113.0) - 0.5));
+}
+
 // How much of a line of this half-width covers the pixel, by distance from it.
 fn line(d: f32, half_width: f32, pixel: f32) -> f32 {
     return clamp((half_width - abs(d)) / pixel + 0.5, 0.0, 1.0) * min(1.0, 2.0 * half_width / pixel);
@@ -274,13 +279,23 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let face_dy = vec3<f32>(dy.x, -rise.y, dy.y);
     // Too steep to be paved or mown: a bank of rock and earth.
     let bank = select(unmown(plan, in.world_normal.y), 1.0, street.kind == 11u);
+    let garden = select(0.0, planted(plan, in.world_normal.y), street.kind == 9u || street.kind == 10u);
+    if street.kind == 9u && garden > 0.0 {
+        // Long grass, in places green and in places dry, and earth where it is worn, as under a lawn.
+        let grass = textureSampleGrad(colour_layers, ground_sampler, turned * plan / 1.9, 2u, turned * dx / 1.9, turned * dy / 1.9);
+        let dry = smoothstep(0.3, 0.7, noise(plan / 5.3 + 7.0));
+        let green = grass.rgb * mix(vec3<f32>(0.27, 0.28, 0.27), vec3<f32>(0.474, 0.302, 0.448), dry) * mix(0.8, 1.15, grime);
+        let bare = smoothstep(0.35, 0.65, worn_ground(plan) + (near.a - 0.65) * 3.5);
+        colour = mix(colour, mix(green, near.rgb * vec3<f32>(0.172, 0.126, 0.082), bare), garden);
+        roughness = mix(roughness, 0.95, garden);
+    }
     if street.kind == 5u {
         let flat = normalize(cross(dpdx(in.world_position.xyz), dpdy(in.world_position.xyz)));
         colour = rock(flat, on_face, face_dx, face_dy, grime);
         roughness = 0.93;
         bumpy = 0.0;
     } else if street.kind == 10u {
-        colour = mix(colour, vec3<f32>(1.0, 0.21586, 0.0), bank);
+        colour = mix(colour, vec3<f32>(1.0, 0.21586, 0.0), max(bank, garden));
     } else if (street.kind == 3u || street.kind == 9u || street.kind == 11u) && bank > 0.0 {
         // Green where ivy and shrubs stand, and bare between them and where it is steepest.
         let normal = normalize(in.world_normal);

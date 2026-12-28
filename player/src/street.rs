@@ -120,7 +120,7 @@ fn made_of(name: &str) -> Option<(u32, [f32; 4], u32)> {
         INFERRED_CONCRETE => (1, [0.165, 0.160, 0.148, 0.88], 0),
         "area_paved" => (1, [0.165, 0.158, 0.142, 0.88], 0),
         // The map says nothing about this ground: a neutral grey that claims nothing. Where it is too steep
-        // to be paved or mown it is a bank, of rock and earth with weeds on it.
+        // to be paved it is planted, and too steep to be mown it is a bank, of rock and earth with weeds on it.
         "terrain" => (3, [0.125, 0.119, 0.107, 0.93], 9),
         MARKED_TERRAIN => (3, [0.125, 0.119, 0.107, 0.93], 10),
         SHORE => (3, [0.125, 0.119, 0.107, 0.93], 4),

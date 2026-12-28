@@ -6,7 +6,8 @@
 //! texture takes over unseen.
 //!
 //! The map says where woods and scrub are, and nothing of where in them a plant stands: the ivy, shrubs
-//! and bushes are inferred. So is the brush on slopes too steep to mow, which no map tells of.
+//! and bushes are inferred. So is the brush on slopes too steep to mow, which no map tells of, and that
+//! ground the map says nothing about is planted where it is too steep to be paved.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -39,6 +40,8 @@ const IVY: f32 = 0.15;
 const BRUSH_FROM: f32 = 0.5;
 /// The upward part of the normal of the steepest ground that ivy and shrubs hold on to.
 const STEEPEST: f32 = 0.45;
+/// The grass of a garden, in linear light.
+const GARDEN: [f32; 3] = [0.066, 0.074, 0.030];
 /// The model of the ivy and the shrubs (tools/street-study/undergrowth.py).
 pub const UNDERGROWTH: &str = "undergrowth";
 const VARIANTS: usize = 4;
@@ -70,6 +73,8 @@ enum Growth {
     Mown,
     Rough,
     Dry,
+    /// Long grass that is inferred: the map says nothing about the ground.
+    Garden,
     Ivy,
     Shrub,
 }
@@ -124,6 +129,17 @@ pub fn unmown(p: Vec2, up: f32) -> f32 {
     } else {
         0.0
     }
+}
+
+/// How far ground that the map says nothing about is planted, from 0 to 1: `up` is the upward part of its
+/// normal, half of it at about 14 degrees. Over 435 ha of such ground in a hilly city an aerial photo shows 59 % of
+/// what is steeper than that green, and earth on part of the rest; of what is level, 27 % is. Which of
+/// it is a garden no map tells: it is inferred. The same sum as `planted` in street.wesl.
+pub fn planted(p: Vec2, up: f32) -> f32 {
+    let q = p / 3.0 + 113.0;
+    let n = noise(q) * 0.5 + noise(q * 2.7 + 17.0) * 0.3 + noise(q * 7.1 + 5.0) * 0.2;
+    let t = ((0.985 - up) / 0.034 + 0.8 * (n - 0.5)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// From 0 to 1, by chance. In whole numbers, which every machine works out alike: the same sum as
@@ -215,6 +231,9 @@ pub fn patches(ground: &[Triangle], built: &[f32], size: Vec2, offset: Vec2) -> 
             let growth = match cover {
                 _ if left > IVY => Some(Growth::Ivy),
                 Cover::Lawn | Cover::Rough if left > 0.0 => Some(Growth::Rough),
+                Cover::Unknown if up.y > 0.8 && planted(cell.as_vec2() / 2.0 + offset, up.y) > 0.5 => {
+                    Some(Growth::Garden)
+                }
                 _ => growth.filter(|_| up.y > steepest),
             };
             let top = (y, up, growth, *cover);
@@ -267,7 +286,8 @@ pub fn patches(ground: &[Triangle], built: &[f32], size: Vec2, offset: Vec2) -> 
         let brush = wood && unmown(spot, up.y) > BRUSH_FROM;
         let shrubs = match cover {
             _ if brush => BRUSH * (1.0 - sparse),
-            Cover::Wood => SHRUBS * crowd,
+            // Ground the map says nothing about has them wherever grass or ivy grows on it.
+            Cover::Wood | Cover::Unknown => SHRUBS * crowd,
             Cover::Scrub => BUSHES * (crowd + 0.8) * (1.0 - sparse),
             _ => 0.0,
         };
@@ -296,7 +316,7 @@ pub fn patches(ground: &[Triangle], built: &[f32], size: Vec2, offset: Vec2) -> 
         }
         let tall = match growth {
             Growth::Mown => 0.05,
-            Growth::Rough => 0.11,
+            Growth::Rough | Growth::Garden => 0.11,
             Growth::Dry => 0.17,
             _ => 1.0,
         } * (0.8 + 0.5 * chance)
@@ -339,8 +359,8 @@ pub struct Verge {
     pub pending: bool,
     /// Upright, and dry and leaning, each by variant: many fine blades, and few wide ones.
     grass: [Vec<[Handle<Mesh>; 2]>; 2],
-    /// Mown, left to grow, and dry.
-    greens: [Handle<StandardMaterial>; 3],
+    /// Mown, left to grow, dry, and in gardens.
+    greens: [Handle<StandardMaterial>; 4],
     /// Ivy and then shrubs, by variant: near, and far. And their leaves. None until their model is here.
     undergrowth: Option<(Vec<Handle<Mesh>>, Handle<StandardMaterial>)>,
 }
@@ -365,6 +385,7 @@ impl Verge {
                 green(0.066, 0.086, 0.029),
                 green(0.086, 0.081, 0.040),
                 green(0.150, 0.122, 0.064),
+                green(GARDEN[0], GARDEN[1], GARDEN[2]),
             ],
             grass: [0.03, 0.16].map(|lean| {
                 (0..VARIANTS as u32)
@@ -381,7 +402,7 @@ impl Verge {
 }
 
 /// Takes the ivy and shrubs from their model once it is here. In the false colours of the debug menu
-/// they are the orange of all that is inferred.
+/// they, and the grass of gardens, are the orange of all that is inferred.
 pub fn plant(
     verge: Option<ResMut<Verge>>,
     study: Res<crate::street::Study>,
@@ -417,6 +438,11 @@ pub fn plant(
     let [r, g, b] = if *shown { crate::tile::INFERRED } else { [1.0; 3] };
     leaves.base_color = Color::linear_rgb(r, g, b);
     leaves.base_color_texture = picture.clone().filter(|_| !*shown);
+    drop(leaves);
+    if let Some(mut grass) = materials.get_mut(&verge.greens[Growth::Garden as usize]) {
+        let [r, g, b] = if *shown { crate::tile::INFERRED } else { GARDEN };
+        grass.base_color = Color::linear_rgb(r, g, b);
+    }
 }
 
 /// Grows the grass and the undergrowth round the viewer and clears it behind.
@@ -448,7 +474,7 @@ pub fn grow(
                 }
             } else if away < far * 1.12 && !standing.contains_key(&i) {
                 let looks = match patch.growth {
-                    Growth::Mown | Growth::Rough | Growth::Dry => {
+                    Growth::Mown | Growth::Rough | Growth::Dry | Growth::Garden => {
                         let green = &verge.greens[patch.growth as usize];
                         verge.grass[(patch.growth == Growth::Dry) as usize][patch.variant]
                             .each_ref()
@@ -756,6 +782,13 @@ mod tests {
         let low = |degrees| count(Cover::Lawn, degrees, Growth::Ivy) + count(Cover::Lawn, degrees, Growth::Rough);
         assert!(low(40.0) > 2500 && low(5.0) == 0, "{} and {}", low(40.0), low(5.0));
         assert!(count(Cover::Lawn, 50.0, Growth::Mown) == 0 && count(Cover::Unknown, 5.0, Growth::Ivy) == 0);
+        // Ground the map says nothing about is planted from where nobody would pave it.
+        let garden = |degrees| count(Cover::Unknown, degrees, Growth::Garden);
+        assert_eq!((garden(5.0), garden(11.0)), (0, 0));
+        assert!(garden(18.0) > 3200, "{}", garden(18.0));
+        assert!(count(Cover::Unknown, 18.0, Growth::Shrub) > 50 && count(Cover::Unknown, 11.0, Growth::Shrub) == 0);
+        // Too steep for grass, it is left to what grows on a bank.
+        assert_eq!((garden(40.0), garden(80.0)), (0, 0));
         // A roof over the western half keeps all of it bare, and a cellar under the rest nothing.
         let mut ground = lawn(Cover::Unknown);
         for corner in ground.iter_mut().flat_map(|t| &mut t.0) {

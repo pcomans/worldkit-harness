@@ -29,9 +29,19 @@ In order, each reached by making the harness better (AGENTS.md, The goal):
   - **Grow the built area** along the waterfront and toward the bridge to
     the island.
   - **Build and update the world a part at a time.** Rebuild only the blocks
-    a change reaches and keep the others as they are. Then make hero
-    buildings and decorations apart from the ground, roads and ordinary
-    buildings, so that adding or changing one rebuilds no block.
+    a change reaches and keep the others as they are. Landmark and tree
+    models already reach a finished world without a build
+    ([update-world.mjs](../pipeline/update-world.mjs)). Still to come:
+    buildings with a road through them, street furniture and other
+    decorations.
+  - **The next full rebuild of San Francisco waits for the cloud**, from
+    1 January 2027 (the owner, 2026-12-27, over about 15 hours on one Mac).
+    The owner sets its budget first. Until then landmarks and trees go live
+    without it. It brings what is on main by then and needs a build:
+    fire hydrants, wider streets, roof heights, planted woods, paving over
+    covered water and the ground where a building is gone since the survey.
+    Garage openings, the narrow stretch of a terrace and landmarks with a
+    road through them join it if they are merged in time.
 - **Unknown ground where the map has no area**: most of every city block,
   pier decks, about half of one island place (`scale-plan/issues/seen.tsv`).
 - **Bridges and interchanges as a player expects them.** The kinds of
