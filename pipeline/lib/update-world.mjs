@@ -98,12 +98,22 @@ export function updateTile(bytes, tile, find) {
   return out;
 }
 
-/** Refuses a library (object-models.mjs) that differs from the world's in more
- * than the trees' and the landmarks' variants: the build reads the rest to
- * place what it draws. */
-export function refuseOtherKinds(before, after) {
-  const but = (library) => ({ ...library, kinds: library.kinds.filter((k) => k.index !== LANDMARK.index).map((k) => (k.index === TREE ? { ...k, variants: null } : k)) });
-  if (!isDeepStrictEqual(but(before), but(after))) throw new Error("this checkout's street objects differ from the world's in more than its tree kinds and landmarks: that needs a build");
+/** The library (object-models.mjs) of an updated world: its trees and landmarks
+ * as they are now (`after`), and every kind whose shapes the library itself
+ * holds, such as benches and hydrants, as the world has it (`before`), for the
+ * tiles place those as it was then. kept: the names of the kinds that differ now.
+ * Refused: a kind numbered otherwise, for a tile names a kind by its number,
+ * and structures whose models changed, for their files are taken over whole. */
+export function updatedLibrary(before, after) {
+  const own = (k) => k.variants.some((v) => v.solid);
+  const named = ({ kinds }, name) => kinds.find((k) => k.kind === name);
+  const moved = before.kinds.filter((k) => (named(after, k.kind) ?? k).index !== k.index);
+  if (moved.length) throw new Error(`${moved.map((k) => k.kind).join(", ")}: numbered otherwise than when the world was built: that needs a build`);
+  const but = (library) => ({ ...library, kinds: library.kinds.filter((k) => !own(k) && k.kind !== LANDMARK.kind).map((k) => (k.index === TREE ? { ...k, variants: null } : k)) });
+  if (!isDeepStrictEqual(but(before), but(after))) throw new Error("this checkout's library differs from the world's in more than its trees, landmarks and street objects: that needs a build");
+  const kinds = [...before.kinds.filter(own), ...after.kinds.filter((k) => !own(k))].sort((a, b) => a.index - b.index);
+  const differ = [...new Set([...before.kinds, ...after.kinds].filter(own).map((k) => k.kind))].filter((name) => !isDeepStrictEqual(named(before, name), named(after, name)));
+  return { library: { ...after, kinds }, kept: differ };
 }
 
 /** Refuses a library whose landmarks are numbered otherwise: a tile names a landmark by its number. */
@@ -228,9 +238,11 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
   const isModel = (name) => MODELS.some((folder) => name.startsWith(`${folder}/`));
   for (const [name, sha] of Object.entries(shipped(pin))) if (!isModel(name) && release.files.assets[name] !== sha) left.add(`assets/${name}`);
   for (const name of ["tiles", "assets", "world.json"]) cpSync(join(from, name), join(out, name), { recursive: true, mode: constants.COPYFILE_FICLONE, filter: (path) => !MODELS.some((folder) => path === join(from, "assets", folder)) });
+  let solids; // the street objects' shapes of now: only to say which differ
   {
     using work = mkdtempDisposableSync(join(out, ".assets-"));
-    stageAssets(repo, join(work.path, "pinned"), pin, isModel);
+    stageAssets(repo, join(work.path, "pinned"), pin, (name) => isModel(name) || name.startsWith("models/street-objects/"));
+    solids = readSolids(join(work.path, "pinned"));
     for (const folder of MODELS.filter((name) => existsSync(join(work.path, "pinned", name)))) {
       mkdirSync(dirname(join(out, "assets", folder)), { recursive: true });
       renameSync(join(work.path, "pinned", folder), join(out, "assets", folder));
@@ -238,9 +250,9 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
   }
   const looks = objectLooks(place, projection, join(out, "assets/trees"));
   const structures = readStructures(join(out, "assets"));
-  const library = `${JSON.stringify(objectLibrary(looks.treeModels, structures, readSolids(join(out, "assets"))))}\n`;
-  const before = json(join(from, "tiles", OBJECT_LIBRARY_FILE)), after = JSON.parse(library);
-  refuseOtherKinds(before, after);
+  const before = json(join(from, "tiles", OBJECT_LIBRARY_FILE));
+  const { library: after, kept } = updatedLibrary(before, JSON.parse(JSON.stringify(objectLibrary(looks.treeModels, structures, solids))));
+  for (const kind of kept) left.add(`tiles/${OBJECT_LIBRARY_FILE}: ${kind}`);
   refuseMovedLandmarks(before, after);
 
   const tiles = { ...release.files.tiles }, counts = new Map();
@@ -248,7 +260,7 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
     writeFileSync(join(out, "tiles", name), bytes);
     tiles[name] = digest(bytes);
   };
-  write(OBJECT_LIBRARY_FILE, library);
+  write(OBJECT_LIBRARY_FILE, `${JSON.stringify(after)}\n`);
   const variantIn = ({ kinds }, { kind, variant }) => kinds.find((k) => k.index === kind).variants[variant];
   const nameIn = (library, tree) => variantIn(library, tree).name;
   const find = treeFinder(lists.entries.values(), projection, looks, (tree) => variantIn(before, tree));

@@ -14,7 +14,8 @@
 // (lib/update-world.mjs), assets/trees/ and assets/models/structures/.
 // tools/world-release.mjs publishes it as it does the first.
 // What only a build can answer is refused: a tree that came, went or moved, a
-// change to another kind of street object, a passage through a new landmark.
+// passage through a new landmark. Benches, hydrants and the other street
+// objects stay as the world has them, whatever their models are now.
 // Whatever else changed in WK_WORLD_ROOT since the world was built, another
 // building's look say, is not in the output: it is named at the end.
 
@@ -39,4 +40,4 @@ const { trees, landmarks, tiles, of, kinds, left } = updateWorld({ from, out, ro
 const others = kinds.filter(([was, is]) => was !== is);
 console.log(`updated the world: ${tiles} of ${of} tiles changed; ${trees} trees stand in it, ${others.reduce((sum, [, , n]) => sum + n, 0)} are of another kind now; landmarks in place of buildings: ${landmarks.join(", ") || "none"}`);
 for (const [was, is, n] of others) console.log(`  ${n} ${was} -> ${is}`);
-if (left.length) console.log(`not in it, for that takes a build: ${left.length} other files that changed since the world was built\n  ${left.slice(0, 20).join("\n  ")}${left.length > 20 ? `\n  and ${left.length - 20} more` : ""}`);
+if (left.length) console.log(`not in it, for that takes a build: ${left.length} other things that changed since the world was built\n  ${left.slice(0, 20).join("\n  ")}${left.length > 20 ? `\n  and ${left.length - 20} more` : ""}`);

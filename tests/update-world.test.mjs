@@ -16,7 +16,7 @@ import { joinedKey } from "../pipeline/lib/join-blocks.mjs";
 import { KIND_INDEX, OBJECT_KINDS } from "../pipeline/lib/object-kinds.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
 import { FLAT_SWATCH_MATERIALS, SWATCH_MAPS, SWATCH_TEXTURE_FORMAT } from "../pipeline/lib/swatch-library.mjs";
-import { refuseMovedLandmarks, refuseOtherKinds, updateWorld } from "../pipeline/lib/update-world.mjs";
+import { refuseMovedLandmarks, updatedLibrary, updateWorld } from "../pipeline/lib/update-world.mjs";
 import { fitRecord } from "../pipeline/lib/look-facade.mjs";
 import { readTile } from "../pipeline/lib/glb-read.mjs";
 import { gridX } from "../pipeline/lib/quad-grid.mjs";
@@ -304,12 +304,16 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   assert.throws(() => update(edited), /Changed file/);
 });
 
-test("a library that differs in more than the trees' variants is refused", () => {
-  const tree = KIND_INDEX.get("tree"), other = tree + 1;
-  const library = { version: 2, kinds: [{ index: tree, radius_m: 1, variants: ["a"] }, { index: other, radius_m: 1, variants: ["b"] }] };
-  const having = (index, change) => ({ ...library, kinds: library.kinds.map((k) => (k.index === index ? { ...k, ...change } : k)) });
-  refuseOtherKinds(library, having(tree, { variants: ["c", "d"] }));
-  for (const now of [having(tree, { radius_m: 2 }), having(other, { variants: ["c"] }), { ...library, version: 3 }]) assert.throws(() => refuseOtherKinds(library, now), /needs a build/);
+test("an updated world has the trees and landmarks of now, and its street objects as they were", () => {
+  const tree = KIND_INDEX.get("tree"), solid = (name) => [{ name, solid: {} }];
+  const library = { version: 2, kinds: [{ kind: "bench", index: tree - 1, radius_m: 1, variants: solid("slats") }, { kind: "tree", index: tree, radius_m: 1, variants: ["a"] }, { kind: "structure", index: LANDMARK.index - 1, variants: ["pier"] }] };
+  const having = (kind, change) => ({ ...library, kinds: library.kinds.map((k) => (k.kind === kind ? { ...k, ...change } : k)) });
+  const same = updatedLibrary(library, library);
+  assert.deepEqual([JSON.stringify(same.library), same.kept], [JSON.stringify(library), []]);
+  const planted = having("tree", { variants: ["c", "d"] }), landmark = { kind: LANDMARK.kind, index: LANDMARK.index, variants: ["dome"] };
+  const now = { ...having("bench", { radius_m: 2, variants: solid("stone") }), kinds: [{ kind: "hydrant", index: tree - 2, variants: solid("short") }, { ...library.kinds[0], variants: solid("stone") }, planted.kinds[1], library.kinds[2], landmark] };
+  assert.deepEqual(updatedLibrary(library, now), { library: { ...planted, kinds: [...planted.kinds, landmark] }, kept: ["bench", "hydrant"] });
+  for (const other of [having("tree", { radius_m: 2 }), having("structure", { variants: ["quay"] }), having("structure", { index: 99 }), { ...library, version: 3 }]) assert.throws(() => updatedLibrary(library, other), /needs a build/);
 });
 
 test("landmarks may be added to the library, and those of the world keep their numbers", () => {

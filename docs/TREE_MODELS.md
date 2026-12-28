@@ -135,8 +135,8 @@ It stops, naming the reason, at what only a build can answer:
 - A planted tree's kind has more or fewer models than when the world was
   built, or one whose crown reaches further or less: a build may give the
   tree another.
-- Another kind of street object differs from the world's, or how far off
-  trees are drawn and how much room they need.
+- How far off trees are drawn differs from the world's, or a kind's number.
+  Benches, hydrants and the other street objects stay as the world has them.
 - The world's tiles are of another format than this checkout writes. Run the
   update from a checkout that writes the world's format and has the new kinds.
 
