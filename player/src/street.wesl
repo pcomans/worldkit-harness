@@ -52,6 +52,8 @@ const YELLOW = vec3<f32>(0.36, 0.19, 0.018);
 const SLAB = 0.914;
 // One repeat of the rock face.
 const ROCK_M = 4.5;
+// How deep its cracks and grain are drawn, against how deep the relief was made.
+const ROCK_DEPTH = 1.5;
 
 // From 0 to 1, by chance. In whole numbers, which every machine works out alike: the same sum as `hash`
 // in verge.rs, so that what grows there grows where the ground is green.
@@ -103,26 +105,30 @@ fn line(d: f32, half_width: f32, pixel: f32) -> f32 {
 }
 
 /// A ground texture at a place on a face, in metres, mixed with a larger copy so that no repeat shows.
-fn upright(layer: u32, tile: f32, at: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
-    let near = textureSampleGrad(colour_layers, ground_sampler, at / tile, layer, dx / tile, dy / tile);
+fn upright(layers: texture_2d_array<f32>, layer: u32, tile: f32, at: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+    let near = textureSampleGrad(layers, ground_sampler, at / tile, layer, dx / tile, dy / tile);
     let far = tile * 3.1;
-    return mix(near, textureSampleGrad(colour_layers, ground_sampler, at / far, layer, dx / far, dy / far), 0.45);
+    return mix(near, textureSampleGrad(layers, ground_sampler, at / far, layer, dx / far, dy / far), 0.45);
+}
+
+/// How much of a face is seen along x, y and z. Most of a face shows one or two of its sides.
+fn sides(normal: vec3<f32>) -> vec3<f32> {
+    let facing = max(normal * normal - 0.3, vec3<f32>(0.0));
+    return facing / (facing.x + facing.y + facing.z);
 }
 
 /// The same on a face of any slope: seen from each side by how far it faces that way, so that it does not smear.
 fn face(layer: u32, tile: f32, normal: vec3<f32>, at: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> vec4<f32> {
-    // Most of a face shows one or two of its sides.
-    let facing = max(normal * normal - 0.3, vec3<f32>(0.0));
-    let share = facing / (facing.x + facing.y + facing.z);
+    let share = sides(normal);
     var seen = vec4<f32>(0.0);
     if share.x > 0.0 {
-        seen += share.x * upright(layer, tile, at.zy, dx.zy, dy.zy);
+        seen += share.x * upright(colour_layers, layer, tile, at.zy, dx.zy, dy.zy);
     }
     if share.z > 0.0 {
-        seen += share.z * upright(layer, tile, at.xy, dx.xy, dy.xy);
+        seen += share.z * upright(colour_layers, layer, tile, at.xy, dx.xy, dy.xy);
     }
     if share.y > 0.0 {
-        seen += share.y * upright(layer, tile, at.xz, dx.xz, dy.xz);
+        seen += share.y * upright(colour_layers, layer, tile, at.xz, dx.xz, dy.xz);
     }
     return seen;
 }
@@ -130,6 +136,33 @@ fn face(layer: u32, tile: f32, normal: vec3<f32>, at: vec3<f32>, dx: vec3<f32>, 
 fn rock(normal: vec3<f32>, at: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, grime: f32) -> vec3<f32> {
     let stone = face(5u, ROCK_M, normal, at, dx, dy);
     return stone.rgb * vec3<f32>(0.46, 0.39, 0.30) * mix(0.8, 1.15, grime) * mix(0.55, 1.2, stone.a);
+}
+
+/// Which way the relief on a face turns it, in the world. Each lean is across and up the picture
+/// seen along that axis, as `face` lays it: across is z, x and x, up is y, north and y.
+fn turned_by(share: vec3<f32>, along_x: vec2<f32>, along_y: vec2<f32>, along_z: vec2<f32>) -> vec3<f32> {
+    return share.x * vec3<f32>(0.0, along_x.y, along_x.x)
+        + share.y * vec3<f32>(along_y.x, 0.0, -along_y.y)
+        + share.z * vec3<f32>(along_z.x, along_z.y, 0.0);
+}
+
+/// The cracks and grain of rock on a face of any slope, too fine for the ground's shape to hold.
+fn cracks(normal: vec3<f32>, at: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> vec3<f32> {
+    let share = sides(normal);
+    // The relief as a whole leans one way, which would tilt the light on all the rock. Its smallest copy
+    // is one pixel, its mean: what counts is how a place differs from that.
+    let level = textureSampleLevel(relief_layers, ground_sampler, vec2<f32>(0.0), 5u, 99.0).xy;
+    var leans = array<vec2<f32>, 3>();
+    if share.x > 0.0 {
+        leans[0] = upright(relief_layers, 5u, ROCK_M, at.zy, dx.zy, dy.zy).xy - level;
+    }
+    if share.y > 0.0 {
+        leans[1] = upright(relief_layers, 5u, ROCK_M, at.xz, dx.xz, dy.xz).xy - level;
+    }
+    if share.z > 0.0 {
+        leans[2] = upright(relief_layers, 5u, ROCK_M, at.xy, dx.xy, dy.xy).xy - level;
+    }
+    return 2.0 * ROCK_DEPTH * turned_by(share, leans[0], leans[1], leans[2]);
 }
 
 // Across the lane, along the lane, in metres. Same order as details.py.
@@ -274,6 +307,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // The bumps are laid from above, and would smear down a rock face.
     var bumpy = 0.8;
+    var lean = vec3<f32>(0.0);
     let on_face = vec3<f32>(plan.x, -in.world_position.y, plan.y);
     let face_dx = vec3<f32>(dx.x, -rise.x, dx.y);
     let face_dy = vec3<f32>(dy.x, -rise.y, dy.y);
@@ -294,6 +328,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         colour = rock(flat, on_face, face_dx, face_dy, grime);
         roughness = 0.93;
         bumpy = 0.0;
+        lean = cracks(flat, on_face, face_dx, face_dy);
     } else if street.kind == 10u {
         colour = mix(colour, vec3<f32>(1.0, 0.21586, 0.0), max(bank, garden));
     } else if (street.kind == 3u || street.kind == 9u || street.kind == 11u) && bank > 0.0 {
@@ -336,7 +371,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let tangent = normalize(in.world_tangent.xyz);
     let bitangent = cross(in.world_normal, tangent) * in.world_tangent.w;
     let bump = (relief.xy * 2.0 - 1.0) * bumpy;
-    pbr_input.N = normalize(in.world_normal + tangent * bump.x + bitangent * bump.y);
+    pbr_input.N = normalize(in.world_normal + tangent * bump.x + bitangent * bump.y + lean);
 
 @if(PREPASS_PIPELINE)
     let out = deferred_output(in, pbr_input);
