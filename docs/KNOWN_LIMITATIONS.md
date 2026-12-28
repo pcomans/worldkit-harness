@@ -25,3 +25,24 @@ outlines of this kind, 67 took a wrong first wall. Three other families of
 outline, 30,000 in all, had none. See
 [the fit check](BUILDINGS.md), `outlineMatches` in
 `pipeline/lib/building-file.mjs`.
+
+## Hand-drawn letters on landmarks
+
+Many landmarks have names and signs whose letters are drawn from strokes in
+their `model.py`, not set in a font, so they look crude up close. On
+2026-12-27 at least 40 of 103 models had such an alphabet of their own, and
+25 used a real font. The owner wants this fixed, but not now.
+
+Why it happened: the modelers worked from a brief and a copy of `docs/`,
+`pipeline/` and `tools/`. Neither the brief nor those docs asked for a font.
+The advice against drawn alphabets had left the
+[lettering skill](../.claude/skills/fonts-in-hero-models/SKILL.md) in an
+earlier shortening, and since new models are made in Blender the skill names
+[hero-lettering.mjs](../pipeline/lib/hero-lettering.mjs) for old signs only,
+without saying what to use instead.
+
+What to use: Blender's own text objects, which take a font file and give the
+letters depth. Not checked yet: that such text passes the build's checks for
+closed solids. To lift this, say so in that skill and under Landmarks in
+[STRUCTURE_MODELS.md](STRUCTURE_MODELS.md), then set the signs of the affected
+models again in fonts that match their dated photos.
