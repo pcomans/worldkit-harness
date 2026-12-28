@@ -168,6 +168,10 @@ pub fn lean(app: &mut App) {
     let mut settings = MeshAllocatorSettings::default();
     (settings.min_slab_size, settings.max_slab_size) = (BLOCK, BLOCK);
     app.sub_app_mut(RenderApp).insert_resource(settings);
+    if crate::touch::fingers() {
+        app.sub_app_mut(RenderApp)
+            .add_systems(bevy::render::Render, crate::memory::measure);
+    }
 }
 
 /// Before the other plugins, so that the choices are there when they start. A scripted run neither

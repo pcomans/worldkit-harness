@@ -148,7 +148,7 @@ what stays: some 820 MB of meshes and textures, and 440 MB that the program has
 used once, which does not grow from jump to jump. The drawn half of that
 building, 1.2 million corners, is for the building's model to lose.
 
-**Next: the program's peak while it loads.** Counted on a Mac on 2026-12-27, in
+**The program's peak while it loads.** Counted on a Mac on 2026-12-27, in
 one run of the same twelve jumps, with an allocator that adds up what is in use:
 
 | | Held | In use |
@@ -163,15 +163,73 @@ same: a program's memory never shrinks. Without that peak the page would hold
 known yet. To find out, let the allocator note the stack of one allocation in
 every 256 KB (`new Error().stack`, in a build that keeps its function names).
 
-A budget for all of it together (tiles, trees, textures and the program) comes
-after that, if it is still needed: it would have to leave some 300 MB free for
-arriving. One for tiles alone would not do.
-
 What did not help: giving a large tile the workers to itself (one run of three
 still ended on the tenth jump), letting the place one left go at once instead of
 after 1 s, and simplifying ordinary solids too. Coarser tiles would save some 40 MB, since a
 phone starts coarse, and a nearer horizon under 30 MB: both worked out from the
 tiles' files, not tried on the phone.
+
+## Phone memory budget
+
+The browser player by touch has two limits. Neither measures the page's
+physical footprint. Measure the margin on the device.
+
+- [Streaming](../player/src/memory.rs) budgets 620 MiB for mesh blocks and
+  image assets together. The blocks include unused space. Images count their
+  format, mip levels, layers and samples, without driver padding. This includes
+  shared models such as trees. A peak of Rust allocations above 350 MiB reduces
+  the graphics allowance by the excess for the rest of the session. The initial
+  896 MiB reservation does not count. Allocator fragmentation, drawing targets
+  outside the image assets, code and browser overhead still need room.
+- Each tile loading reserves one 4 MiB mesh block until the renderer can count
+  it. This is an estimate. When a further block would not fit, stop admitting
+  optional tiles, release unused ones and reduce refinement in steps. Keep
+  coverage and the 200 m collision radius even if necessary assets alone
+  exceed the budget. A parent must be ready before it replaces its children.
+  Restore detail one step at a time with 64 MiB free and no tiles loading.
+- [Workers](../player/web/workers.js) reserve at most 200 MiB together on a
+  phone. A job reserves 64 MiB plus 24 times its input for tiles or 12 times
+  for other jobs, through receipt on the main thread. These are estimates
+  from the old loading traces, not bounds on the output of a compressed file.
+  An input over 5⅔ MiB for a tile or 11⅓ MiB otherwise fails with its size.
+  This means even a retry cannot load it. The input waiting in a
+  queue and idle workers are outside this reservation. Models and pictures
+  have separate limits from before download through preparation so models
+  waiting for the opening cannot block the ground.
+- The player drops the Rust input as soon as it has made the worker's copy.
+  A cancelled request releases its queue entry, or keeps its reservation until
+  a worker already running has finished. A tile left behind still counts
+  against the phone's request limit while it has a loading handle.
+
+Run `node --test player/web/workers.test.mjs` and the player memory tests.
+For a device comparison pin the same release, verify the actual route from
+pictures, and compare cold loads and repeated jumps in multiple orders.
+Check for failed assets, delayed trees, loss of ground, and time to the first
+playable frame alongside the peak and the page's fate.
+
+### Device measurements
+
+On 2026-12-27, one iPhone 17 Pro on iOS 27.3.1, web release builds served
+over HTTPS with a test harness. Each run opened Safari afresh. The harness
+selected places through the Teleport menu and captured the canvas at each
+stop. The page peak is the largest sampled WebContent footprint, in MiB.
+The heap peak counts live Rust allocations in the main WASM instance,
+read from the running program's counters. Workers have their own heaps.
+
+| World | Player and route | First view (s) | Page peak | Page at end | Heap peak |
+|---|---|---:|---:|---:|---:|
+| af12ac35 | #340, twelve jumps | 8.6 | 1,820 | 1,706 | unknown |
+| af12ac35 | Budget, same order | 7.5 | 1,678 | 1,489 | unknown |
+| af12ac35 | Budget, reverse order | 15.5 | 1,640 | 1,564 | 340 |
+| 8637fd14 | Budget, twelve jumps | 15.4 | 1,653 | 1,510 | 344 |
+| 8637fd14 | Budget, three more seconds at each stop | 14.7 | 1,557 | 1,486 | 348 |
+| 8637fd14 | Budget, sixty jumps alternating the two orders | 14.8 | 1,754 | 1,569 | 358 |
+
+All six runs finished. The first comparison is one pair only. Caches and
+connection speeds varied. There is no matched iPhone heap measurement for
+the old player. On arrival at a dense place the coarse tile can stay longer.
+At one stop the ground still showed grass and the building was white after
+two seconds. At five seconds the pavement, trees and facade were there.
 
 ## How long it takes to show the world
 

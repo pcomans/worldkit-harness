@@ -13,6 +13,7 @@ mod graphics;
 mod haze;
 mod jetpack;
 mod look;
+mod memory;
 mod menu;
 mod mips;
 mod opening;

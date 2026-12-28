@@ -7475,6 +7475,7 @@ dependencies = [
 name = "worldkit-player"
 version = "0.1.0"
 dependencies = [
+ "async-lock",
  "base64",
  "bevy",
  "bevy_3d_tiles_prepare",

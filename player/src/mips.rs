@@ -42,13 +42,25 @@ impl Prepared {
 
 impl AssetReader for Prepared {
     async fn read<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
-        let mut file = self.from.read(path).await?;
         let kind = path.extension().and_then(|e| e.to_str());
         if kind != Some("glb") && !(self.pictures && kind == Some("webp")) {
-            return Ok(file);
+            return self.from.read(path).await;
         }
+        // When the cover lifts all tree species become eligible together. Bound the entire
+        // fetch-to-prepare interval, before any input is copied into the page's WASM heap.
+        // Keep pictures independent: the ground may need them before models can start.
+        #[cfg(target_arch = "wasm32")]
+        let _slot = if fingers() {
+            static MODELS: async_lock::Semaphore = async_lock::Semaphore::new(3);
+            static PICTURES: async_lock::Semaphore = async_lock::Semaphore::new(4);
+            Some(if kind == Some("glb") { &MODELS } else { &PICTURES }.acquire().await)
+        } else {
+            None
+        };
+        let mut file = self.from.read(path).await?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).await?;
+        drop(file);
         let made = if path.ends_with(crate::water::SHEET) {
             crate::work::run::<Sheet>(bytes).await
         } else if kind == Some("webp") {

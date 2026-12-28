@@ -33,7 +33,22 @@ pub mod browser {
     #[wasm_bindgen(module = "/web/workers.js")]
     extern "C" {
         #[wasm_bindgen(catch)]
-        async fn away(program: JsValue, job: &str, bytes: Uint8Array, fingers: bool) -> Result<JsValue, JsValue>;
+        async fn away(
+            program: JsValue,
+            job: &str,
+            bytes: Uint8Array,
+            fingers: bool,
+            ticket: &JsValue,
+        ) -> Result<JsValue, JsValue>;
+        fn release(ticket: &JsValue);
+    }
+
+    // Also runs when an asset load is cancelled while waiting for a worker or the next frame.
+    struct Ticket(JsValue);
+    impl Drop for Ticket {
+        fn drop(&mut self) {
+            release(&self.0);
+        }
     }
 
     /// Takes the program's memory in one piece, before anything is in it. Where Safari has to grow it,
@@ -42,6 +57,7 @@ pub mod browser {
     pub fn claim_memory() {
         const ROOM: usize = 896 << 20;
         drop(std::hint::black_box(Vec::<u8>::with_capacity(ROOM)));
+        crate::memory::heap::begin();
     }
 
     fn said(e: JsValue) -> String {
@@ -64,10 +80,18 @@ pub mod browser {
     }
 
     pub async fn run<J: Job>(bytes: Vec<u8>) -> Result<J::Made, Error> {
-        let bytes = Uint8Array::from(&bytes[..]);
-        let made = away(wasm_bindgen::module(), J::NAME, bytes, crate::touch::fingers())
-            .await
-            .map_err(said)?;
+        let input = Uint8Array::from(&bytes[..]);
+        drop(bytes);
+        let ticket = Ticket(js_sys::Object::new().into());
+        let made = away(
+            wasm_bindgen::module(),
+            J::NAME,
+            input,
+            crate::touch::fingers(),
+            &ticket.0,
+        )
+        .await
+        .map_err(said)?;
         // It waits outside the program's own memory, which never shrinks again.
         let _work = crate::pace::turn().await;
         received(made.into())

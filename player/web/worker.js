@@ -10,12 +10,12 @@ onmessage = async ({ data: program }) => {
     let made;
     try {
       made = work(job, bytes, fingers);
-      // It has been read: free it now, not when the browser gets to it.
-      bytes.buffer.transfer(0);
     } catch (e) {
       // A trap leaves the program in an unknown state: let this worker go.
       if (e instanceof WebAssembly.RuntimeError) throw e;
       return postMessage({ why: String(e), full: memory.buffer.byteLength > FULL });
+    } finally {
+      bytes.buffer.transfer(0);
     }
     postMessage({ made, full: memory.buffer.byteLength > FULL }, made.map((piece) => piece.buffer));
   };

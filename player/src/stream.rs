@@ -58,6 +58,7 @@ pub struct Viewer {
     pub velocity: Vec3,
     /// Pixels a radian of the view covers.
     pub sharpness: f32,
+    budget: crate::memory::Budget,
     /// Everything this near is as fine as it was built, however little of that would show.
     pub detail_m: f32,
     /// How far off each level gives way at least, the coarsest first: finer ones carry trees, cars and
@@ -308,10 +309,10 @@ fn distance(id: TileId, frame: &Frame, viewer: &Viewer, top: Option<f32>) -> f32
 /// The distance at which a level stops being good enough. Its geometric error halves with each level.
 fn refines_at(level: u8, viewer: &Viewer) -> f32 {
     let error_m = 26_214.4 / (1u32 << level) as f32;
-    (error_m * viewer.sharpness / MAX_ERROR_PX)
-        .max(SOLID_REACH)
+    let requested = (error_m * viewer.sharpness / MAX_ERROR_PX)
         .max(viewer.detail_m)
-        .max(viewer.carried_m[(level - COARSEST) as usize])
+        .max(viewer.carried_m[(level - COARSEST) as usize]);
+    viewer.budget.reach(requested, SOLID_REACH)
 }
 
 /// What `carried_m` has to be for things of which each is in the tiles from one level on, and drawn so far.
@@ -359,7 +360,8 @@ impl Cut<'_> {
                 .push((d / refines_at(id.level, self.viewer), id, content.clone()));
         }
         let near = refines_at(id.level, self.viewer) * if node.refined { HYSTERESIS } else { 1.0 };
-        node.refined = id.level < FINEST && d < near;
+        node.refined =
+            id.level < FINEST && (d < near || self.viewer.budget.keep_children(node.refined, node.complete()));
         if node.refined {
             // The children cover the tile only when every one that exists is ready, with its paint and stones.
             let ready = id
@@ -405,6 +407,23 @@ fn stream(
     if streaming.objects != graphics.objects {
         streaming.objects = graphics.objects;
         streaming.start_over(&mut commands);
+    }
+    let phone = crate::touch::fingers();
+    if phone {
+        let loading = streaming
+            .nodes
+            .values()
+            .filter(|n| matches!(n.state, State::Loading(_)))
+            .count();
+        let used = crate::memory::resident();
+        let was_full = viewer.budget.full;
+        viewer.budget.update(used, loading, now);
+        if viewer.budget.full && !was_full {
+            debug!(
+                "phone graphics budget reached at {} MiB with {loading} tiles loading",
+                used >> 20
+            );
+        }
     }
     viewer.detail_m = graphics.full_detail_m as f32;
     // A phone has little room for finer tiles farther out: there things end with them, until asked for farther off.
@@ -490,11 +509,11 @@ fn stream(
         streaming.near = Some((stand, all));
         streaming.around = stand == all;
     }
-    // What a teleport left behind does not hold up the new place.
+    // On a phone the previous requests still cost memory until they are released.
     let mut in_flight = streaming
         .nodes
         .values()
-        .filter(|n| n.used == now && matches!(n.state, State::Loading(_)))
+        .filter(|n| (phone || n.used == now) && matches!(n.state, State::Loading(_)))
         .count();
     let (most, keep_s) = if crate::touch::fingers() {
         let most = if streaming.around {
@@ -513,6 +532,19 @@ fn stream(
     };
     let mut spawned = 0;
     for (_, id, content) in wanted {
+        let required = || {
+            if id.level == COARSEST || streaming.nodes[&id].refined {
+                return true;
+            }
+            let parent = id.ancestor(id.level - 1);
+            distance(
+                parent,
+                &frame,
+                &viewer,
+                streaming.nodes.get(&parent).and_then(Node::top),
+            ) < SOLID_REACH * HYSTERESIS
+        };
+        let allow = !phone || viewer.budget.admit(in_flight + 1) || required();
         let node = streaming.nodes.get_mut(&id).unwrap();
         let next = match (&node.state, &content) {
             (State::Wanted, Content::OpenWater) if streets.ready() => {
@@ -535,7 +567,7 @@ fn stream(
                     top: level,
                 }
             }
-            (State::Wanted, Content::Glb(hash)) if in_flight < most && (streaming.around || first(id)) => {
+            (State::Wanted, Content::Glb(hash)) if in_flight < most && (streaming.around || first(id)) && allow => {
                 in_flight += 1;
                 State::Loading(server.load(object(hash, "tile")))
             }
@@ -610,7 +642,7 @@ fn stream(
     let below = TileId::containing(FINEST, frame.to_earth(viewer.position).0);
     let mut lowest = f32::MAX;
     streaming.nodes.retain(|id, node| {
-        let keep = now - node.used < keep_s;
+        let keep = node.used == now || (!viewer.budget.full && now - node.used < keep_s);
         node.shown = drawn.contains(id);
         if let State::Ready {
             root, visual, floor, ..
