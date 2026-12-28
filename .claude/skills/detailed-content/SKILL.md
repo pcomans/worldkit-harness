@@ -104,6 +104,14 @@ from each side, context and fixed before/after overviews. Fit and defect
 checks must pass for every changed building, alongside independent review.
 No acceptance packets or per-building scripts.
 
+Put every finished model in the asset store (`worldkit-assets`), including
+the Blender source and the exported game files. Pin the verified revision
+in the world. Add the model to the [asset gallery](https://worldkit.build/assets/)
+and refresh its preview and links when it changes. Check that the public
+Blender and GLB downloads match the verified files. Pack textures and
+include the license in the Blender file. Check for local paths before
+sharing it.
+
 For a detailed block, name cells and content kinds. Reproduce tile hashes
 from harness and place inputs. Check every building and object and verify
 native desktop budgets on the specified machine, including frame time,
