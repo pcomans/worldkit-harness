@@ -49,6 +49,9 @@ harness. The machine has Blender's Python, Node, ImageMagick, and the `board`
 skill in `~/.codex/skills`. The landmark kit (`site.json`, `tools/check.mjs`,
 `tools/shot.py`, `tools/export_building.py`) isn't in this repository yet.
 
+For each landmark kit, include the street profile from the finished world
+with the same place origin. Run `node tools/landmark-ground.mjs <world> <kit>/site.json > <kit>/ground.json` before handing it over.
+
 ## What to keep from a run
 
 Copy results home while the agents work, not at the end: a stopped sandbox
