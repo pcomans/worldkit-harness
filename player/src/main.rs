@@ -109,6 +109,10 @@ fn main() -> AppExit {
         .set(WebAssetPlugin {
             silence_startup_warning: true,
         });
+    // Some keyboards also advertise as gamepads. Opening them during the
+    // unused controller scan triggers macOS's Input Monitoring prompt.
+    #[cfg(target_os = "macos")]
+    let plugins = plugins.disable::<bevy::gilrs::GilrsPlugin>();
     let plugins = if options.film.is_some() {
         plugins
             .set(WindowPlugin {
