@@ -315,6 +315,10 @@ function playSurface({ leisure, surface, sport, area }, line) {
   return game ?? "area_leisure";
 }
 
+// Covered water (a reservoir under a deck or a roof) is the ground on top of
+// it, as man_made=reservoir_covered.
+const standingWater = ({ covered }) => (covered === "yes" ? "area_yard" : "area_water");
+
 // First matching rule wins: [tag, accepted values (null = any value),
 // material, or a function of the tags and the closed way that gives it].
 // Stormwater basins (water=basin, landuse=basin) are ground, mostly dry,
@@ -327,9 +331,9 @@ const AREA_RULES = Object.freeze([
   ["man_made", ["reservoir_covered"], "area_yard"],
   ["water", ["basin"], "area_basin"],
   ["landuse", ["basin"], "area_basin"],
-  ["natural", ["water"], "area_water"],
-  ["water", null, "area_water"],
-  ["landuse", ["reservoir"], "area_water"],
+  ["natural", ["water"], standingWater],
+  ["water", null, standingWater],
+  ["landuse", ["reservoir"], standingWater],
   ["golf", ["bunker"], "area_sand"],
   ["golf", ["green", "tee", "fairway"], "area_turf"],
   ["natural", ["wood"], "area_wood"],
@@ -360,7 +364,7 @@ const AREA_RULES = Object.freeze([
 /** Of those, what land is made of where the map says only what it is for. */
 export const LAND_USE = Object.freeze(["area_landuse", "area_yard", "area_bare"]);
 /** Every material the rules can give an area. */
-export const AREA_MATERIALS = Object.freeze([...new Set([...AREA_RULES.map((rule) => rule[2]).filter((m) => typeof m === "string"), ...Object.values(PLAY_SURFACES), ...Object.values(PLAYED_ON)])].sort());
+export const AREA_MATERIALS = Object.freeze([...new Set(["area_water", ...AREA_RULES.map((rule) => rule[2]).filter((m) => typeof m === "string"), ...Object.values(PLAY_SURFACES), ...Object.values(PLAYED_ON)])].sort());
 
 // A length in metres as the map gives it ("12", "12.5", "12 m", or in feet
 // and inches the map's way, "12'6\"" or "14'": 0.3048 m a foot, 0.0254 m

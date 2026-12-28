@@ -63,8 +63,19 @@ test("wild ground, working land and yards are not lawns", () => {
   ]) assert.equal(ground(tags), material, JSON.stringify(tags));
 });
 
+// A reservoir under a roof or a deck: what is seen and walked on is the
+// cover, not the water below it.
+test("water the map says is covered is the ground on top of it", () => {
+  for (const water of [{ natural: "water", water: "reservoir" }, { natural: "water" }, { water: "pond" }, { landuse: "reservoir" }]) {
+    assert.equal(ground({ ...water, covered: "yes" }), "area_yard", JSON.stringify(water));
+    for (const open of [{}, { covered: "no" }, { covered: "roof" }]) assert.equal(ground({ ...water, ...open }), "area_water", JSON.stringify({ ...water, ...open }));
+  }
+  assert.equal(ground({ natural: "water", water: "basin", covered: "yes" }), "area_basin");
+  assert.equal(ground({ amenity: "parking", covered: "yes" }), "area_paved");
+});
+
 test("every ground the rules name has its material", () => {
   const { materials } = JSON.parse(readFileSync(new URL("../assets/materials.json", import.meta.url), "utf8"));
-  assert.ok(AREA_MATERIALS.includes("area_court"));
+  for (const name of ["area_court", "area_water"]) assert.ok(AREA_MATERIALS.includes(name), name);
   assert.deepEqual(AREA_MATERIALS.filter((name) => !materials[name]), []);
 });

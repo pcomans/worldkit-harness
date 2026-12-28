@@ -58,7 +58,7 @@ A closed list; the consumer maps each to a material.
 | 4 | `area_park` | `leisure=park\|garden\|common\|nature_reserve`. |
 | 5 | `area_paved` | `amenity=parking`, `place=square`, `highway=*` with `area=yes` or on a multipolygon relation (an area by definition, `area=yes` or not), play surfaces of asphalt or concrete. |
 | 6 | `area_sand` | `natural=sand\|beach\|shingle`, `golf=bunker`, play surfaces of sand. |
-| 7 | `area_water` | `natural=water`, any `water=*` but `basin`, `landuse=reservoir`. |
+| 7 | `area_water` | `natural=water`, any `water=*` but `basin`, `landuse=reservoir`; not with `covered=yes`. |
 | 8 | `area_wood` | `natural=wood`, `landuse=forest`, `wetland=swamp\|mangrove`. |
 | 9 | `road_vehicle` | Vehicle roads. |
 | 10 | `road_pedestrian` | Pedestrian ways. |
@@ -71,7 +71,7 @@ A closed list; the consumer maps each to a material.
 | 17 | `area_grassland` | `natural=grassland`: long dry grass. |
 | 18 | `area_rock` | `natural=bare_rock\|scree`, `man_made=breakwater\|groyne`. |
 | 19 | `area_wetland` | Other `natural=wetland`: mud, with rough grass in patches. |
-| 20 | `area_yard` | Land in use, taken to be paved: `landuse=industrial\|retail\|commercial\|garages\|depot\|port`, `amenity=school`, `man_made=reservoir_covered`. The paving is inferred. |
+| 20 | `area_yard` | Land in use, taken to be paved: `landuse=industrial\|retail\|commercial\|garages\|depot\|port`, `amenity=school`, `man_made=reservoir_covered`, and water with `covered=yes`: what is seen is its cover. The paving is inferred. |
 | 21 | `area_bare` | Land laid open, taken to be earth and gravel: `landuse=construction\|brownfield\|landfill\|railway\|quarry`. The earth is inferred. |
 | 22 | `area_earth` | Play surfaces of earth, clay, gravel or bark, and `wetland=tidalflat`. |
 

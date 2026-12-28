@@ -1803,7 +1803,8 @@ on the survey (a basin in a trial place ran blue up a hillside with more
 than 10 m between its lowest and highest edge). Now:
 
 - **Ponds, lakes and reservoirs** (`natural=water` but a basin, any other
-  `water=*`, `landuse=reservoir`; classify.mjs `area_water`) lie flat at
+  `water=*`, `landuse=reservoir`; not `covered=yes`, which is the ground on
+  top of it; classify.mjs `area_water`) lie flat at
   the lowest height on their mapped outline (ground-field.mjs: the ground
   there every half metre, the survey or a road's fit). Every field vertex
   inside, and every corner of a cell the outline crosses, is held at that
