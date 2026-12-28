@@ -148,10 +148,30 @@ what stays: some 820 MB of meshes and textures, and 440 MB that the program has
 used once, which does not grow from jump to jump. The drawn half of that
 building, 1.2 million corners, is for the building's model to lose.
 
+**Next: the program's peak while it loads.** Counted on a Mac on 2026-12-27, in
+one run of the same twelve jumps, with an allocator that adds up what is in use:
+
+| | Held | In use |
+|---|---|---|
+| The program's own memory | 449 MB | 217 to 346 MB once loaded |
+| Mesh blocks | 440 to 455 MB | 360 to 390 MB |
+
+The program goes from 170 to 427 MB in about 4 s, just as the world first
+shows, and gives most of it back soon after. The page keeps the peak all the
+same: a program's memory never shrinks. Without that peak the page would hold
+100 to 150 MB less for good, with nothing drawn coarser. What asks for it is not
+known yet. To find out, let the allocator note the stack of one allocation in
+every 256 KB (`new Error().stack`, in a build that keeps its function names).
+
+A budget for all of it together (tiles, trees, textures and the program) comes
+after that, if it is still needed: it would have to leave some 300 MB free for
+arriving. One for tiles alone would not do.
+
 What did not help: giving a large tile the workers to itself (one run of three
-still ended on the tenth jump), letting the place one left go at once instead of after 1 s,
-simplifying ordinary solids too, coarser tiles (some 40 MB, since a phone starts
-coarse) and a nearer horizon (under 30 MB).
+still ended on the tenth jump), letting the place one left go at once instead of
+after 1 s, and simplifying ordinary solids too. Coarser tiles would save some 40 MB, since a
+phone starts coarse, and a nearer horizon under 30 MB: both worked out from the
+tiles' files, not tried on the phone.
 
 ## How long it takes to show the world
 
