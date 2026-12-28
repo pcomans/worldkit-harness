@@ -76,6 +76,9 @@ def tube(points, radii, rng, kind=None, cut=False, collar=0., cap=1.5):
     r = R[:, None] * sec
     verts = P[:, None, :] + r[:, :, None] * (np.cos(a)[None, :, None] * normals[:, None, :]
                                             + np.sin(a)[None, :, None] * binorm[:, None, :])
+    if kind == TRUNK:
+        # The widest feet dive like the roots (structure.py), so that on a slope none ends in the air.
+        verts[:, :, 2] -= np.minimum(2.2 * np.maximum(0, r - .9), 1.3)
     n = len(P)
     i = np.arange((n - 1) * sides)
     nxt = np.where(i % sides == sides - 1, i + 1 - sides, i + 1)

@@ -419,13 +419,14 @@ def scaffold(rng, t, g, env):
             k = trunk[min(int(np.searchsorted(zs, z)), len(trunk) - 1)]
             d0 = unit(radial(rng.uniform(0, 2 * pi)) + UP * rng.uniform(.4, 1.))
             temps.append(limb(k, d0, rng.uniform(.12, .25), .5, TEMP, step=.05))
-    # Surface roots lifting the soil of the cutout; bigger on older trees.
+    # Surface roots lifting the soil of the cutout; bigger on older trees. From 0.9 m out they
+    # dive, and they end 1.5 m out: on a slope no root ends in the air.
     roots = []
     for i in range(int(rng.integers(3, 7))):
         az = 2 * pi * (i + rng.uniform(-.3, .3)) / 5 + rng.uniform(0, 2 * pi)
-        L = rng.uniform(.5, 1.1) * (.6 + t['q'])
+        L = min(rng.uniform(.5, 1.1) * (.6 + t['q']), 1.5)
         u = np.linspace(.15, 1, 6)
-        pts = [radial(az + .25 * np.sin(3 * v)) * L * v + UP * (.1 - .28 * v ** 1.6 * (1 + rng.uniform(0, .6)))
+        pts = [radial(az + .25 * np.sin(3 * v)) * L * v + UP * (.1 - .28 * v ** 1.6 * (1 + rng.uniform(0, .6)) - 2.2 * max(0., L * v - .9))
                for v in u]
         roots.append(g.path(pts, trunk[2], ROOT))
     return trunk, seeds, stubs, lobes, sprouts, temps, roots

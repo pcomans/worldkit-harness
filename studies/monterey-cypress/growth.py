@@ -890,12 +890,13 @@ class Grower:
         for i in range(n):
             az = 2 * pi * (i + rng.uniform(-.25, .25)) / n
             self.root_az.append(az)
-            L = min(rng.uniform(.6, 1.6) * min(1., .3 + 2.2 * r0), limit)
+            L = min(rng.uniform(.6, 1.6) * min(1., .3 + 2.2 * r0), limit, 1.5 - r0 * .5)
             out = horizontal(az)
+            # From 0.9 m out they dive, and they end 1.5 m out: on a slope no root ends in the air.
             pts = [out * r0 * .4 + UP * h0]
             for u in np.linspace(.15, 1, 6):
                 pts.append(out * (r0 * .5 + L * u) + horizontal(az + pi / 2) * .1 * np.sin(3 * u + i) * min(1., 3 * r0)
-                           + UP * (h0 * .9 * (1 - u) ** 2 - .12 * u))
+                           + UP * (h0 * .9 * (1 - u) ** 2 - .12 * u - 2.2 * max(0., r0 * .5 + L * u - .9)))
             pts = np.array(pts)
             rad = r0 * rng.uniform(.28, .45) * np.linspace(1, .25, len(pts)) ** 1.2 + .01
             self.tree.add(Limb(pts, rad, -1, 0, bark=1.))
