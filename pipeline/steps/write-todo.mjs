@@ -11,7 +11,7 @@ import { buildIdentity } from "../lib/suspects.mjs";
 
 /** Write the build inventory and mark earlier suspect lists stale. */
 export function writeTodo({
-  site: { option, out, water, projection, clip, seaArea, inPlace, codes, unmappedWalls },
+  site: { option, out, water, projection, clip, seaArea, inPlace, codes, unmappedWalls, goneBuildings },
   world: { tree, heights, roofShapes, decksMeasured, decksSurveyDiffers, pieces, noDataOutside },
   layers: { all, belowGround, roadTypes, buildingsOverWater, allBuildings, piersListed },
   files: { fileBuildings },
@@ -121,6 +121,8 @@ export function writeTodo({
       const [a, b] = line.slice((line.length >> 1) - 1), middle = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
       return { way: source_key, invented: true, at: [round3(middle[0]), round3(-middle[1])], location: locationOfPlan(projection, middle), ...found };
     }) } : {}),
+    // The ground where a building stood that is gone (docs/GRADING.md, The survey beside a building): a guess from the ground round it.
+    ...(goneBuildings.length ? { gone_buildings: goneBuildings.map(({ source_key, at, moved, most_m, left }) => ({ source_key, invented: true, at: [round3(at[0]), round3(-at[1])], location: locationOfPlan(projection, at), pixels: moved, most_m: round3(most_m), ...(left ? { pixels_left: left } : {}) })) } : {}),
     ...(bankWalls.length ? { bank_walls: bankWalls.map((wall) => wall.report) } : {}),
     ...(entrances.length ? { subway_entrances: entrances.map(well => well.report) } : {}),
     // The structure files (structuresListing, above).

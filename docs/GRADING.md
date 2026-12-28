@@ -630,6 +630,28 @@ nothing and changes nothing.
 A deck that reaches 3 m or more past the outline stays, and so does one beside a street that climbs past its height:
 the build lists both (`ground_on_wall`), for a hit does not tell them from a terrace.
 
+**A building gone since the survey.** The map can say a building is gone
+(`demolished:building`, `razed:`, `removed:`, `destroyed:` or `was:`) that the survey still
+saw. Then its ledges and roof edges are in the survey's ground, with nothing left to hide them. It stood
+when the survey was flown if the laser hit the ground in under half of the square
+metres within 8 m inside its outline, those under a building of today left out. No hit
+inside such an outline counts as ground, nor one within 3 m of it that lies over 1.5 m below the
+ground beyond: the floor of a light well, which went with the building. (A sunken path along the wall goes
+too, and the lowest ground against an uphill wall on a slope of over about a third.) The site is then drawn again between the heights at its
+walls, one a metre, each from the ground hits within 8 m, the nearest first. Hits behind a building of
+today, as seen from that wall, are left out. The heights count by the inverse square of their distance,
+less from 60 m on and not at all from 98 m, so the ground runs from side to side without a step. Up to 8 m before
+its walls, where no ground was hit within 1 m, the grid still climbs to the old building:
+there the ground runs from the nearest hit to what is drawn at the wall. Last, all that
+is drawn settles into the ground round it over a few metres, so no seam shows at the old outline. It goes as far as 2 m
+under a building that stands against it. How the site lies today is not known, so
+this ground is a guess without the old building in it: the build lists each
+(`todo.json`, `gone_buildings`, `invented`). What lies 98 m or more from every such height stays as
+surveyed, and is counted there (`pixels_left`). A site already bare when it was
+surveyed keeps its ground. A building gone since that the map does not mention
+stays in the ground. So does one more than 150 m long, which two blocks could
+judge differently: the build names it.
+
 The levels of an EPT are read until its points lie 0.6 m apart. A
 cloud that lies over 0.2 m off the terrain is another survey's, and stops the build. A place without a
 fetched point cloud keeps its survey as it is, and the build says so. The build

@@ -120,7 +120,8 @@ or rock, whose hits go on all the way up; a cliff with steep ground over or
 under it; a quay, where no ground was hit below; and a spot with too few hits.
 The build's log counts the spots left, by reason. The map's own word goes
 first: no wall is added within 3 m of a mapped wall, pier, bridge, cliff,
-shore, water or [hand-made piece](PIECES.md), in a building, or in a vehicle road, which gets
+shore, water, [hand-made piece](PIECES.md) or [building that is gone](GRADING.md), whose light
+wells went with it, in a building, or in a vehicle road, which gets
 [its own wall at its edge](STRUCTURES.md#a-wall-beside-a-road). None stands across a
 path or a flight of steps; along one it does, since a path's width is a guess.
 

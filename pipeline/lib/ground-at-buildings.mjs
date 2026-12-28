@@ -11,9 +11,9 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { openBeneath } from "./building-parts.mjs";
 import { belowGround, classify } from "./classify.mjs";
-import { pointInMultiPolygon } from "./geometry.mjs";
+import { centroid, pointInMultiPolygon } from "./geometry.mjs";
 import { doorsAndRoads, doorsAtFoot, groundBehindDoors } from "./ground-behind-doors.mjs";
-import { reach } from "./reach.mjs";
+import { reach, REACH_M } from "./reach.mjs";
 import { round3 } from "./util.mjs";
 import { BoxIndex, boxOf } from "./way-geometry.mjs";
 
@@ -58,36 +58,74 @@ const MARGIN_M = 1.5;
 // The grid and the hits are one survey: half of all pixels lie this near the hits on them.
 const AGREE_M = 0.2;
 
+// A building that is gone: the ground on its site is drawn between that at its walls, one height a metre of wall. They count by the inverse square of their distance, less from the first of these on, not at all from the second.
+const FADE_M = 60, SITE_M = 98;
+// Then each pixel drawn settles to the mean of the four beside it, over and over, as often as pixels fit in this:
+// the site meets the ground round it without a seam, and nothing farther than this from a pixel counts.
+const SETTLE_M = 10;
+// A hit is behind a building of today where the way to it leads this deep through that building.
+const BEHIND_M = 0.5;
+// This near its walls, a hit this far below the ground beyond (the mean within from_m) was on the floor of a light well.
+const WELL_M = 3, WELL_DEEP_M = 1.5;
+// It stood when the survey was flown if the laser hit the ground in under this share of the square metres just inside its outline.
+const STOOD = 0.5;
+const GONE = ["demolished", "razed", "removed", "destroyed", "was"].map((state) => `${state}:building`);
+
 // From a pixel to a hit, along that hit's surface to what tells whose it is, and from there to a wall.
 export const AT_BUILDINGS_REACH_M = AT_BUILDINGS.from_m + MARGIN_M + SPREAD_M + Math.max(AT_BUILDINGS.floor_m, FOLLOW_M) + END_M + AT_BUILDINGS.from_m;
+// From a pixel of a gone building's site over those it settles with to a wall and a hit, and from there as above: the first from_m of that is here from a hit to those beyond a light well.
+const SITE_REACH_M = SETTLE_M + SITE_M + AT_BUILDINGS.from_m + AT_BUILDINGS_REACH_M;
 
 /** The buildings that hide the ground under them from a survey: drawn, and not open beneath. */
 export const hidesGround = ({ area, tags }) => area != null && tags.building != null && tags.building !== "no" && !openBeneath(tags) && !belowGround(tags)?.underground;
 
+/** A building the map says is gone, with none in its place on the same outline. An older survey can still have it. */
+export const goneBuilding = ({ area, tags }) => area != null && (tags.building ?? "no") === "no" && GONE.some((key) => (tags[key] ?? "no") !== "no");
+
 /** Corrects a place's loaded survey (terrain-raster.mjs loadPlaceTerrain) in place; hits: where it hit
  * the ground round the buildings that hide theirs (ground-hits.mjs), or null: { written: each grid's corrected
  * pixels, [column, row, height, ...] (writeCorrections()), beside (their moves beside buildings: { moved, most_m }),
- * ground (the hits on the ground round buildings), open (those and the ones far from any), raised (groundBehindDoors()), atFoot (doorsAtFoot()) }. */
+ * ground (the hits on the ground round buildings), open (those and the ones far from any), raised (groundBehindDoors()), atFoot (doorsAtFoot()),
+ * gone: the buildings gone since the survey, whose sites' ground is a guess ({ source_key, area, at, moved, most_m, left: pixels too far from any hit to draw }), goneTooLong: the keys of those too long to judge }. */
 export function correctSurvey({ raster, projection, mapFeatures: mapped, hits }) {
-  const { toPlan, toLonLat } = projection, footprints = mapped.filter(hidesGround).map((f) => f.area);
+  const { toPlan, toLonLat } = projection, standing = mapped.filter(hidesGround).map((f) => f.area);
   const written = raster.grids.map(() => new Map()), beside = { moved: 0, most_m: 0 };
   const grids = raster.grids.map((grid, k) => ({ ...grid, correct(column, row, height) { grid.correct(column, row, height); written[k].set(row * grid.width + column, [column, row, height]); } }));
+  // A longer outline one block may see whole and the next not.
+  const whole = ({ area }) => { const [west, south, east, north] = boxOf(area.flat(2)); return Math.hypot(east - west, north - south) <= REACH_M; };
+  const isGone = hits ? mapped.filter(goneBuilding) : [];
+  const sites = isGone.filter(whole).map((f) => ({ source_key: f.source_key, area: f.area, off: wallDistance([f.area], AT_BUILDINGS.from_m), moved: 0, most_m: 0, left: 0 }))
+    .filter(({ area, off }) => stoodThen(area, off, standing, hits));
+  const footprints = [...standing, ...sites.map(({ area }) => area)];
   const toWall = hits && wallDistance(footprints, AT_BUILDINGS.from_m), parted = hits && partHits(hits, toWall);
+  // Whatever was hit where a building stood that is gone, and in the light wells along its walls, was the building's.
+  if (sites.length) {
+    const beyond = hitIndex(hits, parted.ground.filter((k) => sites.every(({ off }) => off(hits[3 * k], hits[3 * k + 1]) >= WELL_M)));
+    const inWell = (x, y, z) => {
+      let [sum, count] = [0, 0];
+      beyond.near(x, y, AT_BUILDINGS.from_m, (k) => { sum += hits[3 * k + 2]; count += 1; });
+      return count > 0 && sum / count - z > WELL_DEEP_M;
+    };
+    const onSite = (k) => { const [x, y, z] = [0, 1, 2].map((i) => hits[3 * k + i]); return sites.some(({ area, off }) => pointInMultiPolygon([x, y], area) || (off(x, y) < WELL_M && inWell(x, y, z))); };
+    parted.wrong.push(...parted.ground.filter(onSite));
+    for (const list of ["ground", "away"]) parted[list] = parted[list].filter((k) => !onSite(k));
+  }
   if (hits) for (const grid of grids) {
     const done = groundAtBuildings({ raster: grid, toPlan, toLonLat, toWall, hits, parted });
     beside.moved += done.moved;
     beside.most_m = Math.max(beside.most_m, done.most_m);
+    drawSites({ raster: grid, toPlan, toLonLat, sites, standing, hits, ground: parted.ground });
   }
   // After the buildings: their deck's edge is no step at a door.
   const atFoot = doorsAtFoot(mapped, (p) => raster.sampleLonLat(...toLonLat(p)));
   const mapFeatures = atFoot.size ? mapped.map((f) => atFoot.get(f.source_key) ?? f) : mapped;
   const { doors, roads } = doorsAndRoads(mapFeatures), index = new BoxIndex();
   const wet = doors.length ? mapFeatures.filter((f) => f.area && classify(f)?.material === "area_water").map((f) => f.area) : [];
-  if (doors.length) for (const area of [...footprints, ...wet]) index.add(boxOf(area.flat(2)), area);
+  if (doors.length) for (const area of [...standing, ...wet]) index.add(boxOf(area.flat(2)), area);
   const built = (p) => index.near([p[0], p[1], p[0], p[1]]).some((area) => pointInMultiPolygon(p, area));
   const raised = grids.flatMap((grid) => groundBehindDoors({ raster: grid, toPlan, toLonLat, doors, roads, built }));
   const only = (list) => Float32Array.from(list.flatMap((k) => [hits[3 * k], hits[3 * k + 1], hits[3 * k + 2]]));
-  return { written: written.map((pixels) => [...pixels.values()].flat()), beside, raised, atFoot,
+  return { written: written.map((pixels) => [...pixels.values()].flat()), beside, raised, atFoot, gone: sites.map(({ off: _, ...site }) => ({ ...site, at: centroid(site.area) })), goneTooLong: isGone.filter((f) => !whole(f)).map((f) => f.source_key),
     ground: parted && only(parted.ground), open: parted && only([...parted.ground, ...parted.away].sort((a, b) => a - b)) };
 }
 
@@ -275,12 +313,116 @@ export function groundAtBuildings({ raster, toPlan, toLonLat, toWall, hits, part
   return { moved: writes.filter(([, , , move]) => move > 0.1).length, most_m: writes.reduce((most, [, , , move]) => Math.max(most, move), 0) };
 }
 
+/** Whether a building stood when the survey was flown: it hid the ground just inside its outline, where none
+ * stands today. off: its own wallDistance(). */
+function stoodThen(area, off, standing, hits) {
+  const seen = new Set(), [west, south, east, north] = boxOf(area.flat(2)).map(Math.floor);
+  const today = standing.filter((other) => { const [w, s, e, n] = boxOf(other.flat(2)); return w <= east + 1 && e >= west && s <= north + 1 && n >= south; });
+  for (let k = 0; k < hits.length; k += 3) if (hits[k] >= west && hits[k] <= east + 1 && hits[k + 1] >= south && hits[k + 1] <= north + 1) seen.add(`${Math.floor(hits[k])},${Math.floor(hits[k + 1])}`);
+  let [all, hit] = [0, 0];
+  for (let x = west; x <= east; x += 1) for (let y = south; y <= north; y += 1) {
+    const d = off(x + 0.5, y + 0.5);
+    if (d >= 0 || d < -AT_BUILDINGS.from_m || today.some((other) => pointInMultiPolygon([x + 0.5, y + 0.5], other))) continue;
+    all += 1;
+    hit += seen.has(`${x},${y}`);
+  }
+  return hit < all * STOOD;
+}
+
+/** Settles drawn pixels ({ c, r, height }, by row * width + column) between each other and the survey's round them. What the survey has under a building, or where one stood (`covered`), is no ground. */
+function settle(drawn, raster, covered, times) {
+  const pixels = [...drawn.values()];
+  for (const pixel of pixels) {
+    pixel.beside = [];
+    pixel.fixed = [];
+    for (const [c, r] of [[pixel.c - 1, pixel.r], [pixel.c + 1, pixel.r], [pixel.c, pixel.r - 1], [pixel.c, pixel.r + 1]]) {
+      const own = drawn.get(r * raster.width + c), height = own ? null : raster.value(c, r);
+      if (own) pixel.beside.push(own);
+      else if (height != null && !covered(c, r)) pixel.fixed.push(height);
+    }
+  }
+  for (let k = 0; k < times; k += 1) {
+    const next = pixels.map(({ height, beside, fixed }) => (beside.length + fixed.length ? (beside.reduce((sum, p) => sum + p.height, 0) + fixed.reduce((sum, h) => sum + h, 0)) / (beside.length + fixed.length) : height));
+    pixels.forEach((pixel, i) => { pixel.height = next[i]; });
+  }
+}
+
+/** Draws the ground where buildings stood that are gone (`sites`), between the ground hits round them; before their walls, where no ground was hit; and as far as
+ * inside_m under a building that still stands against one, whose foot is read on that wall. Adds up each site's { moved, most_m }. */
+function drawSites({ raster, toPlan, toLonLat, sites, standing, hits, ground }) {
+  if (!sites.length) return;
+  reach(SITE_REACH_M, "the ground where a building is gone");
+  const good = hitIndex(hits, ground), under = wallDistance(standing, AT_BUILDINGS.from_m);
+  const behind = (x, y, tx, ty) => {
+    const n = Math.max(1, Math.ceil(Math.hypot(tx - x, ty - y) / BEHIND_M)), [dx, dy] = [(tx - x) / n, (ty - y) / n];
+    for (let i = 0; i <= n; i += 1) if (under(x + i * dx, y + i * dy) < -BEHIND_M) return true;
+    return false;
+  };
+  // Every site's pixels first, each its own site's or else the nearest one's: sites side by side settle as one.
+  const drawn = new Map(), planOf = (c, r) => toPlan([raster.left + (c + 0.5) * raster.dx, raster.top - (r + 0.5) * raster.dy]);
+  const onSite = (p) => sites.some(({ area }) => pointInMultiPolygon(p, area));
+  for (const site of sites) {
+    const [west, south, east, north] = boxOf(site.area.flat(2)), walls = [];
+    for (const [x, y] of along(site.area, 1)) {
+      let [sum, weight] = [0, 0];
+      const open = under(x, y) > AT_BUILDINGS.from_m;
+      good.near(x, y, AT_BUILDINGS.from_m, (k, d) => { if (!open && behind(x, y, hits[3 * k], hits[3 * k + 1])) return; const w = 1 / (d + 0.35) ** 3; sum += w * hits[3 * k + 2]; weight += w; });
+      if (weight) walls.push([x, y, sum / weight]);
+    }
+    const draw = (x, y) => {
+      let [sum, weight] = [0, 0];
+      for (const [wx, wy, z] of walls) {
+        const d2 = (wx - x) ** 2 + (wy - y) ** 2;
+        if (d2 >= SITE_M ** 2) continue;
+        const w = Math.min(1, (SITE_M - Math.sqrt(d2)) / (SITE_M - FADE_M)) / (d2 + 0.1);
+        sum += w * z;
+        weight += w;
+      }
+      return weight ? sum / weight : null;
+    };
+    // Before a wall where no ground was hit, the grid climbs to the old building: from the nearest hit to what is drawn at the wall.
+    const before = (x, y, off) => {
+      const [k, d] = good.nearest(x, y, AT_BUILDINGS.from_m) ?? [-1, Infinity];
+      if (k < 0 || d <= HIT_M) return null;
+      const [wx, wy] = walls.reduce((best, w) => (Math.hypot(w[0] - x, w[1] - y) < Math.hypot(best[0] - x, best[1] - y) ? w : best), [Infinity, Infinity]);
+      if (!(Math.hypot(wx - x, wy - y) <= AT_BUILDINGS.from_m) || behind(x, y, wx, wy) || behind(x, y, hits[3 * k], hits[3 * k + 1])) return null;
+      return (hits[3 * k + 2] * off + draw(x, y) * d) / (off + d);
+    };
+    const m = AT_BUILDINGS.from_m, corners = [[west - m, north + m], [east + m, south - m]].map(toLonLat);
+    const [c0, c1] = corners.map(([lon]) => Math.floor((lon - raster.left) / raster.dx)), [r0, r1] = corners.map(([, lat]) => Math.floor((raster.top - lat) / raster.dy));
+    for (let r = Math.max(0, r0); r <= Math.min(raster.height - 1, r1); r += 1) for (let c = Math.max(0, c0); c <= Math.min(raster.width - 1, c1); c += 1) {
+      const [x, y] = planOf(c, r), own = raster.value(c, r), id = r * raster.width + c;
+      if (own == null) continue;
+      const within = pointInMultiPolygon([x, y], site.area), off = within ? 0 : site.off(x, y), covered = under(x, y) < 0;
+      if (off > (covered ? AT_BUILDINGS.inside_m : m) || off >= (drawn.get(id)?.off ?? Infinity) || (!within && onSite([x, y]))) continue;
+      const height = within || covered ? draw(x, y) : before(x, y, off);
+      if (height == null) {
+        site.left += within;
+        continue;
+      }
+      drawn.set(id, { site, off, c, r, own, height });
+    }
+  }
+  const [[x0, y0], [x1, y1]] = [planOf(0, 0), planOf(1, 1)];
+  settle(drawn, raster, (c, r) => { const p = planOf(c, r); return under(...p) < 0 || onSite(p); }, Math.round(SETTLE_M / Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0))));
+  for (const { site, c, r, own, height } of drawn.values()) {
+    raster.correct(c, r, height);
+    site.moved += Math.abs(height - own) > 0.1;
+    site.most_m = Math.max(site.most_m, Math.abs(height - own));
+  }
+}
+
+/** Points along an outline's rings, no more than `step` metres apart. */
+function* along(area, step) {
+  for (const ring of area.flat()) for (let k = 0, j = ring.length - 1; k < ring.length; j = k++) {
+    const [a, b] = [ring[j], ring[k]], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step);
+    for (let m = 0; m < n; m += 1) yield [a[0] + ((b[0] - a[0]) * m) / n, a[1] + ((b[1] - a[1]) * m) / n];
+  }
+}
+
 /** The lowest height a survey reads along an outline, every half metre. */
 export function lowestAlong(area, raster, projection) {
   let low = Infinity;
-  for (const ring of area.flat()) for (let k = 0, j = ring.length - 1; k < ring.length; j = k++) {
-    const [a, b] = [ring[j], ring[k]], n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.5);
-    for (let m = 0; m < n; m += 1) low = Math.min(low, raster.sampleLonLat(...projection.toLonLat([a[0] + ((b[0] - a[0]) * m) / n, a[1] + ((b[1] - a[1]) * m) / n])) ?? Infinity);
-  }
+  for (const p of along(area, 0.5)) low = Math.min(low, raster.sampleLonLat(...projection.toLonLat(p)) ?? Infinity);
   return low;
 }

@@ -122,7 +122,7 @@ function faceAt(x, y, index, hits) {
 
 /**
  * taken(x, y, uphill): whether the map says what is there: a building, a vehicle road on the ground (beside one
- * bank-walls.mjs puts a wall at its edge), water, or, within explained_m, a wall, a pier, a bridge (deckWays()), a cliff, the shore or a hand-made piece (pieces: their footprints). With
+ * bank-walls.mjs puts a wall at its edge), water, or, within explained_m, a wall, a pier, a bridge (deckWays()), a cliff, the shore or a hand-made piece or the site of a building that is gone (pieces: their footprints). With
  * the way uphill over a face: also a path or steps the face would stand across. Along one it stands: a path's width is a guess.
  */
 export function takenByMap(features, deckWays, pieces) {
