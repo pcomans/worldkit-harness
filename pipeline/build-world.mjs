@@ -57,9 +57,10 @@ export async function buildWorld(args, observer, command) {
   const buildingLists = listBuildings({ site, world, layers, decks, shapes, buildings });
   const boxes = tileBuildings({ files, quarterRecords, shapes, layers });
   took("buildings shaped");
-  const objects = await placeObjects({ workers, land: folder, site, world, layers, plans, decks });
+  const landscape = [...files.fileBuildings.values()].flatMap((f) => f.solids?.landscape ?? []);
+  const objects = await placeObjects({ workers, land: folder, site, world, layers, plans, decks, landscape });
   took("street objects placed");
-  const materials = await addBuildings({ workers, site, files, land: folder, writer, observer, quarterRecords, buildings, boxes, objects });
+  const materials = await addBuildings({ workers, site, files, land: folder, writer, observer, quarterRecords, buildings, boxes, objects, landscape });
   took("buildings and street objects put on the land");
   await measureTiles({ workers, writer });
   took("the tiles measured");

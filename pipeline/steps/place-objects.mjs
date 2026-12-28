@@ -1,3 +1,4 @@
+import { resolveAsset } from "../lib/landscape.mjs";
 import { STRUCTURE, placeStructures, readStructures, supportShelters } from "../lib/structure-models.mjs";
 import { intersect } from "../lib/booleans.mjs";
 import { join } from "node:path";
@@ -22,7 +23,7 @@ const roadKind = (highway) => (highway === "service" ? "service" : /^(motorway|t
  * the finished land. Returns `objectsIn`: tile id -> its objects as the tile
  * holds them (tile-meshes.mjs), and the build's data. */
 export async function placeObjects({
-  workers, land,
+  workers, land, landscape = [],
   site: { structureFeatures, gridIdAt, assets, place, water, projection, clip, piers },
   world: { tree, pieces },
   layers: { features, areas, buildings, allBuildings },
@@ -131,6 +132,17 @@ export async function placeObjects({
   const placed = judged.drawn.filter((o) => o.kind === STRUCTURE.kind);
   supportShelters(placed, structures, structureHeights);
   for (const o of placed) emit(o, structureHeights.get(o.id));
+
+  // The deck supports these assets, even where a road runs underneath.
+  for (const surface of landscape) for (const ref of surface.assets) {
+    const obj = resolveAsset(ref, structures, objectWorld.treeModels);
+    const quarter = objectWorld.quarterAt(obj.at);
+    if (!quarter) continue;
+    const { L, x, y } = parseTileId(quarter.name);
+    const tiles = [quarter.name, nameOf(parentTile(L, x, y))];
+    emit(obj, kinds.get(obj.kind).levels.map((level) => [tiles[level], surface.height]));
+    (judged.counts[obj.kind] ??= { drawn: 0, listed: {} }).drawn++;
+  }
 
   function emit(o, heights) {
     for (const [name, height] of heights) {

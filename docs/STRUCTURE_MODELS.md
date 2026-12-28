@@ -156,6 +156,50 @@ fills in its own frame, Y up) and no collision boxes.
 the GLBs, the catalogue entry and `placed.json`, the building file to put in
 the place. It refuses a source whose `building.json` is not its level 0.
 
+### Terraces and roof gardens
+
+Keep the deck, walls and built-in fittings in the four Blender models.
+Give the planting, paving and reusable props their own editable objects.
+The landmark exporter calls the optional `landscape()` in a clean Blender
+scene and applies the same origin shift as it does to level zero.
+
+```python
+from landscape import surface, anchor
+
+def landscape():
+    garden = surface("garden", [(0,0,8), (8,0,8), (8,5,8), (0,5,8)],
+                     "inferred: planting and tree sizes from the upper terrace view")
+    anchor(garden, "tree", "olive", (4,2,8), 70, model=1, scale=0.9)
+    yield garden
+    patio = surface("paved", [(0,5,8), (8,5,8), (8,9,8), (0,9,8)],
+                    "seen: chairs on the upper terrace")
+    anchor(patio, "structure", "terrace-chair", (3,7,8), 90)
+    yield patio
+```
+
+A surface is one horizontal Blender face. An anchor is a child Empty
+standing on that face. Turn it about Z. Its heading in degrees runs clockwise
+from local +Y. Keep the visible finish clear of the underlying structural
+slab to avoid flicker. Allow for a mature crown, the full footprint of a
+seat, doors and the walking route. Check the level below from the street.
+
+In `placed.json`, each entry of `landscape` has a simple open `ring` of
+[u, v] pairs, `height_m` above the building base, `cover` and evidence `ev`.
+The optional `assets` list gives `kind`, `variant`, `at` ([u, v]) and
+`heading_deg`. A tree can also specify a zero-based `model` and positive
+uniform `scale`. The build resolves names against the world pin and keeps
+the height of the supporting surface. A `structure` uses the street
+structure catalogue. Other kinds use the same variants as street objects.
+
+The finishes `lawn`, `garden`, `scrub` and `paved` use grass, woodland,
+scrub and paving materials on pieces in the two nearest tile levels.
+The player grows vegetation at the finest level. These faces participate
+in collision and stay out of street ground queries. Each asset streams
+with its own kind and distance rules. A moved terrace needs a tile build
+because surfaces and objects can span many tiles. An unchanged tree with
+an inferred position and explicitly authored rotation keeps its seed on
+a tree refresh. Changes to that seed or its dimensions require a rebuild.
+
 ### Raised lettering
 
 Set signs in a font that matches dated photographs. Drawing an alphabet from

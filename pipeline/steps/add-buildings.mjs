@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { surfacePieces } from "../lib/landscape.mjs";
 import { paintBoxes } from "../lib/building-parts.mjs";
 import { bounds, boundsOverlap } from "../lib/geometry.mjs";
 import { PALETTE } from "../lib/look-file.mjs";
@@ -14,7 +15,7 @@ export async function addBuildings({
   workers,
   site: { assets, place, lattice },
   files: { fileBuildings },
-  land, writer, observer, quarterRecords,
+  land, writer, observer, quarterRecords, landscape = [],
   buildings: { quarterPads, quarterShelters, quarterFileSolids, quarterLookSolids },
   boxes: { shellsAt, nearBoxes, farFileSolids },
   objects: { objectsIn, structurePads, structures },
@@ -41,6 +42,7 @@ export async function addBuildings({
       : level === 1 ? [...shelters, ...heroes.flatMap((f) => f.far ?? [])] : [...shelters.filter((p) => (p.through ?? 4) >= level), ...farFileSolids(heroes, far[level])];
     const [w, s, e, n] = lattice.rect(L, x, y).map((v) => v / 1000);
     const rect = { min_x: w, min_y: s, max_x: e, max_y: n };
+    if (level <= 1 && landscape.length) pieces.push(...surfacePieces(landscape, rect));
     return { buildings, pieces, objects: [...objectsIn.get(tileId(L, x, y)) ?? [], ...heroes.filter((f) => f.model).map(placed)], pads: level <= 2 ? pads.filter((pad) => boundsOverlap(bounds(pad.shape), rect)) : [] };
   };
   using shared = workers.share("land", { dir: land.tiles, origin: place.origin, materials });

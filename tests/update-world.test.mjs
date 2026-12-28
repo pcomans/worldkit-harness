@@ -51,7 +51,7 @@ function writeModels(height, crown_radius_m = 2) {
     variants[name] = (name === "unknown" ? [null] : [12, 20, 45]).map((dbh_cm, i) => {
       const file = `${name}/${i}.glb`, bytes = `${name} ${i} ${height}`;
       writeFileSync(join(ASSETS, "trees", file), bytes);
-      return { file, bytes: bytes.length, sha256: digest(bytes), seed: dbh_cm && i, dbh_cm, height_m: dbh_cm ? height * Math.sqrt(dbh_cm) : 6, crown_radius_m, trunk_radius_m: 0.2, bark_triangles: 1, cards: 1 };
+      return { file, bytes: bytes.length, sha256: digest(bytes), seed: dbh_cm && i, dbh_cm, height_m: dbh_cm ? (name === "olive" && i === 1 ? 2 : height) * Math.sqrt(dbh_cm) : 6, crown_radius_m, trunk_radius_m: 0.2, bark_triangles: 1, cards: 1 };
     });
   }
   writeFileSync(join(ASSETS, "trees/models.json"), JSON.stringify({ format: "world-harness/tree-models", version: 1, variants }));
@@ -104,6 +104,8 @@ function writeBuilding(id, outline, height, model, base = 6) {
     fit: { outline: { ...fit.outline, ev: "measured: made up" }, members: [], stands_on: "ground", base: { elevation_m: base, ev: "measured: made up" } },
     frame: { origin: "e0.start", u_along: ["e0"] },
     volumes: [{ id: "body", kind: "solid", ...boxesSolid([[[0, 0, 0], [w, d, height]]]), ...(model && { far: "none" }), ev: "measured: made up" }],
+    ...(id === 33 && { landscape: [{ cover: "garden", height_m: height, ring: ring(1, 1, 6, 8), ev: "measured: made up",
+      assets: [{ kind: "tree", variant: "olive", at: [3, 4], heading_deg: 65, model: 1, scale: 0.8 }] }] }),
     lights: [{ at: [w / 2, -1.5, 3], rgb: [255, 200, 100], energy: 5, range_m: 6, ev: "inferred: made up" }],
     ...(model && { model }),
   }));
@@ -204,6 +206,7 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   writeModels(2);
   writeLandmarks("old-tower");
   writeList(BEFORE);
+  writeBuilding(33, ring(92, 14, 99, 40), 8, "old-tower");
   writeBuilding(34, TOWER, 9);
   writeBuilding(37, DOME, 9, "old-tower");
   const then = commit(PLACES);
@@ -235,7 +238,10 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
     assert.ok(Math.abs(x + 30) >= 7.4 || -z < 12.6 || -z > 45.4, `${id} at ${x}, ${-z} is on the stairs`);
     for (const { id: other, position: at } of others) assert.ok(Math.hypot(at[0] - x, at[2] - z) >= 4, `${id} is at ${other}`);
   }
-  assert.equal(said.trees, 7 + planted.length);
+  const roof = readJson(join(root, "now/todo.json")).objects.filter((o) => o.id.includes("/landscape/"));
+  assert.equal(roof.length, 1);
+  assert.equal(roof[0].position[1], 14);
+  assert.equal(said.trees, 8 + planted.length);
   assert.deepEqual(said.left, []);
   assert.deepEqual(said.landmarks.sort(), ["w30", "w34", "w35", "w36", "w37"]);
   assert.deepEqual(inventory(join(out, "assets")), inventory(join(root, "now/assets")));
@@ -268,12 +274,27 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
 
   // A landmark that stands is drawn as its file is now, and back again.
   const update = (from, name = `refused-${Math.random()}`) => updateWorld({ from, out: join(root, name), root: PLACES, world: git(PLACES, "rev-parse", "HEAD"), assets: ASSETS, harness: HARNESS });
+  // Refreshing the shell alone leaves the anchored garden in place.
+  const roofOutline = ring(92, 14, 99, 40);
+  writeBuilding(33, roofOutline, 8, "made-up-tower");
+  commit(PLACES);
+  assert.deepEqual(update(out, "garden-shell").landmarks, ["w33"]);
+  writeBuilding(33, roofOutline, 8, "made-up-tower", 9);
+  commit(PLACES);
+  assert.throws(() => update(out), /building surfaces or their assets/);
+  writeBuilding(33, roofOutline, 8, "old-tower");
   writeBuilding(35, KIOSK, 7, "made-up-hall", 9);
   commit(PLACES);
   assert.deepEqual(update(out, "raised").landmarks, ["w35"]);
   const raised = Object.keys(made.files).filter((name) => fileDigest(join(root, "raised/tiles", name)) !== made.files[name]);
   assert.equal(raised.length, 5);
-  for (const name of raised) assert.equal(holds(join(root, "raised/tiles"), name).at[1], 9);
+  for (const name of raised) {
+    const before = new Set(shown(made.dir, name).objects);
+    const moved = shown(join(root, "raised/tiles"), name).objects.filter((o) => !before.has(o)).map(JSON.parse);
+    assert.equal(moved.length, 1);
+    assert.equal(moved[0].kind, LANDMARK.index);
+    assert.equal(moved[0].at[1], 9);
+  }
   writeBuilding(35, KIOSK, 5, "made-up-hall");
   commit(PLACES);
   assert.deepEqual(update(join(root, "raised"), "lowered").landmarks, ["w35"]);

@@ -19,6 +19,7 @@ sys.path[:0] = [
     )
 ]
 import curb
+import terrace
 import recreation
 import traction
 import parking
@@ -45,6 +46,7 @@ STREET = {
     ),
     "island": (curb.island, ("Platform",)),
     "dock": (curb.dock, ("Terminal", "Lock")),
+    "furniture": (terrace.furniture, ()),
     "parklet": (curb.parklet, ("End rail", "Road rail", "Trough")),
     "bleachers": (recreation.bleachers, ("Bench plank", "Footboard", "Guard rail")),
     "play": (recreation.play, ("Landing", "Tower", "Side guard", "Tread")),
@@ -208,6 +210,11 @@ def create(output, recipes, swatches, palette):
                             "size_m": [0.48, 0.98, 1.81],
                         }
                     )
+        elif family == "furniture":
+            item = args["item"]
+            width, depth, height = ((.56, .56, 2.1) if item == "parasol" else
+                                    (args["width"], args["depth"], .87 if item == "chair" else .766))
+            boxes.append(dict(shape="box", centre_m=[0, height/2, 0], size_m=[width, height, depth]))
         elif family == "parklet":
             for o in groups[0]:
                 if o.name.split(".")[0] in ("Table", "Seat"):

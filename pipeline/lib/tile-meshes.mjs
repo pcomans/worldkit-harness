@@ -270,6 +270,12 @@ export function tileStage(mesh, { level, rect, skirt_m, name }) {
       }
       const bySurface = new Map();
       for (const g of solid.groups) {
+        if (g.cover) {
+          const verts = solid.positions.map((p) => solidPoint(p, where, kind));
+          parts.push({ node: kind, feature: g.cover, group: i, positions: flat(verts),
+            normals: flat(verts.map(() => [0, 1, 0])), indices: Int32Array.from(g.triangles.flatMap(([a,b,c]) => [a,c,b])) });
+          continue;
+        }
         for (const what of ["roughness", "metallic"]) if (!(g[what] === null || g[what] === undefined || (typeof g[what] === "number" && g[what] >= 0 && g[what] <= 1))) fail(where, `a ${kind} group's ${what} ${g[what]} is not a number from 0 to 1`);
         const surface = [g.roughness ?? null, g.metallic ?? null];
         let flatMaterial = "piece";

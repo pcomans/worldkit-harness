@@ -21,6 +21,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from export_building import solid
+from landscape import export_landscape
 from structure_export import swatch_textures, write_glb
 
 LAYOUT = 1
@@ -113,6 +114,9 @@ def landmark(library, palette, swatches, name, source):
     if solids != counts["collision_triangles"]:
         raise SystemExit(f"{name}: {solids} triangles to collide with, levels.json says {counts['collision_triangles']}")
     placed = {k: v for k, v in building.items() if k != "geometry_budget"} | {"model": name, "volumes": volumes}
+    if hasattr(model, "landscape"):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        placed["landscape"] = export_landscape(model.landscape(), move)
     (source / "placed.json").write_text(json.dumps(placed, separators=(",", ":")) + "\n")
     print(name, "collision", solids, flush=True)
     return entry

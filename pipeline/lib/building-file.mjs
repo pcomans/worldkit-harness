@@ -186,7 +186,7 @@ export function readBuildingFile(input, label) {
   };
 
   const file = structuredClone(input);
-  fields(file, "", ["format", "version", "key", "written", "fit", "frame", "volumes"], ["lights", "geometry_budget", "model"]);
+  fields(file, "", ["format", "version", "key", "written", "fit", "frame", "volumes"], ["lights", "geometry_budget", "model", "landscape"]);
   if ("geometry_budget" in file && file.geometry_budget !== "unlimited") fail("geometry_budget", 'expected "unlimited" or omit the field for the default limits');
   if ("model" in file && !/^[a-z0-9][a-z0-9-]*$/u.test(file.model)) fail("model", "expected the name of a landmark model in the asset library");
   if (file.format !== BUILDING_FORMAT) fail("format", `"${file.format}" is not "${BUILDING_FORMAT}"`);
@@ -364,8 +364,34 @@ export function readBuildingFile(input, label) {
     checkLights(file.lights, label + ": lights", true);
     file.lights.forEach((object, i) => evidenced.push({ object, path: "lights[" + i + "]" }));
   }
+  if ("landscape" in file) {
+    if (!file.model) fail("landscape", "only on a landmark model");
+    if (!Array.isArray(file.landscape) || !file.landscape.length) fail("landscape", "expected at least one surface");
+    file.landscape.forEach((s, i) => {
+      const path = `landscape[${i}]`;
+      fields(s, path, ["ring", "cover", "height_m", "ev"], ["assets"]);
+      if (!["garden", "lawn", "scrub", "paved"].includes(s.cover)) fail(path + ".cover", "unknown planting or paving");
+      if (finite(s.height_m, path + ".height_m") < 0) fail(path, "below the building base");
+      if (!Array.isArray(s.ring) || s.ring.length < 3) fail(path + ".ring", "expected three or more points");
+      s.ring.forEach((v, k) => pair(v, path + ".ring." + k));
+      const fault = ringFault(s.ring);
+      if (fault) fail(path + ".ring", fault);
+      if ("assets" in s && !Array.isArray(s.assets)) fail(path + ".assets", "expected a list");
+      s.assets?.forEach((a, j) => {
+        const ref = path + ".assets." + j;
+        fields(a, ref, ["kind", "variant", "at", "heading_deg"], a?.kind === "tree" ? ["model", "scale"] : []);
+        text(a.kind, ref + ".kind");
+        text(a.variant, ref + ".variant");
+        if (!pointInRing(pair(a.at, ref + ".at"), s.ring)) fail(ref, "anchor outside its surface");
+        finite(a.heading_deg, ref + ".heading_deg");
+        if ("model" in a && !(Number.isSafeInteger(a.model) && a.model >= 0)) fail(ref, "invalid tree model");
+        if ("scale" in a && finite(a.scale, ref + ".scale") <= 0) fail(ref, "invalid scale");
+      });
+      evidenced.push({ object: s, path });
+    });
+  }
   const marks = markNumbers(evidenced, fail);
-  return { key: file.key, written: file.written, fit: file.fit, frame, volumes: file.volumes, lights: file.lights, geometry_budget: file.geometry_budget, model: file.model, marks };
+  return { key: file.key, written: file.written, fit: file.fit, frame, volumes: file.volumes, lights: file.lights, geometry_budget: file.geometry_budget, model: file.model, ...(file.landscape && { landscape: file.landscape }), marks };
 }
 
 

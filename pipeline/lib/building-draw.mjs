@@ -6,6 +6,7 @@
 // the build (build-slice.mjs) reads the files, runs the fit check and ships
 // what this returns.
 
+import { worldLandscape } from "./landscape.mjs";
 import { readBuildingFile } from "./building-file.mjs";
 import { buildingMassing, prepareMassing } from "./building-massing.mjs";
 import { pointInMultiPolygon } from "./geometry.mjs";
@@ -166,6 +167,7 @@ export function buildingFileSolids(raw, building, fit, { far: withFar = true } =
   return {
     near: nearSolid,
     far: farSolid,
+    ...(building.landscape && { landscape: worldLandscape(building.key.map_id, building.landscape, world, base, Math.atan2(-frame.u[1], frame.u[0]) * 180 / Math.PI) }),
     // Where a library model stands: its frame's origin at the base, u to the right.
     ...(building.model && { model: { name: building.model, position: [frame.origin[0], base, -frame.origin[1]], heading_deg: Math.atan2(-frame.u[1], frame.u[0]) * 180 / Math.PI } }),
     massing: massing.report,

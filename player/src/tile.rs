@@ -119,6 +119,24 @@ pub struct TileLoader {
     pub streets: bool,
 }
 
+fn tree_well(ground: &[Triangle], at: Vec2, height: f32) -> Option<Transform> {
+    crate::street::well_at(ground, at).filter(|well| (height - well.translation.y).abs() < WALK_M)
+}
+
+fn terrace_patches(decks: &mut [Triangle], size: Vec2, offset: Vec2) -> Vec<crate::verge::Patch> {
+    // A raised pad can mask a lawn. Another storey has an independent garden.
+    let height = |face: &Triangle| face.0[0].y;
+    decks.sort_by(|a, b| height(a).total_cmp(&height(b)));
+    let mut patches = Vec::new();
+    let mut remaining = &decks[..];
+    while let Some(first) = remaining.first() {
+        let end = remaining.partition_point(|t| height(t) - height(first) < WALK_M);
+        patches.extend(crate::verge::patches(&remaining[..end], &[], size, offset));
+        remaining = &remaining[end..];
+    }
+    patches
+}
+
 impl AssetLoader for TileLoader {
     type Asset = Tile;
     type Settings = ();
@@ -127,7 +145,7 @@ impl AssetLoader for TileLoader {
     async fn load(&self, reader: &mut dyn Reader, _: &(), ctx: &mut LoadContext<'_>) -> Result<Tile, Error> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
-        let tile = if self.streets {
+        let mut tile = if self.streets {
             crate::work::run::<Unpack<true>>(bytes).await?
         } else {
             crate::work::run::<Unpack<false>>(bytes).await?
@@ -138,10 +156,11 @@ impl AssetLoader for TileLoader {
         if self.streets && id.level == FINEST {
             let size = id.size_m().as_vec2();
             grass = crate::verge::patches(&ground, &tile.built, size, crate::street::offset(id));
+            grass.extend(terrace_patches(&mut tile.terraces, size, crate::street::offset(id)));
             wells = tile
                 .objects
                 .iter()
-                .map(|o| crate::street::well_at(&ground, Vec2::new(o.at[0], o.at[2]) * size))
+                .map(|o| tree_well(&ground, Vec2::new(o.at[0], o.at[2]) * size, o.at[1]))
                 .collect();
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -197,6 +216,8 @@ pub struct Unpacked {
     #[serde(with = "plain")]
     ground: Vec<[Vec3; 3]>,
     covers: Vec<Cover>,
+    /// Planting faces on a building never become terrain for a street below.
+    terraces: Vec<Triangle>,
     /// What stands over it (`verge::built_over`). Only in the finest tiles.
     built: Vec<f32>,
     #[serde(with = "plain")]
@@ -224,6 +245,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
     fn run(bytes: &[u8]) -> Result<Unpacked, Error> {
         let glb = Glb::open(bytes)?;
         let mut parts: HashMap<Surface, Part> = default();
+        let mut decks = HashMap::new();
         for node in glb.list("nodes") {
             if node["name"].as_str().is_some_and(|n| n.ends_with("_0")) {
                 for primitive in glb.item("meshes", &node["mesh"])?["primitives"]
@@ -231,7 +253,11 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
                     .into_iter()
                     .flatten()
                 {
-                    glb.draw(node, primitive, &mut parts)?;
+                    let terrace = node["name"] == "pieces_0"
+                        && glb.item("materials", &primitive["material"])?["name"]
+                            .as_str()
+                            .is_some_and(crate::street::is_ground);
+                    glb.draw(node, primitive, if terrace { &mut decks } else { &mut parts })?;
                 }
             }
         }
@@ -258,6 +284,11 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
             part.lay(shift);
         }
         let mut parts: Vec<_> = parts.into_iter().collect();
+        let terraces = if STREETS && id.level == FINEST {
+            open_ground(&decks)
+        } else {
+            vec![]
+        };
         let (mut ground, mut shore, mut built) = (vec![], vec![], vec![]);
         if STREETS {
             // First, so that all that stands and grows does so on the rock.
@@ -277,8 +308,12 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
                     let corners = p.indices.as_chunks::<3>().0.iter();
                     corners.map(|t| t.map(|i| p.positions[i as usize]))
                 });
-                built = crate::verge::built_over(solids, id.size_m().as_vec2());
+                built = crate::verge::built_over(solids.chain(terraces.iter().map(|t| t.0)), id.size_m().as_vec2());
             }
+        }
+        for (surface, mut part) in decks {
+            part.lay(shift);
+            parts.push((surface, part));
         }
         let (ground, covers) = ground.into_iter().unzip();
         // Each lets go of its corners as it is packed, before the solids take their room.
@@ -308,6 +343,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
             parts,
             ground,
             covers,
+            terraces,
             built,
             shore,
             colliders,
@@ -922,6 +958,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn two_overlapping_gardens_grow_independently_but_paving_masks_a_lawn() {
+        let floor = |y, cover| ([Vec3::Y * y, Vec3::new(0., y, 10.), Vec3::new(10., y, 0.)], cover);
+        let count = |faces: &mut [Triangle]| terrace_patches(faces, Vec2::splat(11.), Vec2::ZERO).len();
+        let lawn = floor(6., Cover::Lawn);
+        let other = floor(16., Cover::Lawn);
+        assert!(count(&mut [lawn]) > 0);
+        assert_eq!(count(&mut [other, lawn]), count(&mut [other]) + count(&mut [lawn]));
+        assert_eq!(count(&mut [lawn, floor(6.03, Cover::Paved)]), 0);
+    }
+
+    #[test]
+    fn a_roof_tree_never_opens_the_sidewalk_below() {
+        let ground = [
+            ([Vec3::ZERO, Vec3::Z * 5., Vec3::X * 5.], Cover::Paved),
+            ([Vec3::X * 5., Vec3::Z * 5., Vec3::new(5., 0., 5.)], Cover::Road),
+        ];
+        let at = Vec2::splat(2.);
+        assert!(tree_well(&ground, at, 0.).is_some());
+        assert!(tree_well(&ground, at, 12.).is_none());
+    }
+
+    #[test]
     fn chain_link_has_one_sheet_between_upright_posts_on_a_slope() {
         // Two vertical ends, 5 m apart and 1 m higher at the far end.
         let mut bytes = Vec::new();
@@ -1214,6 +1272,7 @@ mod tests {
             }],
             ground: vec![[Vec3::ZERO, Vec3::Z, Vec3::X]],
             covers: vec![Cover::Lawn],
+            terraces: vec![([Vec3::Y, Vec3::Y + Vec3::X, Vec3::Y + Vec3::Z], Cover::Wood)],
             built: vec![],
             shore: vec![],
             colliders: vec![SharedShape::trimesh(points.clone(), vec![[0, 2, 1], [1, 2, 3]]).unwrap()],
@@ -1223,6 +1282,7 @@ mod tests {
         let drawn = back.parts.remove(0);
         assert_eq!((back.id, &drawn.surface), (tile.id, &tile.parts[0].surface));
         assert_eq!((&back.ground, &back.covers), (&tile.ground, &tile.covers));
+        assert_eq!(back.terraces, tile.terraces);
         assert_eq!(back.fixtures[0].at, [-0.1, 3.0, 1.2]);
         assert_eq!(back.fixtures[0].cone_deg, None);
         assert_eq!(back.fixtures[1].cone_deg, Some(35.0));

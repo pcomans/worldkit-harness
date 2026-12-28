@@ -39,6 +39,7 @@ const outline = {
   dock: (tags) => tags.amenity === "bicycle_rental" && tags.bicycle_rental === "docking_station",
   bleachers: (tags) => tags.leisure === "bleachers",
   play: (tags) => tags.playground === "structure",
+  furniture: () => false, // A terrace asset stands on an explicit surface, never a map outline.
   parklet: (tags) => tags.leisure === "parklet",
 };
 

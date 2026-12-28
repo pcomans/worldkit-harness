@@ -71,6 +71,17 @@ export function treeFinder(entries, projection, looks, worn) {
   return ({ L, x, y }, object) => {
     const [west, south, east, north] = tileLinesMm(L, x, y, projection), [u, , v] = object.at;
     const spot = [west + u * (east - west), north - v * (north - south)].map(Math.round).join();
+    // A planted tree with an explicit heading is anchored to a building.
+    // Keep the chosen seed and scale. Re-seating a bed needs a build.
+    if (object.flags === (FLAGS.position_guess | FLAGS.form_guess | FLAGS.size_guess)) {
+      const { name, models } = worn(object);
+      const variant = objectKind({ natural: "tree" }).variants.findIndex((v) => v.name === name);
+      const old = models[object.model], next = looks.treeModels.get(name)?.[object.model];
+      if (!old || !next || old.seed !== next.seed || old.crown_radius_m !== next.crown_radius_m ||
+          old.height_m !== next.height_m || variant < 0)
+        throw Error(`tile ${tileId(L, x, y)}: garden tree model ${name}/${object.model} changed: that needs a build`);
+      return { ...object, variant };
+    }
     const planted = () => {
       const p = squareTree([west + u * (east - west), north - v * (north - south)].map((mm) => mm / 1000)), { name: variant, models } = worn(object);
       if (p.at.map((n) => Math.round(n * 1000)).join() !== spot) throw new Error(`tile ${tileId(L, x, y)}: the rule plants no tree at ${spot} (plan mm), where the world has one: that needs a build`);
@@ -164,16 +175,21 @@ export function newLandmarks(root, place, projection, folders, variants) {
   };
   const thenOf = (key, was) => {
     if (!was.some(modelOf)) return { stood: null, lamps: was.filter((text) => JSON.parse(text).lights).flatMap((text) => solidsOf(key, text).near.lights.map(({ at }) => at)) };
-    const { near, model } = solidsOf(key, was[0]);
-    return { stood: { near, object: landmarkObject(key, model, variants) } };
+    const { near, model, landscape } = solidsOf(key, was[0]);
+    return { landscape, stood: { near, object: landmarkObject(key, model, variants) } };
   };
   const fileBuildings = fitted(Object.fromEntries(files.map(({ key, path }) => [key, path])));
   return files.map(({ key, folder, was }) => {
     if (openingsPlanned.has(key)) throw new Error(`${folder}: a road or path runs through ${key}, and only a build checks the room it has: that needs a build`);
     const { raw, building, fit, footprint, middle } = fileBuildings.get(key);
-    const { near, model } = buildingFileSolids(raw, building, fit, { far: false });
+    const { near, model, landscape } = buildingFileSolids(raw, building, fit, { far: false });
+    // The shell lives in one tile per level. Its garden may span many.
+    // Compare after fitting so a change of base or frame counts as a move.
+    const { landscape: old, ...previous } = thenOf(key, was);
+    if (JSON.stringify(old) !== JSON.stringify(landscape))
+      throw Error(folder + ": changing building surfaces or their assets needs a build");
     const others = outlines.filter((o) => o.key !== key && pointInMultiPolygon(centroid(o.footprint), footprint)).map((o) => o.footprint);
-    return { key, footprint, others, ...thenOf(key, was), near, middle, folder, object: landmarkObject(key, model, variants) };
+    return { key, footprint, others, ...previous, near, middle, folder, object: landmarkObject(key, model, variants) };
   });
 }
 

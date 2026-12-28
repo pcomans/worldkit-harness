@@ -139,6 +139,7 @@ finial), and files of other kinds:
 | `fit` | the fit record (below) |
 | `frame` | `origin`: an edge's start (`"e<k>.start"`); `u_along`: the edges u runs along |
 | `volumes` | prisms and stacks (named shapes, drawn together as one solid) and solids (any closed mesh, drawn as given), freely mixed; each may name a palette `swatch`, a stage too, a solid also named triangle ranges (`parts`; Colours, below) |
+| `landscape` | optional [planted or paved surfaces and asset anchors](STRUCTURE_MODELS.md#terraces-and-roof-gardens) on a landmark |
 | `lights` | optional nonempty array of architectural lights in the same frame as the volumes |
 | `model` | optional: the landmark model in the asset library that draws the building; the volumes are then only what a player collides with ([Landmarks](STRUCTURE_MODELS.md#landmarks)) |
 

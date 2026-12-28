@@ -23,6 +23,11 @@ process. For a fuel canopy or transit shelter, [configure the family and
 place the exported asset](../../../docs/STRUCTURE_MODELS.md). The [street tree study](../../../studies/street-trees) shows
 how one source produces variants for a [tree-specific export](../../../docs/TREE_MODELS.md).
 
+For roof gardens, patios and forecourts, use [landscape surfaces and
+asset references](../../../docs/STRUCTURE_MODELS.md#terraces-and-roof-gardens)
+for planting and movable furniture. Keep structural planters, parapets and
+integrated seats in Blender. Check the walk and the street underneath in play.
+
 **Hand-authored WorldKit geometry is deprecated. Do not use it for new
 content.** The existing [building files](../../../docs/BUILDINGS.md) and
 [JavaScript generators](../../../docs/FAMILIES.md) document how to maintain
