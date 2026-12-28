@@ -42,7 +42,9 @@ static USED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0)
 
 pub fn resident() -> u64 {
     #[cfg(target_arch = "wasm32")]
-    return USED.load(std::sync::atomic::Ordering::Relaxed) as u64 + heap_overrun(heap::peak());
+    return USED.load(std::sync::atomic::Ordering::Relaxed) as u64
+        + crate::upload::phone::waiting() as u64
+        + heap_overrun(heap::peak());
     #[cfg(not(target_arch = "wasm32"))]
     0
 }
@@ -173,4 +175,61 @@ fn keep_the_fine_tiles_until_the_coarser_replacement_is_ready() {
     assert!(b.keep_children(true, false));
     assert!(!b.keep_children(false, false));
     assert!(!b.keep_children(true, true));
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+pub mod uploads {
+    use std::collections::VecDeque;
+
+    pub const PER_FRAME: usize = 8 << 20;
+
+    pub const DEDICATED: usize = 512 << 10;
+
+    pub fn widen_indices(count: usize) -> bool {
+        count % 2 == 1 && count >= DEDICATED / 2 - 1
+    }
+
+    #[test]
+    fn dedicated_index_buffers_have_a_whole_number_of_words() {
+        // Bevy chooses a slab by padded length, then maps only the exact bytes.
+        let boundary = DEDICATED / 2;
+        assert!(!widen_indices(boundary - 3));
+        assert!(widen_indices(boundary - 1));
+        assert!(!widen_indices(boundary));
+        assert!(widen_indices(boundary + 1));
+    }
+
+    // Streamed meshes and images share one queue. A large item must eventually get a turn.
+    pub fn take<T>(waiting: &mut VecDeque<(usize, T)>, mut send: impl FnMut(T)) {
+        let mut left = PER_FRAME;
+        while let Some(&(size, _)) = waiting.front() {
+            if size > left && left != PER_FRAME {
+                break;
+            }
+            left = left.saturating_sub(size);
+            let (_, item) = waiting.pop_front().unwrap();
+            send(item);
+        }
+    }
+
+    #[test]
+    fn a_burst_is_spread_across_frames_in_arrival_order() {
+        let mut waiting = VecDeque::from([(PER_FRAME - 1, "mesh"), (1, "map"), (1, "tree")]);
+        let mut sent = Vec::new();
+        take(&mut waiting, |id| sent.push(id));
+        assert_eq!(sent, ["mesh", "map"]);
+        take(&mut waiting, |id| sent.push(id));
+        assert_eq!(sent, ["mesh", "map", "tree"]);
+    }
+
+    #[test]
+    fn an_oversize_item_goes_alone_without_starving_or_wrapping() {
+        let mut waiting = VecDeque::from([(1, 1), (usize::MAX, 2), (2, 3)]);
+        for expected in 1..=3 {
+            let mut sent = Vec::new();
+            take(&mut waiting, |id| sent.push(id));
+            assert_eq!(sent, [expected]);
+        }
+        assert!(waiting.is_empty());
+    }
 }

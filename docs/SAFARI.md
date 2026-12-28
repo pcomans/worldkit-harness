@@ -171,7 +171,7 @@ tiles' files, not tried on the phone.
 
 ## Phone memory budget
 
-The browser player by touch has two limits. Neither measures the page's
+The browser player by touch budgets assets, jobs and uploads. None measures the page's
 physical footprint. Measure the margin on the device.
 
 - [Streaming](../player/src/memory.rs) budgets 620 MiB for mesh blocks and
@@ -230,6 +230,45 @@ connection speeds varied. There is no matched iPhone heap measurement for
 the old player. On arrival at a dense place the coarse tile can stay longer.
 At one stop the ground still showed grass and the building was white after
 two seconds. At five seconds the pavement, trees and facade were there.
+
+### Uploads and mesh blocks on touch browsers
+
+The phone measurements above predate this change. Bevy's mesh allocator
+writes the data before `RenderAssetBytesPerFrame` checks it. Instead,
+[upload.rs](../player/src/upload.rs) moves new render-only meshes and images
+into one queue immediately after extraction. Each render frame takes up to
+8 MiB in order. A larger asset goes alone. An unused or superseded entry
+leaves the queue before any more uploads. Updates to live assets, shared
+main-world assets, render targets, padding and other drawing work are outside
+this allowance. A browser animation frame can include several render frames.
+
+Waiting bytes count toward the resident budget. While a whole frame's worth
+is waiting, further worker results stay outside the main heap under the worker
+budget. A tile waits for its meshes before it stands. Street paint waits for
+all its maps and the atlas before the tile can replace its parent.
+
+Keep the 4 MiB blocks. Give vertex or index data of at least 512 KiB its
+own buffer so a departing mesh leaves no large hole. Bevy checks the padded
+size to choose a block but maps a dedicated buffer at the exact length.
+WebGPU requires a [multiple of four bytes](https://www.w3.org/TR/webgpu/#dom-gpudevice-createbuffer)
+for that. Widen an odd number of 16-bit indices only when going into such a buffer.
+
+One comparison in Mac WebKit with touch settings on 2026-12-27. Twelve
+teleports per run, world `8637fd14`. Same instrumented build for all three.
+Sample the allocator every 30 frames after 15 seconds. Subtract vertex count
+times stride and index count times index size from allocated bytes. This
+remainder includes metadata, alignment and empty space. Values in MiB.
+
+| With pacing | Median remainder | Peak remainder | Final blocks for 325 MiB of data | Peak Rust heap |
+|---|---:|---:|---:|---:|
+| 4 MiB blocks | 97 | 185 | 415 | 345 |
+| 2 MiB blocks | 73 | 156 | 400 | 362 |
+| 4 MiB blocks, dedicated from 512 KiB | 58.5 | 115 | 379 | 332 |
+
+The last setting used 192 buffers at the end instead of 102. The peak for
+mesh blocks alone was 431 MiB against 427 with ordinary 4 MiB blocks. Fitting
+more detail can spend the savings. Measure Safari's separate GPU process on
+the device before drawing conclusions about its peak.
 
 ## How long it takes to show the world
 

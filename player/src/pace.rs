@@ -57,7 +57,8 @@ pub async fn shown() {
 pub async fn turn() -> Work {
     poll_fn(|cx| {
         let mut spent = SPENT.lock().unwrap();
-        if spent.0 < SHARE {
+        // Keep further results outside WASM while a full frame of uploads is waiting.
+        if spent.0 < SHARE && crate::upload::phone::waiting() < crate::memory::uploads::PER_FRAME {
             return Poll::Ready(());
         }
         spent.1.push(cx.waker().clone());

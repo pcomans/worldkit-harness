@@ -167,11 +167,19 @@ pub fn lean(app: &mut App) {
     const BLOCK: u64 = 4 << 20;
     let mut settings = MeshAllocatorSettings::default();
     (settings.min_slab_size, settings.max_slab_size) = (BLOCK, BLOCK);
-    app.sub_app_mut(RenderApp).insert_resource(settings);
     if crate::touch::fingers() {
+        use bevy::render::{ExtractSchedule, Render, RenderSystems, render_asset::AssetExtractionSystems};
+        // Keep large, short-lived meshes from leaving holes in the shared blocks.
+        settings.large_threshold = crate::memory::uploads::DEDICATED as u64;
+        app.init_resource::<crate::upload::Submitted>();
         app.sub_app_mut(RenderApp)
-            .add_systems(bevy::render::Render, crate::memory::measure);
+            .add_systems(
+                ExtractSchedule,
+                crate::upload::phone::pace.after(AssetExtractionSystems),
+            )
+            .add_systems(Render, crate::memory::measure.in_set(RenderSystems::PrepareResources));
     }
+    app.sub_app_mut(RenderApp).insert_resource(settings);
 }
 
 /// Before the other plugins, so that the choices are there when they start. A scripted run neither

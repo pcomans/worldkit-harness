@@ -397,7 +397,7 @@ fn stream(
     mut streets: Streets,
     (mut haze, graphics, options): (ResMut<Haze>, Res<Graphics>, Res<Options>),
     mut visibility: Query<&mut Visibility, With<TileVisual>>,
-    undressed: Query<(), With<Undressed>>,
+    (undressed, submitted): (Query<(), With<Undressed>>, Option<Res<crate::upload::Submitted>>),
 ) {
     let Some(release) = releases.get(&world.0) else { return };
     let now = time.elapsed_secs();
@@ -579,6 +579,8 @@ fn stream(
                 } else if let Some(tile) = tiles.get(handle)
                     && spawned < batch
                     && streets.ready()
+                    // Keep the parent covering this tile until every part can draw.
+                    && submitted.as_ref().is_none_or(|s| tile.parts.iter().all(|(mesh, ..)| s.meshes.contains(&mesh.id())))
                 {
                     if tile.id != id {
                         error!("tile {id:?} holds {:?} instead", tile.id);

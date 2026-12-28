@@ -319,13 +319,19 @@ impl Maps {
     }
 
     /// Lays the maps that have arrived on their ground.
-    fn lay(&mut self, grounds: &mut Assets<Ground>, server: &AssetServer) {
+    fn lay(
+        &mut self,
+        grounds: &mut Assets<Ground>,
+        server: &AssetServer,
+        submitted: Option<&crate::upload::Submitted>,
+    ) {
         let atlas = &self.atlas;
         self.coming.retain_mut(|c| {
             if !grounds.contains(c.ground) {
                 return false;
             }
-            let states = [&c.paint, &c.direction, &c.detail, atlas].map(|h| server.load_state(h));
+            let maps = [&c.paint, &c.direction, &c.detail, atlas];
+            let states = maps.map(|h| server.load_state(h));
             let failed = states.iter().any(|s| s.is_failed());
             if failed && !c.failed {
                 error!(
@@ -334,7 +340,9 @@ impl Maps {
                 );
             }
             c.failed = failed;
-            if !std::mem::replace(&mut c.here, states.iter().all(|s| s.is_loaded())) {
+            if !std::mem::replace(&mut c.here, states.iter().all(|s| s.is_loaded()))
+                || submitted.is_some_and(|s| maps.iter().any(|h| !s.images.contains(&h.id())))
+            {
                 return true;
             }
             if let Some(mut ground) = grounds.get_mut(c.ground) {
@@ -816,9 +824,14 @@ impl Study {
     }
 }
 
-fn lay(mut study: ResMut<Study>, mut grounds: ResMut<Assets<Ground>>, server: Res<AssetServer>) {
+fn lay(
+    mut study: ResMut<Study>,
+    mut grounds: ResMut<Assets<Ground>>,
+    server: Res<AssetServer>,
+    submitted: Option<Res<crate::upload::Submitted>>,
+) {
     if !study.maps.coming.is_empty() {
-        study.maps.lay(&mut grounds, &server);
+        study.maps.lay(&mut grounds, &server, submitted.as_deref());
     }
 }
 
@@ -1354,7 +1367,7 @@ mod tests {
         let server = app.world().resource::<AssetServer>().clone();
         for _ in 0..500 {
             app.update();
-            maps.lay(&mut app.world_mut().resource_mut::<Assets<Ground>>(), &server);
+            maps.lay(&mut app.world_mut().resource_mut::<Assets<Ground>>(), &server, None);
             if until(maps) {
                 return;
             }

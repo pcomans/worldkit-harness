@@ -33,6 +33,7 @@ mod tile;
 mod toast;
 mod touch;
 mod tour;
+mod upload;
 mod verge;
 mod walker;
 mod water;
