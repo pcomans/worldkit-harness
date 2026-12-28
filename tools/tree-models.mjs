@@ -21,7 +21,7 @@
 // Scratch (the grown scenes, the exports, their textures) goes to
 // $WK_SCRATCH/tree-models/<variant>/seed-<n>, kept for a look.
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { createInterface } from "node:readline";
@@ -110,7 +110,10 @@ const list = { format: TREE_MODELS_FORMAT, version: TREE_MODELS_VERSION, variant
 function exported(variant, i, from, extra) {
   const dst = join(TREE_MODELS_DIR, variant, `${i}.glb`);
   mkdirSync(dirname(dst), { recursive: true });
-  copyFileSync(join(from, "model.glb"), dst);
+  const model = join(from, "model.glb");
+  // Includes reused Blender exports. Check before replacing the published file.
+  execFileSync(python, ["-B", join(ROOT, "tools/lib/model_budget.py"), model], { stdio: "inherit" });
+  copyFileSync(model, dst);
   const info = JSON.parse(readFileSync(join(from, "model.json"), "utf8"));
   return {
     file: `${variant}/${i}.glb`, bytes: readFileSync(dst).length, sha256: sha256(dst), ...extra,

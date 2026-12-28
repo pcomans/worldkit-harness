@@ -102,7 +102,15 @@ impl Job for Prepare {
 
     fn run(bytes: &[u8]) -> Result<Bytes, Error> {
         let Glb { mut json, bin } = Glb::open(bytes)?;
-        let mut bin = bin.to_vec();
+        // The structure exporter uses the same lossless buffer views as world tiles.
+        // Expand them here, before appending textures. Bevy expects a single ordinary buffer.
+        let mut bin = if json["extensionsRequired"].as_array().is_some_and(|list| {
+            list.iter().any(|ext| ext == "EXT_meshopt_compression")
+        }) {
+            bevy_3d_tiles_prepare::decode_meshopt_views(&mut json, Some(bin))?
+        } else {
+            bin.to_vec()
+        };
         let index = |v: &Value| v.as_u64().map(|i| i as usize);
         // Colours are stored bent to the eye; what else a texture holds is not.
         let colours: Vec<usize> = json["materials"]
@@ -426,6 +434,24 @@ mod tests {
                 "the level it starts with"
             );
         }
+    }
+
+    #[test]
+    fn packed_model_reaches_bevy_with_the_original_indices() {
+        let json = json!({
+            "extensionsUsed": ["EXT_meshopt_compression"],
+            "extensionsRequired": ["EXT_meshopt_compression"],
+            "bufferViews": [{"buffer": 1, "byteLength": 6, "extensions": {
+                "EXT_meshopt_compression": {"buffer": 0, "byteOffset": 0, "byteLength": 8,
+                                            "count": 3, "byteStride": 2, "mode": "INDICES"}
+            }}]
+        });
+        let file = glb(json, vec![209, 0, 8, 2, 0, 0, 0, 0]).unwrap();
+        let made = Prepare::run(&file).unwrap().0;
+        let model = Glb::open(&made).unwrap();
+        assert_eq!(&model.bin[..6], &[0, 0, 2, 0, 1, 0]);
+        assert_eq!(model.json["bufferViews"][0]["buffer"], 0);
+        assert!(model.json.get("extensionsRequired").is_none());
     }
 
     #[test]

@@ -11,6 +11,7 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 pub struct Level {
     pub file: String,
+    pub bytes: u64,
     pub until_m: f32,
 }
 
@@ -64,6 +65,7 @@ pub fn select(
     server: Res<AssetServer>,
     files: Res<Assets<Gltf>>,
     meshes: Res<Assets<GltfMesh>>,
+    submitted: Option<Res<crate::upload::Submitted>>,
     time: Res<Time>,
 ) -> Result {
     for (parent, at, mut instance) in &mut placed {
@@ -120,6 +122,12 @@ pub fn select(
         let parts = &meshes.get(mesh).ok_or("missing structure mesh")?.primitives;
         if parts.is_empty() || parts.len() != file.materials.len() {
             return Err(format!("{path}: expected one primitive per material").into());
+        }
+        // On touch the file can be loaded several frames before its meshes reach
+        // the GPU. A mesh spawned in that gap can stay invisible indefinitely.
+        // The upload queue takes the images of the file before its meshes.
+        if submitted.as_ref().is_some_and(|s| parts.iter().any(|p| !s.meshes.contains(&p.mesh.id()))) {
+            continue;
         }
         // Keep the old level visible until its replacement and textures are ready.
         let child = commands

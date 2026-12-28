@@ -535,9 +535,9 @@ impl AssetLoader for ReleaseLoader {
         let tileset: serde_json::Value =
             serde_json::from_slice(&ctx.read_asset_bytes(object(&manifest.tileset, "json")).await?)?;
         let world: World = serde_json::from_value(tileset["metadata"]["properties"].clone())?;
-        if world.format_version != 11 {
+        if world.format_version != 12 {
             return Err(format!(
-                "the world is format {}: this player reads format 11",
+                "the world is format {}: this player reads format 12",
                 world.format_version
             )
             .into());

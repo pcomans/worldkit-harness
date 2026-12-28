@@ -10,6 +10,8 @@ from pathlib import Path
 import bpy
 import numpy as np
 
+from model_budget import check_model
+
 
 def srgb(v):
     return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
@@ -171,6 +173,8 @@ def write_glb(path, objects, textures, move=(0, 0, 0), palette=None):
         + struct.pack("<I4s", len(data), b"BIN\0")
         + data
     )
+    glb = subprocess.check_output(["node", str(Path(__file__).with_name("pack-structure.mjs"))], input=glb)
+    print(path.name, json.dumps(check_model(path.name, glb)), flush=True)
     path.write_bytes(glb)
     return {
         "file": path.name,
@@ -190,6 +194,5 @@ def export(directory, name, levels, reaches, collision, textures, config):
             objects,
             textures if i < 2 else {},
         )
-        print(name, i, info["triangles"], info["bytes"], flush=True)
         variants.append(dict(until_m=reach, **info))
     return {"name": name, "config": config, "lods": variants, "collision": collision}

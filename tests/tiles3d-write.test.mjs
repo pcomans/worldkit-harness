@@ -403,7 +403,7 @@ test("the world tree: tileset.json with two roots, subtrees at L0, L7, L14, cont
   writeWorld({ out, tiles, metadata: META });
   const ts = JSON.parse(readFileSync(join(out, "tileset.json"), "utf8"));
   assert.equal(ts.asset.version, "1.1");
-  assert.equal(ts.metadata.properties.format_version, 11);
+  assert.equal(ts.metadata.properties.format_version, 12);
   assert.deepEqual(ts.metadata.properties.starts_name, ["a"]);
   assert.equal(ts.root.children.length, 2);
   assert.equal(ts.root.children[1].content.uri, "e/t/{level}/{x}/{y}.glb");

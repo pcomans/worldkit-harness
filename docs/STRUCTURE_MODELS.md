@@ -109,6 +109,19 @@ Blender transforms into one indexed mesh in metres, +Y up, with one
 primitive per material in material order. The front is +Z. Close levels
 can embed colour maps. Flat material colours carry the distant silhouette.
 
+Each level may be at most **10 MiB (10,485,760 bytes)** on every platform.
+The v12 exporter uses the tile writer’s lossless `EXT_meshopt_compression`
+for geometry. It preserves triangle order and every corner’s attributes.
+Run `npm ci` for the encoder dependencies. The exporter checks each GLB
+before writing it. To inspect existing files, run
+`"$WK_PYTHON" -B tools/lib/model_budget.py <files.glb...>`.
+
+Only the file size is a budget. The report includes triangles and material
+count, plus two estimates. Decoded bytes count vertex and index data and
+RGBA texture mip chains. GPU bytes count the same geometry with block
+compression for colour textures. Neither estimates peak process memory,
+driver allocations or additional meshes generated at runtime.
+
 Distance is measured from the origin of a street object. For long rows,
 islands, wire spans and garages, the exporter keeps the closest mesh in
 range for a pedestrian at the corners of the footprint.

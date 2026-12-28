@@ -66,6 +66,7 @@ struct Variant {
 
 #[derive(Deserialize)]
 struct TreeModel {
+    bytes: u64,
     file: String,
     height_m: f32,
     collision: Option<Shape>,
@@ -137,7 +138,7 @@ enum Source {
     Structure(Vec<(f32, String)>, [Vec3; 2], Vec<Shape>),
     /// A tree file, fetched when the first one is placed.
     Tree {
-        file: String,
+        file: Option<String>,
         asked: bool,
         /// Filled when the file arrives: the bark, and the crown with fewer leaves each time.
         bark: Handle<Mesh>,
@@ -176,9 +177,8 @@ pub struct Props(
     pub bool,
     /// For each kind, the coarsest tile level that carries it and how far it is drawn, in metres.
     pub Vec<(u8, f32)>,
-    /// By touch, the one size that stands for all of its species: 145 models take more memory than a
-    /// phone gives a page.
-    HashMap<(usize, usize), usize>,
+    /// The affordable size standing in for a tree. Touch uses one per species to save memory.
+    HashMap<(usize, usize, usize), usize>,
     /// In false colours: the orange of a tree that stands where a rule planted it.
     Option<Handle<StandardMaterial>>,
 );
@@ -199,7 +199,7 @@ pub fn arrive(
     let mut result = Ok(());
     coming.retain_mut(|(key, handle, failed)| {
         let Some(Source::Tree {
-            file,
+            file: Some(file),
             bark,
             stem,
             collision,
@@ -434,6 +434,50 @@ fn thinned(mesh: &Mesh, one_in: usize) -> Result<Mesh> {
     Ok(mesh)
 }
 
+// One download limit on all platforms. At 10 MiB the phone worker charges 184 of its 200 MiB.
+const MODEL_BYTES: u64 = 10 << 20;
+
+fn affordable(file: &str, bytes: u64) -> bool {
+    if bytes > MODEL_BYTES {
+        warn!("skipping {file}: {bytes} bytes exceeds the {MODEL_BYTES} byte model budget");
+        return false;
+    }
+    true
+}
+
+impl Variant {
+    fn structure_levels(
+        &self,
+        draw_m: f32,
+        hashes: &HashMap<String, String>,
+    ) -> Result<Option<Vec<(f32, String)>>, Error> {
+        let mut levels = Vec::new();
+        let mut published = 0;
+        let mut last = 0.;
+        for level in &self.lods {
+            if level.until_m <= last || level.until_m > draw_m {
+                return Err(format!("invalid distance levels for {}", self.name).into());
+            }
+            last = level.until_m;
+            if let Some(hash) = hashes.get(&format!("models/structures/{}", level.file)) {
+                published += 1;
+                // Remove only this range boundary. The next affordable level now reaches closer.
+                if affordable(&level.file, level.bytes) {
+                    levels.push((level.until_m, object(hash, "glb")));
+                }
+            }
+        }
+        // As for trees, the hosted index omits unplaced variants.
+        if published == 0 {
+            return Ok(None);
+        }
+        if published != self.lods.len() || self.colliders.is_empty() != self.bounds_m.is_some() {
+            return Err(format!("incomplete structure {}", self.name).into());
+        }
+        Ok(Some(levels))
+    }
+}
+
 impl Props {
     pub fn read(
         release: &Release,
@@ -471,6 +515,7 @@ impl Props {
             let last = kind.levels.iter().max().ok_or("a kind of object is in no tile level")?;
             reaches.push((FINEST - last, kind.draw_m));
             for variant in kind.variants {
+                let structure = variant.structure_levels(kind.draw_m, &release.model_hashes)?;
                 if let Some(solid) = variant.solid {
                     let parts = solid
                         .groups
@@ -508,45 +553,28 @@ impl Props {
                         }),
                     );
                 }
-                if !variant.lods.is_empty() {
-                    let mut levels = Vec::new();
-                    let mut last = 0.;
-                    for level in &variant.lods {
-                        if level.until_m <= last || level.until_m > kind.draw_m {
-                            return Err(format!("invalid distance levels for {}", variant.name).into());
-                        }
-                        last = level.until_m;
-                        if let Some(hash) = release.model_hashes.get(&format!("models/structures/{}", level.file)) {
-                            levels.push((level.until_m, object(hash, "glb")));
-                        }
-                    }
-                    // As for trees, the hosted index omits unplaced variants.
-                    if !levels.is_empty() {
-                        if levels.len() != variant.lods.len()
-                            || variant.colliders.is_empty() != variant.bounds_m.is_some()
-                        {
-                            return Err(format!("incomplete structure {}", variant.name).into());
-                        }
-                        out.insert(
-                            (kind.index, variant.index, 0),
-                            Source::Structure(levels, variant.bounds_m.unwrap_or_default(), variant.colliders),
-                        );
-                    }
+                if let Some(levels) = structure {
+                    out.insert(
+                        (kind.index, variant.index, 0),
+                        Source::Structure(levels, variant.bounds_m.unwrap_or_default(), variant.colliders),
+                    );
                 }
-                if crate::touch::fingers() {
-                    let models = variant.models.iter().enumerate();
-                    let published =
-                        models.filter(|(_, m)| release.model_hashes.contains_key(&format!("trees/{}", m.file)));
-                    if let Some(i) = middle(published.map(|(i, m)| (i, m.height_m)).collect()) {
-                        one_size.insert((kind.index, variant.index), i);
-                    }
-                }
+                let sizes = variant.models.iter().enumerate().filter(|(_, m)| {
+                    m.bytes <= MODEL_BYTES && release.model_hashes.contains_key(&format!("trees/{}", m.file))
+                });
+                let typical = middle(sizes.map(|(i, m)| (i, m.height_m)).collect());
                 for (i, model) in variant.models.into_iter().enumerate() {
                     // A release publishes only the models it places; placing another is reported below.
                     let Some(hash) = release.model_hashes.get(&format!("trees/{}", model.file)).cloned() else {
                         continue;
                     };
-                    if model.file.starts_with(GENERIC) && !show_unknown {
+                    let fits = affordable(&model.file, model.bytes);
+                    if let Some(size) = typical
+                        && (crate::touch::fingers() || !fits)
+                    {
+                        one_size.insert((kind.index, variant.index, i), size);
+                    }
+                    if fits && model.file.starts_with(GENERIC) && !show_unknown {
                         generic.push((kind.index, variant.index, i));
                     }
                     let known = !model.file.starts_with("unknown/");
@@ -554,7 +582,7 @@ impl Props {
                     out.insert(
                         (kind.index, variant.index, i),
                         Source::Tree {
-                            file: object(&hash, "glb"),
+                            file: fits.then(|| object(&hash, "glb")),
                             asked: false,
                             bark: meshes.reserve_handle(),
                             stem: meshes.reserve_handle(),
@@ -614,7 +642,7 @@ impl Props {
         if !known && !self.3.is_empty() {
             key = self.3[heading % self.3.len()];
         }
-        if let Some(one) = self.6.get(&(key.0, key.1)) {
+        if let Some(one) = self.6.get(&key) {
             key.2 = *one;
         }
         (key, wanted / height(key).expect("a tree file gives a tree").0)
@@ -675,12 +703,16 @@ impl Props {
             };
             let collision = match source {
                 Source::Structure(levels, bounds, boxes) => {
-                    commands.spawn((
-                        crate::structures::Instance::new(levels, *bounds, farther),
-                        place,
-                        Visibility::default(),
-                        ChildOf(visual),
-                    ));
+                    if levels.is_empty() {
+                        commands.trigger(crate::IncompleteScene);
+                    } else {
+                        commands.spawn((
+                            crate::structures::Instance::new(levels, *bounds, farther),
+                            place,
+                            Visibility::default(),
+                            ChildOf(visual),
+                        ));
+                    }
                     if tile.id.level == FINEST {
                         for shape in boxes {
                             let (collider, centre) = shape.collider(scale);
@@ -700,7 +732,13 @@ impl Props {
                     &model.collision
                 }
                 Source::Tree {
-                    file,
+                    file: None, collision, ..
+                } => {
+                    commands.trigger(crate::IncompleteScene);
+                    collision
+                }
+                Source::Tree {
+                    file: Some(file),
                     asked,
                     bark,
                     stem,
@@ -788,6 +826,36 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn oversize_levels_never_enter_the_load_or_retry_queue() {
+        let limit = 10 * 1024 * 1024;
+        let tower: Variant = serde_json::from_value(json!({
+            "index": 0, "name": "tower", "bounds_m": [[0,0,0],[1,1,1]],
+            "lods": [
+                {"file":"near.glb","until_m":40,"bytes":limit + 1},
+                {"file":"middle.glb","until_m":200,"bytes":limit},
+                {"file":"far.glb","until_m":500,"bytes":limit + 2},
+                {"file":"horizon.glb","until_m":2000,"bytes":500}
+            ]
+        }))
+        .unwrap();
+        let mut hashes = HashMap::default();
+        assert!(tower.structure_levels(2000., &hashes).unwrap().is_none());
+        for level in &tower.lods {
+            hashes.insert(
+                format!("models/structures/{}", level.file),
+                level.file.trim_end_matches(".glb").to_owned(),
+            );
+        }
+        let levels = tower.structure_levels(2000., &hashes).unwrap().unwrap();
+        assert_eq!(
+            levels,
+            [(200., object("middle", "glb")), (2000., object("horizon", "glb"))]
+        );
+        hashes.remove("models/structures/near.glb");
+        assert!(tower.structure_levels(2000., &hashes).is_err());
+    }
+
+    #[test]
     fn distant_wood_reaches_a_high_offset_crown_and_keeps_its_foot() {
         let crown = Mesh::new(PrimitiveTopology::TriangleList, DRAWN).with_inserted_attribute(
             Mesh::ATTRIBUTE_POSITION,
@@ -873,7 +941,7 @@ mod tests {
         props.3 = vec![(16, 1, 0), (16, 1, 2)];
         assert_eq!(props.shown((16, 1, 2), 0), ((16, 1, 2), 1.0));
         assert_eq!(props.shown((16, 2, 0), 3), ((16, 1, 2), 0.4));
-        props.6.insert((16, 1), 1);
+        props.6.insert((16, 1, 2), 1);
         assert_eq!(props.shown((16, 1, 2), 0), ((16, 1, 1), 2.0));
         assert_eq!(props.shown((16, 2, 0), 3), ((16, 1, 1), 0.8));
     }
@@ -940,10 +1008,9 @@ mod tests {
         crate::mips::glb(json, buffer).unwrap()
     }
 
-    #[test]
-    fn a_tree_arrives_whole_with_leaves_cut_out_and_smaller_textures() {
+    fn model_app(path: &str, bytes: Vec<u8>) -> App {
         let dir = Dir::default();
-        dir.insert_asset("tree.glb".as_ref(), tree_file());
+        dir.insert_asset(path.as_ref(), bytes);
         let mut app = App::new();
         app.register_asset_source(
             AssetSourceId::Default,
@@ -970,6 +1037,51 @@ mod tests {
         app.finish();
         app.cleanup();
 
+        app
+    }
+
+    #[test]
+    fn a_structure_waits_for_every_mesh_in_the_upload_queue() {
+        // Use the same two surfaces in one structure mesh, one primitive per material.
+        let bytes = tree_file();
+        let crate::tile::Glb { mut json, bin } = crate::tile::Glb::open(&bytes).unwrap();
+        let mut second = json["meshes"].as_array_mut().unwrap().pop().unwrap();
+        json["meshes"][0]["primitives"]
+            .as_array_mut()
+            .unwrap()
+            .push(second["primitives"][0].take());
+        json["nodes"].as_array_mut().unwrap().pop();
+        json["scenes"][0]["nodes"] = json!([0]);
+        let mut app = model_app("arch.glb", crate::mips::glb(json, bin.to_vec()).unwrap());
+        app.init_resource::<crate::upload::Submitted>()
+            .add_systems(Update, crate::structures::select);
+        app.world_mut().spawn((Camera3d::default(), Transform::default()));
+        let level = crate::structures::Instance::new(&[(100., "arch.glb".to_owned())], default(), 1.);
+        let arch = app.world_mut().spawn((level, Transform::default())).id();
+        let loaded = |app: &App| app.world().resource::<Assets<GltfMesh>>().iter().next().is_some();
+        for _ in 0..500 {
+            app.update();
+            if loaded(&app) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let (_, mesh) = app.world().resource::<Assets<GltfMesh>>().iter().next().unwrap();
+        let ids = mesh.primitives.iter().map(|p| p.mesh.id()).collect::<Vec<_>>();
+        assert_eq!(ids.len(), 2);
+        for (i, id) in ids.into_iter().enumerate() {
+            app.world_mut()
+                .resource_mut::<crate::upload::Submitted>()
+                .meshes
+                .insert(id);
+            app.update();
+            assert_eq!(app.world().get::<Children>(arch).is_some(), i == 1);
+        }
+    }
+
+    #[test]
+    fn a_tree_arrives_whole_with_leaves_cut_out_and_smaller_textures() {
+        let mut app = model_app("tree.glb", tree_file());
         let handle = app.world().resource::<AssetServer>().load("tree.glb");
         let meshes = app.world().resource::<Assets<Mesh>>();
         let (bark, stem, crowns) = (
@@ -988,7 +1100,7 @@ mod tests {
             }),
         ];
         let tree = Source::Tree {
-            file: "tree.glb".into(),
+            file: Some("tree.glb".into()),
             asked: true,
             bark: bark.clone(),
             stem: stem.clone(),

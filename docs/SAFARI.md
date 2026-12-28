@@ -196,6 +196,9 @@ physical footprint. Measure the margin on the device.
   queue and idle workers are outside this reservation. Models and pictures
   have separate limits from before download through preparation so models
   waiting for the opening cannot block the ground.
+- On both web and Mac, the player checks the catalogue before fetching a
+  [model](STRUCTURE_MODELS.md). It reports files over 10 MiB and skips
+  them. The next affordable level covers the missing close-up range.
 - The player drops the Rust input as soon as it has made the worker's copy.
   A cancelled request releases its queue entry, or keeps its reservation until
   a worker already running has finished. A tile left behind still counts
@@ -246,6 +249,9 @@ Waiting bytes count toward the resident budget. While a whole frame's worth
 is waiting, further worker results stay outside the main heap under the worker
 budget. A tile waits for its meshes before it stands. Street paint waits for
 all its maps and the atlas before the tile can replace its parent.
+A structure keeps its current level until every mesh of the replacement
+has been submitted. A loaded GLB can still have meshes in the queue for
+several frames. Showing it early can leave parts permanently invisible.
 
 Keep the 4 MiB blocks. Give vertex or index data of at least 512 KiB its
 own buffer so a departing mesh leaves no large hole. Bevy checks the padded

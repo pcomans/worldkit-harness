@@ -88,7 +88,6 @@ def landmark(library, palette, swatches, name, source):
         info = write_glb(library / f"{name}-{i}.glb", objs, swatch_textures(swatches_used, swatches), move, palette)
         if info["triangles"] != level["triangles"]:
             raise SystemExit(f"{name}: level {i} has {info['triangles']} triangles, levels.json says {level['triangles']}")
-        print(name, i, info["triangles"], info["bytes"], flush=True)
         lods.append({"until_m": level["until_m"] or HORIZON_M} | info)
     whole = np.array(extents)
     low, high = whole[:, 0].min(0), whole[:, 1].max(0)
