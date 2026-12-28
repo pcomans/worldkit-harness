@@ -4,8 +4,9 @@ import test from "node:test";
 
 import { deckWays } from "../pipeline/lib/decks.mjs";
 import { rectangle } from "../pipeline/lib/geometry.mjs";
+import { hidesGround, wallDistance } from "../pipeline/lib/ground-at-buildings.mjs";
 import { findStructures } from "../pipeline/lib/structures.mjs";
-import { STEEP_M, findUnmappedWalls, steepSpots, steepSquares, takenByMap } from "../pipeline/lib/unmapped-walls.mjs";
+import { FACES, STEEP_M, findUnmappedWalls, steepSpots, steepSquares, takenByMap } from "../pipeline/lib/unmapped-walls.mjs";
 
 const RECT = [0, 0, 60, 40];
 /** What the laser hit of some ground, every 40 cm; ground(x, y): its height, or null where nothing came back. */
@@ -16,7 +17,8 @@ function hitsOf(ground) {
 }
 /** The survey's grid between those hits: a step smeared over 2 m; nothing known is water, at 0. */
 const smeared = (ground) => (x, y) => [-1, -0.5, 0, 0.5, 1].flatMap((a) => [-1, -0.5, 0, 0.5, 1].map((b) => ground(x + a, y + b) ?? 0)).reduce((sum, z) => sum + z, 0) / 25;
-const find = (ground, features = [], pieces = []) => findUnmappedWalls({ spots: steepSpots([RECT], smeared(ground)), heightAt: smeared(ground), hits: hitsOf(ground), taken: takenByMap(features, deckWays(features, findStructures(features)), pieces) });
+const find = (ground, features = [], pieces = [], grid = smeared(ground)) => findUnmappedWalls({ spots: steepSpots([RECT], grid), heightAt: grid, hits: hitsOf(ground), all: hitsOf(ground),
+  toBuilding: wallDistance(features.filter(hidesGround).map((f) => f.area), FACES.run_on_m), taken: takenByMap(features, deckWays(features, findStructures(features)), pieces) });
 const metres = ({ walls }) => walls.reduce((sum, w) => sum + w.found.length_m, 0);
 /** A terrace 5 m over the yard south of it, from x = 5 to 55, its slope beside it gentle. */
 const terrace = (x, y) => (y > 20 && x > 5 && x < 55 ? 8 : 3 + 0.05 * x);
@@ -36,11 +38,11 @@ test("where level ground stands over level ground with nothing between, there is
 });
 
 test("a wall that goes round is cut at fixed squares, end to end", () => {
-  const pit = (x, y) => (x > 12 && x < 48 && y > 9 && y < 31 ? 2 : 7), { walls } = find(pit);
+  const pit = (x, y) => (x > 12 && x < 48 && y > 9 && y < 27 ? 2 : 7), { walls } = find(pit);
   assert.equal(walls.length, 2);
   const [starts, ends] = [walls.map((w) => String(w.line[0])).sort(), walls.map((w) => String(w.line.at(-1))).sort()];
   assert.deepEqual(starts, ends);
-  assert.ok(Math.abs(metres({ walls }) - 116) < 6, `${metres({ walls })} m round`);
+  assert.ok(Math.abs(metres({ walls }) - 108) < 6, `${metres({ walls })} m round`);
 });
 
 test("what is no wall is left as it is, and why is said", () => {
@@ -61,9 +63,38 @@ test("what is no wall is left as it is, and why is said", () => {
   }
 });
 
+test("a wall runs straight on to a building where no hit on the way speaks against it", () => {
+  const house = (west, south = 5) => mapped({ building: "yes" }, { area: rectangle(west, south, 58, 35) }), step = (y) => (y > 20.3 ? 8 : 3), LAST = 45.8;
+  const east = (ground, features = [house(49)]) => { const { walls } = find(ground, features, [], smeared((x, y) => step(y))); return { x: Math.max(...walls.flatMap((w) => w.line.map((p) => p[0]))), on: walls.reduce((sum, w) => sum + w.found.run_on_m, 0) }; };
+  const unseen = (x, y) => (x > LAST ? null : step(y));
+  for (const [west, features] of [[49, []], [50, []], [49, [mapped({ highway: "footway" }, { line: [[0, 17], [60, 17]] })]]]) {
+    const { x, on } = east(unseen, [house(west), ...features]);
+    assert.ok(Math.abs(x - west) < 0.05 && on > 0.5 && on < 2.5, `ends at ${x}, ran on ${on}`);
+  }
+  const short = {
+    "no building there": [unseen, []],
+    "the building lies too far on": [unseen, [house(50.5)]],
+    "it passes the building's corner": [unseen, [house(48.2, 21.5)]],
+    "a path along the house": [unseen, [house(49), mapped({ highway: "footway" }, { line: [[48.5, 0], [48.5, 40]] })]],
+    "a passage between the wall and the house": [(x, y) => (x > LAST ? 3 : step(y))],
+    "a terrace that goes on before the house": [(x, y) => (x > LAST ? 8 : step(y))],
+  };
+  for (const [why, given] of Object.entries(short)) { const { x, on } = east(...given); assert.ok(x < 48.6 && on === 0, `${why}: ends at ${x}, ran on ${on}`); }
+});
+
+test("the floor inside a house says nothing about a wall that meets it at an angle", () => {
+  // The terrace is level with the floor; the wall runs north-east, its upper ground to the north-west.
+  const house = mapped({ building: "yes" }, { area: rectangle(48, -5, 65, 45) }), step = (x, y) => (y > x - 20.3 ? 8 : 3);
+  for (const floor of [null, 3, 8]) {
+    const { walls } = find((x, y) => (x > 48 ? floor : x > 46.2 ? null : step(x, y)), [house], [], smeared(step));
+    const x = Math.max(...walls.flatMap((w) => w.line.map((p) => p[0])));
+    assert.ok(Math.abs(x - 48) < 0.05, `floor ${floor}: ends at ${x}`);
+  }
+});
+
 test("where the survey has no height, a spot is left as it is, and that is said", () => {
   const ground = (x, y) => (y > 20 ? 8 : 3), heightAt = smeared(ground), holed = (x, y) => (Math.abs(x - 30) < 0.3 ? null : heightAt(x, y));
-  const { walls, left } = findUnmappedWalls({ spots: steepSpots([RECT], heightAt), heightAt: holed, hits: hitsOf(ground), taken: () => false });
+  const { walls, left } = findUnmappedWalls({ spots: steepSpots([RECT], heightAt), heightAt: holed, hits: hitsOf(ground), all: hitsOf(ground), taken: () => false, toBuilding: () => Infinity });
   assert.ok(left["no survey"] > 0);
   assert.ok(walls.length > 1 && walls.every(({ line }) => line.every(([x]) => Math.abs(x - 30) > 0.3)));
 });

@@ -125,18 +125,31 @@ wells went with it, in a building, or in a vehicle road, which gets
 [its own wall at its edge](STRUCTURES.md#a-wall-beside-a-road). None stands across a
 path or a flight of steps; along one it does, since a path's width is a guess.
 
+**A wall runs on to the building it heads for.** Beside a building the laser hits
+too little to tell two levels by, so a wall would end a metre or two short of
+it, and the ground above would run out through the gap as a bank against the
+building. A wall with a building straight ahead, at most 2.5 m from its end, goes
+on to it, unless
+
+- the laser hit low ground there on the wall's upper side: a passage;
+- or high ground on its lower side: the terrace goes on, another way;
+- or the map has something there: another wall, a path across, a road, water.
+
+`todo.json` says how much of a wall is that (`run_on_m`): it was not seen.
+A wall that ends beside a building without heading for it stays as it ends.
+
 A building's own deck is not the ground beside it, so its hits are left out
 first ([the survey beside a building](GRADING.md)). Walls are only
 looked for in a graded build (`--grade`) of a place with a fetched point cloud.
 The log says when they are not.
 
 **The step is measured, the wall is invented.** Each is listed in `todo.json`
-(`unmapped_walls`: where, its height and length, `invented`), and its key is
+(`unmapped_walls`: where, its height and length, how much of that is `run_on_m`, `invented`), and its key is
 negative (`w-123`), as OSM numbers what is not in the map.
 
 **Blocks agree.** A spot is judged by what lies round it. The spots lie half a
 metre apart at the same places in every block, and a line is cut at the borders
-of fixed squares of 32 m, inside which its bends are chosen. All of it, the fit
+of fixed squares of 30 m, inside which its bends are chosen. All of it, the fit
 included, looks less than the 150 m a block sees past what it draws
 ([building in blocks](WORLD.md)).
 

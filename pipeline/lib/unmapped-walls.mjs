@@ -25,6 +25,8 @@ export const FACES = Object.freeze({
   length_m: 3,
   // The map's own walls, piers and bridges, and hand-made pieces, explain a step this near them.
   explained_m: 3,
+  // A face runs straight on to a building this near its end, if no hit there speaks against it.
+  run_on_m: 2.5,
 });
 // Spots half a metre apart, at the same places in every block.
 const GRID_M = 0.5;
@@ -36,8 +38,12 @@ const SMEARED = 0.7;
 const ACROSS = 0.6;
 // How far off its traced run a line may be drawn.
 const STRAIGHT_M = 0.3;
+// The way a face runs on is that of its last metres.
+const TOWARD_M = 2;
+// A line this near a building is at it.
+const TOUCHES_M = 0.02;
 // A line is cut at the borders of squares this many spots a side: its bends are chosen inside one alone.
-const SQUARE = 64;
+const SQUARE = 60;
 // The squares hits are asked for by.
 export const STEEP_M = 4;
 // Squares lie this many each way of the place's middle, at most.
@@ -172,18 +178,44 @@ function runsOf(segments) {
 }
 
 /**
+ * Where a face that ends near a building meets it, or null. Beside a building the laser hits too little to
+ * part the ground into two levels, so a face is lost on its last metres, and the ground above runs out through
+ * the gap. points: the face's, from that end; onLeft: whether the upper ground is on the left of the way on;
+ * middle: the height between its levels; toBuilding: wallDistance(); all: every ground hit, seen: their index;
+ * taken: takenByMap(). What was hit inside the building, its floor, says nothing.
+ */
+function meetsBuilding({ points, onLeft, middle }, { toBuilding, all, seen, taken }) {
+  const [x, y] = points[0], back = points.find((p) => Math.hypot(p[0] - x, p[1] - y) >= TOWARD_M);
+  if (!back) return null;
+  const size = Math.hypot(x - back[0], y - back[1]), way = [(x - back[0]) / size, (y - back[1]) / size], at = (metres) => [x + metres * way[0], y + metres * way[1]];
+  let metres = 0;
+  for (let more; (more = toBuilding(...at(metres))) > TOUCHES_M;) if ((metres += more) > FACES.run_on_m) return null;
+  if (metres <= TOUCHES_M) return null;
+  for (let m = 0; m < metres; m += GRID_M) if (taken(...at(m), [-way[1], way[0]])) return null;
+  // Low ground on the upper side is a passage, high ground on the lower side a terrace that goes on.
+  let against = false;
+  seen.near(...at(metres / 2), metres / 2 + FACES.apart_m, (k) => {
+    const [a, b] = [all[3 * k] - x, all[3 * k + 1] - y], along = a * way[0] + b * way[1], beside = b * way[0] - a * way[1];
+    if (along > 0 && along < metres && Math.abs(beside) > STRAIGHT_M && Math.abs(beside) < FACES.apart_m && (beside > 0 === onLeft) !== (all[3 * k + 2] > middle)
+      && toBuilding(all[3 * k], all[3 * k + 1]) > 0) against = true;
+  });
+  return against ? null : at(metres).map(round3);
+}
+
+/**
  * The faces at some steep spots (steepSpots()):
  * { walls: [{ source_key, tags, line, area, point, found: { height_m, length_m } }], left: { why: spots } }.
  * heightAt(x, y): the survey's grid, corrected; hits: where its laser hit open ground
- * ([x, y, z, ...]); taken: takenByMap().
+ * ([x, y, z, ...]), and all it hit, a building's own deck too; taken: takenByMap(); toBuilding: wallDistance().
+ * found.run_on_m: how much of the length was not seen, but runs on to a building.
  * A spot is judged by what lies round it, and a line is cut at the borders of
  * fixed squares: two blocks that hold a square and what is near it find the same.
  */
-export function findUnmappedWalls({ spots: steep, heightAt, hits, taken }) {
+export function findUnmappedWalls({ spots: steep, heightAt, hits, all, taken, toBuilding }) {
   // Along a line through its square and as far as tells its length, round its last spot, to what tells whose
-  // a hit there is; and from the line to the ground its fit shapes, and blends (transfer/observe.py).
-  reach(Math.hypot(SQUARE, SQUARE) * GRID_M + FACES.length_m + FACES.round_m + AT_BUILDINGS_REACH_M + FIT_M, "a wall the map lacks");
-  const index = hitIndex(hits, Array.from({ length: hits.length / 3 }, (_, k) => k)), left = {}, spots = new Map();
+  // a hit there is; on to a building; and from the line to the ground its fit shapes, and blends (transfer/observe.py).
+  reach(Math.hypot(SQUARE, SQUARE) * GRID_M + FACES.length_m + FACES.round_m + FACES.run_on_m + AT_BUILDINGS_REACH_M + FIT_M, "a wall the map lacks");
+  const [index, seen] = [hits, all].map((some) => hitIndex(some, Array.from({ length: some.length / 3 }, (_, k) => k))), left = {}, spots = new Map();
   for (let k = 0; k < steep.length; k += 2) {
     const [i, j] = [steep[k], steep[k + 1]];
     if (spots.has(key(i, j))) continue;
@@ -191,7 +223,7 @@ export function findUnmappedWalls({ spots: steep, heightAt, hits, taken }) {
     let face = taken(x, y) ? { left: "mapped" } : height == null ? { left: "no survey" } : faceAt(x, y, index, hits);
     if (!face.left && taken(x, y, face.uphill)) face = { left: "mapped" };
     if (face.left) left[face.left] = (left[face.left] ?? 0) + 1;
-    spots.set(key(i, j), face.left ? null : { i, j, over: height - face.middle, step: face.step });
+    spots.set(key(i, j), face.left ? null : { i, j, over: height - face.middle, middle: face.middle, step: face.step });
   }
   const segments = [];
   for (const spot of spots.values()) {
@@ -208,18 +240,24 @@ export function findUnmappedWalls({ spots: steep, heightAt, hits, taken }) {
     if (crossed.length !== 2) continue;
     // The upper ground on its left, as the map draws a retaining wall.
     const [from, to] = crossed[0].falls ? crossed : crossed.toReversed();
-    segments.push({ from: from.id, to: to.id, line: [from.at, to.at], square: (Math.floor(i / SQUARE) + HALF) * 2 * HALF + Math.floor(j / SQUARE) + HALF, place: (i - Math.floor(i / SQUARE) * SQUARE) * SQUARE + j - Math.floor(j / SQUARE) * SQUARE, step: spot.step });
+    segments.push({ from: from.id, to: to.id, line: [from.at, to.at], square: (Math.floor(i / SQUARE) + HALF) * 2 * HALF + Math.floor(j / SQUARE) + HALF, place: (i - Math.floor(i / SQUARE) * SQUARE) * SQUARE + j - Math.floor(j / SQUARE) * SQUARE, step: spot.step, middle: spot.middle });
   }
   const length = (line) => line.slice(1).reduce((sum, p, k) => sum + Math.hypot(p[0] - line[k][0], p[1] - line[k][1]), 0), walls = [];
   for (const run of runsOf(segments)) {
-    if (length([run[0].line[0], ...run.map((s) => s.line[1])]) < FACES.length_m) { left.short = (left.short ?? 0) + run.length; continue; }
+    const points = [run[0].line[0], ...run.map((s) => s.line[1])], round = run[0].from === run.at(-1).to;
+    if (length(points) < FACES.length_m) { left.short = (left.short ?? 0) + run.length; continue; }
+    const [before, after] = round ? [] : [{ points, onLeft: false, middle: run[0].middle }, { points: points.toReversed(), onLeft: true, middle: run.at(-1).middle }]
+      .map((end) => meetsBuilding(end, { toBuilding, all, seen, taken }));
     for (let k = 0, from = 0; k < run.length; k += 1) {
       if (run[k + 1]?.square === run[k].square) continue;
       const part = run.slice(from, k + 1), line = straightened([part[0].line[0], ...part.map((s) => s.line[1])].filter((p, m, all) => !m || String(p) !== String(all[m - 1])));
+      const measured_m = length(line);
+      if (from === 0 && before) line.unshift(before);
+      if (k === run.length - 1 && after) line.push(after);
       from = k + 1;
       // Named by where it starts, below zero: OSM's own ids for what is not in the map.
       if (line.length > 1) walls.push({ source_key: `w-${part[0].square * SQUARE ** 2 + part[0].place}`, tags: { barrier: "retaining_wall" }, line, area: null, point: null,
-        found: { height_m: round3(part.map((s) => s.step).sort((a, b) => a - b)[part.length >> 1]), length_m: round3(length(line)) } });
+        found: { height_m: round3(part.map((s) => s.step).sort((a, b) => a - b)[part.length >> 1]), length_m: round3(length(line)), run_on_m: round3(length(line) - measured_m) } });
     }
   }
   return { walls: walls.sort((a, b) => Number(b.source_key.slice(1)) - Number(a.source_key.slice(1))), left };

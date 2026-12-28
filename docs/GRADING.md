@@ -646,13 +646,13 @@ ground beyond: the floor of a light well, which went with the building. (A sunke
 too, and the lowest ground against an uphill wall on a slope of over about a third.) The site is then drawn again between the heights at its
 walls, one a metre, each from the ground hits within 8 m, the nearest first. Hits behind a building of
 today, as seen from that wall, are left out. The heights count by the inverse square of their distance,
-less from 60 m on and not at all from 98 m, so the ground runs from side to side without a step. Up to 8 m before
+less from 80 m on and not at all from 92 m, so the ground runs from side to side without a step. Up to 8 m before
 its walls, where no ground was hit within 1 m, the grid still climbs to the old building:
 there the ground runs from the nearest hit to what is drawn at the wall. Last, all that
 is drawn settles into the ground round it over a few metres, so no seam shows at the old outline. It goes as far as 2 m
 under a building that stands against it. How the site lies today is not known, so
 this ground is a guess without the old building in it: the build lists each
-(`todo.json`, `gone_buildings`, `invented`). What lies 98 m or more from every such height stays as
+(`todo.json`, `gone_buildings`, `invented`). What lies 92 m or more from every such height stays as
 surveyed, and is counted there (`pixels_left`). A site already bare when it was
 surveyed keeps its ground. A building gone since that the map does not mention
 stays in the ground. So does one more than 150 m long, which two blocks could

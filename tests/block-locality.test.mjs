@@ -14,7 +14,7 @@ import { blockCells } from "../pipeline/lib/place-cells.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
 import { createPlanLattice, lineLat, lineLon } from "../pipeline/lib/quad-grid.mjs";
 import { REACH_M, aboutBlock, within } from "../pipeline/lib/reach.mjs";
-import { findUnmappedWalls, steepSpots } from "../pipeline/lib/unmapped-walls.mjs";
+import { FACES, findUnmappedWalls, steepSpots } from "../pipeline/lib/unmapped-walls.mjs";
 
 // The border is x = 0: a made-up row of ten cells, two blocks and what each holds of the other.
 const [X, Y] = [54616, 46490];
@@ -137,22 +137,24 @@ test("a block asks about what is near its cells and near the whole of a road or 
 });
 
 test("both blocks find the same walls the map lacks near their border, however far each goes on", () => {
-  let seed = 7, near = 0;
+  let seed = 7, near = 0, runOn = 0;
   const random = (low, high) => low + (high - low) * ((seed = (seed * 48271) % 2147483647) / 2147483647);
   for (let round = 0; round < 2; round += 1) {
     // One long step that winds past where both blocks end; its height, and whether it is a face or a bank, change every so often.
     const bends = Array.from({ length: 200 }, () => random(12, 28)), kinds = Array.from({ length: 120 }, () => ({ rise: random(1, 6), wide: random(0, 1) < 0.7 ? 0 : random(1, 5) }));
     const foot = (x) => { const u = x / 20 + 100, k = Math.floor(u); return bends[k] + (u - k) * (bends[k + 1] - bends[k]); };
     const ground = (x, y, smear = 0) => { const { rise, wide } = kinds[Math.floor(x / 30 + 60)]; return Math.abs(x) > EAST.from * -1 + 80 ? 3 : 3 + rise * Math.max(0, Math.min(1, (y - foot(x) + smear / 2) / (wide + smear || 1e-9))); };
-    const hits = [];
-    for (let x = WEST.from; x < EAST.to; x += 1) for (let y = 2; y < 38; y += 1) { const [a, b] = [x + random(-0.2, 0.2), y + random(-0.2, 0.2)]; hits.push([a, b, ground(a, b)]); }
+    const hits = [], toHouse = (x) => Math.abs(x - 30 * Math.round(x / 30)) - 1; // a narrow house wherever that changes, and no hits beside it
+    for (let x = WEST.from; x < EAST.to; x += 1) for (let y = 2; y < 38; y += 1) { const [a, b] = [x + random(-0.2, 0.2), y + random(-0.2, 0.2)]; if (toHouse(a) > 1) hits.push([a, b, ground(a, b)]); }
     const heightAt = (x, y) => ground(x, y, 2);
     const [west, east] = both((held) => findUnmappedWalls({
       spots: steepSpots([WEST, EAST].filter(({ from, to }) => held([from]) && held([to - 1])).map(({ from, to }) => [from, 5, to, 35]), heightAt),
-      heightAt, hits: Float32Array.from(hits.filter(held).flat()), taken: () => false,
+      heightAt, hits: Float32Array.from(hits.filter(held).flat()), all: Float32Array.from(hits.filter(held).flat()),
+      taken: (x) => toHouse(x) <= 0, toBuilding: (x) => (toHouse(x) > FACES.run_on_m ? Infinity : toHouse(x)),
     }).walls.filter(({ line }) => line.some(([x]) => x > -TILE - 60 && x < TILE + 60)).map(({ source_key, line, found }) => ({ source_key, line, found })));
     assert.deepEqual(west, east);
     near += west.length;
+    runOn += west.filter((w) => w.found.run_on_m > 0).length;
   }
-  assert.ok(near > 8, `${near} lines near the border`);
+  assert.ok(near > 8 && runOn > 4, `${near} lines near the border, ${runOn} run on to a house`);
 });
