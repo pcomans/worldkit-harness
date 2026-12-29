@@ -18,7 +18,24 @@ pub(super) enum Plan {
 
 impl Tenant {
     pub(super) fn order_counter(&self) -> bool {
-        self.family == "restaurant" && self.stock.iter().any(|s| s == "orders")
+        matches!(self.family.as_str(), "restaurant" | "cafe" | "bakery") && self.stock.iter().any(|s| s == "orders")
+    }
+
+    fn cup(&self) -> &'static str {
+        match self.stock[0].as_str() {
+            "bubble_tea" | "juice" => "roomColdCup",
+            "scoops" => "roomTumbler",
+            _ => "roomCup",
+        }
+    }
+
+    pub(super) fn cafe_prep(&self) -> &'static str {
+        match self.stock[0].as_str() {
+            "tea" | "bubble_tea" => "roomInfuser",
+            "juice" => "stock-juice",
+            "scoops" => "roomDip",
+            _ => "roomEspresso",
+        }
     }
 
     pub(super) fn plan(&self) -> Option<Plan> {
@@ -30,7 +47,7 @@ impl Tenant {
         }
         Some(match self.family.as_str() {
             "bar" if self.bottle_shop() => Plan::Retail,
-            "restaurant" if self.order_counter() => Plan::Dining,
+            _ if self.order_counter() => Plan::Dining,
             "restaurant" | "cafe" | "bar"
                 if !self.stock.iter().any(|s| s == "pickup")
                     && !matches!(
@@ -139,7 +156,7 @@ pub(super) struct Room {
     left: f32,
     width: f32,
     pub(super) floor: f32,
-    height: f32,
+    pub(super) height: f32,
     depth: f32,
 }
 
@@ -317,25 +334,59 @@ impl Wall<'_, '_> {
         // the spine of even a narrow shop is kept free for the queue.
         let short = if to_right { left } else { right };
         let long = if to_right { right } else { left };
+        let cafe = t.family != "restaurant";
+        let ice = cafe && t.stock[0] == "scoops";
         let register = if seated {
-            door.clamp(left + 0.74, right - 0.74)
+            // In a wide café, draw the queue away from the door. The ice
+            // cream line runs along the glass cases towards the till.
+            let slide = if cafe {
+                ((long - door).abs() - 5.).clamp(0., 8.) * 0.28
+            } else {
+                0.
+            };
+            (door + dir * slide).clamp(left + 0.74, right - 0.74)
         } else {
             short + dir * (width * 0.228).clamp(1.97, 3.17)
         };
-        let counter = 2.055 - depth;
-        let case = match t.stock[0].as_str() {
-            "sandwich" | "pastries" | "pizza" => true,
-            "indian" | "orders" | "brunch" => seed % 3 != 0,
-            _ => false,
-        };
+        let counter = if ice {
+            2.55 + (depth - 4.4).clamp(0., 0.7)
+        } else if cafe {
+            2.55
+        } else {
+            2.055
+        } - depth;
+        let case = cafe
+            || match t.stock[0].as_str() {
+                "sandwich" | "pastries" | "pizza" => true,
+                "indian" | "orders" | "brunch" => seed % 3 != 0,
+                _ => false,
+            };
         self.part("stock-orders", [register, floor, counter], [1.; 3]);
-        let (unit, offset) = if case {
+        let (unit, offset) = if ice {
+            ("roomDip", 1.203)
+        } else if case {
             ("roomCase", 1.203)
         } else {
             ("roomCooler", 0.979)
         };
         let extension = if seated { dir } else { -dir };
-        self.part(unit, [register + extension * offset, floor, counter - 0.506], [1.; 3]);
+        let run = (register - if seated { long } else { short }).abs();
+        let units = if ice {
+            ((run - 1.45) / offset).floor().clamp(1., 3.) as usize
+        } else {
+            1
+        };
+        for index in 1..=units {
+            let x = register + extension * offset * index as f32;
+            self.part(unit, [x, floor, counter - 0.506], [1.; 3]);
+            if ice && index == units {
+                self.part(
+                    "roomCones",
+                    [x - 0.33 * extension, floor + 1.31, counter - 0.727],
+                    [1.; 3],
+                );
+            }
+        }
         self.part("roomMat", [door, floor, -0.838], [1.; 3]);
 
         // Hang the menu over the register. A single landscape and plain
@@ -349,10 +400,21 @@ impl Wall<'_, '_> {
                 "backCafe"
             } else if i == print {
                 if seated { "backLunch" } else { "backHearth" }
+            } else if cafe && i.abs_diff(menu) == 1 {
+                "backHearth"
+            } else if cafe && count >= 5 && i == count / 2 {
+                "backGallery"
             } else {
                 "backSlats"
             };
             self.rear_panel(r, back, i, step);
+        }
+        if cafe {
+            if self.level == 0 && depth > 4.06 {
+                self.wall_art(r, Plan::Dining, seed);
+            }
+            self.cafe_room(r, t, door, gap, register, counter);
+            return;
         }
         if !seated {
             let size = if case { 1.714 } else { 0.947 };
@@ -409,6 +471,108 @@ impl Wall<'_, '_> {
                     self.pendant(x, floor, z, height);
                 }
             }
+        }
+    }
+
+    // A continuous queue from the door to the till. The equipment is on
+    // the staff side, with a working aisle behind the glass case. The
+    // other end of the counter can serve online collection without seats.
+    fn cafe_room(&mut self, r: Room, t: &Tenant, door: f32, gap: f32, register: f32, counter: f32) {
+        let Room {
+            left,
+            width,
+            height,
+            floor,
+            depth,
+        } = r;
+        let right = left + width;
+        let seed = usize::from(t.seed);
+        let to_right = door < left + width * 0.5;
+        let dir = if to_right { 1. } else { -1. };
+        let long = if to_right { right } else { left };
+        let pickup = t.stock.iter().any(|s| s == "pickup");
+        let extension = if pickup { -dir } else { dir };
+        // Stock pieces use the glass as their datum. The loose furniture
+        // uses its centre. The two rows have the same front-to-back offset.
+        let key = t.cafe_prep();
+        if key != "roomDip" {
+            let z = 0.49 - depth + if key.starts_with("stock-") { 0.506 } else { 0. };
+            self.part(key, [register + extension * 0.73, floor, z], [1.; 3]);
+        }
+        let run = (long - door).abs() - gap;
+        if pickup {
+            if run >= 1.93 && width >= 5.25 {
+                self.part("roomHandoff", [long - dir * 0.96, floor, counter - 0.32], [1.; 3]);
+            }
+            if run > 1.03 && depth > 4.23 {
+                self.part("pottedSnake", [long - dir * 0.54, floor, -0.72], [1.; 3]);
+            }
+            return;
+        }
+        // Only the far end of the glass can have a ledge. On a short
+        // floor plan leave an extra aisle beyond the display case.
+        let mut edge = long;
+        let ice = key == "roomDip";
+        let reserve = if ice {
+            1.86
+        } else if depth < 4.38 {
+            1.86 + (register - door).abs()
+        } else {
+            0.
+        };
+        if run >= 1.93 + reserve {
+            let x = long - dir * 1.02;
+            self.part("roomLedge", [x, floor, -0.459], [1.; 3]);
+            for side in [-1., 1.] {
+                let slide = if side == dir { 0. } else { 0.043 * (seed % 3) as f32 };
+                self.loose("roomPerch", [x + side * 0.427, floor, -0.965 - slide], side * 0.24);
+            }
+            if self.level == 0 {
+                self.loose(t.cup(), [x + dir * 0.438, floor + 1.032, -0.514], dir * 0.72);
+                self.part("roomStraws", [x - dir * 0.588, floor + 1.032, -0.432], [1.; 3]);
+            }
+            self.pendant(x, floor, -0.617, height);
+            edge -= dir * 2.02;
+        }
+        // People choose flavours standing at the cabinet. Keep a clear
+        // approach and a return lane, with perches only at the far glass.
+        if ice {
+            let free = (long - register).abs();
+            if depth > 4.38 && free > 3.12 {
+                self.part("pottedPalm", [long - dir * 0.77, floor, 1.09 - depth], [1.; 3]);
+            }
+            if free > 7.5 {
+                self.part("pottedFig", [register + dir * 5.18, floor, 1.22 - depth], [1.; 3]);
+            }
+            if height >= 2.52 {
+                self.pendant(register + dir * 1.12, floor, counter + 0.03, height);
+            }
+            return;
+        }
+        let mut place_plant = width >= 7.2;
+        let bays = if to_right {
+            [(left, door - gap), (door + gap + reserve, edge)]
+        } else {
+            [(edge, door - gap - reserve), (door + gap, right)]
+        };
+        for (i, (a, b)) in bays.into_iter().enumerate() {
+            let cols = ((b - a) / 2.12).floor().clamp(0., 5.) as usize;
+            if cols == 0 && place_plant && b - a > 0.93 {
+                self.part("pottedSnake", [(a + b) * 0.5, floor, -0.78], [1.; 3]);
+                place_plant = false;
+            }
+            for j in 0..cols {
+                let x = a + (b - a) * (j as f32 + 0.5) / cols as f32;
+                let choice = seed / 7 + i + j;
+                let z = -1.01 - 0.047 * (choice % 3) as f32;
+                self.table(t, [x, floor, z], choice, self.level == 0);
+                if j % 2 == 0 {
+                    self.pendant(x, floor, z, height);
+                }
+            }
+        }
+        if place_plant && (long - register).abs() > 3.28 {
+            self.part("pottedFig", [long - dir * 0.71, floor, 1.27 - depth], [1.; 3]);
         }
     }
 
@@ -754,9 +918,9 @@ impl Wall<'_, '_> {
         }
     }
 
-    fn table(&mut self, t: &Tenant, [x, floor, z]: [f32; 3], choice: usize, detail: bool) {
+    pub(super) fn table(&mut self, t: &Tenant, [x, floor, z]: [f32; 3], choice: usize, detail: bool) {
         use std::f32::consts::FRAC_PI_2;
-        let cafe = t.family == "cafe";
+        let cafe = matches!(t.family.as_str(), "cafe" | "bakery");
         let bar = t.family == "bar";
         let drinks = t.drinks_counter();
         let booth = !drinks && !cafe && (choice % 3 == 0 || bar);
@@ -786,7 +950,7 @@ impl Wall<'_, '_> {
                 if cafe {
                     if side > 0. || choice % 3 == 0 {
                         self.loose(
-                            "roomCup",
+                            t.cup(),
                             [x + side * 0.198, top, z - 0.028 * jitter],
                             0.46 + jitter * 1.27,
                         );
@@ -803,7 +967,7 @@ impl Wall<'_, '_> {
         if self.level == 0 && (bar || (detail && t.stock[0] == "pasta" && choice % 2 == 0)) {
             self.loose("roomBottle", [x + 0.025, top, z - 0.202], 0.23 * choice as f32);
         }
-        if detail && !drinks && choice % 3 != 1 {
+        if detail && !drinks && t.stock[0] != "scoops" && choice % 3 != 1 {
             self.loose("roomPosy", [x - 0.022, top, z + 0.086], choice as f32 * 0.37);
         }
     }

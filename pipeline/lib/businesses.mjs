@@ -47,7 +47,8 @@ recipe("bar", "billiards bar1 bottles", "billiards pool snooker");
 recipe("cafe", "cafe0 cafe1 bakery1", "cafe");
 recipe("cafe", "espresso cafe1 pastries", "coffee coffee_shop espresso");
 recipe("cafe", "scoops pastries cafe1", "ice_cream frozen_yogurt gelato");
-recipe("cafe", "bubble_tea cafe1", "bubble_tea juice juice_bar");
+recipe("cafe", "bubble_tea cafe1", "bubble_tea boba");
+recipe("cafe", "juice cafe1", "juice juice_bar fruit_juice smoothie smoothies");
 recipe("cafe", "pastries cafe1 bakery0", "donut donuts cake pastry");
 recipe("cafe", "tea cafe1", "tea tea_house");
 recipe("bakery", "bakery0 pastries bakery1", "bakery bread");
@@ -325,7 +326,8 @@ const hints = [
   [/\b(?:donuts?|doughnuts?|pastr(?:y|ies)|cakes?)\b/u, "donuts"],
   [/\b(?:ramen|pho|phở|noodles?|xiao mian|udon)\b|拉面|拉麵/u, "noodles"],
   [/\b(?:dim sum|dumplings?)\b|點心|餃子|饺子/u, "dim_sum"],
-  [/\b(?:boba|bubble tea)\b/u, "bubble_tea"],
+  [/\b(?:boba|bubble tea)\b|珍珠奶茶/u, "bubble_tea"],
+  [/\b(?:smoothies?|juice bar|fresh juice)\b/u, "juice"],
   [/\b(?:pizzeria|pizza)\b/u, "pizza"],
   [/\bsushi\b|寿司|壽司/u, "sushi"],
   [/\b(?:bakery|boulangerie)\b/u, "bakery"],
@@ -356,6 +358,12 @@ const specialties = new Set([
   "sushi",
   "pizza",
   "bubble_tea",
+  "boba",
+  "juice",
+  "juice_bar",
+  "fruit_juice",
+  "smoothie",
+  "smoothies",
   "donut",
   "donuts",
   "bakery",
@@ -427,7 +435,7 @@ function practice(t) {
 // A cuisine describes what is served. Service tags describe how the room
 // works. Keep the cuisine fitting so the player can choose equipment,
 // then add the fixtures that distinguish seating from collection.
-function diningRoom(t, stock) {
+function diningRoom(t, family, stock) {
   const noSeats = t.takeaway === "only" || t.indoor_seating === "no";
   const table =
     ["table", "table_service"].includes(t.service) ||
@@ -440,6 +448,17 @@ function diningRoom(t, stock) {
     t["service:counter"] === "yes" ||
     stock.includes("pickup") ||
     stock.includes("orders");
+  if (family !== "restaurant") {
+    // Prepared drinks and frozen desserts need a work counter. A bakery
+    // with café service keeps the display case. An ordinary retail bakery
+    // still sells from racks. Only explicit evidence removes the seats.
+    const specialty = ["scoops", "pastries", "juice", "bubble_tea"].includes(stock[0]);
+    const serves = specialty || (family === "bakery" && t.amenity === "cafe");
+    if (noSeats || serves || (counter && !table)) {
+      return noSeats ? [stock[0], "orders", "pickup"] : [stock[0], "orders"];
+    }
+    return stock;
+  }
   // Use water and everyday tableware in place of stemware when the
   // mapped menu suggests it. Offering takeaway does not rule out seating.
   const everyday = t["diet:halal"] === "yes" || t.alcohol === "no" || t["drink:alcohol"] === "no";
@@ -516,8 +535,8 @@ function fittings(t, seed) {
     const main = name ? seedOf("display/" + seed) % 3 : 0;
     stock = [stock[main], ...stock.filter((_, i) => i !== main)];
   }
-  if (family === "restaurant" && food.has(t.amenity)) {
-    stock = diningRoom(t, stock);
+  if (family === "cafe" || (["restaurant", "bakery"].includes(family) && food.has(t.amenity))) {
+    stock = diningRoom(t, family, stock);
   } else if (t.takeaway === "only" && food.has(t.amenity)) {
     stock = [...new Set([stock[0], "pickup"])];
   }

@@ -234,6 +234,22 @@ test("business tags compose furnishings, cuisine and merchandise, with a general
   assert.notDeepEqual(choose({ amenity: "cafe", takeaway: "only" }), choose({ amenity: "cafe" }));
 });
 
+test("drink preparation, seating and pickup are separate properties of a café", () => {
+  const stock = (tags) => tenants(fit({ amenity: "cafe", ...tags }, []))[0].stock;
+  assert.deepEqual(stock({ cuisine: "bubble_tea" }), ["bubble_tea", "orders"]);
+  assert.deepEqual(stock({ name: "Tall Glass Smoothies" }), ["juice", "orders"]);
+  assert.deepEqual(stock({ cuisine: "juice_bar", indoor_seating: "no" }), ["juice", "orders", "pickup"]);
+  assert.deepEqual(stock({ amenity: "ice_cream", takeaway: "yes" }), ["scoops", "orders"]);
+  assert.deepEqual(stock({ cuisine: "coffee_shop", takeaway: "only" }), ["espresso", "orders", "pickup"]);
+  assert.deepEqual(stock({ cuisine: "tea", self_service: "yes" }), ["tea", "orders"]);
+  assert.deepEqual(stock({ cuisine: "donut" }), ["pastries", "orders"]);
+  assert.deepEqual(stock({ shop: "bakery" }), ["bakery0", "orders"]);
+  assert.deepEqual(stock({ cuisine: "coffee", service: "table" }), ["espresso", "cafe1", "pastries"]);
+  assert.deepEqual(stock({ amenity: undefined, shop: "bakery" }), ["bakery0", "pastries", "bakery1"]);
+  assert.deepEqual(stock({ amenity: undefined, shop: "bubble_tea" }), ["bubble_tea", "orders"]);
+  assert.equal(tenants(fit({ shop: "beverages", name: "Fresh Juice" }, []))[0].family, "bar");
+});
+
 test("dining service is independent of cuisine, signage and the host building", () => {
   const choose = (tags) => tenants(fit({ amenity: "restaurant", ...tags }, []))[0].stock;
   assert.deepEqual(choose({ amenity: "fast_food" }), ["orders"]);

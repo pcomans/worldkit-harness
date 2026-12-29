@@ -1128,9 +1128,27 @@ impl<'a> Wall<'a, '_> {
             if returning || windows < 2 {
                 return None;
             }
-            let room = self.room(edge, start, end, head, pier, entry_x)?;
-            self.furnish(room, plan, t, entry_x, dw);
-            Some(room)
+            // A corner or a step can cut into one end of a counter shop.
+            // Try successively shorter runs of whole panes, keeping the
+            // entrance and at least two windows in the same room. The side
+            // walls end inside piers, leaving ordinary wells beyond them.
+            let trim = if t.order_counter() && edge.depth >= 1.35 {
+                windows - 2
+            } else {
+                0
+            };
+            for skipped in 0..=trim {
+                let min_left = skipped.saturating_sub(windows - door);
+                for left in min_left..=skipped.min(door) {
+                    let a = start + left as f32 * (span + pier);
+                    let b = end - (skipped - left) as f32 * (span + pier);
+                    if let Some(r) = self.room(edge, a, b, head, pier, entry_x) {
+                        self.furnish(r, plan, t, entry_x, dw);
+                        return Some((left..n - (skipped - left), r));
+                    }
+                }
+            }
+            None
         });
         let mut x = start;
         let groups = windows >= 6;
@@ -1150,7 +1168,13 @@ impl<'a> Wall<'a, '_> {
             }
             if j == door {
                 let centre = x + dw / 2.;
-                let grade = edge.ground(centre, self.width);
+                // The raised floor goes up to the frame. Sit the sill on
+                // the boards so the floor cannot cut through the step.
+                let (grade, lintel) = if let Some((_, r)) = &room {
+                    (r.floor - 0.006, r.floor + r.height)
+                } else {
+                    (edge.ground(centre, self.width), head)
+                };
                 let entry = match (seed / 11) % 5 {
                     _ if venue => "venueDoor",
                     _ if room.is_some() => "roomDoor",
@@ -1161,7 +1185,7 @@ impl<'a> Wall<'a, '_> {
                     _ => "lightDoor",
                 };
                 self.block(color, x, self.foot, 0., dw, grade - self.foot, 0.91);
-                self.part(entry, [centre, grade, 0.], [dw / 1.65, (head - grade) / 3.13, 1.]);
+                self.part(entry, [centre, grade, 0.], [dw / 1.65, (lintel - grade) / 3.13, 1.]);
                 if self.level == 0 && food && !narrow {
                     let side = if j == 0 { 1. } else { -1. };
                     self.part("menu", [centre + side * dw * 0.52, grade + 1.13, 0.135], [0.66; 3]);
@@ -1209,7 +1233,8 @@ impl<'a> Wall<'a, '_> {
                 x += span;
                 continue;
             }
-            let sill = room.map_or(grade + 0.03, |r| r.floor) + if food { 0.36 } else { 0.29 };
+            let interior = room.as_ref().filter(|(bays, _)| bays.contains(&j)).map(|(_, r)| *r);
+            let sill = interior.map_or(grade + 0.03, |r| r.floor) + if food { 0.36 } else { 0.29 };
             // Glazed tile is a low accent under a few diner windows. On hills
             // keep the full plinth in the block's paint, even on the uphill end.
             let tiled = food
@@ -1217,16 +1242,19 @@ impl<'a> Wall<'a, '_> {
                 && sill - self.foot <= 0.68
                 && (seed / 5) % 12 < if f.cuteness > 0.77 { 2 } else { 1 };
             let bulkhead = if tiled { "tile" } else { color };
-            self.block(bulkhead, x, self.foot, 0., span, sill - self.foot, 1.15);
+            // A lined display needs a solid base. A through opening only
+            // needs the front wall. A deep plinth cuts off chair legs.
+            let thickness = if interior.is_some() { 0.13 } else { 1.15 };
+            self.block(bulkhead, x, self.foot, 0., span, sill - self.foot, thickness);
             let scale = [span / 2.54, (head - sill) / 2.59, 1.];
             let named = on_glass && j == featured;
             let bay = (j + seed / 7) % 5;
             let screen =
-                !venue && room.is_none() && groups && bay == 2 && j != featured && (j + 1 != door && door + 1 != j);
+                !venue && interior.is_none() && groups && bay == 2 && j != featured && (j + 1 != door && door + 1 != j);
             // A large primary piece is centred. Keep the lower light free
             // of a mullion or grille that would cut through its silhouette.
             let clear = t.focal_display() && (stock % 2 == 0 || t.stock.len() == 1);
-            let panel = if room.is_some() {
+            let panel = if interior.is_some() {
                 "roomGlass"
             } else if venue && !(t.stock[0] == "cinema" && j == featured && !returning) {
                 "venueBay"
@@ -1252,9 +1280,9 @@ impl<'a> Wall<'a, '_> {
                     self.glass_name(t, mount, centre, sill, head, span);
                 }
             } else if t.order_counter() {
-                let till = !returning && j == featured;
+                let till = !returning && room.is_none() && j == featured;
                 let pickup = t.stock.iter().any(|s| s == "pickup");
-                if room.is_none() {
+                if interior.is_none() {
                     // The single shallow counter faces the main entrance.
                     // The returns share its work area, never another till.
                     let wall = if till {
@@ -1265,10 +1293,49 @@ impl<'a> Wall<'a, '_> {
                         "backSlats"
                     };
                     self.part(wall, [centre, sill, 0.], scale);
-                    if till {
+                    if t.family != "restaurant" {
+                        // Preserve the work surface in one well. A separate
+                        // full-depth bay can seat a pair or hold collection
+                        // shelves, with no appliance repeated along the street.
+                        if till {
+                            let key = match t.stock[0].as_str() {
+                                "pastries" | "bakery0" => "roomCase",
+                                _ => t.cafe_prep(),
+                            };
+                            let s = (span / 1.35).min((head - sill) / 1.74).min(1.);
+                            let depth = self.depth / 1.35;
+                            if key.starts_with("stock-") {
+                                self.part(key, [centre, sill, 0.], [s, s, 1.]);
+                            } else {
+                                self.part(key, [centre, sill, -0.506 * depth], [s, s, depth]);
+                                if key == "roomDip" {
+                                    self.part(
+                                        "roomCones",
+                                        [centre - 0.33 * s, sill + 1.31 * s, -0.727 * depth],
+                                        [s, s, depth],
+                                    );
+                                }
+                            }
+                        } else if self.depth >= 1.35 && head - sill > 1.82 {
+                            let end_bay = if door == 0 || featured == 0 { n - 1 } else { 0 };
+                            let choice = seed / 7 + bay_index;
+                            if j == end_bay && pickup && !returning && room.is_none() && span >= 1.64 {
+                                self.part("roomHandoff", [centre, sill, -0.56], [1.; 3]);
+                            } else if (j == end_bay || j.abs_diff(end_bay) % 4 == 2) && !pickup && span >= 1.99 {
+                                self.table(t, [centre, sill, -0.55], choice, self.level == 0);
+                            } else if span >= 1.18 && j.abs_diff(end_bay) % 4 == 1 {
+                                self.part("pottedFig", [centre, sill, -0.56], [0.83; 3]);
+                            }
+                        }
+                    } else if till {
                         let s = (span / 1.31).min((head - sill) / 1.69).min(1.);
                         self.part("stock-orders", [centre, sill, 0.], [s, s, 1.]);
-                    } else if self.depth >= 1.35 && span > 1.18 && head - sill > 1.82 && bay_index == 0 {
+                    } else if room.is_none()
+                        && self.depth >= 1.35
+                        && span > 1.18
+                        && head - sill > 1.82
+                        && bay_index == 0
+                    {
                         self.part("roomRack", [centre, sill, -0.59], [1.; 3]);
                     }
                 }
@@ -1294,7 +1361,7 @@ impl<'a> Wall<'a, '_> {
                         );
                     }
                 }
-            } else if room.is_some() {
+            } else if interior.is_some() {
                 if t.screened() {
                     self.part("privacy", [centre, sill, 0.], scale);
                 } else if !named && ((t.family == "restaurant" && seed % 3 == 0) || t.drinks_counter()) {
