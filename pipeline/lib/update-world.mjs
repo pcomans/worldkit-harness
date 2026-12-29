@@ -13,6 +13,8 @@
 // tile of each level it is in (replace-building.mjs), read and fitted to the
 // map as the build does it. So does a landmark whose building file changed: it
 // can stand higher or have another model. Nothing else in a tile is touched.
+// One that only a build can place waits for it: it stays as it stands, and the
+// record says of which commits that is (updated.waiting), for the next update.
 
 import { execFileSync } from "node:child_process";
 import { constants, cpSync, existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -40,7 +42,7 @@ import { createProjection } from "./projection.mjs";
 import { T_LEVELS, contentUri, gridX, tileAt, tileId } from "./quad-grid.mjs";
 import { replaceBuilding } from "./replace-building.mjs";
 import { FLAGS, drawnAs, headingUnits, objectLooks } from "./street-objects.mjs";
-import { LANDMARK, isLandmark, landmarkObject, readStructures, retainForLand } from "./structure-models.mjs";
+import { LANDMARK, STRUCTURE, isLandmark, landmarkObject, readStructures, retainForLand } from "./structure-models.mjs";
 import { readSwatchLibrary, tileMaterials } from "./swatch-library.mjs";
 import { MATERIALS } from "./tile-meshes.mjs";
 import { FORMAT_VERSION, tileLinesMm } from "./tiles3d-write.mjs";
@@ -114,15 +116,18 @@ export function updateTile(bytes, tile, find) {
  * as they are now (`after`), and every kind whose shapes the library itself
  * holds, such as benches and hydrants, as the world has it (`before`), for the
  * tiles place those as it was then. kept: the names of the kinds that differ now.
- * Refused: a kind numbered otherwise, for a tile names a kind by its number,
- * and structures whose models changed, for their files are taken over whole. */
+ * New structures may follow those of the world. Refused: a kind numbered
+ * otherwise, for a tile names a kind by its number, and structures of the world
+ * that changed or moved, for their files are taken over whole. */
 export function updatedLibrary(before, after) {
   const own = (k) => k.variants.some((v) => v.solid);
   const named = ({ kinds }, name) => kinds.find((k) => k.kind === name);
   const moved = before.kinds.filter((k) => (named(after, k.kind) ?? k).index !== k.index);
   if (moved.length) throw new Error(`${moved.map((k) => k.kind).join(", ")}: numbered otherwise than when the world was built: that needs a build`);
-  const but = (library) => ({ ...library, kinds: library.kinds.filter((k) => !own(k) && k.kind !== LANDMARK.kind).map((k) => (k.index === TREE ? { ...k, variants: null } : k)) });
-  if (!isDeepStrictEqual(but(before), but(after))) throw new Error("this checkout's library differs from the world's in more than its trees, landmarks and street objects: that needs a build");
+  const structures = named(before, STRUCTURE.kind)?.variants.length;
+  const but = (library) => ({ ...library, kinds: library.kinds.filter((k) => !own(k) && k.kind !== LANDMARK.kind)
+    .map((k) => (k.index === TREE ? { ...k, variants: null } : k.kind === STRUCTURE.kind ? { ...k, variants: k.variants.slice(0, structures) } : k)) });
+  if (!isDeepStrictEqual(but(before), but(after))) throw new Error("this checkout's library differs from the world's in more than its trees, landmarks, street objects and new structures: that needs a build");
   const kinds = [...before.kinds.filter(own), ...after.kinds.filter((k) => !own(k))].sort((a, b) => a.index - b.index);
   const differ = [...new Set([...before.kinds, ...after.kinds].filter(own).map((k) => k.kind))].filter((name) => !isDeepStrictEqual(named(before, name), named(after, name)));
   return { library: { ...after, kinds }, kept: differ };
@@ -139,9 +144,10 @@ export function refuseMovedLandmarks(before, after) {
  * folder in the places repository, whose file changed -> the building files its
  * tiles hold it by, no more than one where a landmark stands): [{ key,
  * footprint, others, lamps, near, object, stood, middle, folder }] as
- * replace-building.mjs takes them. variants: the library's landmarks. Refused as a build refuses it (resolve-building-files.mjs),
- * and where the build would check the building against the ground: a passage
- * through it. */
+ * replace-building.mjs takes them, or { key, folder, was, waits: why only a
+ * build can place it }: the build checks a passage through it against the ground, and
+ * draws its surfaces in every tile they reach. variants: the library's
+ * landmarks. Refused as a build refuses it (resolve-building-files.mjs). */
 export function newLandmarks(root, place, projection, folders, variants) {
   const files = [...folders].map(([folder, was]) => ({ folder, was, key: basename(folder), path: join(root, folder, "building.json") }))
     .filter(({ path }) => existsSync(path) && modelOf(readFileSync(path, "utf8")));
@@ -180,14 +186,13 @@ export function newLandmarks(root, place, projection, folders, variants) {
   };
   const fileBuildings = fitted(Object.fromEntries(files.map(({ key, path }) => [key, path])));
   return files.map(({ key, folder, was }) => {
-    if (openingsPlanned.has(key)) throw new Error(`${folder}: a road or path runs through ${key}, and only a build checks the room it has: that needs a build`);
+    if (openingsPlanned.has(key)) return { key, folder, was, waits: "a road or path runs through it" };
     const { raw, building, fit, footprint, middle } = fileBuildings.get(key);
     const { near, model, landscape } = buildingFileSolids(raw, building, fit, { far: false });
     // The shell lives in one tile per level. Its garden may span many.
     // Compare after fitting so a change of base or frame counts as a move.
     const { landscape: old, ...previous } = thenOf(key, was);
-    if (JSON.stringify(old) !== JSON.stringify(landscape))
-      throw Error(folder + ": changing building surfaces or their assets needs a build");
+    if (JSON.stringify(old) !== JSON.stringify(landscape)) return { key, folder, was, waits: "its surfaces or what stands on them changed" };
     const others = outlines.filter((o) => o.key !== key && pointInMultiPolygon(centroid(o.footprint), footprint)).map((o) => o.footprint);
     return { key, footprint, others, ...previous, near, middle, folder, object: landmarkObject(key, model, variants) };
   });
@@ -221,7 +226,7 @@ export function refuseOtherSpots(repo, folders, lists, before, after) {
  * The finished world `from` with the trees and landmarks of now, in the new folder `out`:
  * what pipeline/update-world.mjs says. root: the places checkout, at commit
  * `world`; assets: the asset repository; harness: this checkout's commit.
- * Returns { trees, landmarks: the map keys of the buildings replaced, tiles: how many changed, of: how many there are, kinds:
+ * Returns { trees, landmarks: the map keys of the buildings replaced, waiting: [[map key, why]] of those left for a build, tiles: how many changed, of: how many there are, kinds:
  * [[old kind, new kind, trees]], most first, left: the files of the place and
  * the assets that differ from the world's and are not in it }.
  */
@@ -240,14 +245,16 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
   const inRepo = (path) => relative(resolve(root), path);
   const built = [...new Set(record.joined.map(({ places }) => places))], drawn = record.updated ? [record.updated.world] : built; // the commits its landmarks are from
   const since = (commit) => refuseOtherSpots(root, [record.place, inRepo(place.world)], inRepo(selection), commit, world);
+  const drawnAt = (folder) => waited[folder] ?? drawn;
   const filesAt = (commits, folder) => [...new Set(commits.flatMap((commit) => textAt(root, commit, `${folder}/building.json`) ?? []))];
   const isBuildings = (path) => /\/buildings\/[^/]+\/[^/]+$/u.test(path);
   const left = new Set(built.flatMap(since));
-  const folders = new Map([...left, ...(record.updated ? since(record.updated.world) : [])].filter(isBuildings).map((path) => [dirname(path), null]));
+  const waited = record.updated?.waiting ?? {};
+  const folders = new Map([...[...left, ...(record.updated ? since(record.updated.world) : [])].filter(isBuildings).map(dirname), ...Object.keys(waited)].map((folder) => [folder, null]));
   // The landmarks that stand in the world: one with the same file now is not left out, and stays as it is.
   // Any other building is as it was built: an update leaves its new file out.
   for (const folder of folders.keys()) {
-    const files = filesAt(drawn, folder), now = textAt(root, world, `${folder}/building.json`);
+    const files = filesAt(drawnAt(folder), folder), now = textAt(root, world, `${folder}/building.json`);
     folders.set(folder, files.some(modelOf) ? files : filesAt(built, folder));
     if (!files.some(modelOf)) continue;
     if (files.length > 1) throw new Error(`${folder}: the world's blocks were built with ${files.length} different files of this landmark: that needs a build`);
@@ -307,8 +314,13 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
     write(name, updated);
     changed.add(name);
   }
-  const landmarks = newLandmarks(root, place, projection, folders, structures.filter(isLandmark));
+  const { landmarks = [], waiting = [] } = Object.groupBy(newLandmarks(root, place, projection, folders, structures.filter(isLandmark)), ({ waits }) => (waits ? "waiting" : "landmarks"));
   const materials = tileMaterials(MATERIALS, PALETTE, readSwatchLibrary(PALETTE, join(out, "assets/textures/swatches")));
+  // Models are taken over whole: one that changed under its old name would be drawn where the building of then stands.
+  const modelIn = ({ kinds }, name) => kinds.find((k) => k.index === LANDMARK.index)?.variants.find((v) => v.name === name);
+  for (const { folder, was, waits } of waiting) for (const name of was.map(modelOf).filter(Boolean))
+    if (!isDeepStrictEqual(modelIn(before, name), modelIn(after, name))) throw new Error(`${folder}: a build has to place it (${waits}), and the model ${name} it stands with changed: give the new model a new name`);
+  for (const { folder } of [...landmarks, ...waiting]) for (const path of left) if (dirname(path) === folder) left.delete(path);
   for (const { middle, folder, ...building } of landmarks) {
     for (const L of T_LEVELS) {
       const tile = tileOf(projection, L, middle), name = contentUri(L, tile.x, tile.y);
@@ -316,11 +328,10 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
       write(name, replaceBuilding(readFileSync(join(out, "tiles", name)), tile, building, { projection, materials }));
       changed.add(name);
     }
-    for (const path of left) if (dirname(path) === folder) left.delete(path);
   }
   const assets = { ...Object.fromEntries(Object.entries(release.files.assets).filter(([name]) => !isModel(name))), ...Object.fromEntries(MODELS.filter((folder) => existsSync(join(out, "assets", folder))).flatMap((folder) => Object.entries(inventory(join(out, "assets", folder))).map(([name, sha]) => [`${folder}/${name}`, sha]))) };
-  const updated = { ...record, updated: { harness, world, assets: pin.commit }, release: { ...release, files: { assets, tiles } } };
+  const updated = { ...record, updated: { harness, world, assets: pin.commit, ...(waiting.length && { waiting: Object.fromEntries(waiting.map(({ folder }) => [folder, drawnAt(folder)])) }) }, release: { ...release, files: { assets, tiles } } };
   writeFileSync(join(out, "complete.json"), JSON.stringify({ key: joinedKey(updated), ...updated }, null, 1));
   const kinds = [...counts].map(([step, n]) => [...JSON.parse(step), n]).sort((a, b) => b[2] - a[2]);
-  return { trees: kinds.reduce((sum, [, , n]) => sum + n, 0), landmarks: landmarks.map(({ key }) => key), tiles: changed.size, of: Object.keys(tiles).filter((name) => name.endsWith(".glb")).length, kinds, left: [...left] };
+  return { trees: kinds.reduce((sum, [, , n]) => sum + n, 0), landmarks: landmarks.map(({ key }) => key), waiting: waiting.map(({ key, waits }) => [key, waits]), tiles: changed.size, of: Object.keys(tiles).filter((name) => name.endsWith(".glb")).length, kinds, left: [...left] };
 }

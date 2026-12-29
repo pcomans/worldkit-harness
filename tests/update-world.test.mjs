@@ -281,7 +281,29 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   assert.deepEqual(update(out, "garden-shell").landmarks, ["w33"]);
   writeBuilding(33, roofOutline, 8, "made-up-tower", 9);
   commit(PLACES);
-  assert.throws(() => update(out), /building surfaces or their assets/);
+  // Its surfaces reach other tiles, so it waits for a build. What stands is remembered, and what is new beside it comes.
+  writeBuilding(34, TOWER, 12, "made-up-tower");
+  commit(PLACES);
+  const roofWaits = update(out, "roof-waits");
+  assert.deepEqual([roofWaits.landmarks, roofWaits.waiting], [["w34"], [["w33", "its surfaces or what stands on them changed"]]]);
+  assert.ok(!roofWaits.left.some((path) => path.includes("/buildings/")));
+  assert.deepEqual(update(join(root, "roof-waits"), "roof-waits-still").waiting, roofWaits.waiting);
+  // The model it stands with may not change meanwhile.
+  const structures = join(ASSETS, "models/structures/library.json"), library = readJson(structures);
+  writeFileSync(join(ASSETS, "models/structures/old-tower-0.glb"), "reshaped");
+  Object.assign(library.variants[0].lods[0], { bytes: 8, sha256: digest("reshaped") });
+  writeFileSync(structures, JSON.stringify(library));
+  commit(ASSETS);
+  writeFileSync(join(PLACES, "assets.lock.json"), JSON.stringify(pinOf(ASSETS)));
+  commit(PLACES);
+  assert.throws(() => update(join(root, "roof-waits")), /w33: a build has to place it .* the model old-tower it stands with changed/);
+  writeLandmarks("old-tower", "made-up-hall", "made-up-tower");
+  writeBuilding(33, roofOutline, 8, "made-up-tower");
+  writeBuilding(34, TOWER, 11, "made-up-tower");
+  commit(PLACES);
+  assert.deepEqual(update(join(root, "roof-waits-still"), "roof-back").landmarks.sort(), ["w33", "w34"]);
+  for (const name of other) sameShown(shown(join(root, "roof-back/tiles"), name), shown(join(root, "garden-shell/tiles"), name), name);
+  assert.equal(readJson(join(root, "roof-back/complete.json")).updated.waiting, undefined);
   writeBuilding(33, roofOutline, 8, "old-tower");
   writeBuilding(35, KIOSK, 7, "made-up-hall", 9);
   commit(PLACES);
@@ -322,11 +344,23 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   writeBuilding(34, TOWER, 11, "made-up-tower");
   // A path through a new landmark: only a build knows the room it has.
   const map = join(STREET, "place.osm"), mapped = readFileSync(map), drawn = temporaryDir();
-  writeObjectsPlace(drawn, { ways: [...WAYS, ...BUILDINGS, { id: 40, points: [[-55, 10], [-55, 28]], tags: { highway: "footway", tunnel: "building_passage" } }] });
+  writeObjectsPlace(drawn, { ways: [...WAYS, ...BUILDINGS, { id: 40, points: [[-55, 10], [-55, 28]], tags: { highway: "footway", tunnel: "building_passage" } },
+    { id: 41, points: [[-68, 10], [-68, 28]], tags: { highway: "footway", tunnel: "building_passage" } }] });
   cpSync(join(drawn, "place.osm"), map);
   commit(PLACES);
-  assert.throws(() => update(was), /runs through w35/);
+  const through = (...keys) => keys.map((key) => [key, "a road or path runs through it"]);
+  assert.deepEqual(update(was, "passage").waiting.sort(), through("w35", "w37"));
+  // Back at the file it was built with, while the world shows the one after: that is not forgotten.
+  writeBuilding(37, DOME, 9, "old-tower");
+  commit(PLACES);
+  assert.deepEqual(update(out, "built-again").waiting, through("w37"));
+  assert.deepEqual(update(join(root, "built-again"), "built-again-still").waiting, through("w37"));
   writeFileSync(map, mapped);
+  commit(PLACES);
+  // Its file is that of the last update, which did not draw it.
+  assert.deepEqual(update(join(root, "passage"), "no-passage").landmarks, ["w35"]);
+  assert.deepEqual(update(join(root, "built-again-still"), "built-again-stands").landmarks, ["w37"]);
+  writeBuilding(37, DOME, 10, "made-up-tower", 8);
   commit(PLACES);
   // A list with a tree more, less or moved: only a build knows where it stands.
   for (const [trees, key] of [[[...NOW, [[-30, 54], null, 9]], "inventory:9"], [NOW.slice(0, -1), "inventory:8"], [NOW.with(4, [[20, 54.5], "Olea europaea", 44]), "inventory:4"]]) {
@@ -361,7 +395,9 @@ test("an updated world has the trees and landmarks of now, and its street object
   const planted = having("tree", { variants: ["c", "d"] }), landmark = { kind: LANDMARK.kind, index: LANDMARK.index, variants: ["dome"] };
   const now = { ...having("bench", { radius_m: 2, variants: solid("stone") }), kinds: [{ kind: "hydrant", index: tree - 2, variants: solid("short") }, { ...library.kinds[0], variants: solid("stone") }, planted.kinds[1], library.kinds[2], landmark] };
   assert.deepEqual(updatedLibrary(library, now), { library: { ...planted, kinds: [...planted.kinds, landmark] }, kept: ["bench", "hydrant"] });
-  for (const other of [having("tree", { radius_m: 2 }), having("structure", { variants: ["quay"] }), having("structure", { index: 99 }), { ...library, version: 3 }]) assert.throws(() => updatedLibrary(library, other), /needs a build/);
+  const more = having("structure", { variants: ["pier", "quay"] });
+  assert.deepEqual(updatedLibrary(library, more), { library: more, kept: [] });
+  for (const other of [having("tree", { radius_m: 2 }), having("structure", { variants: ["quay"] }), having("structure", { variants: ["quay", "pier"] }), having("structure", { variants: [] }), having("structure", { index: 99 }), { ...library, version: 3 }]) assert.throws(() => updatedLibrary(library, other), /needs a build/);
 });
 
 test("landmarks may be added to the library, and those of the world keep their numbers", () => {

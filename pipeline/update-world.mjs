@@ -14,8 +14,11 @@
 // two levels of tiles, the one tile of each level such a building is in
 // (lib/update-world.mjs), assets/trees/ and assets/models/structures/.
 // tools/world-release.mjs publishes it as it does the first.
-// What only a build can answer is refused: a tree that came, went or moved, a
-// passage through a landmark, one that is a plain building again. Benches, hydrants and the other street
+// A building whose new model only a build can place, with a passage through it or
+// other surfaces, stays as it stands and is named: a later update or build brings it.
+// What else only a build can answer is refused: a tree that came, went or moved,
+// a landmark that is a plain building again. New structures (assets/models/structures/)
+// may be in the library before a build places them. Benches, hydrants and the other street
 // objects stay as the world has them, whatever their models are now.
 // Whatever else changed in WK_WORLD_ROOT since the world was built, another
 // building's look say, is not in the output: it is named at the end.
@@ -37,8 +40,9 @@ const commitOf = (repo) => {
   if (edited) throw new Error(`Commit first, the world's record names the commit. ${repo} has edits:\n${edited}`);
   return git("rev-parse", "HEAD");
 };
-const { trees, landmarks, tiles, of, kinds, left } = updateWorld({ from, out, root, world: commitOf(root), assets: process.env.WK_ASSETS, harness: commitOf(join(import.meta.dirname, "..")) });
+const { trees, landmarks, waiting, tiles, of, kinds, left } = updateWorld({ from, out, root, world: commitOf(root), assets: process.env.WK_ASSETS, harness: commitOf(join(import.meta.dirname, "..")) });
 const others = kinds.filter(([was, is]) => was !== is);
 console.log(`updated the world: ${tiles} of ${of} tiles changed; ${trees} trees stand in it, ${others.reduce((sum, [, , n]) => sum + n, 0)} are of another kind now; landmarks in place of buildings: ${landmarks.join(", ") || "none"}`);
 for (const [was, is, n] of others) console.log(`  ${n} ${was} -> ${is}`);
+for (const [key, why] of waiting) console.log(`${key} stays as it stands, its new model takes a build: ${why}`);
 if (left.length) console.log(`not in it, for that takes a build: ${left.length} other things that changed since the world was built\n  ${left.slice(0, 20).join("\n  ")}${left.length > 20 ? `\n  and ${left.length - 20} more` : ""}`);
