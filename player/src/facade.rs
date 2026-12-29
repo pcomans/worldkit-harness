@@ -1820,6 +1820,78 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_single_dessert_window_shows_the_product_with_the_till_next_to_it() {
+        for (kind, goods, width) in [
+            ("bakery", "bakery0", 3.85),
+            ("cafe", "pastries", 4.5),
+            ("cafe", "scoops", 5.35),
+        ] {
+            let mut f = single_business(kind, &[goods, "orders"]);
+            let v = &mut f.volumes[0];
+            v.outline[1].x = width - 5.;
+            v.outline[2].x = width - 5.;
+            v.fronts[0].end = width;
+            v.fronts[0].shops[0].end = width;
+            for seed in 0..5 {
+                f.volumes[0].fronts[0].shops[0].tenant.seed = seed;
+                f.validate().unwrap();
+                for level in [0, 1] {
+                    let view = f.layout(level);
+                    assert!(view.rooms.is_empty());
+                    let one = |key: &str| {
+                        let mut matches = view.parts.iter().filter(|p| p.key == key);
+                        let found = matches.next().unwrap_or_else(|| panic!("missing {key}"));
+                        assert!(matches.next().is_none(), "duplicate {key}");
+                        found.at
+                    };
+                    let display = one(&format!("stock-{goods}"));
+                    let counter = one("stock-orders");
+                    let glass = one("wide4-2");
+                    let span = glass.scale.x * 2.54;
+                    for part in [display, counter] {
+                        assert!((part.translation.x - glass.translation.x).abs() + 0.6 * part.scale.x < span / 2.);
+                    }
+                    assert!(
+                        (counter.translation.x - display.translation.x).abs()
+                            > 0.6 * (display.scale.x + counter.scale.x)
+                    );
+                    assert_eq!(counter.translation.y, display.translation.y);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn drink_pickup_windows_keep_the_collection_shelf_and_brewer_in_sight() {
+        for (goods, prep) in [("bubble_tea", "roomInfuser"), ("juice", "stock-juice")] {
+            let mut f = single_business("cafe", &[goods, "orders", "pickup"]);
+            let v = &mut f.volumes[0];
+            v.outline[1].x = 2.;
+            v.outline[2].x = 2.;
+            v.fronts[0].end = 7.;
+            v.fronts[0].shops[0].end = 7.;
+            for seed in 0..5 {
+                f.volumes[0].fronts[0].shops[0].tenant.seed = seed;
+                f.validate().unwrap();
+                for level in [0, 1] {
+                    let view = f.layout(level);
+                    for key in [prep, "roomHandoff"] {
+                        let mut pieces = view.parts.iter().filter(|p| p.key == key);
+                        let piece = pieces.next().unwrap();
+                        assert!(piece.at.translation.z > -1.1, "street pickup must be within reach");
+                        assert!(pieces.next().is_none());
+                    }
+                    let count = |key: &str| view.parts.iter().filter(|p| p.key == key).count();
+                    assert_eq!(count("roomPerch") + count("roomRound"), 0);
+                    if level == 0 {
+                        assert!(count("roomColdCup") >= 2);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn cafe_service_has_one_counter_and_the_aisle_stays_clear() {
         for (stock, equipment) in [
             ("bubble_tea", "roomInfuser"),

@@ -1125,7 +1125,14 @@ impl<'a> Wall<'a, '_> {
         }
         self.mounted_name(f, t, mount, start, w, entry_x, head, band, top - high);
         let room = t.plan().and_then(|plan| {
-            if returning || windows < 2 {
+            // A small drinks kiosk with collection only serves directly
+            // at the two windows. Leave the entrance between the work
+            // bench and collection shelf clear of seats and queues.
+            let kiosk = windows == 2
+                && t.order_counter()
+                && matches!(t.stock[0].as_str(), "bubble_tea" | "tea" | "juice")
+                && t.stock.iter().any(|s| s == "pickup");
+            if returning || windows < 2 || kiosk {
                 return None;
             }
             // A corner or a step can cut into one end of a counter shop.
@@ -1297,30 +1304,41 @@ impl<'a> Wall<'a, '_> {
                         // Preserve the work surface in one well. A separate
                         // full-depth bay can seat a pair or hold collection
                         // shelves, with no appliance repeated along the street.
-                        if till {
-                            let key = match t.stock[0].as_str() {
-                                "pastries" | "bakery0" => "roomCase",
-                                _ => t.cafe_prep(),
-                            };
+                        if till && matches!(t.stock[0].as_str(), "pastries" | "bakery0" | "scoops") {
+                            // With only a shallow well, show the goods
+                            // in the glass. Keep one till by the door if
+                            // both pieces fit at a useful size.
+                            let pair = span >= 1.80;
+                            let scale = (span / if pair { 2.65 } else { 1.35 })
+                                .min((head - sill) / 1.74)
+                                .min(1.);
+                            let dx = if j < door { 0.63 } else { -0.63 } * scale;
+                            let display = if pair { centre - dx } else { centre };
+                            let key = format!("stock-{}", t.stock[0]);
+                            self.part(&key, [display, sill, 0.], [scale, scale, 1.]);
+                            if pair {
+                                self.part("stock-orders", [centre + dx, sill, 0.], [scale, scale, 1.]);
+                            }
+                        } else if till {
+                            let key = t.cafe_prep();
                             let s = (span / 1.35).min((head - sill) / 1.74).min(1.);
                             let depth = self.depth / 1.35;
                             if key.starts_with("stock-") {
                                 self.part(key, [centre, sill, 0.], [s, s, 1.]);
                             } else {
                                 self.part(key, [centre, sill, -0.506 * depth], [s, s, depth]);
-                                if key == "roomDip" {
-                                    self.part(
-                                        "roomCones",
-                                        [centre - 0.33 * s, sill + 1.31 * s, -0.727 * depth],
-                                        [s, s, depth],
-                                    );
-                                }
                             }
                         } else if self.depth >= 1.35 && head - sill > 1.82 {
                             let end_bay = if door == 0 || featured == 0 { n - 1 } else { 0 };
                             let choice = seed / 7 + bay_index;
                             if j == end_bay && pickup && !returning && room.is_none() && span >= 1.64 {
                                 self.part("roomHandoff", [centre, sill, -0.56], [1.; 3]);
+                                if self.level == 0 && t.cup() == "roomColdCup" {
+                                    for dx in [-0.39, -0.22, 0.32] {
+                                        self.part(t.cup(), [centre + dx, sill + 1.278, -0.554], [1.; 3]);
+                                    }
+                                    self.part("roomStraws", [centre + 0.047, sill + 1.278, -0.531], [1.; 3]);
+                                }
                             } else if (j == end_bay || j.abs_diff(end_bay) % 4 == 2) && !pickup && span >= 1.99 {
                                 self.table(t, [centre, sill, -0.55], choice, self.level == 0);
                             } else if span >= 1.18 && j.abs_diff(end_bay) % 4 == 1 {

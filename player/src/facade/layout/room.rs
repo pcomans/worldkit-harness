@@ -21,7 +21,7 @@ impl Tenant {
         matches!(self.family.as_str(), "restaurant" | "cafe" | "bakery") && self.stock.iter().any(|s| s == "orders")
     }
 
-    fn cup(&self) -> &'static str {
+    pub(super) fn cup(&self) -> &'static str {
         match self.stock[0].as_str() {
             "bubble_tea" | "juice" => "roomColdCup",
             "scoops" => "roomTumbler",
