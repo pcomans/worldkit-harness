@@ -318,6 +318,12 @@ export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, b
     if (!span.drawable || foot + span.lo_m > high) return span;
     return { ...span, drawable: false, note: `its slab's underside (${round3(foot + span.lo_m)} m: its top ${span.hi_m} m over its ground, less ${ROOF_SLAB_M} m) lies at or under the highest ground of its outline (${round3(high)} m): buried, not drawn` };
   };
+  // Clipping can leave no slab at all, e.g. where parts fill an
+  // outline. There is then no plan to survey for roads or support posts.
+  const supportedRoof = (plan, span, deck) => {
+    if (!plan.length) return [null, { ...span, drawable: false, note: "no slab remains inside the outline after fitting the parts" }];
+    return roofStands(roofPosts(plan, ribbonsUnder(plan), deck), span);
+  };
   for (const b of buildings) {
     const key = b.feature.source_key;
     const partKeys = (hostParts.get(key) ?? []).sort(compareSourceKeys);
@@ -338,7 +344,7 @@ export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, b
           : partSpan(feature.tags, outline.hi_m, outline.by);
       // A roof part stands on its posts, under it as drawn (inside its outline).
       let posts = null;
-      if (isRoof && span.drawable) [posts, span] = roofStands(roofPosts(intersect(footprint, b.drawn), ribbonsUnder(intersect(footprint, b.drawn)), deck), span);
+      if (isRoof && span.drawable) [posts, span] = supportedRoof(intersect(footprint, b.drawn), span, deck);
       // The never-buried net (buildings.mjs boxOnSlope), as for a box: over the building's foot, up to the part's own highest ground.
       let lift = null;
       if (span.drawable && span.lo_m === 0 && !isRoof) {
@@ -359,7 +365,7 @@ export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, b
     }
     // A roof stands on its posts, under its slab as drawn.
     let outlinePosts = null;
-    if (roof && outline.drawable) [outlinePosts, outline] = roofStands(roofPosts(rest.polygons, ribbonsUnder(rest.polygons), deck), outline);
+    if (roof && outline.drawable) [outlinePosts, outline] = supportedRoof(rest.polygons, outline, deck);
     const postsOf = (posts, span) => (posts ? [{ key: `${key} posts`, plan: posts.posts, lo_m: 0, hi_m: span.lo_m }] : []);
     const members = [{ key, plan: outline.drawable ? rest.polygons : [], lo_m: outline.lo_m, hi_m: outline.hi_m }, ...postsOf(outlinePosts, outline),
       ...drawnParts.flatMap((p) => [{ key: p.key, plan: p.footprint, lo_m: p.span.lo_m, hi_m: p.span.hi_m }, ...postsOf(p.posts, p.span)])];
@@ -428,7 +434,7 @@ export function buildingsInParts({ decks = [], buildings, partsOf, partShapes, b
     roofs: listed.roofs.length, roofs_not_drawn: listed.roofs.filter((r) => !r.drawn).length, roof_posts: listed.roofs.reduce((n, r) => n + (r.posts?.count ?? 0), 0), lone_parts: listed.lone_parts.length, refused: listed.refused.length,
   };
   const c = listed.counts;
-  const lines = [`buildings in parts and roofs (todo.json buildings parts, roofs, lone_parts): ${c.buildings_in_parts} buildings drawn from their parts in ${c.bands} height bands; ${c.parts} parts, ${c.parts_drawn} drawn (${c.parts_no_height} with no height of their own, drawn at their building's top, ${c.parts_invented} of them at the default guess: INVENTED; ${c.parts_outside} reaching past their outline, drawn inside it; ${c.parts_lifted} lifted so none is buried), ${c.parts_left_out} left out (each with why); ${c.roofs} roofs (${c.roofs_not_drawn} not drawn: no height, buried, or no post fits under them; ${c.roof_posts} posts under those drawn: INVENTED); ${c.lone_parts} parts of no building drawn here, not drawn; ${c.refused} buildings drawn as one box, their parts not (refused)`,
+  const lines = [`buildings in parts and roofs (todo.json buildings parts, roofs, lone_parts): ${c.buildings_in_parts} buildings drawn from their parts in ${c.bands} height bands; ${c.parts} parts, ${c.parts_drawn} drawn (${c.parts_no_height} with no height of their own, drawn at their building's top, ${c.parts_invented} of them at the default guess: INVENTED; ${c.parts_outside} reaching past their outline, drawn inside it; ${c.parts_lifted} lifted so none is buried), ${c.parts_left_out} left out (each with why); ${c.roofs} roofs (${c.roofs_not_drawn} not drawn: no height, buried, no slab left, or no post fits under them; ${c.roof_posts} posts under those drawn: INVENTED); ${c.lone_parts} parts of no building drawn here, not drawn; ${c.refused} buildings drawn as one box, their parts not (refused)`,
     ...[...listed.parts, ...listed.roofs, ...listed.lone_parts, ...listed.refused].map((e) => `  ${e.text}`)];
   return { bandsOf, listed, lines };
 }

@@ -14,6 +14,7 @@ import { ROOF_POST_M, ROOF_POST_SPACING_M, ROOF_SLAB_M, SLIVER_M, bandBoxes, bui
 import { intersect } from "../pipeline/lib/booleans.mjs";
 import { area, pointInMultiPolygon } from "../pipeline/lib/geometry.mjs";
 import { farBuilding } from "../pipeline/lib/far-levels.mjs";
+import { deckSurface } from "../pipeline/lib/pier-decks.mjs";
 import { LEVELS } from "../pipeline/lib/slice.mjs";
 import { tileStage } from "../pipeline/lib/tile-meshes.mjs";
 import { unpaintedNearBoxes } from "../pipeline/steps/near-boxes.mjs";
@@ -92,6 +93,39 @@ test("a roof stands on a row of posts: ROOF_POST_M square, along its long axis t
   // A ring of roof round an open middle: its middle line runs through the hole, no post fits under it: bare (not drawn by the caller, said).
   const ring = [[[[0, 0], [10, 0], [10, 10], [0, 10]], [[0.5, 0.5], [0.5, 9.5], [9.5, 9.5], [9.5, 0.5]]]];
   assert.deepEqual([roofPosts(ring).posts.length, roofPosts(ring).bare], [0, 1]);
+});
+
+test("a mapped part can occupy the whole roof outline without leaving a second slab", () => {
+  const footprint = box(0, 0, 12, 8);
+  const feature = { source_key: "w1", tags: { building: "roof", height: "5" } };
+  const part = { source_key: "w2", tags: { "building:part": "yes", height: "7" } };
+  for (const width of [12, 11.95, 9]) {
+    const plan = box(0, 0, width, 8);
+    const { bandsOf, listed } = buildingsInParts({
+      buildings: [{ feature, footprint, drawn: footprint }], clip: footprint,
+      partsOf: new Map([["w2", { host: "w1" }]]),
+      partShapes: new Map([["w2", { feature: part, footprint: plan }]]),
+      boxOf: new Map([["w1", { base_elevation_m: 0, height_m: 5 }]]), footOf: new Map([["w1", 0]]), highOf: new Map([["w1", 0]]),
+      takenOf: new Map([["w1", { height_m: 5, height_rule: "osm_height" }]]), raisedOf: new Map(),
+      surfaceOf: () => deckSurface({ top: 0 }),
+      ribbonsUnder: (polygon) => {
+        assert.ok(polygon.length, "only look for roads where a roof slab remains");
+        return [];
+      },
+    });
+    const [roof] = listed.roofs;
+    assert.equal(listed.counts.parts_drawn, 1);
+    assert.equal(listed.counts.refused, 0);
+    if (width === 9) {
+      assert.equal(roof.drawn, true);
+      assert.ok(roof.posts.count > 0);
+    } else {
+      assert.equal(roof.drawn, false);
+      assert.match(roof.note, /no slab remains/);
+      assert.equal(roof.posts, undefined);
+      assert.deepEqual(shape(bandsOf.get("w1").bands), [[0, 7, width * 8]]);
+    }
+  }
 });
 
 test("a roof reaching past the pier it stands on has its posts on the pier only, none over the water", () => {
