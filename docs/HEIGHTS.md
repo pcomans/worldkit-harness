@@ -279,7 +279,10 @@ decides, `chooseHeight`):
    for noise; listed as "within 1 m").
 
 The never-buried net (`pipeline/lib/buildings.mjs`, docs/WORLD.md) then
-applies to whatever height was chosen; a lift of a measured
+applies to whatever height was chosen. A one-storey retail or commercial
+building inferred from levels alone keeps 2.8 m of uphill wall when no
+laser top was accepted. Explicit heights, measured roofs, raised bases
+and separate parts use the usual half-height rule. A lift of a measured
 height is said to be one ("the survey's measured roof"). It lifts no roof
 past the top the laser saw (`seen_top_m`: `top_m` over the measurement's
 own ground), if that is at most 1 m under the given roof or over it: the

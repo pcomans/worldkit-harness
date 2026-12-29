@@ -79,6 +79,31 @@ test("the net stops at the roof the survey saw, where that bears the given heigh
   assert.deepEqual(seen(11, 8, 25), { base_elevation_m: 10, height_m: 8, lift: null });
 });
 
+test("a one-storey commercial shell keeps uphill headroom only for an inferred roof", () => {
+  const hill = { base_elevation_m: 10, max_elevation_m: 11.75 };
+  const single = { height_m: 3, height_rule: "osm_levels" };
+  const shop = { building: "retail" };
+  const ordinary = boxOnSlope(hill, single);
+  const across = boxOnSlope(hill, single, shop);
+  assert.equal(across.base_elevation_m, 10);
+  assert.equal(across.lift.commercial_wall_m, 2.8);
+  assert.equal(across.lift.roof_m, 14.55);
+  assert.equal(boxOnSlope({ base_elevation_m: 40, max_elevation_m: 40.2 }, single, shop).lift, null);
+  assert.equal(across.lift.height_m, 3);
+  assert.match(liftRecord("w1", across.lift).text, /commercial/);
+  assert.deepEqual(boxOnSlope(hill, single, { building: "commercial", office: "yes" }), across);
+  assert.deepEqual(boxOnSlope(hill, single, { ...shop, shop: "books" }), across);
+  assert.deepEqual(boxOnSlope(hill, single, { building: "house", shop: "books" }), ordinary);
+  assert.deepEqual(boxOnSlope({ ...hill, max_elevation_m: 10.05 }, single, shop).lift, null);
+  for (const evidence of [
+    { height_rule: "osm_height" }, { height_rule: "survey" }, { seen_top_m: 13.1 },
+    { height_m: 6 }, { height_m: 1.5 },
+  ]) {
+    const given = { ...single, ...evidence };
+    assert.deepEqual(boxOnSlope(hill, given, shop), boxOnSlope(hill, given));
+  }
+});
+
 test("the net's two kinds: the ground reaching the given roof (within 0.5 m) from a height tag (a conflict in the map's data) or the default guess; lifted with the given roof still above the ground", () => {
   // A 3 m height tag, ground rising 2.6 m: within 0.4 m of the roof.
   const tag = box(10, 12.6, 3);

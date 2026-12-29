@@ -603,8 +603,7 @@ function wallPoints(b, r) {
  *
  * A building the build's never-buried net lifted (b.lifted: its entry in
  * todo.json buildings_lifted, buildings.mjs boxOnSlope) keeps an uphill
- * wall of half its given height, or less where the survey's laser saw its
- * top lower, so the ground reaches that far up its box by construction: that is listed as explained by the net, with the
+ * wall by the rule recorded with that lift. This is explained by the net, with the
  * net's numbers and the drawn ground's, never ranked. Ground over the roof
  * of a lifted building is still this kind's ranked fault (the net should
  * leave none), said with the lift. Every lifted building is listed, whether
@@ -717,7 +716,7 @@ function offTheNet(b, lift) {
 
 // A lift's numbers as the finder lists them (todo.json buildings_lifted).
 const liftNumbers = (lift) => ({
-  class: lift.class, given_height_m: lift.height_m, height_rule: lift.height_rule, tagged: lift.tagged, lowest_ground_m: lift.lowest_ground_m, highest_ground_m: lift.highest_ground_m,
+  class: lift.class, ...(lift.commercial_wall_m == null ? {} : { commercial_wall_m: lift.commercial_wall_m }), given_height_m: lift.height_m, height_rule: lift.height_rule, tagged: lift.tagged, lowest_ground_m: lift.lowest_ground_m, highest_ground_m: lift.highest_ground_m,
   given_roof_m: lift.given_roof_m, roof_m: lift.roof_m, lift_m: lift.lift_m,
 });
 
@@ -740,7 +739,7 @@ function liftedEntry(b, walls, lift, settings) {
     score: reach * coverage(Math.max(count, 1), 4),
     explained_by: { kind: "net", id: `buildings_lifted:${b.key}`, text: `the build's never-buried net, which lifted ${b.key}'s roof ${lift.lift_m} m (the build's list: todo.json buildings_lifted; in a world tree, the open.json of each cell it touches)` },
     numbers: { reach_m: round3(reach), box_m: round3(wall), share: round3(reach / wall), base_m: round3(b.base_m), top_m: round3(b.top_m), along_m: count, lifted: liftNumbers(lift) },
-    text: `${b.key} stands on a slope, its roof lifted by the build's never-buried net so that it is not buried: ${drawn}, as the net leaves it (an uphill wall of half its given height, or up to the top the laser saw): explained by the net, not a fault of the box's placement. The build's list says: ${lift.text}`,
+    text: `${b.key} stands on a slope, its roof lifted by the build's never-buried net so that it is not buried: ${drawn}, as the net leaves it (${lift.commercial_wall_m == null ? "an uphill wall of half its given height, or up to the top the laser saw" : `a ${lift.commercial_wall_m} m uphill commercial wall`}): explained by the net, not a fault of the box's placement. The build's list says: ${lift.text}`,
   };
 }
 

@@ -409,7 +409,11 @@ Every build with a tree writes, for each cell it builds:
   whose roof the build's never-buried net lifted (docs/CHUNK_FORMAT.md,
   `building`: where the uphill ground would leave a wall under half the
   height the map gives, the roof is lifted to the highest ground of the
-  outline + half that height, but no higher than the survey's laser saw its top). A lifted building is filed as a piece is: in
+  outline + half that height, subject to the laser's observed top). For
+  a ground-level `building=retail` or `commercial` with only a single
+  mapped storey and no observed top, the minimum uphill wall is 2.8 m
+  (`commercial_wall_m`) so the door and lintel can fit. The rule is
+  independent of tenants. A lifted building is filed as a piece is: in
   the smallest square holding its outline (`square`, and whether that is
   this cell, `filed_here`), and listed in every cell its outline touches.
   Each entry has its numbers: the height given and where it came from
