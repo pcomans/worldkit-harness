@@ -459,6 +459,38 @@ pub struct Kit {
     shell: shell::Shell,
 }
 
+// Material names encode the part as well as its paint. Many parts in a
+// Blender kit have exactly the same finish. Share the runtime handle for
+// those paints, including when the layout joins pieces by material.
+#[derive(Default)]
+struct Finishes<'a>(HashMap<&'a str, Vec<Handle<StandardMaterial>>>);
+
+impl<'a> Finishes<'a> {
+    fn shared(
+        &mut self,
+        paint: &'a str,
+        handle: Handle<StandardMaterial>,
+        materials: &Assets<StandardMaterial>,
+    ) -> Result<Handle<StandardMaterial>> {
+        let m = materials.get(&handle).ok_or("missing building finish")?;
+        // Blended parts have individual sort positions. Keep them separate.
+        if !matches!(m.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_)) {
+            return Ok(handle);
+        }
+        let group = self.0.entry(paint).or_default();
+        for other in group.iter() {
+            let old = materials.get(other).ok_or("missing shared building finish")?;
+            // Bevy omits cull_mode from reflection. Only an exact match
+            // including textures, UV transforms and both sides can share.
+            if old.cull_mode == m.cull_mode && old.reflect_partial_eq(m) == Some(true) {
+                return Ok(other.clone());
+            }
+        }
+        group.push(handle.clone());
+        Ok(handle)
+    }
+}
+
 impl Kit {
     pub fn skyline(&self) -> bool {
         self.level == 3
@@ -484,6 +516,7 @@ impl Kit {
             shell: default(),
         };
         let labels: HashMap<_, _> = file.named_materials.iter().map(|(k, v)| (v.id(), k.as_ref())).collect();
+        let mut finishes = Finishes::default();
         for (j, part) in parts.iter().enumerate() {
             let label = labels
                 .get(&file.materials[j].id())
@@ -502,6 +535,11 @@ impl Kit {
                 .get_handle(format!("{path}#Material{j}/std"))
                 .ok_or("missing kit material")?;
             let paint = &role[..role.len() - 1];
+            let material = if level < 2 {
+                finishes.shared(paint, material, materials)?
+            } else {
+                material
+            };
             let letter = name.starts_with("letter");
             if letter {
                 kit.paints
@@ -829,6 +867,36 @@ pub(crate) mod tests {
         ] {
             assert_eq!(casts(Vec3::from(size)), shadow, "{what}");
         }
+    }
+
+    #[test]
+    fn matching_blender_finishes_share_a_material_without_losing_texture_or_culling() {
+        let mut materials = Assets::default();
+        let mut images = Assets::<Image>::default();
+        let paint = StandardMaterial {
+            base_color_texture: Some(images.add(Image::default())),
+            normal_map_texture: Some(images.add(Image::default())),
+            ..default()
+        };
+        let mut other = paint.clone();
+        other.normal_map_texture = Some(images.add(Image::default()));
+        let mut back = paint.clone();
+        back.cull_mode = None;
+        let mut glossy = paint.clone();
+        glossy.perceptual_roughness = 0.2;
+        let mut finishes = Finishes::default();
+        let mut add = |value| {
+            let handle = materials.add(value);
+            finishes.shared("iron", handle, &materials).unwrap()
+        };
+        let first = add(paint.clone());
+        assert_ne!(add(other), first);
+        assert_ne!(add(glossy), first);
+        assert_ne!(add(back), first);
+        let mut glass = paint.clone();
+        glass.alpha_mode = AlphaMode::Blend;
+        assert_ne!(add(glass.clone()), add(glass));
+        assert_eq!(add(paint), first);
     }
 
     #[test]
