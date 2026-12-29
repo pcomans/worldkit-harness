@@ -197,7 +197,7 @@ impl<'a> Wall<'a, '_> {
         let band = upper - bottom;
         // A name marks the entrance, even in a store that runs the
         // length of a block. The other bays can carry the window display.
-        let centred = !panels.is_empty() || edge.display.is_some();
+        let centred = !panels.is_empty() || edge.display.is_some() || t.family == "bank";
         let span = if centred {
             w
         } else {
@@ -324,6 +324,9 @@ impl Mount {
         }
         if t.theatre() && w >= 3.7 && band >= 0.46 && clearance - band >= 2.19 {
             return Self::Theatre;
+        }
+        if t.family == "bank" {
+            return if choice % 3 == 0 { Self::Fascia } else { Self::Masonry };
         }
         if t.venue() || (t.repair_shop() && w >= 5.1) {
             return if choice % 3 == 0 { Self::Masonry } else { Self::Fascia };

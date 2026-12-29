@@ -138,8 +138,9 @@ Layout 8 uses a single camera for the street and the furnishings.
 [Room placement](../player/src/facade/layout/room.rs) clips the entire
 frontage against the footprint, courtyard edges and the space reserved
 for other fronts. The two near levels use one room behind the windows
-and door when the frontage is 5.15 to 26 m wide and has two windows
-and at least 3.7 m of clear depth. The floor and sills remain level.
+and door when the frontage is 5.15 to 26 m wide with at least 3.7 m
+of clear depth. Most rooms need two windows. A mixed retail display
+can share its single broad window with the entrance to the room. The floor and sills remain level.
 A frontage can rise by 0.28 m, or up to 0.90 m with the door within
 0.17 m of the high end. The room can extend 5.8 m into the building.
 A smaller or steeper shop keeps its fitted window wells. These rooms
@@ -171,8 +172,11 @@ and materials. Small table items appear only in the closest library.
 - The broad channel and the goods sold are separate clues. A rental
   or resale outlet with an explicit product can show those goods.
   A general thrift shop mixes a clothes rail, books, lamps and seating.
-  A pawnbroker can show instruments alongside valuables. A collector
-  shop uses low plinths of boxed editions. Preserve the mapped name
+  A pawnbroker can show instruments alongside valuables. A single
+  window at least 2.48 m wide can hold a pair of stands. Keep the
+  folded grille beside the case and the aisle clear behind it. If
+  the building is too shallow, back the display with a partition.
+  A collector shop uses low plinths of boxed editions. Preserve the mapped name
   independently of any normalized text used for matching. When the
   trade remains uncertain, use wrapped parcels, carriers and tins.
 - Where a slope or a clipped corner rules out the whole room, a shop
@@ -181,6 +185,12 @@ and materials. Small table items appear only in the closest library.
   floor, leave space on both sides of the till and an aisle from the
   entrance. Pin a kit with `stock-lamps` and `stock-editions` at both
   close levels before publishing tiles that request them.
+- A bank puts seats, a writing stand and a staffed counter around
+  the entrance. Only an explicit `atm=yes` requests a cash machine,
+  once and inside a room with standing space. An exchange uses a
+  counter with a pass-through. Keep the screen and small counter
+  in shallow branches and upper suites. A financial office gets a
+  workspace even when its operator is a bank.
 - A self-service laundry leaves an open waiting area and lines machines
   up at the back. A staffed cleaner has a clothing rail and a collection
   counter. Explicit service tags take precedence over clues in a name.

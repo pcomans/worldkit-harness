@@ -270,6 +270,29 @@ test("resale stock follows the goods before the business model", () => {
   assert.deepEqual(pick({ office: "charity" }), pick({ office: "association" }));
 });
 
+test("a financial office has desks and only an explicit bank machine merits floor space", () => {
+  const pick = (tags) => tenants(fit(tags, []))[0];
+  for (const tags of [{ office: "bank" }, { office: "financial" }, { office: "financial_advisor" }]) {
+    const tenant = pick(tags);
+    assert.equal(tenant.family, "office");
+    assert.equal(tenant.stock[0], "desks");
+  }
+  for (const tags of [
+    { amenity: "bank" },
+    { amenity: "bank", atm: "no" },
+    { amenity: "bureau_de_change" },
+    { amenity: "money_transfer" },
+    { shop: "money_lender" },
+  ]) {
+    const tenant = pick(tags);
+    assert.equal(tenant.family, "bank");
+    assert.equal(tenant.stock[0], "bank1");
+    assert.ok(!tenant.stock.includes("bank0"));
+  }
+  const branch = pick({ amenity: "bank", atm: "yes", office: "bank" });
+  assert.deepEqual(branch.stock, ["bank1", "bank0"]);
+});
+
 test("a mapped subtype or trade takes priority over a retail name cue", () => {
   const pick = (tags) => tenants(fit(tags, []))[0].stock;
   for (const [tags, first] of [

@@ -346,6 +346,12 @@ impl Tenant {
             && !matches!(self.stock[0].as_str(), "motors" | "workbench" | "arcade" | "billiards")
     }
 
+    // A mixed assortment can share one broad window. Large equipment
+    // and focal pieces need their own bay even with several kinds of stock.
+    fn mixed_display(&self) -> bool {
+        self.family == "shop" && self.shop_floor() && !self.focal_display() && self.stock.len() >= 3
+    }
+
     fn display_index(&self, slot: usize) -> usize {
         // A resale or variety store needs the complete selection before
         // repeating a rack. Elsewhere retain a recurring focal piece.
@@ -365,6 +371,12 @@ impl Tenant {
             "bar1" if self.bottle_shop() => "grocery1",
             key => key,
         }
+    }
+
+    // A dispenser needs standing room in front of its controls. The
+    // customer's side of a suite window is the inside of the building.
+    fn at_window(&self) -> &str {
+        if self.family == "bank" { "bank1" } else { &self.stock[0] }
     }
 
     // One entrance desk serves a public office. The other windows show
@@ -797,7 +809,7 @@ impl<'a> Wall<'a, '_> {
                     self.part("suiteWell", [x, bottom, 0.], [width, height, 1.]);
                     self.part(tenant.backdrop(), [x, bottom, 0.], [width / 2.54, height / 2.59, 1.]);
                     let s = (width / 1.24).min(height / 2.16).min(1.);
-                    self.part(&format!("stock-{}", tenant.stock[0]), [x, bottom, 0.], [s; 3]);
+                    self.part(&format!("stock-{}", tenant.at_window()), [x, bottom, 0.], [s; 3]);
                 }
                 if escape {
                     self.part("landing", [x, y + 0.18, 0.24], [1., pitch / 3.16, 1.]);
@@ -951,7 +963,7 @@ impl<'a> Wall<'a, '_> {
                 for (j, t) in shared[first..last].iter().enumerate() {
                     let center = x + pier + (j as f32 + 0.5) * cell;
                     let s = (cell / 1.24).min((head - sill) / 2.16).min(1.);
-                    self.part(&format!("stock-{}", t.stock[0]), [center, sill, 0.], [s; 3]);
+                    self.part(&format!("stock-{}", t.at_window()), [center, sill, 0.], [s; 3]);
                     let h = (base - head - 0.11).clamp(0.26, 0.51);
                     self.block(f.trim(t), center - cell * 0.5, head, 0.098, cell, h, 0.14);
                     self.plaque(t, center, head + h * 0.5, 0.11, cell * 0.93, h * 0.72);
@@ -1075,7 +1087,7 @@ impl<'a> Wall<'a, '_> {
             n
         } else if service {
             if seed % 2 == 0 { 0 } else { n - 1 }
-        } else if theatre {
+        } else if theatre || (t.family == "bank" && windows >= 2) {
             n / 2
         } else {
             match seed % 5 {
@@ -1167,6 +1179,8 @@ impl<'a> Wall<'a, '_> {
             }
         }
         self.mounted_name(f, t, mount, start, w, entry_x, head, band, top - high);
+        let pair = !returning && windows == 1 && span >= 2.48 && t.mixed_display();
+        let secured = pair && t.stock[0] == "jewels";
         let room = t.plan().and_then(|plan| {
             // A small drinks kiosk with collection only serves directly
             // at the two windows. Leave the entrance between the work
@@ -1175,14 +1189,14 @@ impl<'a> Wall<'a, '_> {
                 && t.order_counter()
                 && matches!(t.stock[0].as_str(), "bubble_tea" | "tea" | "juice")
                 && t.stock.iter().any(|s| s == "pickup");
-            if returning || windows < 2 || kiosk {
+            if returning || (windows < 2 && !pair) || kiosk {
                 return None;
             }
             // A corner or a step can cut into one end of a shop.
             // Try successively shorter runs of whole panes, keeping the
-            // entrance and at least two windows in the same room. The side
+            // entrance and its window displays in the same room. The side
             // walls end inside piers, leaving ordinary wells beyond them.
-            let trim = if t.order_counter() && edge.depth >= 1.35 {
+            let trim = if (t.order_counter() || t.family == "bank") && edge.depth >= 1.35 {
                 windows - 2
             } else if t.shop_floor() && edge.depth >= 1.35 {
                 // A retail aisle needs a longer run than a service counter.
@@ -1232,7 +1246,7 @@ impl<'a> Wall<'a, '_> {
                 let entry = match (seed / 11) % 5 {
                     _ if venue => "venueDoor",
                     _ if room.is_some() => "roomDoor",
-                    _ if t.public_office().is_some() || edge.depth == 0.26 => "lightDoor",
+                    _ if t.public_office().is_some() || t.family == "bank" || edge.depth == 0.26 => "lightDoor",
                     0 | 1 => "shallow2",
                     2 if !narrow => "splay2",
                     3 if historic => "splay2",
@@ -1431,7 +1445,35 @@ impl<'a> Wall<'a, '_> {
                         );
                     }
                 }
+            } else if t.family == "bank" {
+                // The lobby is open at the entrance. Obscure sight lines
+                // into the consultation bays and around the corner.
+                let welcome = !returning && j == featured;
+                if interior.is_none() {
+                    if welcome && room.is_none() {
+                        self.part("backStudy", [centre, sill, 0.], scale);
+                        let s = (span / 1.32).min((head - sill) / 2.12).min(1.);
+                        let key = if t.stock.iter().any(|k| k == "booth") {
+                            "stock-booth"
+                        } else {
+                            "stock-bank1"
+                        };
+                        self.part(key, [centre, sill, 0.], [s; 3]);
+                    } else {
+                        self.office_bay(centre, sill, scale, bay_index + seed, true);
+                    }
+                } else if !welcome {
+                    let mut film = scale;
+                    film[1] *= if j.abs_diff(door) == 1 { 0.34 } else { 0.59 };
+                    self.part("privacy", [centre, sill, 0.], film);
+                }
+                if named {
+                    self.glass_name(t, mount, centre, sill, head, span);
+                }
             } else if interior.is_some() {
+                if secured && self.level == 0 {
+                    self.part("gate", [centre, sill, 0.06], scale);
+                }
                 if t.screened() {
                     // Drop the film at the public welcome desk. Keep the
                     // higher strip across the entire waiting area.
@@ -1526,6 +1568,8 @@ impl<'a> Wall<'a, '_> {
                 self.part(
                     if screen {
                         "screen"
+                    } else if secured {
+                        "backSlats"
                     } else if venue {
                         t.backdrop()
                     } else {
@@ -1536,10 +1580,11 @@ impl<'a> Wall<'a, '_> {
                 );
                 if named {
                     self.glass_name(t, mount, centre, sill, head, span);
-                } else if !screen
+                }
+                if !screen
                     && !clear
                     && self.level == 0
-                    && seed % 13 == 0
+                    && (secured || (!named && seed % 13 == 0))
                     && span > 1.9
                     && (!groups || j % period == 1)
                 {
@@ -1554,6 +1599,8 @@ impl<'a> Wall<'a, '_> {
                     || groups && (bay == 1 || bay == 4);
                 let count = if screen {
                     0
+                } else if pair {
+                    2
                 } else if solo {
                     1
                 } else {
@@ -1566,7 +1613,7 @@ impl<'a> Wall<'a, '_> {
                     let s = (step / 1.24)
                         .min((head - sill) / 2.16)
                         .min(if named { 0.77 } else { scale });
-                    let shift = if solo && !t.focal_display() {
+                    let shift = if count == 1 && solo && !t.focal_display() {
                         (step - s * 1.24) * if (seed + j) % 2 == 0 { 0.21 } else { -0.21 }
                     } else {
                         0.

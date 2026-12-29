@@ -80,7 +80,8 @@ recipe(
   "hardware doityourself locksmith repair vacuum_cleaner electronics_service power_tools electrician glaziery plumber trade tool_hire",
 );
 recipe("shop", "shop0 shop1", "retail");
-recipe("bank", "bank0 bank1", "bank bureau_de_change money_transfer financial money_lender financial_advisor");
+recipe("bank", "bank1 bank0", "bank credit_union");
+recipe("bank", "bank1 booth", "bureau_de_change money_transfer money_lender");
 recipe("office", "reception bank1", "office insurance employment_agency");
 recipe("office", "clinic waiting reception", "dentist orthodontist dentistry orthodontics");
 recipe(
@@ -104,7 +105,7 @@ recipe("office", "mail reception", "post_office postal_annex");
 recipe(
   "office",
   "desks reception plants",
-  "company engineer tax_advisor it accountant research government association administrative insurance_agent school_office newspaper_office consulting",
+  "company engineer tax_advisor financial financial_advisor financial_adviser it accountant research government association administrative insurance_agent school_office newspaper_office consulting",
 );
 recipe("hairdresser", "hairdresser0 hairdresser1", "hairdresser barber");
 recipe("hairdresser", "nails hairdresser1", "nail_salon nails");
@@ -588,8 +589,8 @@ function workplace(t) {
   if (!offices.length) return;
   for (const key of offices) {
     if (["religion", "charity"].includes(key)) return "association";
-    if (["telecommunication", "newspaper"].includes(key)) return "company";
-    if (["office", "bank"].includes(recipes.get(key)?.family)) return key;
+    if (["telecommunication", "newspaper", "bank", "credit_union"].includes(key)) return "company";
+    if (recipes.get(key)?.family === "office") return key;
   }
   return "office";
 }
@@ -641,6 +642,9 @@ function fittings(t, seed) {
   const recipe = recipes.get(type);
   const { family } = recipe;
   let { stock } = recipe;
+  // The branch is staffed. A cash machine is a secondary fixture,
+  // only where mapped and where the player can fit its walk-up space.
+  if (family === "bank" && stock.includes("bank0") && t.atm !== "yes") stock = ["bank1", "reception"];
   // Vary the dining room independently of frontage width and neighbors.
   // Cuisine alone is no evidence that customers see into the kitchen.
   if (["chinese", "cantonese", "sichuan", "szechuan"].includes(type)) {

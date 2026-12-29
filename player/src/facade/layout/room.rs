@@ -63,13 +63,26 @@ impl Tenant {
         })
     }
 
-    fn counter(&self, plan: Plan) -> (&'static str, String) {
+    fn single_window(&self, width: f32) -> bool {
+        self.mixed_display() && width < 5.6
+    }
+
+    fn counter(&self, plan: Plan, width: f32) -> (&'static str, String) {
         if self.bottle_shop() {
             return ("backCellar", "stock-coldcase".into());
         }
         if plan == Plan::Retail {
-            let stock = self.merchandise(usize::from(self.stock.len() > 1));
-            return (self.backdrop(), format!("stock-{stock}"));
+            let stock = self.merchandise(if self.single_window(width) {
+                self.stock.len() - 1
+            } else {
+                usize::from(self.stock.len() > 1)
+            });
+            let backdrop = if self.mixed_display() && self.stock[0] == "jewels" {
+                "backSlats"
+            } else {
+                self.backdrop()
+            };
+            return (backdrop, format!("stock-{stock}"));
         }
         if plan == Plan::Reception {
             return match self.stock[0].as_str() {
@@ -217,6 +230,8 @@ impl Wall<'_, '_> {
         );
         if t.order_counter() {
             self.order_room(r, t, door_x, door_width * 0.5 + 0.12);
+        } else if t.family == "bank" {
+            self.branch(r, t, door_x, door_width * 0.5 + 0.12);
         } else {
             self.fixtures(r, plan, t, door_x, door_width);
         }
@@ -226,6 +241,80 @@ impl Wall<'_, '_> {
             aperture: Aabb::from_min_max(-half, half),
         };
         self.out.rooms.push((start..self.out.parts.len(), portal));
+    }
+
+    // A teller and, if mapped, a machine are reached from a common
+    // lobby. Keep the approach clear of the seats by the front windows.
+    fn branch(&mut self, r: Room, t: &Tenant, door: f32, gap: f32) {
+        let Room {
+            left,
+            width,
+            depth,
+            floor,
+            ..
+        } = r;
+        let right = left + width;
+        let seed = usize::from(t.seed);
+        let cols = (width / 3.).round().clamp(2., 9.) as usize;
+        let step = width / cols as f32;
+        let teller = if door - left > right - door { 0 } else { cols - 1 };
+        for i in 0..cols {
+            if i == teller {
+                self.rear_panel(r, "backStudy", i, step);
+            } else if i.abs_diff(teller) == 1 || (i + seed) % 4 == 0 {
+                self.rear_panel(r, "backSlats", i, step);
+            }
+        }
+        if self.level == 0 && depth > 4.06 {
+            self.wall_art(r, Plan::Reception, seed);
+        }
+        let exchange = t.stock.iter().any(|key| key == "booth");
+        let staff = if exchange { "stock-booth" } else { "stock-reception" };
+        let x = left + (teller as f32 + 0.5) * step;
+        let service = (2.18 - depth).min(-2.17);
+        self.part(staff, [x, floor, service], [1.; 3]);
+        self.part("roomMat", [door, floor, -0.838], [1.; 3]);
+
+        let dir = if teller == 0 { -1. } else { 1. };
+        let opposite = if teller == 0 { right } else { left };
+        // The mapped dispenser is secondary to the staffed desk. Leave
+        // room in front for the customer and alongside for the queue.
+        let machine = t.stock.last().is_some_and(|key| key == "bank0");
+        if machine {
+            self.part("stock-bank0", [opposite + dir * 1.06, floor, 1.38 - depth], [1.; 3]);
+        } else {
+            self.part("pottedPalm", [opposite + dir * 0.89, floor, 1.43 - depth], [1.; 3]);
+        }
+        // A wide branch can take appointments behind the waiting seats.
+        if width >= 8.3 && depth >= 5.02 && !exchange {
+            let desk = opposite + dir * (if machine { 3.08 } else { 2.46 });
+            self.part("stock-desks", [desk, floor, 2.06 - depth], [1.; 3]);
+            self.loose(
+                "roomChair",
+                [desk + 0.12 * dir, floor, 2.42 - depth],
+                std::f32::consts::PI - 0.2 * dir,
+            );
+        }
+
+        // Hold one pair of chairs on the wider side. A writing
+        // stand on the other side keeps paperwork out of the entry.
+        let free = (x - door).abs() + 0.5 * step - gap;
+        if free >= 1.74 {
+            let mid = door + dir * (gap + free * 0.5);
+            for dx in [-0.31, 0.31] {
+                self.loose("roomChair", [mid + dx, floor, -0.86], std::f32::consts::PI);
+            }
+            if free >= 3.14 {
+                self.part("pottedFig", [mid + dir * (free * 0.5 - 0.55), floor, -0.79], [0.82; 3]);
+            }
+        }
+        let other = (door - opposite).abs() - gap;
+        if other > 1.45 {
+            self.loose("roomHost", [door - dir * (gap + 0.74), floor, -0.83], dir * 0.29);
+            if other > 2.38 {
+                self.part("pottedSnake", [opposite + dir * 0.53, floor, -0.72], [1.; 3]);
+            }
+        }
     }
 
     fn fixtures(&mut self, r: Room, plan: Plan, t: &Tenant, door_x: f32, door_width: f32) {
@@ -240,7 +329,7 @@ impl Wall<'_, '_> {
         let seed = usize::from(t.seed);
         let reception = plan == Plan::Reception;
         let check_in = t.check_in();
-        let (rear, equipment) = t.counter(plan);
+        let (rear, equipment) = t.counter(plan, width);
         let count = (width / 3.08).round().clamp(2., 9.) as usize;
         let step = width / count as f32;
         let behind = if door_x > center { 0 } else { count - 1 };
@@ -782,7 +871,14 @@ impl Wall<'_, '_> {
             if b - a < 1.43 {
                 continue;
             }
-            let bays = ((b - a) / 2.71).round().clamp(1., 6.) as usize;
+            // A pair of 1.24 m stands fits across the short side of a
+            // single-window store without narrowing the entrance aisle.
+            let min = if t.single_window(width) && b - a >= 2.96 {
+                2.
+            } else {
+                1.
+            };
+            let bays = ((b - a) / 2.71).round().clamp(min, 6.) as usize;
             let step = (b - a) / bays as f32;
             for i in 0..bays {
                 let x = a + (i as f32 + 0.5) * step;
@@ -796,7 +892,11 @@ impl Wall<'_, '_> {
                 let z = if key == "plants" { -0.76 } else { -shift };
                 self.part(&item, [x, floor, z], [1.; 3]);
                 index += 1;
-                if self.level == 0 && depth >= (if shop_floor { 5.61 } else { 5.23 }) && i % 2 == 0 {
+                if self.level == 0
+                    && !t.single_window(width)
+                    && depth >= (if shop_floor { 5.61 } else { 5.23 })
+                    && i % 2 == 0
+                {
                     // A second row sits wholly behind the first. Turn it
                     // slightly to break repeated ranks of display stands.
                     let other = t.merchandise((index + 1) % t.stock.len());
