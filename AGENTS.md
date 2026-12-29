@@ -183,6 +183,9 @@ change.
 
 ## Ask first
 
+If a decision NEEDS the human, ask using your tool. Questions to the human
+raised without tool use will not be seen.
+
 If a system failure blocks completion, including automatic approval review
 denying a required action such as a push, immediately use the ask tool to
 tell the user what failed, why, and what you need to proceed.
