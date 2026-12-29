@@ -59,6 +59,16 @@ test("small material groups share streams without changing indices, UVs, colours
   const picture=doc.bufferViews[doc.images[0].bufferView];
   assert.deepEqual(bin.subarray(picture.byteOffset,picture.byteOffset+picture.byteLength),image);
   assert.ok(doc.bufferViews.length<=5,`${doc.bufferViews.length} views for four attribute and index streams plus one image`);
+  // Equal data should be a single accessor, including its decoded storage.
+  // Each part can still address its own position and material independently.
+  assert.equal(doc.accessors.length, 16 + 3);
+  const { primitives: parts } = doc.meshes[0];
+  assert.equal(new Set(parts.map(p => p.indices)).size, 1);
+  assert.equal(new Set(parts.map(p => p.attributes.COLOR_0)).size, 1);
+  assert.equal(new Set(parts.map(p => p.attributes.TEXCOORD_0)).size, 1);
+  assert.equal(new Set(parts.map(p => p.attributes.POSITION)).size, 16);
+  assert.equal(doc.bufferViews.reduce((n, v) => n + (v.extensions ? v.byteLength : 0), 0),
+    16 * 3 * 12 + 3 * (12 + 8 + 2));
   const arrays=doc.bufferViews.map(v=>{
     if (!v.extensions) return null;
     const p=v.extensions.EXT_meshopt_compression;
@@ -78,4 +88,31 @@ test("small material groups share streams without changing indices, UVs, colours
     assert.deepEqual(read(p.attributes.TEXCOORD_0),[2,0,0,2,0,0]);
     assert.deepEqual(read(p.attributes.COLOR_0),[0,1,0,0,0,1,1,0,0]);
   }
+});
+
+test("sharing keeps attribute roles, metadata and primitive slots distinct", () => {
+  const writer = new GltfWriter({ meshopt: false });
+  const values = Float32Array.of(0,0,1, 0,1,0, 1,0,0);
+  const attribute = (name) => writer.accessor({
+    type: "VEC3", componentType: 5126, count: 3, name,
+    bufferView: writer.view(new Uint8Array(values.buffer)),
+  });
+  const primitives = ["plain", "annotated", "plain"].map((name, i) => ({
+    material: writer.json.materials.push({ name: "ink" + i }) - 1,
+    attributes: { POSITION: attribute(name), NORMAL: attribute("plain") },
+    indices: writer.accessor({
+      type: "SCALAR", componentType: 5125, count: 3,
+      bufferView: writer.view(new Uint8Array(Uint32Array.of(0, 1, 2).buffer)),
+    }),
+  }));
+  writer.json.meshes.push({ primitives });
+  const file = pack(writer.finish());
+  const doc = JSON.parse(file.subarray(20, 20 + file.readUInt32LE(12)));
+  const [a, b, c] = doc.meshes[0].primitives;
+  assert.deepEqual([a.material, b.material, c.material], [0, 1, 2]);
+  assert.equal(a.attributes.POSITION, c.attributes.POSITION);
+  assert.notEqual(a.attributes.POSITION, a.attributes.NORMAL);
+  assert.notEqual(a.attributes.POSITION, b.attributes.POSITION);
+  assert.equal(doc.accessors[b.attributes.POSITION].name, "annotated");
+  assert.equal(doc.accessors.length, 4);
 });

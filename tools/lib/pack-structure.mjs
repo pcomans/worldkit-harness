@@ -1,6 +1,7 @@
 // Input is the Blender writer's flat GLB, with a separate view per accessor.
 // Put each vertex beside those used with it, retaining the exact draw order,
 // including the order of corners. Only the vertex numbers change.
+import { hash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { MeshoptEncoder } from "meshoptimizer";
 import { GltfWriter } from "../../pipeline/lib/glb-writer.mjs";
@@ -15,7 +16,7 @@ export function pack(file) {
   if (doc.extensionsUsed || doc.extensionsRequired || doc.meshes.length !== 1)
     throw Error("expected a plain single-mesh Blender export");
   const extensions = ["EXT_meshopt_compression"];
-  writer.json = { ...doc, materials: doc.materials ?? [], bufferViews: [], extensionsRequired: extensions, extensionsUsed: extensions };
+  writer.json = { ...doc, materials: doc.materials ?? [], bufferViews: [], accessors: [], extensionsRequired: extensions, extensionsUsed: extensions };
   const source = doc.bufferViews.map(({ byteOffset = 0, byteLength }) => {
     if (byteOffset + byteLength > bin.length) throw Error("structure view leaves the file");
     return bin.subarray(byteOffset, byteOffset + byteLength);
@@ -28,14 +29,25 @@ export function pack(file) {
   const add = (a, semantic, bytes, stride) => {
     const key = semantic + "/" + a.componentType + "/" + a.type;
     if (!streams.has(key)) streams.set(key, {
-      mode: stride ? "ATTRIBUTES" : "INDICES", stride, chunks: [], accessors: [], length: 0, count: 0,
+      mode: stride ? "ATTRIBUTES" : "INDICES", stride, chunks: [], accessors: [], length: 0, count: 0, seen: new Map(),
     });
     const stream = streams.get(key);
+    // Repeated flat normals, UVs and triangle runs are common after the
+    // remap. Compare bytes in the same semantic and preserve all metadata.
+    // Only the input view is different for otherwise identical accessors.
+    const { bufferView, ...format } = a;
+    const fingerprint = JSON.stringify(format) + hash("sha256", bytes, "base64");
+    const previous = stream.seen.get(fingerprint);
+    if (previous && previous.data.equals(bytes)) return previous.id;
+
+    const id = writer.accessor(a);
+    stream.seen.set(fingerprint, { id, data: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) });
     stream.accessors.push(a);
     if (stream.length) a.byteOffset = stream.length;
     stream.chunks.push(bytes);
     stream.length += bytes.byteLength;
     stream.count += a.count;
+    return id;
   };
   const input = (a) => {
     if (!unused.delete(a) || a.byteOffset || !Number.isInteger(a.bufferView))
@@ -60,7 +72,6 @@ export function pack(file) {
     });
     if (next !== count) throw Error("unreferenced structure vertices");
     indices.componentType = count <= 65535 ? 5123 : 5125;
-    add(indices, "indices", new Uint8Array(ordered.buffer));
     for (const [semantic, id] of Object.entries(part.attributes)) {
       const a = doc.accessors[id];
       const inputBytes = input(a);
@@ -70,8 +81,9 @@ export function pack(file) {
       const bytes = new Uint8Array(inputBytes.length);
       for (let i = 0; i < count; i++)
         for (let j = 0; j < stride; j++) bytes[remap[i] * stride + j] = inputBytes[i * stride + j];
-      add(a, semantic, bytes, stride);
+      part.attributes[semantic] = add(a, semantic, bytes, stride);
     }
+    part.indices = add(indices, "indices", new Uint8Array(ordered.buffer));
   }
   for (const stream of streams.values()) {
     const { chunks, length, mode, count, stride } = stream;
