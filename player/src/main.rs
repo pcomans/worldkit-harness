@@ -1,5 +1,6 @@
 //! The WorldKit player: a published world, or one just built, streamed around you.
 
+mod arriving;
 mod car;
 mod cliffs;
 mod debug;
@@ -201,7 +202,7 @@ fn main() -> AppExit {
         }
     } else {
         app.add_plugins((walker::plugin, car::plugin, menu::plugin, debug::plugin, touch::plugin))
-            .add_plugins((toast::plugin, opening::plugin))
+            .add_plugins((toast::plugin, opening::plugin, arriving::plugin))
             .add_systems(Startup, notice)
             .init_resource::<tour::Demo>()
             .add_systems(

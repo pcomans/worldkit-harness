@@ -28,6 +28,8 @@ const BUTTONS: [(&str, Does, Vec2, bool); 4] = [
     ("Car", Does::Press(KeyCode::KeyF), Vec2::new(124.0, 66.0), false),
     ("Menu", Does::Menu, Vec2::new(46.0, 46.0), true),
 ];
+/// Free of all of them, from the right and top edges: under the Menu button.
+pub const FREE: Vec2 = Vec2::new(23.0, 85.0);
 
 /// Fills the screen, less what a phone's camera and round corners cover.
 #[derive(Component)]

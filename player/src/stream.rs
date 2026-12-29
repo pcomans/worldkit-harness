@@ -25,6 +25,9 @@ pub const REACH: f32 = 10_000.0;
 const MAX_ERROR_PX: f32 = 1.0;
 /// The finest tiles, which carry the collision, are kept this near whatever the view.
 pub const SOLID_REACH: f32 = 200.0;
+/// The surroundings a person takes in at once. What is this near and still on its way, they are told of.
+/// Less than `SOLID_REACH`, so that someone on the move is told only when the loading falls behind.
+pub const VICINITY: f32 = 150.0;
 const LEVELS: usize = (FINEST - COARSEST) as usize + 1;
 /// Refinement is undone a little farther out than it is done.
 const HYSTERESIS: f32 = 1.125;
@@ -104,6 +107,8 @@ struct Node {
     refined: bool,
     /// Whether paint or stones are still on their way to it.
     undressed: bool,
+    /// It failed to load and has not come since, though it may be on its way again.
+    lost: bool,
 }
 
 impl Node {
@@ -133,6 +138,8 @@ pub struct Streaming {
     /// How many of those tiles stand, of how many, once the index says which they are.
     near: Option<(usize, usize)>,
     pages_pending: bool,
+    /// Whether finer ground and buildings are on their way to the vicinity.
+    arriving: bool,
     drawn: usize,
     pub finest_drawn: usize,
     begun: bool,
@@ -158,6 +165,10 @@ impl Streaming {
 
     pub fn near(&self) -> Option<(usize, usize)> {
         self.near
+    }
+
+    pub fn arriving(&self) -> bool {
+        self.arriving
     }
 
     pub fn missing(&self) -> usize {
@@ -287,18 +298,23 @@ fn rebase(
     }
 }
 
-/// Distance from the path the viewer is on to a tile, treating it as a block up to its `top`.
-fn distance(id: TileId, frame: &Frame, viewer: &Viewer, top: Option<f32>) -> f32 {
+/// How far places are from a tile, treating it as a block up to its `top`.
+fn apart(id: TileId, frame: &Frame, viewer: &Viewer, top: Option<f32>) -> impl Fn(Vec3) -> f32 {
     let corner = frame.to_scene(id.corner(), 0.0);
     let size = id.size_m().as_vec2();
     let (min, max) = (corner.xz(), corner.xz() + size);
     // Heights are not known before a tile loads; below 100 m the plan distance decides.
     let low = viewer.floor + 100.0;
     let top = top.unwrap_or(low).max(low);
-    let to = |p: Vec3| {
+    move |p| {
         let near = p.xz().clamp(min, max);
         Vec3::new(p.x - near.x, (p.y - top).max(0.0), p.z - near.y).length()
-    };
+    }
+}
+
+/// Distance from the path the viewer is on to a tile.
+fn distance(id: TileId, frame: &Frame, viewer: &Viewer, top: Option<f32>) -> f32 {
+    let to = apart(id, frame, viewer, top);
     let ahead = viewer.velocity * LOOK_AHEAD_S;
     let steps = (ahead.length() / 100.0).ceil().clamp(1.0, 24.0) as u32;
     (0..=steps)
@@ -347,6 +363,7 @@ struct Cut<'a> {
     now: f32,
     wanted: &'a mut Vec<(f32, TileId, Content)>,
     drawn: &'a mut Vec<TileId>,
+    arriving: &'a mut bool,
 }
 
 impl Cut<'_> {
@@ -362,12 +379,16 @@ impl Cut<'_> {
         let near = refines_at(id.level, self.viewer) * if node.refined { HYSTERESIS } else { 1.0 };
         node.refined =
             id.level < FINEST && (d < near || self.viewer.budget.keep_children(node.refined, node.complete()));
+        let top = node.top();
+        // What failed is not waited for: the message about it stays up until it comes.
+        let mut coming = !matches!(node.state, State::Ready { .. }) && !node.lost;
         if node.refined {
             // The children cover the tile only when every one that exists is ready, with its paint and stones.
             let ready = id
                 .children()
                 .iter()
                 .all(|k| !self.tiles.contains_key(k) || nodes.get(k).is_some_and(Node::complete));
+            coming = !id.children().iter().any(|k| nodes.get(k).is_some_and(|n| n.lost));
             for k in id.children() {
                 self.visit(nodes, k, draw && ready);
             }
@@ -377,6 +398,7 @@ impl Cut<'_> {
         }
         if draw {
             self.drawn.push(id);
+            *self.arriving |= coming && apart(id, self.frame, self.viewer, top)(self.viewer.position) < VICINITY;
         }
     }
 }
@@ -447,6 +469,7 @@ fn stream(
     let mut wanted = Vec::new();
     let mut drawn = Vec::new();
     streaming.pages_pending = false;
+    streaming.arriving = false;
     for y in (here.y as i64 - up).max(0)..=(here.y as i64 + up).min((1 << COARSEST) - 1) {
         for x in here.x as i64 - across..=here.x as i64 + across {
             let block = TileId {
@@ -485,6 +508,7 @@ fn stream(
                         now,
                         wanted: &mut wanted,
                         drawn: &mut drawn,
+                        arriving: &mut streaming.arriving,
                     }
                     .visit(&mut streaming.nodes, block, true);
                 }
@@ -637,6 +661,11 @@ fn stream(
                 }
             }
             _ => continue,
+        };
+        node.lost = match next {
+            State::Failed { .. } => true,
+            State::Ready { .. } => false,
+            _ => node.lost,
         };
         node.state = next;
     }
@@ -811,6 +840,59 @@ fn a_cached_tile_alone_does_not_cover_the_current_view() {
     );
     assert_eq!(streaming.loaded(), 1);
     assert!(!streaming.has_view());
+}
+
+#[test]
+fn the_vicinity_is_arriving_while_a_coarser_tile_stands_in_for_it() {
+    let place = DVec2::new(10.0, 20.0);
+    let frame = Frame::at(place);
+    let coarse = TileId::containing(FINEST - 1, place);
+    let state = || State::Ready {
+        root: Entity::PLACEHOLDER,
+        visual: Entity::PLACEHOLDER,
+        floor: 0.0,
+        top: 0.0,
+    };
+    let ready = || Node {
+        state: state(),
+        ..default()
+    };
+    let tiles: HashMap<_, _> = std::iter::once(coarse)
+        .chain(coarse.children())
+        .map(|id| (id, Content::Glb("a".into())))
+        .collect();
+    let arriving = |away: f32, velocity: Vec3, child: Node| {
+        let viewer = Viewer {
+            position: frame.to_scene(coarse.corner(), 0.0) + Vec3::new(-away, 0.0, 10.0),
+            velocity,
+            sharpness: 771.0,
+            ..default()
+        };
+        let mut nodes: HashMap<_, _> = tiles.keys().map(|id| (*id, ready())).collect();
+        nodes.insert(coarse.children()[0], child);
+        let mut arriving = false;
+        Cut {
+            frame: &frame,
+            viewer: &viewer,
+            tiles: &tiles,
+            now: 1.0,
+            wanted: &mut Vec::new(),
+            drawn: &mut Vec::new(),
+            arriving: &mut arriving,
+        }
+        .visit(&mut nodes, coarse, true);
+        arriving
+    };
+    let still = Vec3::ZERO;
+    assert!(arriving(100.0, still, default()));
+    assert!(!arriving(100.0, still, ready()), "all of it stands");
+    assert!(!arriving(170.0, still, default()), "it is asked for, and not near yet");
+    assert!(!arriving(170.0, Vec3::X * 30.0, default()), "nor when it soon will be");
+    let again = Node {
+        lost: true,
+        ..default()
+    };
+    assert!(!arriving(100.0, still, again), "one that failed may never come");
 }
 
 #[test]

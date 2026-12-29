@@ -3,7 +3,7 @@
 //! stay resident once requested, including when a tile leaves the view.
 use crate::{
     facade::{Draw, Facade, Kit, Portal, Prepared, occlusion::Walls},
-    stream::RETRY_S,
+    stream::{RETRY_S, VICINITY},
 };
 use bevy::{
     asset::RenderAssetUsages,
@@ -40,6 +40,8 @@ pub struct Instance {
     shown: Option<(usize, Entity)>,
     prepared: Option<Prepared>,
     pending: Option<(usize, Handle<Gltf>, Option<f32>)>,
+    /// What is pending failed to load before, though it may be on its way again.
+    lost: bool,
 }
 
 impl Instance {
@@ -51,6 +53,7 @@ impl Instance {
             shown: None,
             pending: None,
             prepared: None,
+            lost: false,
         }
     }
     pub fn with_facade(mut self, facade: Option<Facade>) -> Self {
@@ -68,6 +71,13 @@ impl Instance {
     /// Hidden tiles, the two far levels and detail swaps can finish later.
     pub fn holds_opening(&self) -> bool {
         self.facade.is_some() && self.shown.is_none() && matches!(self.pending, Some((0 | 1, ..)))
+    }
+    /// Whether so near a building is still missing, or plainer than it will be. One level behind is
+    /// only the usual change of detail. What failed is not waited for: a message says so.
+    pub fn arriving(&self, at: &GlobalTransform, viewer: Vec3) -> bool {
+        matches!(&self.pending, Some((i, ..)) if self.shown.is_none_or(|(shown, _)| shown > i + 1))
+            && !self.lost
+            && self.distance(at, viewer) < VICINITY
     }
     fn wanted(&self, distance: f32) -> Option<usize> {
         if let Some((i, _)) = self.shown {
@@ -122,6 +132,7 @@ impl TileChange<'_, '_> {
                 to.shown = from.shown.take();
                 to.pending = from.pending.take();
                 to.prepared = from.prepared.take();
+                to.lost = from.lost;
                 if let Some((_, child)) = to.shown {
                     commands.entity(child).insert(ChildOf(id));
                 }
@@ -225,10 +236,13 @@ pub fn select(
                 .load(path.clone());
             instance.prepared = None;
             instance.pending = Some((i, file, None));
+            instance.lost = false;
         }
-        let (_, handle, failed) = instance.pending.as_mut().unwrap();
+        let Instance { pending, lost, .. } = &mut *instance;
+        let (_, handle, failed) = pending.as_mut().unwrap();
         if !server.is_loaded_with_dependencies(&*handle) {
             if server.load_state(&*handle).is_failed() {
+                *lost = true;
                 let now = time.elapsed_secs();
                 let since = failed.get_or_insert_with(|| {
                     error!("failed to load structure {path}, retrying in {RETRY_S}s");
@@ -520,6 +534,74 @@ mod tests {
         check(&world, a);
         assert!(world.get::<Instance>(b).unwrap().loading());
         assert!(world.get_entity(right).is_err());
+    }
+
+    #[test]
+    fn a_building_arrives_while_nothing_or_a_far_level_stands_for_it() {
+        let levels = [30.0, 90.0, 300.0, 900.0].map(|m| (m, format!("{m}.glb")));
+        let at = GlobalTransform::IDENTITY;
+        let arriving = |shown: Option<usize>, wanted, lost, away| {
+            let mut b = Instance::new(&levels, default(), 1.0);
+            b.shown = shown.map(|i| (i, Entity::PLACEHOLDER));
+            b.pending = Some((wanted, default(), None));
+            b.lost = lost;
+            b.arriving(&at, Vec3::X * away)
+        };
+        assert!(arriving(None, 0, false, 20.0));
+        assert!(arriving(Some(2), 0, false, 20.0), "the far form, close up");
+        assert!(!arriving(Some(1), 0, false, 20.0), "a change of detail");
+        assert!(!arriving(Some(0), 1, false, 60.0), "finer than it needs to be");
+        assert!(!arriving(None, 2, false, 200.0), "not near");
+        assert!(!arriving(None, 0, true, 20.0), "it failed");
+        assert!(!Instance::new(&levels, default(), 1.0).arriving(&at, Vec3::ZERO));
+    }
+
+    #[test]
+    fn a_building_that_never_comes_is_not_waited_for_between_attempts() {
+        use bevy::time::TimeUpdateStrategy;
+        use std::time::Duration;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), TransformPlugin))
+            .init_asset::<Gltf>()
+            .init_asset::<GltfMesh>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .add_systems(Update, select);
+        app.world_mut().spawn((Camera3d::default(), Transform::default()));
+        let levels = [(40.0, "none/a.glb".to_owned())];
+        let kiosk = app
+            .world_mut()
+            .spawn((Instance::new(&levels, default(), 1.0), Transform::default()))
+            .id();
+        let waited = |app: &App| {
+            let b = app.world().get::<Instance>(kiosk).unwrap();
+            b.arriving(&GlobalTransform::IDENTITY, Vec3::ZERO)
+        };
+        app.world_mut()
+            .resource_mut::<Time<Virtual>>()
+            .set_max_delta(Duration::MAX);
+        let failed = |app: &App| app.world().get::<Instance>(kiosk).unwrap().pending.as_ref().unwrap().2;
+        let pass = |app: &mut App, seconds| {
+            app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(seconds)));
+            app.update();
+        };
+        // It is asked for in the second frame.
+        pass(&mut app, 0.0);
+        pass(&mut app, 0.0);
+        assert!(waited(&app));
+        for _ in 0..3 {
+            for _ in 0..5000 {
+                if failed(&app).is_some() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+                pass(&mut app, 0.0);
+            }
+            assert!(failed(&app).is_some() && !waited(&app));
+            pass(&mut app, RETRY_S + 1.0);
+            assert!(failed(&app).is_none(), "it is asked for again");
+            assert!(!waited(&app));
+        }
     }
 
     #[test]
