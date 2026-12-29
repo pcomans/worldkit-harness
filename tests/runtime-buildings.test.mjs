@@ -234,6 +234,79 @@ test("business tags compose furnishings, cuisine and merchandise, with a general
   assert.notDeepEqual(choose({ amenity: "cafe", takeaway: "only" }), choose({ amenity: "cafe" }));
 });
 
+test("a trade office and a retail outlet with a similar tag have different public rooms", () => {
+  const first = (tags) => tenants(fit(tags, []))[0].stock[0];
+  for (const tags of [
+    { office: "religion" },
+    { office: "charity" },
+    { office: "collectables" },
+    { office: "company", craft: "builder" },
+    { office: "telecommunication" },
+    { office: "newspaper" },
+  ]) {
+    assert.ok(["desks", "reception"].includes(first(tags)), JSON.stringify(tags));
+  }
+  assert.equal(first({ office: "company", shop: "religion" }), "books");
+  assert.equal(first({ office: "company", shop: "newspaper" }), "paper");
+  assert.equal(first({ shop: "rental", amenity: "bicycle_rental" }), "bicycle");
+  assert.equal(first({ shop: "rental", amenity: "car_rental" }), "motors");
+  assert.equal(first({ shop: "retail", name: "Épicerie du Quartier" }), "checkout");
+  assert.equal(first({ shop: "yes", name: "Oficina de Informática" }), "computers");
+  assert.equal(first({ shop: "yes", name: "Amóda" }), "shop0");
+  assert.equal(first({ shop: "yes", office: "no", name: "A Thrift Store" }), "clothing1");
+});
+
+test("resale stock follows the goods before the business model", () => {
+  const pick = (tags) => tenants(fit(tags, []))[0].stock;
+  assert.deepEqual(pick({ shop: "second_hand" }), ["clothing1", "books", "lamps", "sofa"]);
+  assert.deepEqual(pick({ shop: "charity" }), pick({ shop: "second_hand" }));
+  assert.deepEqual(pick({ shop: "second_hand;books" }), pick({ shop: "books" }));
+  assert.deepEqual(pick({ shop: "books;second_hand" }), pick({ shop: "books" }));
+  assert.deepEqual(pick({ shop: "charity", product: "furniture" }), pick({ shop: "furniture" }));
+  assert.deepEqual(pick({ shop: "yes", second_hand: "only" }), pick({ shop: "second_hand" }));
+  assert.deepEqual(pick({ shop: "clothes", second_hand: "only", name: "Thrift Books" }), pick({ shop: "clothes" }));
+  assert.deepEqual(pick({ shop: "collector" }), ["editions", "books", "records"]);
+  assert.deepEqual(pick({ shop: "pawnbroker" }), ["jewels", "guitar", "camera", "phones"]);
+  assert.deepEqual(pick({ office: "charity" }), pick({ office: "association" }));
+});
+
+test("a mapped subtype or trade takes priority over a retail name cue", () => {
+  const pick = (tags) => tenants(fit(tags, []))[0].stock;
+  for (const [tags, first] of [
+    [{ shop: "yes", product: "building_materials" }, "workbench"],
+    [{ shop: "rental", rental: "bicycle" }, "bicycle"],
+    [{ shop: "rental", rental: "car" }, "motors"],
+    [{ shop: "rental", rental: "tools" }, "workbench"],
+    [{ shop: "rental", rental: "yes" }, "reception"],
+    [{ shop: "yes", name: "Lantern Pawn Shop" }, "jewels"],
+    [{ shop: "yes", name: "Orchard Thrift Store" }, "clothing1"],
+    [{ shop: "yes", name: "Village Boekhandel" }, "books"],
+    [{ shop: "yes", name: "Papelería del Alba" }, "paper"],
+    [{ shop: "yes", name: "東口自転車店" }, "bicycle"],
+    [{ shop: "yes", name: "Old Clock", craft: "watchmaker" }, "jewels"],
+    [{ shop: "yes", product: "books", name: "Green Florist" }, "books"],
+    [{ shop: "yes", product: "sandwich", name: "Plain Trading" }, "shop0"],
+    [{ shop: "yes", product: "unknown", name: "Corner Music Store" }, "records"],
+    [{ shop: "yes", name: "The Pawn Moves" }, "shop0"],
+    [{ shop: "lighting" }, "lamps"],
+    [{ shop: "art_supplies" }, "paint"],
+    [{ shop: "nutrition_supplements" }, "pharmacy0"],
+    [{ shop: "window_blind" }, "rolls"],
+    [{ craft: "caterer" }, "pickup"],
+    [{ craft: "signmaker" }, "press"],
+    [{ craft: "cleaning" }, "reception"],
+    [{ craft: "handicraft" }, "pottery"],
+    [{ craft: "distillery" }, "bottles"],
+    [{ shop: "phone" }, "phones"],
+    [{ shop: "yes", name: "The Home Furniture Shop" }, "sofa"],
+    [{ shop: "household", name: "The Home Furniture Shop" }, "pottery"],
+  ]) {
+    assert.equal(pick(tags)[0], first, JSON.stringify(tags));
+  }
+  assert.equal(pick({ shop: "unlisted" })[0], "shop0");
+  assert.equal(fit({ shop: "disused:cosmetics" }, []), null);
+});
+
 test("drink preparation, seating and pickup are separate properties of a café", () => {
   const stock = (tags) => tenants(fit({ amenity: "cafe", ...tags }, []))[0].stock;
   assert.deepEqual(stock({ cuisine: "bubble_tea" }), ["bubble_tea", "orders"]);

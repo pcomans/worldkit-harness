@@ -69,7 +69,8 @@ building kit. Regenerate the source tiles when the layout changes.
   letters on the masonry or a framed sign. A second script may use the
   window, a vertical enamel sign, a separate line on the fascia or the
   main slope of a canvas with the first name on the hanging edge.
-  Long displays alternate groups of merchandise with roller shades.
+  A long retail display cycles through the merchandise. Office and service
+  windows can break up a long run with shades and privacy film.
   The Blender exporter builds a common glyph set from map extracts.
   A glyph can span a complete grapheme. For example, Bengali vowels
   that print before a consonant and joined consonants have a single
@@ -79,6 +80,9 @@ building kit. Regenerate the source tiles when the layout changes.
   marks when counting ink. The assets README explains how to extend
   this set for another region. Text requiring joining or reordering
   across graphemes still needs further shaping support.
+- For a single tenant with the only street front below at least two
+  upper floors, a deep, unobstructed frontage at least 14 m wide can
+  leave a 1.65 m side entrance. Use the same lobby as for mapped units.
 - Shared lobbies preserve businesses on other floors and on crowded lots.
   The closest level shows a directory. Explicit integer upper levels can
   occupy furnished windows behind the building's own joinery. Tenants
@@ -164,8 +168,19 @@ and materials. Small table items appear only in the closest library.
   one till, beside its main door. Upper suites and corners keep their
   own windows. Pin the kit with `stock-orders` and the loose dining
   furniture at both near levels before updating the goods.
-- Shops present selected goods at the glass. In a deep room, leave
-  walking space in front of the merchandise and a route to the till.
+- The broad channel and the goods sold are separate clues. A rental
+  or resale outlet with an explicit product can show those goods.
+  A general thrift shop mixes a clothes rail, books, lamps and seating.
+  A pawnbroker can show instruments alongside valuables. A collector
+  shop uses low plinths of boxed editions. Preserve the mapped name
+  independently of any normalized text used for matching. When the
+  trade remains uncertain, use wrapped parcels, carriers and tins.
+- Where a slope or a clipped corner rules out the whole room, a shop
+  floor can stop at a pier. Keep the entrance and at least three panes
+  together. The remaining bays take individual displays. For a deep
+  floor, leave space on both sides of the till and an aisle from the
+  entrance. Pin a kit with `stock-lamps` and `stock-editions` at both
+  close levels before publishing tiles that request them.
 - A self-service laundry leaves an open waiting area and lines machines
   up at the back. A staffed cleaner has a clothing rail and a collection
   counter. Explicit service tags take precedence over clues in a name.
@@ -177,9 +192,11 @@ and materials. Small table items appear only in the closest library.
 - A salon displays hair and beauty products near the street. Put
   mirrors and service chairs deeper inside, with at most two waiting
   seats. A narrow display well shows only products or a plant.
-- Appointments and work spaces put equipment behind the waiting area.
-  Screens cover the bottom of sensitive windows. A shared entrance has
-  one check-in station even if the lobby spans many windows.
+- Offices get their own interpretation of the tags. For instance a
+  newspaper office has work desks and a retailer may sell papers.
+  Clinical reception keeps one check-in desk near the public entrance,
+  with a lower strip of privacy film on the adjacent pane. The waiting
+  area stays screened and no examination furniture faces the street.
 - Clubs, theatres and recording studios put notices on closed panels
   near a two-leaf entry. A cinema can keep one ticket bay.
 
@@ -215,8 +232,8 @@ may change as long as every displayed name can still be typeset.
 
 The Blender [packer](../tools/lib/pack-structure.mjs) groups compatible
 vertex and index arrays into shared meshopt views. Material slots remain
-independent. The four libraries weigh 10,363,884, 4,053,808, 100,744 and
-12,884 bytes respectively. Adding a tenant changes the tile configuration
+independent. The four libraries weigh 10,441,236, 4,660,112, 75,840 and
+6,176 bytes respectively. Adding a tenant changes the tile configuration
 and reuses the loaded geometry.
 
 The builder fits eligible simple boxes after choosing the roof. A fit

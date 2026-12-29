@@ -2314,6 +2314,81 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_long_shop_keeps_an_aisle_and_a_till_even_when_only_part_of_it_fits_a_room() {
+        for goods in [
+            &["editions", "books", "records"][..],
+            &["clothing1", "books", "lamps", "sofa"],
+            &["jewels", "guitar", "camera", "phones"],
+        ] {
+            let mut f = single_business("shop", goods);
+            let v = &mut f.volumes[0];
+            v.outline[1].x = 22.;
+            v.outline[2].x = 22.;
+            v.fronts[0].end = 27.;
+            v.fronts[0].shops[0].end = 27.;
+            v.fronts[0].grade = vec![0., 0.25, 0.50];
+            for seed in 0..12 {
+                f.volumes[0].fronts[0].shops[0].tenant.seed = seed;
+                f.validate().unwrap();
+                for level in [0, 1] {
+                    let scene = f.layout(level);
+                    assert_eq!(scene.rooms.len(), 1, "seed {seed}");
+                    let count = |key: &str| scene.parts.iter().filter(|p| p.key == key).count();
+                    assert_eq!(count("screen"), 0, "no dead windows");
+                    assert_eq!(count("stock-checkout"), 1);
+                    assert_eq!(count("roomMat"), 1);
+                    for key in goods {
+                        assert!(count(&format!("stock-{key}")) > 0, "seed {seed} lacks {key}");
+                    }
+                    let door = scene.parts.iter().find(|p| p.key == "roomDoor").unwrap().at;
+                    let interior = &scene.parts[scene.rooms[0].0.clone()];
+                    for p in interior.iter().filter(|p| p.key.starts_with("stock-")) {
+                        let pos = p.at.translation;
+                        if p.key == "stock-checkout" {
+                            assert!(pos.z < -2. && pos.z >= -4., "standing room behind the till");
+                        }
+                        if pos.z > -2. {
+                            assert!((pos.x - door.translation.x).abs() >= door.scale.x * 0.825 + 0.62);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shallow_shop_windows_use_the_full_assortment_and_avoid_a_wall_of_the_same_rack() {
+        let mut f = single_business("shop", &["editions", "books", "records"]);
+        let v = &mut f.volumes[0];
+        v.outline[1].x = 15.;
+        v.outline[2].x = 15.;
+        v.outline[2].y = 3.;
+        v.outline[3].y = 3.;
+        v.fronts[0].end = 20.;
+        v.fronts[0].shops[0].end = 20.;
+        f.validate().unwrap();
+        for level in [0, 1] {
+            let scene = f.layout(level);
+            assert!(scene.rooms.is_empty());
+            let count = |key: &str| scene.parts.iter().filter(|p| p.key == key).count();
+            assert_eq!(count("screen"), 0);
+            assert!(count("backShop") > 0 && count("backSlats") > 0);
+            let stock: Vec<_> = scene.parts.iter().filter(|p| p.key.starts_with("stock-")).collect();
+            assert!(stock.len() >= 6);
+            for run in stock.windows(3) {
+                assert_ne!(run[0].key, run[1].key);
+                assert_ne!(run[0].key, run[2].key);
+                assert_ne!(run[1].key, run[2].key);
+            }
+        }
+        let f = single_business("shop", &["accessories", "beauty"]);
+        let scene = f.layout(0);
+        let count = |key: &str| scene.parts.iter().filter(|p| p.key == key).count();
+        assert!(count("roomGlass") >= 2);
+        assert_eq!(count("privacy"), count("roomGlass"));
+    }
+
+    #[test]
     fn retail_racks_leave_a_clear_strip_in_front_and_a_checkout_at_the_back() {
         for (family, stock) in [
             ("shop", ["books", "paper"]),
@@ -2729,6 +2804,86 @@ pub(crate) mod tests {
                 && p.at.translation.x < 6.
                 && (3.2..8.).contains(&p.at.translation.y)));
             assert!(layout.parts.iter().all(|p| p.at.scale.min_element() > 0.));
+        }
+    }
+
+    #[test]
+    fn a_deep_shop_under_multiple_storeys_leaves_an_independent_street_entry() {
+        for (family, goods) in [("shop", "books"), ("cafe", "espresso")] {
+            let mut f = single_business(family, &[goods]);
+            let v = &mut f.volumes[0];
+            v.outline[1].x = 13.;
+            v.outline[2].x = 13.;
+            v.fronts[0].end = 18.;
+            v.fronts[0].shops[0].end = 18.;
+            f.validate().unwrap();
+            for level in [0, 1] {
+                let scene = f.layout(level);
+                let door = scene
+                    .parts
+                    .iter()
+                    .find(|p| p.key == "lightDoor")
+                    .expect("upper units have access");
+                assert!((11.6..12.4).contains(&door.at.translation.x));
+                assert_eq!(scene.rooms.len(), 1);
+                assert_eq!(scene.parts.iter().filter(|p| p.key == "roomDoor").count(), 1);
+                let shell = scene.parts.iter().find(|p| p.key == "roomShell").unwrap().at;
+                assert!(shell.translation.x + 3.5 * shell.scale.x < door.at.translation.x - door.at.scale.x * 0.825);
+                assert_eq!(scene.signs.len(), 1);
+                assert!(scene.signs[0].pose.translation.x + scene.signs[0].width / 2. < door.at.translation.x);
+            }
+            f.floors = 1;
+            assert!(!f.layout(0).parts.iter().any(|p| p.key == "lightDoor"));
+        }
+    }
+
+    #[test]
+    fn a_clinic_has_one_reception_area_in_view_of_the_entrance() {
+        for trade in ["waiting", "clinic", "consult", "vet", "rehab"] {
+            let mut f = single_business("office", &[trade, "reception"]);
+            let v = &mut f.volumes[0];
+            v.outline[1].x = 14.;
+            v.outline[2].x = 14.;
+            v.fronts[0].end = 19.;
+            v.fronts[0].shops[0].end = 19.;
+            for seed in 0..6 {
+                f.volumes[0].fronts[0].shops[0].tenant.seed = seed;
+                for level in [0, 1] {
+                    let scene = f.layout(level);
+                    let count = |key: &str| scene.parts.iter().filter(|p| p.key == key).count();
+                    assert_eq!(scene.rooms.len(), 1);
+                    assert_eq!(count("stock-reception") + count("stock-vet"), 1);
+                    assert!(count("backGallery") <= 1, "the same print in every pane");
+                    assert!(count("roomChair") > 0 && count("roomMat") == 1);
+                    assert_eq!(count("privacy"), count("roomGlass"));
+                    let door = scene.parts.iter().find(|p| p.key == "roomDoor").unwrap().at;
+                    let desk = scene
+                        .parts
+                        .iter()
+                        .find(|p| matches!(p.key.as_str(), "stock-reception" | "stock-vet"))
+                        .unwrap()
+                        .at;
+                    assert!((desk.translation.x - door.translation.x).abs() < 3.2);
+                    assert!(
+                        (-4.1..-2.2).contains(&desk.translation.z),
+                        "space in front of and behind staff"
+                    );
+                    assert_eq!(
+                        scene
+                            .parts
+                            .iter()
+                            .filter(|p| p.key == "privacy" && p.at.scale.y < 0.67)
+                            .count(),
+                        1
+                    );
+                    assert!(
+                        !scene
+                            .parts
+                            .iter()
+                            .any(|p| matches!(p.key.as_str(), "stock-clinic" | "stock-rehab" | "stock-consult"))
+                    );
+                }
+            }
         }
     }
 

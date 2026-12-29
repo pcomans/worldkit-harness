@@ -338,6 +338,26 @@ impl Tenant {
         self.family == "bar" && self.stock[0] == "bottles"
     }
 
+    // These stores sell a range of goods from a shared shop floor.
+    // Fabric rolls and workshop benches have their own spatial requirements.
+    fn shop_floor(&self) -> bool {
+        matches!(self.family.as_str(), "shop" | "clothing" | "pharmacy")
+            && !self.stock.iter().any(|s| matches!(s.as_str(), "bolts" | "pickup"))
+            && !matches!(self.stock[0].as_str(), "motors" | "workbench" | "arcade" | "billiards")
+    }
+
+    fn display_index(&self, slot: usize) -> usize {
+        // A resale or variety store needs the complete selection before
+        // repeating a rack. Elsewhere retain a recurring focal piece.
+        if self.shop_floor() {
+            slot % self.stock.len()
+        } else if slot % 2 == 0 || self.stock.len() == 1 {
+            0
+        } else {
+            1 + (slot / 2) % (self.stock.len() - 1)
+        }
+    }
+
     fn merchandise(&self, i: usize) -> &str {
         match self.stock[i].as_str() {
             "accessories" if self.stock[0] == "rolls" => "rolls",
@@ -395,11 +415,18 @@ impl Tenant {
         )
     }
 
+    fn check_in(&self) -> bool {
+        self.family == "office"
+            && matches!(
+                self.stock[0].as_str(),
+                "waiting" | "vet" | "clinic" | "rehab" | "consult"
+            )
+    }
+
     fn screened(&self) -> bool {
-        matches!(
-            self.stock[0].as_str(),
-            "waiting" | "vet" | "clinic" | "rehab" | "consult" | "playroom" | "classroom" | "spa" | "tattoo"
-        )
+        self.check_in()
+            || matches!(self.stock[0].as_str(), "playroom" | "classroom" | "spa" | "tattoo")
+            || (self.family == "shop" && self.stock[0] == "accessories" && self.stock.iter().any(|s| s == "beauty"))
     }
 
     fn repair_shop(&self) -> bool {
@@ -416,7 +443,7 @@ impl Tenant {
             "backKitchen" | "backCafe" => "backHearth",
             "backStage" => "backDrapes",
             "backWorkshop" if self.repair_shop() => "backWorkshop",
-            "backShop" => "backShop",
+            "backShop" if !self.shop_floor() => "backShop",
             "backCellar" => "backDining",
             "backStudio" if self.family == "hairdresser" => "backGallery",
             _ => "backSlats",
@@ -521,12 +548,28 @@ impl<'a> Wall<'a, '_> {
         } else if edge.shops.is_empty() && edge.suites.is_empty() {
             self.residential(edge, base);
         } else {
+            // A broad, deep building with one street entrance under
+            // several floors needs independent access upstairs. Use the
+            // same narrow lobby as a mapped suite, without inventing a
+            // tenant or taking space from any other mapped unit.
+            let upstairs = rows >= 2
+                && f.volumes.len() == 1
+                && self.volume.fronts.len() == 1
+                && edge.suites.is_empty()
+                && edge.shops.len() == 1
+                && edge.end - edge.start >= 14.
+                && edge.depth >= 1.35
+                && self
+                    .volume
+                    .available_depth(edge.edge, edge.start + 0.11, edge.end - 0.11)
+                    >= room::MIN_DEPTH;
             let mut start = edge.start;
             for shop in &edge.shops {
-                self.shop(f, edge, &shop.tenant, start, shop.end, base);
-                start = shop.end;
+                let end = if upstairs { shop.end - 1.65 } else { shop.end };
+                self.shop(f, edge, &shop.tenant, start, end, base);
+                start = end;
             }
-            if !edge.suites.is_empty() {
+            if upstairs || !edge.suites.is_empty() {
                 self.lobby(f, edge, start, base);
             }
         }
@@ -1135,12 +1178,15 @@ impl<'a> Wall<'a, '_> {
             if returning || windows < 2 || kiosk {
                 return None;
             }
-            // A corner or a step can cut into one end of a counter shop.
+            // A corner or a step can cut into one end of a shop.
             // Try successively shorter runs of whole panes, keeping the
             // entrance and at least two windows in the same room. The side
             // walls end inside piers, leaving ordinary wells beyond them.
             let trim = if t.order_counter() && edge.depth >= 1.35 {
                 windows - 2
+            } else if t.shop_floor() && edge.depth >= 1.35 {
+                // A retail aisle needs a longer run than a service counter.
+                windows.saturating_sub(3).min(8)
             } else {
                 0
             };
@@ -1159,6 +1205,7 @@ impl<'a> Wall<'a, '_> {
         });
         let mut x = start;
         let groups = windows >= 6;
+        let shop_floor = t.shop_floor();
         let period = 3 + seed / 17 % 2;
         let featured = if door == 0 { 1 } else { door - 1 };
         let mut stock = if returning { edge.edge % t.stock.len() } else { 0 };
@@ -1256,11 +1303,16 @@ impl<'a> Wall<'a, '_> {
             let scale = [span / 2.54, (head - sill) / 2.59, 1.];
             let named = on_glass && j == featured;
             let bay = (j + seed / 7) % 5;
-            let screen =
-                !venue && interior.is_none() && groups && bay == 2 && j != featured && (j + 1 != door && door + 1 != j);
+            let screen = !venue
+                && !shop_floor
+                && interior.is_none()
+                && groups
+                && bay == 2
+                && j != featured
+                && (j + 1 != door && door + 1 != j);
             // A large primary piece is centred. Keep the lower light free
             // of a mullion or grille that would cut through its silhouette.
-            let clear = t.focal_display() && (stock % 2 == 0 || t.stock.len() == 1);
+            let clear = t.focal_display() && t.display_index(stock) == 0;
             let panel = if interior.is_some() {
                 "roomGlass"
             } else if venue && !(t.stock[0] == "cinema" && j == featured && !returning) {
@@ -1381,7 +1433,13 @@ impl<'a> Wall<'a, '_> {
                 }
             } else if interior.is_some() {
                 if t.screened() {
-                    self.part("privacy", [centre, sill, 0.], scale);
+                    // Drop the film at the public welcome desk. Keep the
+                    // higher strip across the entire waiting area.
+                    let mut film = scale;
+                    if t.check_in() && j == featured {
+                        film[1] *= 0.55;
+                    }
+                    self.part("privacy", [centre, sill, 0.], film);
                 } else if !named && ((t.family == "restaurant" && seed % 3 == 0) || t.drinks_counter()) {
                     let mut curtain = scale;
                     if t.drinks_counter() {
@@ -1489,8 +1547,11 @@ impl<'a> Wall<'a, '_> {
                 }
                 // Group more generous windows around a single display.
                 // Keep clear glass between runs of full merchandise.
-                let solo =
-                    named || (groups && t.family == "office") || t.focal_display() || groups && (bay == 1 || bay == 4);
+                let solo = named
+                    || (shop_floor && (groups || t.family == "shop"))
+                    || (groups && t.family == "office")
+                    || t.focal_display()
+                    || groups && (bay == 1 || bay == 4);
                 let count = if screen {
                     0
                 } else if solo {
@@ -1500,14 +1561,7 @@ impl<'a> Wall<'a, '_> {
                 };
                 let step = span / count.max(1) as f32;
                 for k in 0..count {
-                    // Alternate the primary merchandise with supporting
-                    // fixtures so a long window still reads as this trade.
-                    let index = if stock % 2 == 0 || t.stock.len() == 1 {
-                        0
-                    } else {
-                        1 + (stock / 2) % (t.stock.len() - 1)
-                    };
-                    let key = t.merchandise(index);
+                    let key = t.merchandise(t.display_index(stock));
                     let scale = [1.05, 0.85, 1., 0.94][(seed / 7 + 3 * j + k) % 4];
                     let s = (step / 1.24)
                         .min((head - sill) / 2.16)

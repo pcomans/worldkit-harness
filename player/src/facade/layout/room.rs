@@ -7,7 +7,7 @@ use bevy::camera::primitives::Aabb;
 use bevy::prelude::*;
 
 const MAX_DEPTH: f32 = 5.8;
-const MIN_DEPTH: f32 = 3.7;
+pub(super) const MIN_DEPTH: f32 = 3.7;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Plan {
@@ -104,7 +104,7 @@ impl Volume {
     // Sweep the full width inward. Clip each wall to the width first,
     // including courtyard edges and short diagonal returns. Reserve the
     // depth of other openings as well, even on a different street.
-    fn available_depth(&self, edge: usize, left: f32, right: f32) -> f32 {
+    pub(super) fn available_depth(&self, edge: usize, left: f32, right: f32) -> f32 {
         let origin = self.outline[edge];
         let along = (self.outline[self.next(edge)] - origin).normalize();
         let to_local = |p: Vec2| Vec2::new(along.dot(p - origin), along.perp_dot(p - origin));
@@ -239,19 +239,32 @@ impl Wall<'_, '_> {
         let center = left + width * 0.5;
         let seed = usize::from(t.seed);
         let reception = plan == Plan::Reception;
+        let check_in = t.check_in();
         let (rear, equipment) = t.counter(plan);
         let count = (width / 3.08).round().clamp(2., 9.) as usize;
         let step = width / count as f32;
         let behind = if door_x > center { 0 } else { count - 1 };
         for i in 0..count {
-            let backdrop = if i == behind {
+            let backdrop = if check_in {
+                // Only one framed print per practice. Leave intervals of
+                // uninterrupted wall between the office and the file shelves.
+                if i == behind {
+                    "backStudy"
+                } else if i.abs_diff(behind) == 1 {
+                    "backSlats"
+                } else if (i + seed) % 3 == 1 {
+                    "backDrapes"
+                } else {
+                    continue;
+                }
+            } else if i == behind {
                 rear
             } else if (i + seed) % 3 == 0 {
                 "backSlats"
             } else if plan == Plan::Retail {
                 t.display_wall(i)
             } else if reception {
-                "backGallery"
+                if (i + seed) % 4 == 2 { "backStudy" } else { continue }
             } else if t.family == "cafe" {
                 "backCafe"
             } else {
@@ -263,7 +276,16 @@ impl Wall<'_, '_> {
         let laundry = t.family == "laundry";
         let textiles = t.stock.iter().any(|s| s == "bolts");
         let gap = door_width * 0.5 + 0.12;
-        if textiles {
+        if check_in {
+            let sign = if door_x - left < gap + 0.7 { 1. } else { -1. };
+            let desk = (door_x + sign * (gap + 1.03)).clamp(left + 0.78, left + width - 0.78);
+            self.part(&equipment, [desk, floor, (2.33 - depth).min(-2.29)], [1.; 3]);
+            self.part("roomMat", [door_x, floor, -0.838], [1.; 3]);
+            let end = if sign > 0. { left + width - 0.87 } else { left + 0.87 };
+            if (desk - end).abs() > 1.65 {
+                self.part("pottedPalm", [end, floor, 1.42 - depth], [1.; 3]);
+            }
+        } else if textiles {
             self.textiles(r, t, door_x, gap);
         } else if laundry {
             self.laundry(r, t, door_x);
@@ -292,11 +314,16 @@ impl Wall<'_, '_> {
         if self.level == 0 && depth > 4.06 {
             self.wall_art(r, plan, seed);
         }
-        if t.bottle_shop() {
+        if t.shop_floor() && depth >= 4.65 && !t.stock.iter().any(|s| s == "checkout") {
+            // Opposite the rear merchandise. Keep a standing aisle for
+            // staff behind the terminal, even in a shallower room.
+            let x = if behind == 0 { left + width - 1.12 } else { left + 1.12 };
+            self.part("stock-checkout", [x, floor, 1.89 - depth], [1.; 3]);
+        } else if t.bottle_shop() {
             // Opposite the coolers with a sight line back to the entrance.
             let x = if behind == 0 { left + width - 0.86 } else { left + 0.86 };
             self.part("stock-checkout", [x, floor, 1.37 - depth], [1.; 3]);
-        } else if !laundry && !textiles && width > 6.5 {
+        } else if !laundry && !textiles && !check_in && width > 6.5 {
             let x = if behind == 0 { left + width - 0.79 } else { left + 0.79 };
             self.part(
                 if seed % 2 == 0 { "pottedFig" } else { "pottedPalm" },
@@ -746,6 +773,10 @@ impl Wall<'_, '_> {
             depth,
             ..
         } = r;
+        let shop_floor = t.shop_floor();
+        if shop_floor {
+            self.part("roomMat", [door_x, floor, -0.838], [1.; 3]);
+        }
         let mut index = 0;
         for (a, b) in [(left, door_x - gap), (door_x + gap, left + width)] {
             if b - a < 1.43 {
@@ -755,11 +786,7 @@ impl Wall<'_, '_> {
             let step = (b - a) / bays as f32;
             for i in 0..bays {
                 let x = a + (i as f32 + 0.5) * step;
-                let key = t.merchandise(if index % 2 == 0 {
-                    0
-                } else {
-                    (index / 2 + 1) % t.stock.len()
-                });
+                let key = t.merchandise(t.display_index(index));
                 let shift = if i % 2 == 0 { 0.81 } else { 1.08 };
                 let item = if key == "plants" {
                     "pottedSnake".into()
@@ -769,7 +796,7 @@ impl Wall<'_, '_> {
                 let z = if key == "plants" { -0.76 } else { -shift };
                 self.part(&item, [x, floor, z], [1.; 3]);
                 index += 1;
-                if self.level == 0 && depth >= 5.23 && i % 2 == 0 {
+                if self.level == 0 && depth >= (if shop_floor { 5.61 } else { 5.23 }) && i % 2 == 0 {
                     // A second row sits wholly behind the first. Turn it
                     // slightly to break repeated ranks of display stands.
                     let other = t.merchandise((index + 1) % t.stock.len());
@@ -797,7 +824,8 @@ impl Wall<'_, '_> {
                 match plan {
                     Plan::Dining if side == 0 => "backGallery",
                     Plan::Dining => "backDining",
-                    Plan::Reception => "backGallery",
+                    Plan::Reception if side == 0 => "backGallery",
+                    Plan::Reception => "backStudy",
                     Plan::Retail => "backStudy",
                 }
             };
@@ -877,7 +905,18 @@ impl Wall<'_, '_> {
                 for row in 0..rows {
                     let choice = seed / 7 + row + 3 * j + side;
                     let z = 1.02 + 0.055 * (choice % 3) as f32 + row as f32 * 1.86;
-                    if reception {
+                    if t.check_in() && (j + seed + side) % 2 == 0 {
+                        // End the row with an occasional side table,
+                        // keeping both seats outside the path to reception.
+                        for i in [0.09, 0.67] {
+                            self.loose("roomChair", [x + i * toward, floor, -z], std::f32::consts::PI);
+                        }
+                        let at = x - 0.59 * toward;
+                        self.part("roomRound", [at, floor, -z], [0.78, 1., 0.78]);
+                        if self.level == 0 {
+                            self.part("roomPosy", [at, floor + 0.758, -z], [1.; 3]);
+                        }
+                    } else if reception {
                         // Seats face the lobby. Keep the front of the check-in
                         // desk and the path to it free of merchandise.
                         for i in [-1., 0., 1.] {

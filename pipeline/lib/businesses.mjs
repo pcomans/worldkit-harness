@@ -187,8 +187,60 @@ recipe("office", "listings desks reception", "estate_agent real_estate real_esta
 recipe("office", "reception plants", "funeral_directors funeral_hall security");
 recipe("office", "listings desks", "property_management");
 
+// The trade and what is for sale are separate observations. A pawn
+// window can hold several unrelated valuables. A second-hand bookshop
+// has the same reason to show books as a shop selling new editions.
+recipe("shop", "clothing1 books lamps sofa", "second_hand charity thrift thrift_store");
+recipe("shop", "editions books records", "collector collectibles collectables");
+recipe("shop", "jewels guitar camera phones", "pawnbroker pawn_shop pawn");
+recipe("shop", "jewels workbench", "watchmaker watch_repair clockmaker gold_buyer coins");
+recipe("shop", "accessories beauty", "erotic adult");
+recipe("shop", "pottery accessories plants", "candles candle");
+recipe("shop", "lamps pottery sofa", "lighting lighting_store lamps");
+recipe("shop", "pottery kitchen lamps", "household household_goods home_goods");
+recipe("shop", "pottery gallery books", "handicraft handicrafts artisan atelier");
+recipe("shop", "curio books", "magician magic");
+recipe("shop", "books curio", "religion religious");
+recipe("shop", "paper checkout", "lottery lottery_agent bookmaker");
+recipe("shop", "paper accessories toys", "party party_supplies party_store");
+recipe("shop", "paint paper gallery", "art_supplies art_materials");
+recipe("shop", "press gallery paper", "signmaker sign_painter screenprinting print_shop");
+recipe("shop", "paper phones", "printer_ink ink");
+recipe("shop", "camera workbench", "camera_repair");
+recipe("shop", "phones workbench", "phone mobile_phone_repair radiotechnics");
+recipe("shop", "records books", "records record_store");
+recipe("shop", "rolls gallery", "window_blind blinds");
+recipe("shop", "rolls bolts", "embroidery embroiderer");
+recipe("shop", "gallery rolls", "interior_decorator");
+recipe("shop", "glasses accessories", "sunglasses");
+recipe("shop", "plants flowers", "gardener houseplant plant hydroponics");
+recipe("shop", "kitchen workbench", "woodworking doors windows window_construction");
+recipe("shop", "kitchen pottery", "restaurant_supplies catering_equipment");
+recipe("shop", "workbench rolls", "floorer tiler tiles carpet_layer");
+recipe(
+  "shop",
+  "workbench shop0",
+  "builder building_materials metal_construction stonemason roofer sawmill blacksmith plasterer insulation fence_maker hvac electrical electric_motor key_cutter plumbers tools",
+);
+recipe("shop", "workbench accessories", "fishing fishing_supplies fishing_tackle marine_supplies");
+recipe("shop", "storage mail", "shipping freight mailing_company");
+recipe("shop", "arcade billiards", "amusement_centre");
+recipe("shop", "pickup orders", "caterer catering");
+recipe("office", "reception desks", "rental cleaning carpet_cleaner carpet_cleaning");
+recipe("office", "listings desks", "apartments_leasing");
+recipe("office", "desks reception", "marketing");
+recipe("office", "waiting reception", "dental_technician");
+recipe("pharmacy", "pharmacy0 pharmacy1", "nutrition_supplements dietary_supplements supplements vitamins");
+recipe("hairdresser", "beauty checkout", "soap wigs");
+recipe("clothing", "shoes accessories clothing1", "footwear skate sports_gear");
+recipe("grocery", "bottles grocery0", "water water_refill");
+recipe("grocery", "tea grocery1", "spices spice honey");
+recipe("bar", "bottles grocery1", "distillery");
+
 const active = (v) =>
-  !!v && !["no", "vacant", "empty", "closed", "abandoned", "disused", "construction", "proposed"].includes(v);
+  !!v &&
+  !/^(?:disused|abandoned|vacant|proposed|construction):/u.test(v) &&
+  !["no", "vacant", "empty", "closed", "abandoned", "disused", "construction", "proposed"].includes(v);
 const food = new Set(["cafe", "restaurant", "food_court", "fast_food", "bar", "pub", "ice_cream"]);
 const listed = new Set([
   ...food,
@@ -296,6 +348,32 @@ function accessLevel(t) {
 
 // Name cues refine broad tags only. A label never selects a brand, logo,
 // colour, construction date or an asset specific to a business.
+const retailHints = [
+  [/(?<!\p{L})(?:pawn ?(?:shops?|brokers?)|casa de empeños)(?!\p{L})/u, "pawnbroker"],
+  [
+    /(?<!\p{L})(?:thrift (?:shop|store)|second[ -]?hand|charity shop|kringloopwinkel|segunda mano)(?!\p{L})|リサイクルショップ/u,
+    "second_hand",
+  ],
+  [/(?<!\p{L})(?:furniture|meubel(?:s|zaak|winkel)?|muebles)(?!\p{L})|家具店/u, "furniture"],
+  [/(?<!\p{L})(?:record (?:shop|store)|music (?:store|shop)|vinyl records)(?!\p{L})|レコード店/u, "records"],
+  [/(?<!\p{L})(?:boekhandel|boekwinkel|librer[ií]a|livraria)(?!\p{L})|書店|书店|本屋/u, "books"],
+  [/(?<!\p{L})(?:papeler[ií]a|papeterie|stationery)(?!\p{L})|文具店/u, "stationery"],
+  [/(?<!\p{L})(?:bicycles?|bike shop|fietsenwinkel|bicicletas)(?!\p{L})|自転車店|自行車行/u, "bicycle"],
+  [/(?<!\p{L})(?:cell ?phones?|mobile phones?|telefonie|celulares)(?!\p{L})|手機店|手机店/u, "mobile_phone"],
+  [/(?<!\p{L})(?:computers?|computer repair|inform[aá]tica)(?!\p{L})/u, "computer"],
+  [/(?<!\p{L})(?:ferreter[ií]a|hardware store|bouwmaterialen)(?!\p{L})|五金店/u, "hardware"],
+  [
+    /(?<!\p{L})(?:supermarket|supermercado|supermarkt|minimart|minimarkt|épicerie)(?!\p{L})|超市|スーパー(?:マーケット)?$/u,
+    "supermarket",
+  ],
+  [/(?<!\p{L})(?:bakkerij|panader[ií]a|padaria|bäckerei)(?!\p{L})|パン屋|麵包店|面包店/u, "bakery"],
+  [/(?<!\p{L})(?:bloemist|bloemenwinkel|florister[ií]a)(?!\p{L})|花店|花屋/u, "florist"],
+  [/(?<!\p{L})(?:kleding|kledingwinkel|moda|roupas|tienda de ropa)(?!\p{L})|服装店|洋服店/u, "clothes"],
+  [/(?<!\p{L})(?:zapat(?:os|er[ií]a)|schoenen|schoenenwinkel)(?!\p{L})|靴店|鞋店/u, "shoes"],
+  [/(?<!\p{L})(?:joyer[ií]a|juwelier)(?!\p{L})|宝石店|珠寶店/u, "jewelry"],
+  [/(?<!\p{L})(?:farmacia|apotheek|farmácia)(?!\p{L})|藥房|薬局/u, "pharmacy"],
+  [/(?<!\p{L})(?:cadeauwinkel|regalos)(?!\p{L})|土産店/u, "gift"],
+];
 const hints = [
   [/\b(?:tattoo(?:s|ing)?|piercing)\b/u, "tattoo"],
   [/\b(?:guitars?|violins?|luthier)\b/u, "musical_instrument"],
@@ -483,14 +561,45 @@ function diningRoom(t, family, stock) {
   return stock;
 }
 
+// A tag can describe either a sales channel or the goods in the
+// window. A rental shop with bikes or a charity bookshop can show
+// the merchandise. Use product clues only for retail families.
+function retail(t) {
+  const shop = tokens(t.shop).filter(active);
+  if (!shop.length) return;
+  const resale = (key) => ["second_hand", "charity", "thrift", "thrift_store"].includes(key);
+  const goods = (key) =>
+    key !== "retail" && ["shop", "clothing", "grocery", "pharmacy", "bakery"].includes(recipes.get(key)?.family);
+  const trade = shop.find((key) => recipes.has(key) && !resale(key) && key !== "retail");
+  if (trade === "rental") {
+    const hire = tokens(t.amenity).find((key) => key.endsWith("_rental") && goods(key));
+    return tokens(t.rental).find(goods) ?? hire ?? trade;
+  }
+  if (trade) return trade;
+  const product = tokens(t.product).find(goods);
+  if (product) return product;
+  if (shop.some(resale) || t.second_hand === "only") return "second_hand";
+}
+
+// An office describes the public entrance, even for a builder. Don't
+// turn a newspaper office into a newsstand or a charity into a thrift shop.
+function workplace(t) {
+  const offices = tokens(t.office).filter(active);
+  if (!offices.length) return;
+  for (const key of offices) {
+    if (["religion", "charity"].includes(key)) return "association";
+    if (["telecommunication", "newspaper"].includes(key)) return "company";
+    if (["office", "bank"].includes(recipes.get(key)?.family)) return key;
+  }
+  return "office";
+}
+
 function fittings(t, seed) {
-  const name = signNames(t).name.toLowerCase();
+  const name = signNames(t).name.normalize("NFC").toLowerCase();
   const hint = hints.find(([re]) => re.test(name))?.[1];
   let type;
   if (food.has(t.amenity)) {
     type = dining(t, hint);
-  } else if (t.shop === "rental" && choose(t.rental) === "bicycle") {
-    type = "bicycle_rental";
   } else if (t.shop === "laundry") {
     // A staffed cleaner has a rail of finished orders. In a laundromat
     // the public uses the machines. Prefer mapped service to a name hint.
@@ -516,15 +625,18 @@ function fittings(t, seed) {
     type = sub && recipes.get(sub).family === "gym" ? sub : hint === "yoga" ? hint : t.leisure;
   } else {
     type =
-      choose(t.shop) ??
-      choose(t.craft) ??
+      retail(t) ??
       studio(t) ??
       practice(t) ??
       choose(t.amenity) ??
       choose(t.leisure) ??
       choose(t.tourism) ??
-      choose(t.office) ??
-      (t.office || t.healthcare || listed.has(t.amenity) ? "office" : (hint ?? "retail"));
+      workplace(t) ??
+      choose(t.craft) ??
+      (active(t.healthcare) || listed.has(t.amenity) ? "office" : undefined) ??
+      retailHints.find(([re]) => re.test(name))?.[1] ??
+      hint ??
+      "retail";
   }
   const recipe = recipes.get(type);
   const { family } = recipe;
