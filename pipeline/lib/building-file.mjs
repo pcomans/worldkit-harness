@@ -459,10 +459,25 @@ const turnDifference = (a, b) => Math.abs(((((a - b) % 360) + 540) % 360) - 180)
 // difference: FIT_TURN_DEG, or what the rounding alone can turn the two edges
 // that meet there, where that is more. The longer of an edge's recorded and
 // present lengths counts: rounding cannot turn a wall that grew as far.
+function roundingAngle(recorded, lengths, k) {
+  return (Math.asin(Math.min(1, ROUNDING_M / Math.max(recorded[k], lengths[k]))) * 180) / Math.PI;
+}
+
 function roundedTurnTolerance(recorded, lengths, i) {
-  const n = lengths.length;
-  const rounded = (k) => (Math.asin(Math.min(1, ROUNDING_M / Math.max(recorded[k], lengths[k]))) * 180) / Math.PI;
-  return Math.max(FIT_TURN_DEG, rounded((i + n - 1) % n) + rounded(i));
+  const prev = (i + lengths.length - 1) % lengths.length;
+  return Math.max(FIT_TURN_DEG, roundingAngle(recorded, lengths, prev) + roundingAngle(recorded, lengths, i));
+}
+
+// For a tie only, require every measurement to agree within the rounding
+// of the two plan frames plus half the last decimal of the file's record.
+function agreesAtMapPrecision(record, ring, match, bearing) {
+  const { lengths, turns } = ringShape(match.kept.map((k) => ring[k]));
+  const angle = (i) => roundingAngle(record.lengths_m, lengths, i);
+  const halfUnit = 0.0005;
+  return turnDifference(bearing, record.e0_bearing_deg) <= angle(0) + halfUnit &&
+    match.inserted.every(({ off }) => off <= ROUNDING_M) &&
+    lengths.every((length, i) => Math.abs(length - record.lengths_m[i]) <= ROUNDING_M + halfUnit) &&
+    turns.every((turn, i) => turnDifference(turn, record.turns_deg[i]) <= angle((i + turns.length - 1) % turns.length) + angle(i) + halfUnit);
 }
 
 function toSegment(p, a, b) {
@@ -548,9 +563,10 @@ export function fitCheck(building, now) {
     return (((Math.atan2(b[0] - a[0], b[1] - a[1]) * 180) / Math.PI) % 360 + 360) % 360;
   };
   const along = matches.filter((m) => turnDifference(bearing(m), record.e0_bearing_deg) <= FIT_BEARING_DEG);
-  let chosen = along.length === 1 ? along[0] : null;
+  const candidates = along.length > 1 ? along.filter((m) => agreesAtMapPrecision(record, now.outline, m, bearing(m))) : along;
+  const chosen = candidates.length === 1 ? candidates[0] : null;
   if (matches.length > 0 && along.length === 0) failures.push(`${name} is stale: the map's outline matches the file's in shape, but no start has e0 at the recorded bearing ${record.e0_bearing_deg}° (within ${FIT_BEARING_DEG}°): e0 runs at ${matches.map((m) => `${round3(bearing(m))}°`).join(", ")}`);
-  if (along.length > 1) failures.push(`${name} is stale: ${along.length} starts of the map's outline have e0 within ${FIT_BEARING_DEG}° of the recorded bearing ${record.e0_bearing_deg}° (${along.map((m) => `${round3(bearing(m))}°`).join(", ")}): which edge is e0 cannot be told`);
+  if (along.length > 1 && !chosen) failures.push(`${name} is stale: ${along.length} starts of the map's outline have e0 within ${FIT_BEARING_DEG}° of the recorded bearing ${record.e0_bearing_deg}° (${along.map((m) => `${round3(bearing(m))}°`).join(", ")}): which edge is e0 cannot be told`);
   if (chosen && (chosen.reversed || chosen.start !== 0)) {
     reports.push(chosen.reversed
       ? `${key}: the outline runs the other way round: the file's e0 starts at the map's vertex ${chosen.kept[0]}`

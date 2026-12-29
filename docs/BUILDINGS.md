@@ -263,7 +263,7 @@ turned by more than 70°); at 45° any turn past 45° would be taken so.
 | a vertex within 0.05 m of an edge's line (inserted on a straight edge) | fits; reported, and taken as part of that edge |
 | a symmetric shape, re-indexed | fits at the start whose e0 runs at the recorded bearing; reported when that is not the map's own start |
 | the shape matches, but no start's e0 runs within 20° of the bearing | stale |
-| two or more starts' e0 run within 20° of the bearing (a shape symmetric under a turn under 40°) | stale: which edge is `e0` cannot be told |
+| two or more starts' e0 run within 20° of the bearing (a shape symmetric under a turn under 40°) | fits only if exactly one of those starts agrees in every edge length, turn and e0 bearing within the rounding of both plans and the recorded measurements, with inserted points on their edges to map precision. Otherwise stale |
 | the ring given with its closing point repeated | refused as malformed input, not checked |
 | an edge or turn outside the tolerance; another edge count | stale, naming each edge and both values |
 | a member the file names is gone | stale, naming it |

@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { fitRecord } from "../pipeline/lib/look-facade.mjs";
 import { OVERHANG_M, buildingPlans, fitCheck, readBuildingFile } from "../pipeline/lib/building-file.mjs";
 import { BLOCK_UV, L_UV, blockNow, blockWithTower, lNow, lWithGallery, placed } from "./fixtures/building-files.mjs";
 
@@ -268,6 +269,28 @@ test("fit: no start with e0 at the recorded bearing is stale; two starts within 
 // apart, each rounded to the plan's millimetre.
 const JOG = [[0, 0], [3, 0], [3, 0.06], [6, 0.06], [6, 5], [0, 5]];
 const inPlace = (ring, [x, y]) => placed(ring, 20, [x, y]).map((p) => p.map((c) => Math.round(c * 1000) / 1000));
+test("fit: only one start of a round building agrees to map rounding across two origins", () => {
+  const ring = Array.from({ length: 24 }, (_, i) => [12 * Math.cos(i * Math.PI / 12), 12 * Math.sin(i * Math.PI / 12)]);
+  const here = inPlace(ring, [501.0002, 127.0004]);
+  const there = inPlace(ring, [-300.0002, 90.0009]);
+  const file = onRing(here, 0);
+  Object.assign(file.fit.outline, fitRecord(here).outline);
+  for (const map of [here, there]) {
+    for (const order of [map, turnedBy(map, 7), [...map].reverse()]) {
+      const result = fit(ringNow(order), file);
+      assert.deepEqual(result.failures, []);
+      assert.deepEqual(result.outline, map);
+    }
+  }
+  const turned = placed(there, 1, [0, 0]);
+  const grown = there.map(([x, y]) => [x * 1.003, y * 1.003]);
+  const dented = structuredClone(there);
+  dented[12][0] += 0.012;
+  for (const changed of [turned, grown, dented]) {
+    assert.match(fit(ringNow(changed), file).failures.join(" "), /which edge is e0/);
+  }
+});
+
 const turnAt = (ring, k) => {
   const at = (i) => ring[(i + ring.length) % ring.length];
   const heading = (i) => Math.atan2(at(i + 1)[1] - at(i)[1], at(i + 1)[0] - at(i)[0]);
