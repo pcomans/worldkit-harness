@@ -666,7 +666,7 @@ fetched point cloud keeps its survey as it is, and the build says so. The build
 prints how many pixels moved and the most, and keeps each in
 `survey-corrected.json`, from which the tools that hold a build against the
 survey correct it the same way. The survey's file
-is not changed: the mapped walls' fit and the derive steps read it as it is,
+is not changed: the mapped walls' fit gets the corrected pixels beside it, the derive steps read it as it is,
 and a measured roof is checked against it (docs/HEIGHTS.md).
 
 **The survey behind a garage's door.** A ramp dug below the street ends at its
@@ -687,7 +687,7 @@ rail that runs over the garage, whose dip is the smear's: near the door it passe
 behind it and not in front, and where it leaves the smear (5 m behind the door, or
 4 m past the raised ground on either side) it lies less than 0.5 m under the level
 there. It may be mapped in pieces. The build names it. The
-walls' fit reads the survey as flown, hollow and all, and leaves the raised ground
+walls' fit reads the raised ground too, and leaves it
 [as it is](MAPPED_WALLS.md#reading-the-result).
 
 **Nothing beyond the mapped width.** Nothing past an end node is read,

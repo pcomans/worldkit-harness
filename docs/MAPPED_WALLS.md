@@ -138,6 +138,15 @@ on to it, unless
 `todo.json` says how much of a wall is that (`run_on_m`): it was not seen.
 A wall that ends beside a building without heading for it stays as it ends.
 
+**The ground beside it is drawn again.** Where the laser hit no ground near such a
+wall, the survey's grid runs from its foot to its crest as a ramp, and would lie against the wall and the
+house as a bank. Up to 4 m from the wall, a pixel that lies over 0.5 m off the ground on its own side, towards
+the other level, takes that ground's height: the ground hits up to 4 m away, the nearest counting most, that no
+wall, found or mapped, and no building hides from it. Where the laser hit it, ground that slopes or steps on its own
+side stays as surveyed. The ramp stays where no ground was hit within those 4 m, and past a wall's free end, where
+nothing tells how the two levels meet. The wall is then fitted on this ground, as every wall is on the survey
+as the build corrected it: beside buildings, on the sites of those that are gone and behind garage doors too.
+
 A building's own deck is not the ground beside it, so its hits are left out
 first ([the survey beside a building](GRADING.md)). Walls are only
 looked for in a graded build (`--grade`) of a place with a fetched point cloud.
@@ -149,9 +158,11 @@ negative (`w-123`), as OSM numbers what is not in the map.
 
 **Blocks agree.** A spot is judged by what lies round it. The spots lie half a
 metre apart at the same places in every block, and a line is cut at the borders
-of fixed squares of 30 m, inside which its bends are chosen. All of it, the fit
+of fixed squares of 28 m, inside which its bends are chosen. All of it, the fit
 included, looks less than the 150 m a block sees past what it draws
-([building in blocks](WORLD.md)).
+([building in blocks](WORLD.md)). Only on the site of a building that is gone can the fit look farther, up to
+207 m: the site is judged from up to 150 m, and the fit reads its ground from 57 m. A block corrects the survey
+round everything it sees, well past those 150 m, so two blocks still read the same ground there.
 
 ## A lined slope
 

@@ -282,8 +282,8 @@ class Surface:
         A shore is every point of the water, and of the upright faces
         ("skirt") where the land meets the sea outside: these have two
         heights at one plan point, and the sea may have no tile here.
-        Held as the pavement is: the ground raised behind a garage's door, a
-        hollow in the fit's own survey (ground-behind-doors.mjs).
+        Held as the pavement is: the ground raised behind a garage's door
+        (ground-behind-doors.mjs).
         """
         cuts, behind = ([sh.Polygon(ring, holes) for ring, *holes in shapes] for shapes in (portals, behind_doors))
         roads = []

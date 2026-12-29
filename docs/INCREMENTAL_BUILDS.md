@@ -275,8 +275,8 @@ the loading steps reads the place's roads again but solves few of them.
 
 The wall fit takes what it needs from the map and the place's settings from a
 few files ([survey-plan.mjs](../pipeline/walls/transfer/survey-plan.mjs)), made
-in seconds before every fit. Its key holds them, the survey's identity and the
-fitter's own code. The code that makes them can change, and a saved fit stays
+in seconds before every fit. Its key holds them, the survey's identity, the pixels of
+it the build corrected and the fitter's own code. The code that makes them can change, and a saved fit stays
 good while they come out the same. A block's key also holds its cells: only the
 walls within 50 m of them are fitted, each from the first such stretch to the
 last, and one mapped as an area whole (`near_walls`,

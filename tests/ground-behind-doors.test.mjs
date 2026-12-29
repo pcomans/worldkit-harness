@@ -14,7 +14,7 @@ const SIDE = 160, STEP = 0.5;
 function surveyed(heightAt) {
   const h = Float64Array.from({ length: SIDE * SIDE }, (_, k) => heightAt((k % SIDE + 0.5) * STEP, 80 - (Math.floor(k / SIDE) + 0.5) * STEP));
   const inIt = (c, r) => c >= 0 && r >= 0 && c < SIDE && r < SIDE;
-  return { left: 0, top: 80, width: SIDE, height: SIDE, dx: STEP, dy: STEP, value: (c, r) => (inIt(c, r) ? h[r * SIDE + c] : null), correct: (c, r, v) => { h[r * SIDE + c] = v; },
+  return { left: 0, top: 80, width: SIDE, height: SIDE, dx: STEP, dy: STEP, value: (c, r) => (inIt(c, r) ? h[r * SIDE + c] : null), correct: (c, r, v) => { h[r * SIDE + c] = v; return true; },
     at: (x, y) => h[Math.floor((80 - y) / STEP) * SIDE + Math.floor(x / STEP)] };
 }
 const same = (p) => p;

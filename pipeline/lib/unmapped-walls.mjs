@@ -5,10 +5,10 @@
 // is fitted with those. What is drawn there is invented: only the step is measured.
 import { belowGround, classify } from "./classify.mjs";
 import { pointInMultiPolygon } from "./geometry.mjs";
-import { AT_BUILDINGS_REACH_M, hidesGround, hitIndex } from "./ground-at-buildings.mjs";
+import { AT_BUILDINGS_REACH_M, hidesGround, hitIndex, wallDistance } from "./ground-at-buildings.mjs";
 import { reach } from "./reach.mjs";
 import { round3 } from "./util.mjs";
-import { BoxIndex, boxOf, grow, nearestOn } from "./way-geometry.mjs";
+import { BoxIndex, boxOf, grow, nearestOn, segmentsMeet } from "./way-geometry.mjs";
 
 // Set against dated aerial and street photos (docs/MAPPED_WALLS.md).
 export const FACES = Object.freeze({
@@ -40,10 +40,14 @@ const ACROSS = 0.6;
 const STRAIGHT_M = 0.3;
 // The way a face runs on is that of its last metres.
 const TOWARD_M = 2;
+// The survey's grid is drawn again this far off a face, from ground hits as near,
+const ASIDE_M = 4;
+// where it lies more than this off the ground on its side, towards the other level.
+const OFF_M = 0.5;
 // A line this near a building is at it.
 const TOUCHES_M = 0.02;
 // A line is cut at the borders of squares this many spots a side: its bends are chosen inside one alone.
-const SQUARE = 60;
+const SQUARE = 56;
 // The squares hits are asked for by.
 export const STEEP_M = 4;
 // Squares lie this many each way of the place's middle, at most.
@@ -213,8 +217,8 @@ function meetsBuilding({ points, onLeft, middle }, { toBuilding, all, seen, take
  */
 export function findUnmappedWalls({ spots: steep, heightAt, hits, all, taken, toBuilding }) {
   // Along a line through its square and as far as tells its length, round its last spot, to what tells whose
-  // a hit there is; on to a building; and from the line to the ground its fit shapes, and blends (transfer/observe.py).
-  reach(Math.hypot(SQUARE, SQUARE) * GRID_M + FACES.length_m + FACES.round_m + FACES.run_on_m + AT_BUILDINGS_REACH_M + FIT_M, "a wall the map lacks");
+  // a hit there is; on to a building; from there to the pixels it has drawn again; and from those to the ground a fit shapes, and blends (transfer/observe.py).
+  reach(Math.hypot(SQUARE, SQUARE) * GRID_M + FACES.length_m + FACES.round_m + FACES.run_on_m + AT_BUILDINGS_REACH_M + ASIDE_M + FIT_M, "a wall the map lacks");
   const [index, seen] = [hits, all].map((some) => hitIndex(some, Array.from({ length: some.length / 3 }, (_, k) => k))), left = {}, spots = new Map();
   for (let k = 0; k < steep.length; k += 2) {
     const [i, j] = [steep[k], steep[k + 1]];
@@ -261,4 +265,62 @@ export function findUnmappedWalls({ spots: steep, heightAt, hits, all, taken, to
     }
   }
   return { walls: walls.sort((a, b) => Number(b.source_key.slice(1)) - Number(a.source_key.slice(1))), left };
+}
+
+/**
+ * Draws the survey's grid again beside the walls found. Where few ground hits lie near a face, the grid runs from
+ * its foot to its crest as a ramp, and would lie against the wall as a bank. A pixel on that ramp takes the height
+ * of the ground hits on its own side: those the way to crosses no wall, found or mapped, and no building. Past a
+ * wall's free end pixels stay, for nothing tells how the levels meet.
+ * raster and written: the place's survey and its corrected pixels (correctSurvey()), both added to; walls:
+ * findUnmappedWalls(); hits: the open ground hits; features: the map's; gone: the sites of buildings that are
+ * gone, drawn already. Returns { moved (pixels, over 0.1 m), most_m }.
+ */
+export function groundAtFaces({ raster: { grids }, written, projection: { toPlan, toLonLat }, walls, hits, features, gone }) {
+  const standing = features.filter(hidesGround).map((f) => f.area), toBuilding = wallDistance(standing, ASIDE_M + 1), seen = hitIndex(hits, Array.from({ length: hits.length / 3 }, (_, k) => k));
+  const faces = new BoxIndex(), bars = new BoxIndex(), ends = new Map(), moves = [];
+  const bar = (line) => line.forEach((b, k) => { if (k) bars.add(boxOf([line[k - 1], b]), [line[k - 1], b]); }), barRound = (areas) => { for (const ring of areas.flat(2)) bar([...ring, ring[0]]); };
+  barRound(standing);
+  for (const { line, area, tags } of features) if (["wall", "retaining_wall"].includes(tags.barrier) && !belowGround(tags)) { if (line) bar(line); else if (area) barRound([area]); }
+  for (const { line } of walls) for (const end of [line[0], line.at(-1)]) ends.set(String(end), (ends.get(String(end)) ?? 0) + 1);
+  const free = (p) => ends.get(String(p)) === 1 && toBuilding(...p) > TOUCHES_M;
+  for (const { line } of walls) {
+    bar(line);
+    line.slice(1).forEach((b, k) => faces.add(boxOf([line[k], b]), [line[k], b]));
+  }
+  /** The height of the ground on p's side of the nearest face, if `own` lies on the ramp; or null. */
+  const level = (p, own) => {
+    let [near, face, at] = [ASIDE_M, null, 0];
+    for (const one of faces.near(grow([...p, ...p], ASIDE_M))) { const { d, t } = nearestOn(p, ...one); if (d < near) [near, face, at] = [d, one, t]; }
+    if (!face || (at === 0 && free(face[0])) || (at === 1 && free(face[1]))) return null;
+    const between = bars.near(grow([...p, ...p], ASIDE_M));
+    let [sum, weight] = [0, 0];
+    seen.near(...p, ASIDE_M, (k, d) => { if (!between.some((bar) => segmentsMeet(p, [hits[3 * k], hits[3 * k + 1]], ...bar))) { const w = 1 / (d + 0.35) ** 4; sum += w * hits[3 * k + 2]; weight += w; } });
+    if (!weight) return null;
+    // The upper ground is on a face's left.
+    const [a, b] = face, upper = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0, off = (upper ? -1 : 1) * (own - sum / weight);
+    return off > OFF_M ? sum / weight : null;
+  };
+  grids.forEach((grid, which) => {
+    const pixelOf = (x, y) => { const [lon, lat] = toLonLat([x, y]); return [Math.floor((lon - grid.left) / grid.dx), Math.floor((grid.top - lat) / grid.dy)]; };
+    const asked = new Set(), writes = new Map();
+    for (const { line } of walls) {
+      const [w, s, e, n] = grow(boxOf(line), ASIDE_M), [[c0, r0], [c1, r1]] = [pixelOf(w, n), pixelOf(e, s)];
+      for (let r = Math.max(0, r0); r <= Math.min(grid.height - 1, r1); r += 1) for (let c = Math.max(0, c0); c <= Math.min(grid.width - 1, c1); c += 1) asked.add(r * grid.width + c);
+    }
+    for (const id of [...asked].sort((a, b) => a - b)) {
+      const c = id % grid.width, r = (id - c) / grid.width, own = grid.value(c, r), p = toPlan([grid.left + (c + 0.5) * grid.dx, grid.top - (r + 0.5) * grid.dy]);
+      if (own == null || toBuilding(...p) < 0 || gone.some((area) => pointInMultiPolygon(p, area))) continue;
+      const height = level(p, own);
+      if (height != null) writes.set(id, height);
+    }
+    for (const [id, height] of writes) {
+      const c = id % grid.width, r = (id - c) / grid.width;
+      const move = Math.abs(height - grid.value(c, r));
+      if (!grid.correct(c, r, height)) continue;
+      moves.push(move);
+      written[which].push(c, r, height);
+    }
+  });
+  return { moved: moves.filter((move) => move > 0.1).length, most_m: moves.reduce((most, move) => Math.max(most, move), 0) };
 }

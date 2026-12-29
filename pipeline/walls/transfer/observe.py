@@ -4,7 +4,6 @@ Use only the map, raster, EPT first returns and ground classifications.
 No repair list, inferred flag, emitted mesh or reference is a survey input.
 """
 
-import argparse
 import hashlib
 import io
 import itertools
@@ -653,16 +652,23 @@ def share_map(here, ctx, inventory, boxes, zones, origin, scale, groups, develop
     return groups
 
 
-def read_grid(path, info):
+def read_grid(path, info, corrected):
+    """A private copy of a terrain raster, with the build's corrected pixels in it."""
     grid = tifffile.imread(path, out="memmap")
+    if not grid.flags.writeable:  # The file's own pixels, not decoded ones: what is written stays in memory.
+        grid = tifffile.memmap(path, mode="c")
     if grid.shape != (info["height"], info["width"]):
         raise ValueError(f"Unexpected raster shape {path}")
+    if any(corrected[k] != info[k] for k in ("left", "top", "dx", "dy", "width", "height")):
+        raise ValueError(f"The corrected pixels are of another raster than {path}")
+    column, row, height = np.reshape(corrected["pixels"], (-1, 3)).T
+    grid[row.astype(int), column.astype(int)] = height
     return grid, info
 
 
 def dem(here, rasters, origin, scale):
     tiles = read(here / "whole/ledger/tilexy.json")
-    grids = [read_grid(path, info) for path, info in rasters]
+    grids = [read_grid(*raster) for raster in rasters]
     ex, ny = scale * 0.000004491576420597607
     w, h = round(1398 / ex), round(1398 / ny)
     table = {}
@@ -956,13 +962,15 @@ def cloud(here, folder, sources, scale, origin):
     )
 
 
-def plan(place, here, found, *cells):
-    """Write what the fit takes from the map: of the whole place, or of the
-    walls near the cells a block holds. found: the lines of the walls the map
-    lacks, by key. Return the digest of each file."""
+def plan(place, here, found, corrected, *cells):
+    """Write what the fit takes from the map and the build: of the whole place,
+    or of the walls near the cells a block holds. found: the lines of the walls
+    the map lacks, by key; corrected: each terrain raster's corrected pixels
+    (writeCorrections()). Return the digest of each file."""
     field = here / "field"
     field.mkdir(parents=True)
     write(field / "unmapped.json", found)
+    write(field / "corrected.json", corrected)
     sp.run(
         ["node", Path(__file__).with_name("survey-plan.mjs"), place, field, *cells],
         check=True,
@@ -1018,7 +1026,8 @@ def prepare(base, here, groups, development):
         groups,
         development,
     )
-    dem(here, [(base / row["file"], row["grid"]) for row in terrains], origin, scale)
+    corrected = read(field / "corrected.json")
+    dem(here, [(base / row["file"], row["grid"], c) for row, c in zip(terrains, corrected, strict=True)], origin, scale)
     cloud(here, folder, sources, scale, origin)
     if source_info("identity", place_file) != identity:
         raise ValueError("Source changed while converting the survey")
@@ -1038,23 +1047,3 @@ def prepare(base, here, groups, development):
         },
     )
     return True
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "place",
-        type=Path,
-        help="Surveyed directory containing place.json and sources.json",
-    )
-    parser.add_argument("output", type=Path)
-    parser.add_argument(
-        "groups",
-        type=Path,
-        help="JSON object of named groups of neighboring area names",
-    )
-    parser.add_argument("--train-count", type=int, required=True)
-    args = parser.parse_args()
-    place = args.place / "place.json" if args.place.is_dir() else args.place
-    plan(place.resolve(), args.output.resolve(), {})
-    prepare(args.place, args.output, read(args.groups), args.train_count)

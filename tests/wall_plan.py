@@ -4,13 +4,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import shapely as sh
+import tifffile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pipeline/walls"))
 from fit_cache import solve_key
-from transfer.observe import census, centers, planned, unmapped, wall_heights
+from transfer.observe import census, centers, plan, planned, read_grid, unmapped, wall_heights
 
 
 class WallPlan(unittest.TestCase):
@@ -28,6 +30,31 @@ class WallPlan(unittest.TestCase):
             self.assertEqual(key(context="[1]"), first)
             self.assertNotEqual(key(heights='{"w1": 2}'), first)
             self.assertNotEqual(key(heights="{}", more="[]"), first)
+
+    def test_the_fit_stands_on_the_ground_the_build_corrected(self):
+        with tempfile.TemporaryDirectory() as here:
+            frame = {"left": -1, "top": 2, "dx": 0.5, "dy": 0.5, "width": 32, "height": 16}
+            for name, layout in {"plain": {}, "tiled": {"tile": (16, 16)}}.items():
+                file = Path(here) / f"{name}.tif"
+                tifffile.imwrite(file, np.full((16, 32), 7, "f"), **layout)
+                expected = np.full((16, 32), 7, "f")
+                expected[1, 30], expected[2, 0] = 6, 4
+                grid, _ = read_grid(file, frame, {**frame, "pixels": [30, 1, 5.5, 0, 2, 4, 30, 1, 6]})
+                self.assertEqual(grid.tolist(), expected.tolist(), name)
+                self.assertEqual(float(tifffile.imread(file).min()), 7, "the survey itself is left alone")
+                self.assertEqual(float(read_grid(file, frame, {**frame, "pixels": []})[0].min()), 7)
+                with self.assertRaisesRegex(ValueError, "of another raster"):
+                    read_grid(file, frame, {**frame, "left": 0, "pixels": []})
+
+    def test_a_saved_fit_is_bound_to_the_pixels_the_build_corrected(self):
+        def key(*pixels):
+            with tempfile.TemporaryDirectory() as here:
+                with mock.patch("transfer.observe.sp.run"):  # What it takes from the map.
+                    files = plan(Path("place.json"), Path(here), {}, [{"pixels": pixels}])
+                return solve_key({}, files, "code")
+
+        self.assertEqual(key(1, 2, 3.5), key(1, 2, 3.5))
+        self.assertNotEqual(key(1, 2, 3.5), key(1, 2, 4))
 
     def test_a_block_fits_the_surveyed_walls_near_the_cells_it_holds(self):
         lines = {

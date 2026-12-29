@@ -19,7 +19,7 @@ import { findStructures } from "../lib/structures.mjs";
 import { loadPlaceTerrain } from "../lib/terrain-raster.mjs";
 import { basinSquares, basinsOf, findBasinWater } from "../lib/basin-water.mjs";
 import { findSmoothFaces, rockOrMade } from "../lib/smooth-faces.mjs";
-import { FACES, findUnmappedWalls, steepSpots, steepSquares, takenByMap } from "../lib/unmapped-walls.mjs";
+import { FACES, findUnmappedWalls, groundAtFaces, steepSpots, steepSquares, takenByMap } from "../lib/unmapped-walls.mjs";
 import { compareSourceKeys } from "../lib/util.mjs";
 import { readPlaceInventory } from "../lib/deck-inventory.mjs";
 import { checkFootprints, pieceGround, pieceMesh, readPiece } from "../lib/pieces.mjs";
@@ -284,7 +284,8 @@ export async function readSite({ run: { args, given, gradeTolerance, recipe, out
   const lined = hits && steep ? findSmoothFaces({ spots: steep, hits: joined([open, openHits(fine, { open, built }, standing)]), taken: rockOrMade(about, pieceSites) }) : { faces: [], left: {} };
   const pools = hits && steep ? findBasinWater({ basins, hits: open, returns }) : { waters: [], left: {} };
   mapFeatures.push(...unmapped.walls, ...lined.faces, ...pools.waters);
-  console.log(`walls the map lacks (docs/MAPPED_WALLS.md; todo.json unmapped_walls): ${hits && steep ? `${unmapped.walls.length} lines, ${round3(unmapped.walls.reduce((sum, w) => sum + w.found.length_m, 0))} m, INVENTED on measured steps; steep spots left as they are: ${Object.entries(unmapped.left).map(([why, n]) => `${n} ${why}`).join(", ") || "none"}` : `not looked for (${reason ?? "not a graded build"})`}`);
+  const atFaces = unmapped.walls.length ? groundAtFaces({ raster, written: corrected.written, projection, walls: unmapped.walls, hits: open, features: about, gone: corrected.gone.map(({ area }) => area) }) : { moved: 0, most_m: 0 };
+  console.log(`walls the map lacks (docs/MAPPED_WALLS.md; todo.json unmapped_walls): ${hits && steep ? `${unmapped.walls.length} lines, ${round3(unmapped.walls.reduce((sum, w) => sum + w.found.length_m, 0))} m, INVENTED on measured steps; steep spots left as they are: ${Object.entries(unmapped.left).map(([why, n]) => `${n} ${why}`).join(", ") || "none"}; the ground beside them drawn again from the hits on its own side: ${atFaces.moved} pixels, by ${round3(atFaces.most_m)} m at most` : `not looked for (${reason ?? "not a graded build"})`}`);
   console.log(`lined slopes (docs/MAPPED_WALLS.md; todo.json lined_slopes): ${hits && steep ? `${lined.faces.length} faces, ${round3(lined.faces.reduce((sum, f) => sum + f.found.area_m2, 0))} m2 in plan, as smooth as concrete by the survey, their concrete INFERRED; steep ground left as it is, m2: ${Object.entries(lined.left).map(([why, n]) => `${n} ${why}`).join(", ") || "none"}` : `not looked for (${reason ?? "not a graded build"})`}`);
   console.log(`water in basins (docs/GRADING.md, Inland water; todo.json basin_water): ${hits && steep ? `${new Set(pools.waters.map((w) => w.found.basin)).size} of ${basins.length} mapped basins hold water, in ${pools.waters.length} pools, by the survey; the others: ${Object.entries(pools.left).map(([why, n]) => `${n} ${why}`).join(", ") || "none"}` : `not looked for (${reason ?? "not a graded build"})`}`);
   if (observe) terrainHashes.push(createHash("sha256").update(JSON.stringify([corrected.written, [...corrected.atFoot]])).digest("hex"));

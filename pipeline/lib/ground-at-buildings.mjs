@@ -114,7 +114,7 @@ const picked = (hits, list) => Float32Array.from(list.flatMap((k) => [hits[3 * k
 export function correctSurvey({ raster, projection, mapFeatures: mapped, hits }) {
   const { toPlan, toLonLat } = projection, standing = mapped.filter(hidesGround).map((f) => f.area);
   const written = raster.grids.map(() => new Map()), beside = { moved: 0, most_m: 0 };
-  const grids = raster.grids.map((grid, k) => ({ ...grid, correct(column, row, height) { grid.correct(column, row, height); written[k].set(row * grid.width + column, [column, row, height]); } }));
+  const grids = raster.grids.map((grid, k) => ({ ...grid, correct(column, row, height) { if (grid.correct(column, row, height)) written[k].set(row * grid.width + column, [column, row, height]); } }));
   // A longer outline one block may see whole and the next not.
   const whole = ({ area }) => { const [west, south, east, north] = boxOf(area.flat(2)); return Math.hypot(east - west, north - south) <= REACH_M; };
   const isGone = hits ? mapped.filter(goneBuilding) : [];

@@ -175,10 +175,12 @@ function parse(path, bytes, fill, open = null) {
     dx: scale[0],
     dy: scale[1],
     // Writes a measured pixel, for every reader of these bytes, other threads' too (ground-at-buildings.mjs).
+    // Returns whether it did: a missing one stays missing.
     correct(column, row, value) {
-      if (sample(column, row) == null) return;
+      if (sample(column, row) == null) return false;
       const block = Math.floor(row / blockHeight) * blocksAcross + Math.floor(column / blockWidth);
       view.setFloat32(offsets[block] + ((row % blockHeight) * blockWidth + (column % blockWidth)) * 4, value, little);
+      return true;
     },
     value(column, row) {
       if (column < 0 || row < 0 || column >= width || row >= height) return null;

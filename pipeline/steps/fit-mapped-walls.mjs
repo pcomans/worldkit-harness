@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempDisposableSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { declaredCloud } from "../lib/ground-hits.mjs";
+import { writeCorrections } from "../lib/ground-at-buildings.mjs";
 import { checkSurveyNodes, publishSolution, restoreSolution } from "../lib/shared-cache.mjs";
 import { digest } from "../lib/file-inventory.mjs";
 import { limitWalls, useWalls } from "../lib/saved-walls.mjs";
@@ -29,6 +30,7 @@ function runFit(place, work, site) {
   // A block fits the walls near the cells it holds, no others.
   const cells = site.option("block") == null ? [] : [site.gridCells.map((cell) => cell.id).join(",")];
   writeFileSync(join(work, "unmapped.json"), JSON.stringify(Object.fromEntries(site.unmappedWalls.map((wall) => [wall.source_key, wall.line]))));
+  writeCorrections(work, site.raster, site.surveyCorrected);
   const expected = execFileSync("python3", ["-IB", script, "--plan", place, work, code, ...cells], {encoding:"utf8", stdio: ["ignore", "pipe", "inherit"]}).trim().split("\n").at(-1);
   const address = digest(JSON.stringify([expected,site.downloadId]));
   const file = solveFile(site.place, "walls", address);
