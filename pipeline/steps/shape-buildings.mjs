@@ -103,20 +103,23 @@ export function shopBaseOf({ base_storeys, walls: { base, body } }) {
   return base_storeys === 0 ? body : { ...base, above: body };
 }
 
-/** A described wall with a shop window can share its first row with a
- * mapped business. Use the unrounded top from the original storey grid.
- * Pass a plain, intact mass standing on land, with no passage or parts. */
-export function groundShop(look, record, groundTop) {
+/** Keep the upper walls and roof on their original storey grid. Pass
+ * the plain mass under them and the top of the wall below any roof cap.
+ * Only a description of this building can establish whether the ground
+ * floor has a shop window. A borrowed description says nothing about it. */
+export function groundShop(look, record, groundTop, { inferred = false, wallTop = round3(record.height_m) } = {}) {
   const { source_key, footprint } = record;
   // Use the same height as the grid passed to prepareLook.
   const height = round3(record.height_m);
-  const frontage = look.picks.ground_frontage;
   if (record.raised || record.pier || record.roof || record.canopy || record.near || record.bands ||
-      footprint.length !== 1 || footprint[0].length !== 1 || !look.seen_faces.length ||
-      frontage.length !== 1 || frontage[0] !== "large_glazing" || look.picks.main_entrance.includes("none")) return null;
-  if (!(groundTop > 0 && groundTop <= height)) throw Error(source_key + ": invalid ground row " + groundTop);
-  // A single-storey shop still has a lintel under its roof.
-  const seam = groundTop < height ? groundTop : height - Math.min(0.55, height / 5);
+      footprint.length !== 1 || footprint[0].length !== 1) return null;
+  const frontage = look.picks.ground_frontage;
+  if (!inferred && (!look.seen_faces.length || frontage.length !== 1 ||
+      frontage[0] !== "large_glazing" || look.picks.main_entrance.includes("none"))) return null;
+  if (!(groundTop > 0 && groundTop <= wallTop && wallTop <= height))
+    throw Error(source_key + ": invalid ground row " + groundTop + " in wall of height " + wallTop);
+  // A single-storey shop still has a lintel below the lowest eave.
+  const seam = groundTop < wallTop ? groundTop : wallTop - Math.min(0.55, wallTop / 5);
   return { seam, shopBase: shopBaseOf(look), record: { ...record, height_m: round3(seam) } };
 }
 
@@ -431,16 +434,21 @@ export function shapeBuildings({ runtime = false, decks, site, world, layers, fi
         const options = { gable, groundAt, mapMembers: f.members };
         let prepared = prepareLook(f.look, massing, options);
         const surfaces = farSurfaces(prepared.generated, lookBandsOf.get(f.key)?.bands ?? null);
-        const eligible = runtime && !f.inferred && groundAt && !gable && !inParts && !refused &&
+        const eligible = runtime && groundAt && !inParts && !refused &&
           b.drawn === b.footprint && owned.has(f.key) && decks.ownerAt(...f.middle);
-        const opening = eligible && groundShop(f.look, plainRecord(f.key, b.drawn, box), prepared.generated.groundTop);
+        const opening = eligible && groundShop(f.look, plainRecord(f.key, b.drawn, box), prepared.generated.groundTop,
+          { inferred: !!f.inferred, wallTop: prepared.generated.wallTop });
         if (opening) {
           const { seam, shopBase, record } = opening;
+          fittingRuntime = true;
           f.groundFit = facadeForRecord(record, { neighbours, streets, shopBase });
           if (f.groundFit?.object) {
             prepared = prepareLook(f.look, { ...massing, bottom_m: seam, grid_from_m: 0 }, options);
-            listed.push({ what: "ground_frontage", reason: "mapped shops below " + round3(seam) + " m above base; the described walls continue above" });
+            listed.push({ what: "ground_frontage", reason: "mapped shops below " + round3(seam) + " m above base; the upper walls continue on their original grid" });
           }
+          // A failure in the split must stop the build. Treating it as
+          // a refused guess would discard a valid roof and upper walls.
+          fittingRuntime = false;
         }
         onDressed?.(f.key, prepared.generated);
         // Only what later steps read: the generated file and its other forms

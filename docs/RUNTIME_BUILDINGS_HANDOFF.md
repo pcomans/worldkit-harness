@@ -99,7 +99,7 @@ building kit. Regenerate the source tiles when the layout changes.
   built separately, including a business across the boundary from its
   building centre. A full-building facade has one copy at each tile level.
 
-## Mapped tenants below described buildings
+## Mapped tenants below existing walls
 
 A photo description with large glazing and mapped tenants can use the
 same fitted storefronts as an undescribed building. First generate and
@@ -107,19 +107,25 @@ check the whole description. Keep its distant colours. A single intact
 outline on the ground can then take a shop beneath the original second
 storey. Retain a lintel below the roof for a single-storey building.
 The existing walls above the seam keep their original storey grid.
+A building with an inferred look can have a measured or mapped roof.
+Fit the shop under the lowest eave and keep the roof planes, ridge,
+upper windows and distant colours. A borrowed look tells us nothing
+about access to this building. Only a description of this particular
+building can require its observed ground frontage to be kept.
 
 Both a source build and a refresh can fit an existing record with
 `facadeFitting` in [shape-buildings.mjs](../pipeline/steps/shape-buildings.mjs).
 Supply the building masses, neighbours and ground of the world being
 drawn. For an intact description, `groundShop` takes the parsed look,
-plain record and original `generated.groundTop`. It returns a shortened
+plain record, original `generated.groundTop` and `generated.wallTop`
+below the cap. It returns a shortened
 record, the base finish for fitting and the seam for the upper walls.
 Keep the full height for the original grid when drawing those walls.
 
 The fit must pass the usual grade, frontage, depth and access checks.
 A failed fit retains the complete description. Keep service and vehicle
 access, other kinds of ground frontage, raised buildings, passages,
-courtyards, cut footprints, gables, buildings in parts and authored
+courtyards, cut footprints, buildings in parts and authored
 models intact. The context around a build retains its full description.
 
 At T0 the same quarter carries the described upper pieces and the
@@ -127,8 +133,9 @@ fitted ground object. T1 through T4 retain the whole original building.
 Use the finish of the described base, then the building material on the
 map. If neither is known, continue a usable finish from the storeys
 above. The shared finishes approximate the colour of the upper wall.
-The entry in `todo.json` under `looks` records `inferred_ground`. These
-tenants count once in `establishments` and use the existing four shared
+The entry in `todo.json` under `looks` or `inferred_looks.drawn`
+records `inferred_ground` alongside the source of the upper walls.
+These tenants count once in `establishments` and use the existing four shared
 libraries. Compare the far tiles byte for byte with the initial build
 and check that a landmark replacement leaves no upper wall behind.
 

@@ -1517,7 +1517,7 @@ async function fitLane(mapFeatures, pierDecks = [], descriptions = [], paint_sha
   });
   const records = recordBuildings({ site, layers, files, decks, shapes }).get("lane");
   const facades = records.map((record) => shapes.facadeForRecord(record));
-  return { facades, dressed, files, records, layers };
+  return { facades, dressed, files, records, layers, refused: shapes.inferredRefused };
 }
 
 test("the mapped shop fits the visible glass below the described storeys, leaving protected entrances and context alone", async () => {
@@ -1596,6 +1596,45 @@ test("the mapped shop fits the visible glass below the described storeys, leavin
   assert.deepEqual(file(0).surfaces, file(3).surfaces, "fitting a shop preserves the original distance colours");
   assert.ok(facades[2]?.object?.facade?.volumes[0].top < records[2].height_m, "a low shop retains its described roof");
   assert.equal(file(2).generated.report.storeys[0].z[0], facades[2].object.facade.volumes[0].top);
+});
+
+test("shops below sloping roofs preserve the measured cap, upper storeys and far colours", async () => {
+  const { rectangle } = await import("../pipeline/lib/geometry.mjs");
+  const street = { source_key: "w1", line: [[-4, -7], [64, -7]], tags: { highway: "residential" } };
+  const houses = ["gabled", "hipped", "skillion", "gabled"].map((shape, i) => ({
+    source_key: "w" + (50 + i),
+    area: rectangle(i * 14, 0, i * 14 + 9, 12),
+    tags: {
+      building: "yes",
+      height: i === 3 ? "5.2" : "13",
+      "building:levels": i === 3 ? "1" : "3",
+      "roof:shape": shape,
+    },
+  }));
+  const earlier = await fitLane([...houses, street]);
+  const shops = houses.map((house, i) => ({ ...house, tags: { ...house.tags, shop: "books", name: "Paper and Ink " + i } }));
+  const { facades, files, records, refused } = await fitLane([...shops, street]);
+  assert.deepEqual(refused, []);
+  for (const [i, { source_key: key }] of houses.entries()) {
+    const file = files.fileBuildings.get(key);
+    const previous = earlier.files.fileBuildings.get(key);
+    assert.ok(file.inferred);
+    assert.equal(file.gable.shape, houses[i].tags["roof:shape"]);
+    const facade = facades[i]?.object?.facade;
+    assert.ok(facade, key + " must have a shop");
+    assert.equal(facade.floors, 1);
+    const floor = facade.volumes[0];
+    assert.equal(floor.fronts.flatMap((f) => f.shops)[0].tenant.name, "Paper and Ink " + i);
+    // Static storeys retain a tenth of a millimetre. Tiles store heights in millimetres.
+    assert.equal(Math.round(file.generated.report.storeys[0].z[0] * 1000), Math.round(floor.top * 1000));
+    assert.ok(floor.top < records[i].height_m - file.gable.rise_m - 0.05);
+    assert.deepEqual(records[i], earlier.records[i], "the painted mass at a distance stays whole");
+    assert.deepEqual(file.gable, previous.gable);
+    const cap = (f) => f.solids.near.positions.filter((p) => p[1] >= records[i].height_m - f.gable.rise_m);
+    assert.ok(cap(file).length > 2);
+    assert.deepEqual(cap(file), cap(previous));
+    assert.equal(file.groundFit, facades[i]);
+  }
 });
 
 test("a described wall gets siding only where siding was seen, and red brick only where the brick is not painted", () => {

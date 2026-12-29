@@ -157,7 +157,10 @@ export function buildBuildings({
         : `not shipped: its owner, grid cell ${ownerCell}, is not built here — add that cell to see it`;
     const listed = steps.filter((s) => s.listed);
     if (f.inferred) {
-      inferredEntries.push({ key: f.key, from: f.inferred.from, at: worldAt(f.middle), owner: quarter?.name ?? contextCell ?? null, triangles: solids.triangles.near });
+      inferredEntries.push({
+        key: f.key, from: f.inferred.from, at: worldAt(f.middle), owner: quarter?.name ?? contextCell ?? null, triangles: solids.triangles.near,
+        ...(f.groundFit?.object ? { inferred_ground: f.groundFit.object.facade } : {}),
+      });
       continue;
     }
     if (f.look) {

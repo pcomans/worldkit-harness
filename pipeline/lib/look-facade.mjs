@@ -2034,7 +2034,9 @@ function drawFacade(look, massing, { palette = PALETTE, frame = null, gable = nu
     corniceDrawn = true;
   }
   if (gable) {
-    const slope = slopedRoof([plan.map(([e, n]) => [e, -n])], gable.planes, bottom, peak, key);
+    // A shop changes where the static wall starts. Its roof still
+    // needs full eave clearance from the foot of the complete building.
+    const slope = slopedRoof([plan.map(([e, n]) => [e, -n])], gable.planes, gridFrom, peak, key);
     const builder = meshBuilder(along);
     const zone = tiers.at(-1).zone;
     const wall = wallOf(zone);
@@ -2167,6 +2169,7 @@ function drawFacade(look, massing, { palette = PALETTE, frame = null, gable = nu
     // The unrounded seam for splitting off a mapped ground-floor shop.
     // Using report.storeys here could leave a sliver of the ground row.
     groundTop: grid[0].z[1],
+    wallTop: H,
     solids,
     report: {
       honoured,
