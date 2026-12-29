@@ -560,12 +560,15 @@ function extendDisplays(fronts, ring, main) {
 // Tenant paint and sign choices stay independent of the building.
 export function describedFinish(wall) {
   if (!wall) return null;
-  if (["black", "charcoal", "dark_grey", "blue_grey"].includes(wall.colour)) return "slate";
+  if (["black", "charcoal", "dark_grey", "blue_grey", "navy"].includes(wall.colour)) return "slate";
   const light = ["white", "light_grey", "cream"].includes(wall.colour);
   if (light && wall.material === "wood_siding") return "chalk";
   if (light) return "plaster";
   if (wall.material === "brick") return "brick";
   if (["beige", "tan", "taupe"].includes(wall.colour) || wall.material === "stone_terracotta") return "plaster";
+  // Prefer a smooth finish to guessing brick or boards under coloured
+  // render. The shared plaster is a lighter approximation of the paint.
+  if (wall.material === "painted_smooth") return "plaster";
   return null;
 }
 
@@ -676,7 +679,7 @@ export function facadeFor(m, solids, tags, stores, grade, streetNames = new Map(
     floors,
     seed,
     style,
-    finish: describedFinish(m.baseWall) ?? finish,
+    finish: describedFinish(m.baseWall) ?? (finish === "auto" ? describedFinish(m.baseWall?.above) ?? "auto" : finish),
     cuteness: cuteness ?? Math.round(100 * (seed / 65535) ** 5) / 100,
   };
   checkFacade(facade);

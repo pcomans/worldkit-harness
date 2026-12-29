@@ -1672,6 +1672,109 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn cloth_is_cut_at_one_counter_with_aisles_between_fabric_racks() {
+        for level in [0, 1] {
+            let f = single_business("shop", &["rolls", "bolts", "cutting"]);
+            let plan = f.layout(level);
+            let where_is = |key: &str| {
+                plan.parts
+                    .iter()
+                    .filter(|p| p.key == key)
+                    .map(|p| p.at.translation)
+                    .collect::<Vec<_>>()
+            };
+            let door = where_is("roomDoor")[0];
+            let counters = where_is("stock-cutting");
+            assert_eq!(counters.len(), 1);
+            assert!(counters[0].z < -2.);
+            let bolts = where_is("stock-bolts");
+            assert!(bolts.iter().any(|p| p.z < -2.));
+            assert!(!where_is("stock-rolls").is_empty());
+            assert!(where_is("backAtelier").is_empty());
+            for p in bolts.iter().chain(&counters) {
+                assert!((p.x - door.x).abs() > 1.25, "racks leave the entrance clear");
+            }
+        }
+    }
+
+    #[test]
+    fn workstations_belong_behind_a_small_waiting_area_and_product_display() {
+        for stock in ["beauty", "salon", "hairdresser0", "nails"] {
+            let mut f = single_business("hairdresser", &[stock, "hairdresser1"]);
+            for shallow in [false, true] {
+                if shallow {
+                    f.volumes[0].outline[2].y = 2.1;
+                    f.volumes[0].outline[3].y = 2.1;
+                }
+                for level in [0, 1] {
+                    let view = f.layout(level);
+                    let positions = |name: &str| {
+                        view.parts
+                            .iter()
+                            .filter(|p| p.key == name)
+                            .map(|p| p.at.translation.z)
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(view.rooms.is_empty(), shallow);
+                    assert!(positions("stock-beauty").iter().any(|z| *z > -1.51));
+                    assert!(positions("roomChair").len() + positions("roomBentwood").len() <= 2);
+                    if stock != "beauty" {
+                        let chairs = positions(&format!("stock-{stock}"));
+                        assert_eq!(chairs.is_empty(), shallow);
+                        assert!(chairs.iter().all(|z| *z < -2.));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_small_dining_room_has_room_for_a_host_and_a_second_column_of_tables() {
+        let mut f = single_business("restaurant", &["banquet", "restaurant0"]);
+        let v = &mut f.volumes[0];
+        v.outline[0].x = -3.3;
+        v.outline[3].x = -3.3;
+        v.outline[1].x = 3.3;
+        v.outline[2].x = 3.3;
+        v.fronts[0].end = 6.6;
+        v.fronts[0].shops[0].end = 6.6;
+        v.fronts[0].shops[0].tenant.seed = 2;
+        f.validate().unwrap();
+        for level in [0, 1] {
+            let scene = f.layout(level);
+            let count = |key: &str| scene.parts.iter().filter(|p| p.key == key).count();
+            assert_eq!(count("roomHost"), 1);
+            assert_eq!(count("roomRound") + count("roomTable"), 4);
+        }
+    }
+
+    #[test]
+    fn blades_mark_their_own_entry_and_clear_the_shared_wall() {
+        let mut f = single_business("hairdresser", &["hairdresser0"]);
+        let mut count = 0;
+        for seed in (0..u16::MAX).step_by(199) {
+            f.volumes[0].fronts[0].shops[0].tenant.seed = seed;
+            let plan = f.layout(0);
+            if let Some(blade) = plan.parts.iter().find(|p| p.key == "blade-hairdresser") {
+                let door = plan.parts.iter().find(|p| p.key == "roomDoor").unwrap();
+                let head = door.at.translation.y + 3.13 * door.at.scale.y;
+                assert!(blade.at.translation.y + blade.at.scale.y * 0.36 <= head);
+                assert!(blade.at.translation.y - blade.at.scale.y * 0.305 >= 2.1);
+                let offset = (blade.at.translation.x - door.at.translation.x).abs();
+                assert!(offset > 0.46 && offset < 1.25, "{offset}");
+                assert!(blade.at.translation.x.abs() < 4., "the wall spans -5 to 5");
+                count += 1;
+            }
+        }
+        assert!(count > 0);
+        f.volumes[0].top = 9.;
+        for seed in (0..u16::MAX).step_by(199) {
+            f.volumes[0].fronts[0].shops[0].tenant.seed = seed;
+            assert!(!f.layout(0).parts.iter().any(|p| p.key.starts_with("blade-")));
+        }
+    }
+
+    #[test]
     fn drinks_service_leaves_an_aisle_and_keeps_place_settings_out_of_pubs() {
         for primary in ["bar0", "pumps"] {
             let f = single_business("bar", &[primary, "bar1", "bottles"]);

@@ -110,7 +110,10 @@ export function groundShop(look, record, groundTop) {
   if (!(groundTop > 0 && groundTop <= height)) throw Error(source_key + ": invalid ground row " + groundTop);
   // A single-storey shop still has a lintel under its roof.
   const seam = groundTop < height ? groundTop : height - Math.min(0.55, height / 5);
-  const shopBase = look.walls[look.base_storeys === 0 ? "body" : "base"];
+  // A fully glazed row may have no wall finish to describe. Keep
+  // the upper storeys as evidence without replacing the mapped material.
+  const { base, body } = look.walls;
+  const shopBase = look.base_storeys === 0 ? body : { ...base, above: body };
   return { seam, shopBase, record: { ...record, height_m: round3(seam) } };
 }
 

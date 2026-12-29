@@ -321,6 +321,14 @@ impl Tenant {
         )
     }
 
+    fn salon(&self) -> bool {
+        self.family == "hairdresser"
+            && matches!(
+                self.stock[0].as_str(),
+                "hairdresser0" | "hairdresser1" | "salon" | "beauty" | "nails"
+            )
+    }
+
     fn drinks_counter(&self) -> bool {
         self.family == "bar" && matches!(self.stock[0].as_str(), "bar0" | "pumps")
     }
@@ -332,6 +340,8 @@ impl Tenant {
 
     fn merchandise(&self, i: usize) -> &str {
         match self.stock[i].as_str() {
+            "accessories" if self.stock[0] == "rolls" => "rolls",
+            "cutting" => "bolts",
             "bar1" if self.bottle_shop() => "grocery1",
             key => key,
         }
@@ -358,7 +368,8 @@ impl Tenant {
             | "spa" | "beauty" | "listings" | "linens" | "sofa" | "gallery" | "pottery" | "yoga" | "glasses"
             | "phones" | "kitchen" => "backGallery",
             "spit" | "salad" | "grill" | "rotisserie" | "catch" | "cheese" | "fresh" | "sushi" | "wok" => "backKitchen",
-            "clothing0" | "clothing1" | "tailor" | "shoes" | "luggage" | "rolls" => "backAtelier",
+            "clothing0" | "clothing1" | "tailor" | "shoes" | "luggage" => "backAtelier",
+            "rolls" | "bolts" => "backDrapes",
             "banchan" | "simmer" | "lodging" | "banquet" => "backDining",
             "brunch" | "pizza" | "pickup" | "tacos" | "sandwich" | "burgers" | "pasta" | "noodles" => "backCafe",
             "pumps" | "bottles" | "bar0" | "bar1" => "backCellar",
@@ -1244,7 +1255,11 @@ impl<'a> Wall<'a, '_> {
                 if t.screened() {
                     self.part("privacy", [centre, sill, 0.], scale);
                 } else if !named && ((t.family == "restaurant" && seed % 3 == 0) || t.drinks_counter()) {
-                    self.part("roomCurtain", [centre, sill, 0.], scale);
+                    let mut curtain = scale;
+                    if t.drinks_counter() {
+                        curtain[1] *= 1.57;
+                    }
+                    self.part("roomCurtain", [centre, sill, 0.], curtain);
                 }
                 if named {
                     self.glass_name(t, mount, centre, sill, head, span);
@@ -1274,7 +1289,26 @@ impl<'a> Wall<'a, '_> {
                 if named {
                     self.glass_name(t, mount, centre, sill, head, span);
                 } else {
-                    self.part("roomCurtain", [centre, sill, 0.], scale);
+                    let mut curtain = scale;
+                    if t.drinks_counter() {
+                        curtain[1] *= 1.57;
+                    }
+                    self.part("roomCurtain", [centre, sill, 0.], curtain);
+                }
+            } else if t.salon() {
+                self.part(
+                    if bay_index % 2 == 0 { "backGallery" } else { "backSlats" },
+                    [centre, sill, 0.],
+                    scale,
+                );
+                if j == featured || t.stock[0] == "beauty" {
+                    let s = (span / 1.42).min((head - sill) / 1.54).min(1.);
+                    self.part("stock-beauty", [centre, sill, 0.], [s; 3]);
+                } else if span > 0.85 && self.depth == 1.35 {
+                    self.part("pottedSnake", [centre, sill, -0.56], [0.87; 3]);
+                }
+                if named {
+                    self.glass_name(t, mount, centre, sill, head, span);
                 }
             } else if let Some(display) = t.public_office() {
                 let desk = j == featured && !returning;
@@ -1406,9 +1440,23 @@ impl<'a> Wall<'a, '_> {
                     self.part("lamp", [start + w * (j as f32 + 0.5) / n as f32, top, 0.08], [0.92; 3]);
                 }
             }
-            if mount == Mount::Fascia && !returning && w > 3.45 && (seed / 31) % 5 < 2 {
-                let family = if t.family == "office" { "shop" } else { &t.family };
-                self.part(&format!("blade-{family}"), [start + 0.16, head + 0.18, 0.06], [0.88; 3]);
+            if mount == Mount::Fascia
+                && !returning
+                && w > 3.45
+                && (seed / 31) % 5 < 2
+                && canopy.is_none()
+                && head - high >= 2.71
+            {
+                let family = if t.family == "office" || t.stock[0] == "beauty" {
+                    "shop"
+                } else {
+                    &t.family
+                };
+                // Use the inner jamb. On a shared pier the sign can
+                // appear to hang directly above the next business.
+                let side = if entry_x < start + w * 0.5 { 1. } else { -1. };
+                let anchor = entry_x + side * (dw + pier) * 0.5;
+                self.part(&format!("blade-{family}"), [anchor, head - 0.36, 0.06], [0.74; 3]);
             }
         }
     }

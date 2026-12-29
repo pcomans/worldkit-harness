@@ -25,7 +25,7 @@ recipe("restaurant", "pizza restaurant1 restaurant0", "pizza");
 recipe("restaurant", "thai restaurant0 restaurant1", "thai");
 recipe("restaurant", "indian restaurant1 restaurant0", "indian curry pakistani");
 recipe("restaurant", "dim_sum banquet restaurant1", "dim_sum dumpling dumplings");
-recipe("restaurant", "dim_sum banquet wok restaurant0", "chinese cantonese sichuan szechuan");
+recipe("restaurant", "dim_sum banquet restaurant0 restaurant1", "chinese cantonese sichuan szechuan");
 recipe("restaurant", "tacos restaurant0 restaurant1", "mexican taco tacos burrito tex-mex salvadoran");
 recipe("restaurant", "burgers pickup restaurant0", "burger burgers hamburger");
 recipe("restaurant", "pasta restaurant1 restaurant0", "italian pasta");
@@ -33,7 +33,8 @@ recipe("restaurant", "sandwich pickup restaurant1", "sandwich sandwiches bagel h
 recipe("restaurant", "spit salad pickup", "kebab doner shawarma gyros");
 recipe("restaurant", "salad pickup produce", "salad salad_bar");
 recipe("restaurant", "brunch espresso pastries", "breakfast brunch pancake pancakes diner_food");
-recipe("restaurant", "simmer banquet wok", "hotpot hot_pot shabu-shabu shabu_shabu");
+recipe("restaurant", "wok pickup", "wok");
+recipe("restaurant", "simmer banquet", "hotpot hot_pot shabu-shabu shabu_shabu");
 recipe("restaurant", "banchan grill noodles", "korean korean_bbq");
 recipe("restaurant", "banquet restaurant0 restaurant1", "french mediterranean american greek spanish");
 recipe("restaurant", "noodles restaurant0 restaurant1", "noodle noodles ramen vietnamese japanese asian pho");
@@ -139,11 +140,9 @@ recipe(
   "kitchen kitchen_studio cabinet_maker carpenter appliance appliances bathroom_furnishing",
 );
 recipe("shop", "linens plants sofa", "bed beds mattress mattresses bedding linen");
-recipe(
-  "shop",
-  "rolls accessories",
-  "fabric sewing haberdashery wool yarn carpet curtain curtains curtain_store upholstery flooring",
-);
+recipe("shop", "rolls bolts cutting", "fabric fabrics textile textiles sewing haberdashery upholstery");
+recipe("shop", "bolts rolls", "wool yarn needlework");
+recipe("shop", "rolls", "carpet carpets flooring curtain curtains curtain_store");
 recipe("shop", "arcade billiards", "amusement_arcade video_games arcade bowling_alley casino games_room");
 recipe("shop", "gallery pottery", "arts_centre studio_art");
 recipe("clothing", "luggage accessories shoes", "bag bags luggage leather leather_goods leatherworker");
@@ -154,7 +153,8 @@ recipe(
 );
 recipe("clothing", "tailor clothing0 shoes accessories", "department_store mall");
 recipe("hairdresser", "tattoo gallery", "tattoo tattooist piercing body_piercing");
-recipe("hairdresser", "beauty salon", "cosmetics perfumery beauty_supply hairdresser_supply perfume");
+recipe("hairdresser", "beauty salon", "beauty_supply hairdresser_supply");
+recipe("hairdresser", "beauty checkout", "cosmetics perfumery perfume");
 recipe("hairdresser", "spa plants salon", "massage spa tanning beauty_spa wellness sauna");
 recipe("gym", "yoga plants", "yoga pilates dance ballet dance_school");
 recipe("office", "cinema reception", "cinema");
@@ -300,7 +300,9 @@ const hints = [
   [/\b(?:guitars?|violins?|luthier)\b/u, "musical_instrument"],
   [/\b(?:wedding dresses|tailor(?:ing|s)?|alterations|bridal)\b/u, "tailor"],
   [/\b(?:sweets|candy|confectionery|chocolates?)\b/u, "confectionery"],
-  [/\b(?:fabric|textiles|yarn|upholstery)\b/u, "fabric"],
+  [/\b(?:fabrics?|textiles?|upholstery)\b/u, "fabric"],
+  [/\b(?:yarn|needlework)\b/u, "yarn"],
+  [/\b(?:hair|beauty|salon) suppl(?:y|ies)\b/u, "beauty_supply"],
   [/\b(?:toys?|games?)\b/u, "toys"],
   [/\b(?:mattress(?:es)?|bedding)\b/u, "mattress"],
   [/\b(?:auto repair|auto body|tires?|tyres?|motorcycles?)\b/u, "car_repair"],
@@ -468,8 +470,8 @@ function fittings(t, seed) {
   const recipe = recipes.get(type);
   const { family } = recipe;
   let { stock } = recipe;
-  // A single broad cuisine can mean table service or a kitchen counter.
-  // Stable choice is independent of frontage width and neighboring stores.
+  // Vary the dining room independently of frontage width and neighbors.
+  // Cuisine alone is no evidence that customers see into the kitchen.
   if (["chinese", "cantonese", "sichuan", "szechuan"].includes(type)) {
     const main = name ? seedOf("display/" + seed) % 3 : 0;
     stock = [stock[main], ...stock.filter((_, i) => i !== main)];

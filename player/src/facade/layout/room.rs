@@ -51,6 +51,8 @@ impl Tenant {
         }
         if plan == Plan::Reception {
             return match self.stock[0].as_str() {
+                "beauty" if self.stock.iter().any(|s| s == "salon") => ("backGallery", "stock-salon".into()),
+                "beauty" => ("backGallery", "stock-checkout".into()),
                 "vet" => ("backSlats", "stock-vet".into()),
                 "booth" | "shared" | "clinic" | "waiting" | "rehab" => ("backGallery", "stock-reception".into()),
                 "lodging" | "consult" | "classroom" | "playroom" | "spa" | "tattoo" => {
@@ -62,7 +64,7 @@ impl Tenant {
         let (wall, prop) = match self.stock[0].as_str() {
             _ if self.drinks_counter() => ("backCellar", "stock-pumps"),
             "spit" => ("backKitchen", "stock-spit"),
-            "wok" | "simmer" => ("backKitchen", "stock-wok"),
+            "wok" | "simmer" => ("backDining", "stock-banquet"),
             "sushi" | "catch" => ("backKitchen", "stock-sushi"),
             "grill" | "rotisserie" => ("backKitchen", "stock-grill"),
             "tea" => ("backHearth", "stock-tea"),
@@ -220,7 +222,11 @@ impl Wall<'_, '_> {
         }
         let service_x = left + (behind as f32 + 0.5) * step;
         let laundry = t.family == "laundry";
-        if laundry {
+        let textiles = t.stock.iter().any(|s| s == "bolts");
+        let gap = door_width * 0.5 + 0.12;
+        if textiles {
+            self.textiles(r, t, door_x, gap);
+        } else if laundry {
             self.laundry(r, t, door_x);
         } else if t.drinks_counter() {
             // A working strip behind the taps and chairs facing the
@@ -251,7 +257,7 @@ impl Wall<'_, '_> {
             // Opposite the coolers with a sight line back to the entrance.
             let x = if behind == 0 { left + width - 0.86 } else { left + 0.86 };
             self.part("stock-checkout", [x, floor, 1.37 - depth], [1.; 3]);
-        } else if !laundry && width > 6.5 {
+        } else if !laundry && !textiles && width > 6.5 {
             let x = if behind == 0 { left + width - 0.79 } else { left + 0.79 };
             self.part(
                 if seed % 2 == 0 { "pottedFig" } else { "pottedPalm" },
@@ -259,10 +265,11 @@ impl Wall<'_, '_> {
                 [1.; 3],
             );
         }
-        let gap = door_width * 0.5 + 0.12;
-        if plan == Plan::Retail {
+        if t.salon() {
+            self.salon(r, t, door_x, gap);
+        } else if plan == Plan::Retail && !textiles {
             self.merchandise(r, t, door_x, gap);
-        } else if !laundry {
+        } else if !laundry && !textiles {
             self.seating(r, t, door_x, gap, reception);
         }
         let half = Vec3::new(width * 0.5, height * 0.5 + 0.42, 0.46);
@@ -271,6 +278,76 @@ impl Wall<'_, '_> {
             aperture: Aabb::from_min_max(-half, half),
         };
         self.out.rooms.push((start..self.out.parts.len(), portal));
+    }
+
+    // Run the shelves along the back, with a single workbench and a
+    // shorter display near the street. Keep a clear aisle in from the door.
+    fn textiles(&mut self, r: Room, t: &Tenant, door: f32, gap: f32) {
+        let cut = t.stock.iter().any(|s| s == "cutting");
+        let far = usize::from(door < r.left + r.width * 0.5);
+        for (side, (a, b)) in [(r.left, door - gap), (door + gap, r.left + r.width)]
+            .into_iter()
+            .enumerate()
+        {
+            let n = ((b - a) / 1.35).floor().clamp(0., 11.) as usize;
+            if n == 0 {
+                continue;
+            }
+            let step = (b - a) / n as f32;
+            for i in 0..n {
+                let x = a + (i as f32 + 0.5) * step;
+                let index = if side == 0 { n - 1 - i } else { i };
+                if side == far && cut && index == 0 {
+                    let z = if r.depth > 4.85 { 2.06 } else { 1.46 };
+                    self.part("stock-cutting", [x, r.floor, z - r.depth], [1.; 3]);
+                } else {
+                    self.part("stock-bolts", [x, r.floor, 1.22 - r.depth], [1.; 3]);
+                }
+                if index % 2 == 0 {
+                    let key = if (index / 2 + side) % 3 == 2 {
+                        "stock-bolts"
+                    } else {
+                        "stock-rolls"
+                    };
+                    self.part(key, [x, r.floor, -0.51 - (index % 3) as f32 * 0.13], [1.; 3]);
+                }
+            }
+        }
+    }
+
+    // A shop window can sell products, but the customers and mirrors
+    // belong at the back. Keep one pair of waiting seats near the door.
+    fn salon(&mut self, r: Room, t: &Tenant, door: f32, gap: f32) {
+        let far = usize::from(door < r.left + r.width * 0.5);
+        let supplies = t.stock[0] == "beauty";
+        for (side, (a, b)) in [(r.left, door - gap), (door + gap, r.left + r.width)]
+            .into_iter()
+            .enumerate()
+        {
+            let toward = if side == 0 { -1. } else { 1. };
+            let x = if side == 0 { b } else { a };
+            let mut free = b - a;
+            if side == far && !supplies && free >= 2.86 {
+                for i in [0.37, 0.99] {
+                    self.loose("roomChair", [x + i * toward, r.floor, -1.22], std::f32::consts::PI);
+                }
+                free -= 1.4;
+            }
+            let n = (free / 1.42).floor().clamp(0., if supplies { 4. } else { 1. }) as usize;
+            for i in 0..n {
+                let offset = b - a - free + (i as f32 + 0.5) * free / n as f32;
+                let key = if !supplies && side != far {
+                    "pottedSnake"
+                } else {
+                    "stock-beauty"
+                };
+                self.part(
+                    key,
+                    [x + toward * offset, r.floor, -0.58 - 0.23 * (i % 2) as f32],
+                    [1.; 3],
+                );
+            }
+        }
     }
 
     // Leave a strip of floor between the display and the glass and
@@ -402,7 +479,7 @@ impl Wall<'_, '_> {
         };
         // Keep the path from the actual door clear. Deduct space for a
         // host or a plant before deciding how many tables fit each row.
-        let mut host = t.family == "restaurant" && width >= 7.5;
+        let mut host = t.family == "restaurant";
         for (side, (mut a, mut b)) in [(left, door_x - gap), (door_x + gap, left + width)]
             .into_iter()
             .enumerate()
@@ -427,9 +504,17 @@ impl Wall<'_, '_> {
                 host = false;
                 let x = if side == 0 { b - 0.38 } else { a + 0.38 };
                 self.loose("roomHost", [x, floor, -0.88], toward * 0.28);
-                if side == 0 { b -= 0.82 } else { a += 0.82 }
+                if side == 0 { b -= 0.76 } else { a += 0.76 }
             }
-            let pitch = if reception { 2.46 } else { 2.15 };
+            // Two compact two-tops will fit along a short banquette.
+            // Keep the larger pitch when there is space for both.
+            let pitch = if reception {
+                2.46
+            } else if t.family == "restaurant" && b - a < 4.30 {
+                1.87
+            } else {
+                2.15
+            };
             let mut cols = ((b - a) / pitch).floor().clamp(0., 5.) as usize;
             if cols == 0 && b - a >= 1.88 {
                 cols = 1

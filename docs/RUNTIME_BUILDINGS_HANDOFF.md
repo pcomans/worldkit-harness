@@ -113,6 +113,9 @@ models intact. The context around a build retains its full description.
 
 At T0 the same quarter carries the described upper pieces and the
 fitted ground object. T1 through T4 retain the whole original building.
+Use the finish of the described base, then the building material on the
+map. If neither is known, continue a usable finish from the storeys
+above. The shared finishes approximate the colour of the upper wall.
 The entry in `todo.json` under `looks` records `inferred_ground`. These
 tenants count once in `establishments` and use the existing four shared
 libraries. Compare the far tiles byte for byte with the initial build
@@ -149,6 +152,14 @@ and materials. Small table items appear only in the closest library.
 - A self-service laundry leaves an open waiting area and lines machines
   up at the back. A staffed cleaner has a clothing rail and a collection
   counter. Explicit service tags take precedence over clues in a name.
+- Fabric stores use racks of folded cloth, rolls at the glass and
+  one cutting bench. Lay them out on each side of the entrance.
+  The kit must include `stock-bolts` and `stock-cutting` before
+  publishing tiles that request them. The two distant levels need
+  neither piece.
+- A salon displays hair and beauty products near the street. Put
+  mirrors and service chairs deeper inside, with at most two waiting
+  seats. A narrow display well shows only products or a plant.
 - Appointments and work spaces put equipment behind the waiting area.
   Screens cover the bottom of sensitive windows. A shared entrance has
   one check-in station even if the lobby spans many windows.

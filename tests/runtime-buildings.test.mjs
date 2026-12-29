@@ -361,6 +361,26 @@ test("a place can set cuteness independently of the mapped lot and every busines
   }
 });
 
+test("a textile shop cuts cloth and a supply shop sells products", () => {
+  const pick = (tags) => tenants(fit(tags, []))[0].stock;
+  for (const shop of ["fabric", "sewing", "haberdashery", "textiles"]) {
+    assert.deepEqual(pick({ shop }), ["rolls", "bolts", "cutting"]);
+  }
+  assert.deepEqual(pick({ shop: "yes", name: "Woven Fabrics" }), ["rolls", "bolts", "cutting"]);
+  assert.deepEqual(pick({ shop: "carpet" }), ["rolls"]);
+  assert.deepEqual(pick({ shop: "beauty", name: "Corner Beauty Supply & Salon" }), ["beauty", "salon"]);
+  assert.deepEqual(pick({ shop: "perfumery" }), ["beauty", "checkout"]);
+  assert.equal(pick({ shop: "beauty", beauty: "nails", name: "Corner Beauty Supply" })[0], "nails");
+  assert.equal(pick({ shop: "beauty", name: "The Beauty Spot" })[0], "salon");
+});
+
+test("a broad cuisine does not place an open kitchen in view", () => {
+  for (const cuisine of ["chinese", "sichuan", "cantonese", "hotpot"]) {
+    const { stock } = tenants(fit({ amenity: "restaurant", cuisine, name: "Sample Kitchen" }, []))[0];
+    assert.ok(!stock.includes("wok"));
+  }
+});
+
 test("a cleaning counter returns clothes while a self-service laundry offers machines", () => {
   const pick = (tags) => tenants(fit(tags, []))[0];
   for (const tags of [
@@ -1267,14 +1287,14 @@ test("city wall surveys index the original context once and see pedestrian plaza
   }
 });
 
-async function fitLane(mapFeatures, pierDecks = [], descriptions = []) {
+async function fitLane(mapFeatures, pierDecks = [], descriptions = [], paint_shares) {
   const { centroid, rectangle } = await import("../pipeline/lib/geometry.mjs");
   const { createProjection } = await import("../pipeline/lib/projection.mjs");
   const { readAsDrawn } = await import("../pipeline/lib/passages.mjs");
   const { deckSurface } = await import("../pipeline/lib/pier-decks.mjs");
   const { shapeBuildings } = await import("../pipeline/steps/shape-buildings.mjs");
   const { recordBuildings } = await import("../pipeline/steps/record-buildings.mjs");
-  const place = { origin: { lat: 1, lon: 2 } };
+  const place = { origin: { lat: 1, lon: 2 }, paint_shares };
   const surface = { ...deckSurface({ top: 0 }), elevationAt: () => 0, evidence: "guess: flat terrain" };
   const clip = rectangle(-8, -18, 110, 26);
   const site = {
@@ -1434,6 +1454,42 @@ test("a described wall gets siding only where siding was seen, and red brick onl
   assert.equal(finish("brick", "red_brick"), "brick");
   assert.equal(finish("brick", "white"), "plaster");
   assert.equal(finish("brick", "charcoal"), "slate");
+});
+
+test("a shop without a known wall finish takes it from the building above only when the map is silent", async () => {
+  const { rectangle } = await import("../pipeline/lib/geometry.mjs");
+  const { zoned } = await import("./fixtures/look-outlines.mjs");
+  const cases = [
+    ["cream", "painted_smooth", undefined, "plaster"],
+    ["green", "painted_smooth", undefined, "plaster"],
+    ["charcoal", "smooth_panel", undefined, "slate"],
+    ["white", "wood_siding", undefined, "chalk"],
+    ["white", "painted_smooth", "metal", "slate"],
+  ];
+  const buildings = cases.map(([, , material], i) => ({
+    source_key: "w" + (90 + i),
+    area: rectangle(12 * i, 0, 12 * i + 10, 12),
+    tags: {
+      building: "commercial",
+      ...(material ? { "building:facade:material": material } : {}),
+      height: "12",
+      "building:levels": "3",
+      shop: "books",
+      name: "The Bindery " + i,
+    },
+  }));
+  const street = { source_key: "w1", line: [[-4, -7], [97, -7]], tags: { highway: "residential" } };
+  const descriptions = cases.map(([tone, material], i) => [
+    buildings[i].source_key,
+    {
+      ground_frontage: { pick: ["large_glazing"] },
+      base_height: { pick: ["one_storey"], tall_ground_storey: false },
+      wall_colour: zoned(tone, { base: "cannot_tell" }),
+      wall_material: zoned(material, { base: "glass" }),
+    },
+  ]);
+  const { facades } = await fitLane([...buildings, street], [], descriptions, { cream: 1, green: 1, white: 2 });
+  assert.deepEqual(facades.map((f) => f.object.facade.finish), cases.map((c) => c[3]));
 });
 
 test("a glazed ground floor can share the upper facade finish and needs real headroom", async () => {
