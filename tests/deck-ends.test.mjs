@@ -33,13 +33,13 @@ function network(roads, structures = []) {
 // w2 running on east to x `to` (and more roads given); the ground flat at 0
 // (or groundAt).
 const DECK = [[0, 0], [40, 0]];
-function setup({ deck = 3, to = 200, highway = "residential", roads = null, groundAt = () => 0, beyond = undefined, entryOver = {}, inPlace = () => true, structures = [] } = {}) {
+function setup({ deck = 3, to = 200, highway = "residential", roads = null, groundAt = () => 0, beyond = undefined, entryOver = {}, inPlace = () => true, structures = [], underAlong = () => [] } = {}) {
   const net = network(roads ?? [["w2", [[40, 0], [to, 0]], highway]], [DECK, ...structures]);
   const rows = stationsOf(DECK).map((x) => row(x.s, { deck, n: 200 }));
   const entry = entryOf("w1", DECK, rows, { ...(beyond !== undefined ? { beyond } : {}), ...entryOver });
   const result = planDecks({
     decks: [deckWay("w1", DECK, highway)], entries: new Map([["w1", entry]]), flown: "2024-01-01", groundAt, surveyAt: groundAt, inPlace,
-    roadAt: net.roadAt, network: net, roadLimits: {}, underAlong: () => [],
+    roadAt: net.roadAt, network: net, roadLimits: {}, underAlong,
   });
   const plan = result.decks[0];
   return { plan, end: plan.lists?.joins?.find((j) => j.end === "end"), carried: result.carried };
@@ -351,6 +351,15 @@ test("with a point cloud: the survey's deck running on along the road is carried
   near(tail.guessed_m, 0.6 / G("residential"), 0.02, "the tail");
   assert.equal(tail.blend, undefined);
   assert.match(tail.guess, /the survey's deck running on stops 24 m along \(the ground\) before it meets the road$/u);
+});
+
+test("a deck measured on to the end of a road that ends between two millimetres: the ways under it are looked for along the whole stretch", () => {
+  const road = [[40, 0], [50.0006, 0]];
+  const beyond = beyondOf(stationsOf(road).map((x) => row(x.s, { deck: 1.3 - 0.1 * x.s, n: 200 })), { line_digest: lineDigest(road) });
+  const lines = [];
+  const { end } = setup({ deck: 1.3, to: 50.0006, beyond, underAlong: (line) => (lines.push(line), []) });
+  assert.equal(end.status, "measured_continuation", JSON.stringify(end));
+  assert.deepEqual(lines, [road]);
 });
 
 test("the measured run ends where it crosses the drawn road (a road rising to meet it), not beyond; the meeting station at the road's own height", () => {

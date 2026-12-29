@@ -1960,7 +1960,9 @@ function carryEnds(network, { entries, roads: carryNetwork, roadAt, inPlace, gro
         legs: legs.map((l) => ({ key: l.key, from_m: round3(l.from_m), to_m: round3(l.to_m) })),
         ...(flown && measuredM > 0 ? { flown } : {}),
       });
-      carries.push({ plan, side, name, join, stations, path: path.path.slice(0, 1 + path.path.findIndex((q, m) => m > 0 && S[m] >= meet - 1e-9)), meet, legs });
+      // (Readings lie on whole millimetres: the last can be up to half of one
+      // past the road's end.)
+      carries.push({ plan, side, name, join, stations, path: path.path.slice(0, 1 + path.path.findIndex((q, m) => m > 0 && S[m] >= meet - 0.001)), meet, legs });
     }
   }
   // Two ends carried along one stretch of road (a road between two decks
