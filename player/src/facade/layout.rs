@@ -6,7 +6,7 @@ use bevy::prelude::*;
 mod room;
 mod signs;
 use signs::Mount;
-pub(super) use signs::{Setting, Sign};
+pub(super) use signs::{Ink, Setting, Sign};
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Part {
@@ -260,15 +260,6 @@ impl Facade {
             "cloth-stone",
         ][self.block as usize % 6]
     }
-    fn ink(&self, gold: bool) -> &'static str {
-        if self.block % 6 == 5 {
-            "ink-iron"
-        } else if gold {
-            "ink-honey"
-        } else {
-            "ink-chalk"
-        }
-    }
 }
 
 impl Tenant {
@@ -373,10 +364,27 @@ impl Tenant {
         }
     }
 
+    // Older surveys list an espresso machine as merchandise in both
+    // coffee shops and breakfast rooms. It belongs on the staff side.
+    fn coffee_or_breakfast(&self) -> bool {
+        matches!(self.family.as_str(), "cafe" | "restaurant")
+            && matches!(self.stock[0].as_str(), "espresso" | "cafe0" | "brunch")
+    }
+
     // A dispenser needs standing room in front of its controls. The
     // customer's side of a suite window is the inside of the building.
     fn at_window(&self) -> &str {
-        if self.family == "bank" { "bank1" } else { &self.stock[0] }
+        if self.family == "bank" {
+            "bank1"
+        } else if self.coffee_or_breakfast() {
+            if self.stock.iter().any(|s| s == "pastries") {
+                "pastries"
+            } else {
+                "plants"
+            }
+        } else {
+            &self.stock[0]
+        }
     }
 
     // One entrance desk serves a public office. The other windows show
@@ -479,7 +487,24 @@ impl Tenant {
 }
 
 impl<'a> Wall<'a, '_> {
-    fn part(&mut self, name: &str, xyz: [f32; 3], mut scale: [f32; 3]) {
+    fn part(&mut self, name: &str, mut xyz: [f32; 3], mut scale: [f32; 3]) {
+        // Blender lines a recess from zero to the opening height. Inset
+        // the liner within the frame so that neither its oak floor nor
+        // its ceiling is coplanar with the wall. Keep through glazing
+        // and the level floor of a shared room at their own datums.
+        if self.level < 2 {
+            let height = match name {
+                "wide4-2" | "wood4-2" | "steel4-2" => Some(2.59),
+                "shallow2" | "splay2" | "lightDoor" => Some(3.13),
+                "suiteWell" => Some(1.),
+                _ => None,
+            };
+            if let Some(h) = height {
+                const INSET: f32 = 0.008;
+                xyz[1] += INSET;
+                scale[1] -= 2. * INSET / h;
+            }
+        }
         // Compress the complete well on short, angled walls. Exterior
         // trim, signs and projecting canopies keep their original depth.
         if self.depth < 1.35
@@ -851,7 +876,7 @@ impl<'a> Wall<'a, '_> {
                 height,
                 text,
                 seed: tenant.seed,
-                ink: "ink-chalk",
+                ink: Ink::Over("iron"),
                 setting: Setting::Line,
                 path: Vec::new(),
             });
@@ -1368,7 +1393,7 @@ impl<'a> Wall<'a, '_> {
                 if named {
                     self.glass_name(t, mount, centre, sill, head, span);
                 }
-            } else if t.order_counter() {
+            } else if t.order_counter() || t.coffee_or_breakfast() {
                 let till = !returning && room.is_none() && j == featured;
                 let pickup = t.stock.iter().any(|s| s == "pickup");
                 if interior.is_none() {
@@ -1376,13 +1401,30 @@ impl<'a> Wall<'a, '_> {
                     // The returns share its work area, never another till.
                     let wall = if till {
                         "backCafe"
-                    } else if bay_index % 2 == 0 {
+                    } else if (bay_index + edge.edge / 2) % 2 == 0 {
                         "backHearth"
                     } else {
                         "backSlats"
                     };
                     self.part(wall, [centre, sill, 0.], scale);
-                    if t.family != "restaurant" {
+                    if t.coffee_or_breakfast() {
+                        // A display on a return shares the entrance's
+                        // service room. Keep the customer's side by the
+                        // glass, even if there is no space for a room.
+                        if till && pickup {
+                            let s = (span / 1.34).min((head - sill) / 1.69).min(1.);
+                            self.part("stock-orders", [centre, sill, 0.], [s, s, 1.]);
+                        } else if !pickup && self.depth >= 1.35 && head - sill > 1.82 {
+                            let choice = seed / 7 + edge.edge + bay_index;
+                            if span >= 2.04 && choice % 2 == 0 {
+                                self.table(t, [centre, sill, -0.55], choice, self.level == 0);
+                            } else if span >= 1.72 {
+                                self.window_seats(t, [centre, sill, -0.39], choice);
+                            } else if span > 0.85 {
+                                self.part("pottedSnake", [centre, sill, -0.49], [0.9; 3]);
+                            }
+                        }
+                    } else if t.family != "restaurant" {
                         // Preserve the work surface in one well. A separate
                         // full-depth bay can seat a pair or hold collection
                         // shelves, with no appliance repeated along the street.

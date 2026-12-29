@@ -32,7 +32,11 @@ recipe("restaurant", "pasta restaurant1 restaurant0", "italian pasta");
 recipe("restaurant", "sandwich pickup restaurant1", "sandwich sandwiches bagel hot_dog falafel");
 recipe("restaurant", "spit salad pickup", "kebab doner shawarma gyros");
 recipe("restaurant", "salad pickup produce", "salad salad_bar");
-recipe("restaurant", "brunch espresso pastries", "breakfast brunch pancake pancakes diner_food");
+const breakfast = [
+  "breakfast", "brunch", "pancake", "pancakes", "diner_food",
+  "crepe", "crepes", "crêpe", "crêpes", "creperie", "crêperie",
+];
+recipe("restaurant", "brunch pastries", breakfast.join(" "));
 recipe("restaurant", "wok pickup", "wok");
 recipe("restaurant", "simmer banquet", "hotpot hot_pot shabu-shabu shabu_shabu");
 recipe("restaurant", "banchan grill noodles", "korean korean_bbq");
@@ -389,7 +393,7 @@ const hints = [
   [/\b(?:pilates|yoga)\b/u, "yoga"],
   [/\b(?:spa|massage)\b/u, "spa"],
   [/\b(?:seafood|oysters?|fish\s*(?:&|and)\s*chips)\b/u, "seafood_dining"],
-  [/\b(?:brunch|pancakes?|breakfast)\b/u, "brunch"],
+  [/\b(?:brunch|pancakes?|breakfast|cr[eê]pe(?:s|ries?)?)\b/u, "brunch"],
   [/\b(?:espresso|coffee roasters?)\b/u, "coffee"],
   [/\b(?:kebabs?|shawarma|gyros)\b/u, "kebab"],
   [/\b(?:hot ?pot|shabu[ -]shabu)\b|火鍋|火锅/u, "hotpot"],
@@ -466,10 +470,7 @@ const specialties = new Set([
   "hot_pot",
   "shabu-shabu",
   "shabu_shabu",
-  "brunch",
-  "pancake",
-  "pancakes",
-  "breakfast",
+  ...breakfast,
   "shawarma",
   "gyros",
   "kebab",
@@ -540,7 +541,8 @@ function diningRoom(t, family, stock) {
   }
   // Use water and everyday tableware in place of stemware when the
   // mapped menu suggests it. Offering takeaway does not rule out seating.
-  const everyday = t["diet:halal"] === "yes" || t.alcohol === "no" || t["drink:alcohol"] === "no";
+  const everyday =
+    stock[0] === "brunch" || t["diet:halal"] === "yes" || t.alcohol === "no" || t["drink:alcohol"] === "no";
   const quick = !table && counter;
   if (noSeats || quick || everyday) {
     const main = stock[0];

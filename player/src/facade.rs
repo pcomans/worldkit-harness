@@ -3,6 +3,7 @@
 //! Depth is -Z in Bevy. Distances along each wall follow the perimeter.
 mod layout;
 pub(crate) mod occlusion;
+mod paint;
 mod shell;
 
 use bevy::{
@@ -480,7 +481,7 @@ pub struct Kit {
     _file: Handle<Gltf>,
     level: u8,
     pieces: HashMap<String, Vec<Piece>>,
-    paints: HashMap<String, Handle<StandardMaterial>>,
+    paints: paint::Paints,
     advances: HashMap<String, f32>,
     walls: HashMap<AssetId<Mesh>, Mesh>,
     repeats: WallRepeats,
@@ -572,10 +573,11 @@ impl Kit {
             let letter = glyph.is_some();
             if letter {
                 kit.paints
+                    .materials
                     .entry(format!("ink-{paint}"))
                     .or_insert_with(|| material.clone());
             } else if name.starts_with("cloth-") || name.starts_with("trim-") {
-                kit.paints.insert(name.to_owned(), material.clone());
+                kit.paints.materials.insert(name.to_owned(), material.clone());
             }
             let key = if let Some((glyph, advance)) = glyph {
                 if kit.advances.insert(glyph.clone(), advance).is_some() {
@@ -604,6 +606,7 @@ impl Kit {
                 )
             {
                 kit.walls.insert(part.mesh.id(), mesh.clone());
+                kit.paints.materials.insert(name.into(), material.clone());
             }
             if level >= 2 {
                 kit.shell
@@ -617,6 +620,9 @@ impl Kit {
                 queued: false,
                 size: mesh.get_aabb().map_or(Vec3::ZERO, |b| Vec3::from(b.half_extents) * 2.),
             });
+        }
+        if kit.level < 2 {
+            kit.paints.prepare(materials)?;
         }
         Ok(kit)
     }
@@ -704,8 +710,13 @@ impl Kit {
             mut rooms,
         } = f.layout(self.level);
         for sign in &signs {
+            let first = layout.len();
             self.lettering(sign, &mut layout)
                 .map_err(|e| format!("{}: {e}", f.key))?;
+            let ink = self.paints.lettering(sign).map_err(|e| format!("{}: {e}", f.key))?;
+            for glyph in &mut layout[first..] {
+                glyph.paint = Some(ink);
+            }
         }
         let mut draws = Vec::with_capacity(layout.len());
         let mut shadows = Vec::with_capacity(layout.len());
@@ -739,6 +750,7 @@ impl Kit {
                 let mesh = &part.mesh;
                 let material = if let Some(color) = paint.filter(|_| part.tintable) {
                     self.paints
+                        .materials
                         .get(color)
                         .ok_or_else(|| format!("missing {color} at level {}", self.level))?
                 } else {
@@ -1748,6 +1760,81 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_block_shares_its_canvas_but_lettering_can_weather_differently() {
+        let mut f = single_business("cafe", &["espresso", "cafe1"]);
+        f.volumes[0].top = 13.;
+        let mut paints = paint::Paints::default();
+        let mut materials = Assets::<StandardMaterial>::default();
+        for (key, color) in [
+            ("ink-chalk", Color::srgb(0.87, 0.86, 0.82)),
+            ("ink-iron", Color::srgb(0.13, 0.14, 0.15)),
+            ("ink-honey", Color::srgb(0.94, 0.69, 0.26)),
+            ("ink-wine", Color::srgb(0.50, 0.17, 0.20)),
+            ("cloth-ink", Color::srgb(0.23, 0.24, 0.24)),
+            ("cloth-stone", Color::srgb(0.84, 0.79, 0.72)),
+        ] {
+            paints
+                .materials
+                .insert(key.into(), materials.add(StandardMaterial::from(color)));
+        }
+        paints.prepare(&mut materials).unwrap();
+        let mut inks = std::collections::HashSet::new();
+        f.block = 0;
+        for seed in (0..600).step_by(12) {
+            f.volumes[0].fronts[0].shops[0].tenant.seed = seed;
+            let scene = f.layout(0);
+            let sign = &scene.signs[0];
+            let tent = scene.parts.iter().find(|p| p.key == "tent").unwrap();
+            assert_eq!(tent.paint, Some("cloth-ink"));
+            let ink = paints.lettering(sign).unwrap();
+            inks.insert(ink);
+            let brightness = |name: &str| {
+                materials
+                    .get(&paints.materials[name])
+                    .unwrap()
+                    .base_color
+                    .to_linear()
+                    .green
+            };
+            assert!(brightness(ink) > 0.17);
+            assert_eq!(paints.lettering(&f.layout(1).signs[0]).unwrap(), ink);
+            f.block = 5;
+            assert!(brightness(paints.lettering(&f.layout(0).signs[0]).unwrap()) < 0.21);
+            f.block = 0;
+        }
+        assert!(inks.len() >= 3, "all canvas lettering uses {inks:?}");
+    }
+
+    #[test]
+    fn lettering_on_canvas_is_printed_and_does_not_fill_the_whole_fascia() {
+        let mut f = single_business("cafe", &["espresso", "cafe1"]);
+        f.volumes[0].top = 13.;
+        for level in [0, 1] {
+            for (seed, key, max_height) in [(0, "tent", 0.54), (2, "valance", 0.25), (4, "trim", 0.56)] {
+                f.volumes[0].fronts[0].shops[0].tenant.seed = seed;
+                let scene = f.layout(level);
+                let sign = scene.signs.iter().find(|s| s.text == "Test").unwrap();
+                let support = scene.parts.iter().find(|p| p.key == key).unwrap();
+                let letter = sign.glyph("sans/T", 0., 0., 0.2, 0.5);
+                if key == "trim" {
+                    assert_eq!(letter.at.scale.z, 0.5);
+                } else {
+                    // The shared high-detail glyphs have a 55 mm relief per em.
+                    assert!(letter.at.scale.z * 0.055 < 0.001, "raised letters on {key}");
+                    let z = if key == "tent" {
+                        0.38 + 0.385 * 0.50 / 0.78
+                    } else {
+                        1.02
+                    };
+                    let gap = letter.at.translation.z - support.at.translation.z - z;
+                    assert!((0.002..0.006).contains(&gap), "{key} clearance {gap}");
+                }
+                assert!(sign.height <= max_height, "oversized lettering on {key}");
+            }
+        }
+    }
+
+    #[test]
     fn signage_fits_the_shop_and_varies_across_the_street() {
         let mut f: Facade = serde_json::from_value(sample()).unwrap();
         let front = &mut f.volumes[0].fronts[0];
@@ -1817,6 +1904,66 @@ pub(crate) mod tests {
         shop.tenant.stock = goods.iter().map(|s| s.to_string()).collect();
         f.validate().unwrap();
         f
+    }
+
+    #[test]
+    fn a_window_well_never_shares_its_floor_or_ceiling_with_the_wall() {
+        for lobby in [false, true] {
+            let mut f = single_business("office", &["office0", "office1"]);
+            let v = &mut f.volumes[0];
+            if lobby {
+                v.fronts[0].shops.clear();
+                v.fronts[0].suites = serde_json::from_value(serde_json::json!([{
+                    "level":1,"tenant":{"name":"Sky","family":"office","seed":1,"stock":["office0"]}
+                }]))
+                .unwrap();
+            }
+            for depth in [1.35, 0.48, 0.26] {
+                f.volumes[0].fronts[0].depth = depth;
+                f.volumes[0].outline[2].y = 3.;
+                f.volumes[0].outline[3].y = 3.;
+                f.validate().unwrap();
+                for level in [0, 1] {
+                    let l = f.layout(level);
+                    let mut bays = 0;
+                    for p in &l.parts {
+                        let height = match p.key.as_str() {
+                            "wide4-2" | "wood4-2" | "steel4-2" => 2.59,
+                            "shallow2" | "splay2" | "lightDoor" => 3.13,
+                            _ => continue,
+                        };
+                        let x = p.at.translation.x;
+                        let floor = p.at.translation.y;
+                        let ceiling = floor + p.at.scale.y * height;
+                        let mut found = false;
+                        for wall in &l.parts {
+                            if wall.at.translation.z.abs() > 0.13
+                                || wall.at.rotation != p.at.rotation
+                                || !matches!(wall.key.as_str(), "trim" | "plaster" | "chalk" | "tile")
+                                || !(wall.at.translation.x..wall.at.translation.x + wall.at.scale.x).contains(&x)
+                            {
+                                continue;
+                            }
+                            let y = wall.at.translation.y;
+                            if y < floor {
+                                let clearance = floor - (y + wall.at.scale.y);
+                                assert!(
+                                    (0.005..0.025).contains(&clearance),
+                                    "floor over {} at {clearance}",
+                                    wall.key
+                                );
+                                found = true;
+                            } else if y < ceiling + 0.05 {
+                                assert!(y - ceiling > 0.005, "ceiling against {}", wall.key);
+                            }
+                        }
+                        assert!(found);
+                        bays += 1;
+                    }
+                    assert!(bays >= 3);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1912,6 +2059,72 @@ pub(crate) mod tests {
                     assert_eq!(count("roomPerch") + count("roomRound"), 0);
                     if level == 0 {
                         assert!(count("roomColdCup") >= 2);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn espresso_equipment_belongs_in_one_work_area_out_of_the_windows() {
+        for (family, goods) in [
+            ("cafe", &["espresso", "cafe1", "pastries"][..]),
+            ("cafe", &["cafe0", "cafe1", "bakery1"]),
+            ("cafe", &["espresso", "orders"]),
+            ("cafe", &["espresso", "orders", "pickup"]),
+            ("restaurant", &["brunch", "espresso", "pastries"]),
+            ("restaurant", &["brunch", "orders", "restaurant0"]),
+        ] {
+            for width in [3.6, 10.0] {
+                let mut f = single_business(family, goods);
+                let v = &mut f.volumes[0];
+                v.outline[1].x = width - 5.;
+                v.outline[2].x = width - 5.;
+                v.fronts[0].end = width;
+                v.fronts[0].shops[0].end = width;
+                v.windows.push(1);
+                v.fronts.push(Front {
+                    edge: 1,
+                    // The return can start inside the first metre of a
+                    // shallow kiosk or behind a full-depth café room.
+                    start: if width < 5. { 0.08 } else { 6.1 },
+                    end: 10.,
+                    depth: 0.48,
+                    grade: vec![0.; 2],
+                    display: Some([0, 0]),
+                    gallery: None,
+                    shops: vec![],
+                    suites: vec![],
+                });
+                f.validate().unwrap();
+                for seed in 0..12 {
+                    f.volumes[0].fronts[0].shops[0].tenant.seed = seed;
+                    for level in [0, 1] {
+                        let layout = f.layout(level);
+                        let keys = |p: &&layout::Part| {
+                            matches!(p.key.as_str(), "stock-espresso" | "stock-cafe0" | "roomEspresso")
+                        };
+                        let machines: Vec<_> = layout.parts.iter().enumerate().filter(|(_, p)| keys(p)).collect();
+                        assert!(machines.len() <= 1, "{goods:?} repeats on side panes");
+                        for (i, part) in &machines {
+                            assert!(layout.rooms.iter().any(|(r, _)| r.contains(i)));
+                            assert!(part.at.translation.z < -2.0);
+                        }
+                        let count = |key: &str| layout.parts.iter().filter(|p| p.key == key).count();
+                        if width == 3.6 {
+                            assert!(layout.rooms.is_empty());
+                            if goods.contains(&"pickup") {
+                                assert!(count("roomHandoff") + count("stock-orders") == 1);
+                                assert_eq!(count("roomRound") + count("roomPerch"), 0);
+                            } else {
+                                assert!(
+                                    count("roomRound") + count("roomLedge") > 0,
+                                    "no window seating for {goods:?}"
+                                );
+                            }
+                        } else if family == "cafe" {
+                            assert_eq!(machines.len(), 1, "the back counter still serves coffee");
+                        }
                     }
                 }
             }

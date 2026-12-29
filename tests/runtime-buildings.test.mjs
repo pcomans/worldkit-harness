@@ -346,6 +346,17 @@ test("drink preparation, seating and pickup are separate properties of a café",
   assert.equal(tenants(fit({ shop: "beverages", name: "Fresh Juice" }, []))[0].family, "bar");
 });
 
+test("a crêperie serves breakfast even when coffee is also mapped", () => {
+  const stock = (tags) => tenants(fit({ amenity: "restaurant", ...tags }, []))[0].stock;
+  for (const cuisine of ["crepe;coffee_shop", "coffee_shop;crêpes", "creperie", "crêperie", "crepes"]) {
+    assert.deepEqual(stock({ cuisine, takeaway: "yes" }), ["brunch", "orders", "restaurant0"]);
+  }
+  assert.deepEqual(stock({ name: "Bright Crêpes", amenity: "cafe" }), ["brunch", "orders", "restaurant0"]);
+  assert.deepEqual(stock({ cuisine: "crepe", takeaway: "only" }), ["brunch", "orders", "pickup"]);
+  assert.deepEqual(stock({ cuisine: "crepe", service: "counter" }), ["brunch", "orders"]);
+  assert.equal(stock({ name: "Crepe Paper", cuisine: "sushi" })[0], "sushi");
+});
+
 test("dining service is independent of cuisine, signage and the host building", () => {
   const choose = (tags) => tenants(fit({ amenity: "restaurant", ...tags }, []))[0].stock;
   assert.deepEqual(choose({ amenity: "fast_food" }), ["orders"]);

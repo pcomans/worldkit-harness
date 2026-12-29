@@ -7,8 +7,15 @@ use unicode_segmentation::UnicodeSegmentation;
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::facade) enum Setting {
     Line,
+    Print,
     Arc,
     Column,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::facade) enum Ink {
+    Over(&'static str),
+    Fixed(&'static str),
 }
 
 pub(crate) struct Sign<'a> {
@@ -18,7 +25,7 @@ pub(crate) struct Sign<'a> {
     pub text: &'a str,
     pub seed: u16,
     pub setting: Setting,
-    pub ink: &'static str,
+    pub ink: Ink,
     pub(super) path: Vec<Panel>,
 }
 
@@ -52,10 +59,15 @@ impl Sign<'_> {
             at.translation += at.rotation * (centre - roll * centre + Vec3::Y * raise);
             at.rotate_local_z(slope.atan());
         }
+        if matches!(self.setting, Setting::Print | Setting::Arc) {
+            // Preserve the shared letter mesh and a non-singular transform.
+            // A 55 mm/em raised face becomes less than 1 mm of print.
+            at.scale.z *= 0.02;
+        }
         Part {
             key: key.into(),
             at,
-            paint: Some(self.ink),
+            paint: None,
         }
     }
 }
@@ -130,16 +142,7 @@ impl<'a> Wall<'a, '_> {
         if t.name.trim().is_empty() || (edge.display.is_some() && edge.end - edge.start < REPEAT_AT) {
             return;
         }
-        let ink = if mount == Mount::Masonry {
-            match self.color {
-                "slate" => "ink-chalk",
-                "brick" => "ink-iron",
-                _ if t.seed % 2 == 0 => "ink-wine",
-                _ => "ink-iron",
-            }
-        } else {
-            f.ink((t.seed / 17) % 4 == 0)
-        };
+        let ink = Ink::Over(if mount == Mount::Masonry { self.color } else { f.trim(t) });
         let (mut bottom, mut upper) = (top - band_height, top);
         let mut w = last - first;
         let mut panels = Vec::new();
@@ -219,6 +222,14 @@ impl<'a> Wall<'a, '_> {
         } else {
             (span, offset)
         };
+        // Let some of the board show. Vary the cap height independently
+        // of the choice of typeface, even on centred or curved signs.
+        let mut size = [0.72, 0.78, 0.84, 0.89][usize::from(t.seed / 43) % 4];
+        // Only part of a curved fascia is face-on from any one approach.
+        // Keep the strokes legible across its angled returns.
+        if !panels.is_empty() {
+            size = 0.96;
+        }
         let mut label = |text: &'a str, x: f32, y: f32, width: f32, height: f32| {
             let x = x + offset;
             let mut path = panels.clone();
@@ -234,8 +245,8 @@ impl<'a> Wall<'a, '_> {
                     [(first + last) * 0.5 + x, bottom + band * y, OFFSET],
                     [1.; 3],
                 ),
-                width,
-                height: band * height,
+                width: width * 0.86,
+                height: band * height * size,
                 text,
                 seed: t.seed,
                 ink,
@@ -258,11 +269,11 @@ impl<'a> Wall<'a, '_> {
             }
         } else {
             let (align, size) = if centred || w < 2.4 {
-                (0., 0.79)
+                (0., 0.72)
             } else {
                 match (t.seed / 3) % 5 {
                     0 => (0.07, 0.58),
-                    1 => (0., 0.79),
+                    1 => (0., 0.72),
                     2 => (-0.075, 0.61),
                     3 => (0., 0.68),
                     _ => (0.044, 0.52),
@@ -349,7 +360,7 @@ impl<'a> Wall<'a, '_> {
         &mut self,
         t: &'a Tenant,
         text: &'a str,
-        ink: &'static str,
+        ink: Ink,
         pose: Transform,
         width: f32,
         height: f32,
@@ -381,9 +392,9 @@ impl<'a> Wall<'a, '_> {
         let curved =
             !second && (t.seed / 13) % 2 == 0 && (3..=14).contains(&text.graphemes(true).count()) && span > 1.72;
         let (key, setting, ink) = if curved {
-            ("scroll", Setting::Arc, "ink-honey")
+            ("scroll", Setting::Arc, Ink::Fixed("ink-honey"))
         } else {
-            ("decal", Setting::Line, "ink-chalk")
+            ("decal", Setting::Print, Ink::Fixed("ink-chalk"))
         };
         let size = (head - sill).min(2.) * 0.5;
         self.part(key, at, [s, 0.98 * size, 1.]);
@@ -392,8 +403,8 @@ impl<'a> Wall<'a, '_> {
             text,
             ink,
             place(self.origin, at, [1.; 3]),
-            1.74 * s,
-            0.405 * size,
+            1.52 * s,
+            0.31 * size,
             setting,
         );
     }
@@ -418,7 +429,15 @@ impl<'a> Wall<'a, '_> {
                 self.part("ticketCanopy", [x, head, 0.093], [span / 4., band / 0.73, 1.]);
                 if self.level < 2 {
                     let at = place(self.origin, [x, head + band * 0.54, 1.547], [1.; 3]);
-                    self.lettering(t, &t.name, "ink-chalk", at, span * 0.84, band * 0.554, Setting::Line);
+                    self.lettering(
+                        t,
+                        &t.name,
+                        Ink::Fixed("ink-chalk"),
+                        at,
+                        span * 0.75,
+                        band * 0.48,
+                        Setting::Line,
+                    );
                 }
             }
             Mount::Tent => {
@@ -429,13 +448,13 @@ impl<'a> Wall<'a, '_> {
                 if self.level < 2 {
                     // Follow the authored fall from the top rail down to
                     // the welt. The valance hangs plumb under the slope.
-                    let mut at = place(self.origin, [x, top - 0.385, 0.747], [1.; 3]);
+                    let mut at = place(self.origin, [x, top - 0.385, 0.738], [1.; 3]);
                     at.rotate_local_x(-0.50f32.atan2(0.78));
                     let face = t.secondary.as_deref().unwrap_or(&t.name);
-                    self.lettering(t, face, f.ink(false), at, span * 0.86, 0.72, Setting::Line);
+                    self.lettering(t, face, Ink::Over(f.cloth()), at, span * 0.72, 0.51, Setting::Print);
                     if t.secondary.is_some() {
-                        let at = place(self.origin, [x, top - 0.96, 0.994], [1.; 3]);
-                        self.lettering(t, &t.name, f.ink(false), at, span * 0.89, 0.286, Setting::Line);
+                        let at = place(self.origin, [x, top - 0.96, 0.991], [1.; 3]);
+                        self.lettering(t, &t.name, Ink::Over(f.cloth()), at, span * 0.76, 0.22, Setting::Print);
                     }
                 }
             }
@@ -454,10 +473,10 @@ impl<'a> Wall<'a, '_> {
                     self.lettering(
                         t,
                         t.secondary.as_deref().unwrap(),
-                        "ink-chalk",
+                        Ink::Over("ink-wine"),
                         at,
-                        0.441,
-                        height * 0.89,
+                        0.388,
+                        height * 0.82,
                         Setting::Column,
                     );
                 }
@@ -468,8 +487,8 @@ impl<'a> Wall<'a, '_> {
                 let top = head + 0.54 * band;
                 self.painted("valance", [x, top, 0.108], [span / 4., 1., 1.], Some(f.cloth()));
                 if self.level < 2 {
-                    let at = place(self.origin, [x, top - 0.506, 1.135], [1.; 3]);
-                    self.lettering(t, &t.name, f.ink(false), at, span * 0.88, 0.306, Setting::Line);
+                    let at = place(self.origin, [x, top - 0.506, 1.132], [1.; 3]);
+                    self.lettering(t, &t.name, Ink::Over(f.cloth()), at, span * 0.76, 0.237, Setting::Print);
                 }
             }
             Mount::Hanging if self.level < 2 => {
@@ -481,7 +500,7 @@ impl<'a> Wall<'a, '_> {
                 for side in [-1., 1.] {
                     let mut at = place(self.origin, [x + side * 0.048, y, 0.936], [1.; 3]);
                     at.rotate_local_y(side * std::f32::consts::FRAC_PI_2);
-                    self.lettering(t, &t.name, "ink-chalk", at, 1.077, 0.438, Setting::Line);
+                    self.lettering(t, &t.name, Ink::Over("iron"), at, 0.94, 0.36, Setting::Print);
                 }
             }
             Mount::Board if self.level < 2 => {
@@ -492,10 +511,10 @@ impl<'a> Wall<'a, '_> {
                 self.lettering(
                     t,
                     &t.name,
-                    "ink-iron",
+                    Ink::Over("boardSand"),
                     place(self.origin, [x, y, 0.142], [1.; 3]),
-                    width * 0.86,
-                    band * 0.57,
+                    width * 0.75,
+                    band * 0.46,
                     Setting::Line,
                 );
             }

@@ -1057,9 +1057,20 @@ impl Wall<'_, '_> {
         }
     }
 
+    pub(super) fn window_seats(&mut self, t: &Tenant, [x, floor, z]: [f32; 3], choice: usize) {
+        self.part("roomLedge", [x, floor, z], [1.; 3]);
+        for side in [-1., 1.] {
+            self.loose("roomPerch", [x + side * 0.427, floor, z - 0.466], side * 0.22);
+        }
+        if self.level == 0 {
+            let side = if choice % 2 == 0 { 1. } else { -1. };
+            self.loose(t.cup(), [x + side * 0.407, floor + 1.032, z], side * 0.86);
+        }
+    }
+
     pub(super) fn table(&mut self, t: &Tenant, [x, floor, z]: [f32; 3], choice: usize, detail: bool) {
         use std::f32::consts::FRAC_PI_2;
-        let cafe = matches!(t.family.as_str(), "cafe" | "bakery");
+        let cafe = matches!(t.family.as_str(), "cafe" | "bakery") || t.coffee_or_breakfast();
         let bar = t.family == "bar";
         let drinks = t.drinks_counter();
         let booth = !drinks && !cafe && (choice % 3 == 0 || bar);
