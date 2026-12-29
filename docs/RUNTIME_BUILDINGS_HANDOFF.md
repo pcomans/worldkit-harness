@@ -142,25 +142,34 @@ and check that a landmark replacement leaves no upper wall behind.
 ## Rooms and street openings
 
 Layout 8 uses a single camera for the street and the furnishings.
-[Room placement](../player/src/facade/layout/room.rs) clips the entire
-frontage against the footprint, courtyard edges and the space reserved
-for other fronts. The two near levels use one room behind the windows
-and door when the frontage is 5.15 to 26 m wide with at least 3.7 m
-of clear depth. Most rooms need two windows. A mixed retail display
-can share its single broad window with the entrance to the room. The floor and sills remain level.
-A frontage can rise by 0.28 m, or up to 0.90 m with the door within
-0.17 m of the high end. The room can extend 5.8 m into the building.
-A smaller or steeper shop keeps its fitted window wells. These rooms
-show what might be visible from the pavement. The building collision
-remains solid.
+[Room placement](../player/src/facade/layout/room.rs) checks the
+footprint, courtyard walls and space reserved for other fronts. The two
+near levels can share a room behind a single window and a door. A room
+spans 3.65 to 26 m of frontage and needs 3.7 to 5.8 m of clear depth.
+The player tries the full run first, then shorter runs of whole panes
+when a corner, a slope or a facing wall gets in the way. An inferred
+door can move within its own frontage if the ends differ in height
+by at most 0.45 m. The floor and sills stay level. The ground can rise
+by 0.28 m, or up to 0.90 m with a high entrance or on a side without
+a door. A high entrance is within 0.17 m of the highest ground along
+the room. The building collision remains solid.
 
-The player groups the contents below one visibility parent. It checks
-the camera side and the view frustum against the bounds of the openings.
+Each room has one visibility parent. Shallower window wells on the
+same wall share a separate parent. Both use a portal that checks the
+camera side and view frustum against the opening. The glazing, signs,
+notices and exterior trim stay with the street when the contents are hidden.
 The walls, piers and joinery mask the gaps between panes in the depth
 pass. Turning the camera never constructs a mesh, a new camera or a
 render target for a window. All tenants share the same furniture meshes
 and materials. Small table items appear only in the closest library.
 
+- A café can have a queue and service counter facing the main entrance
+  and a separate seating area on the other street. A second frontage
+  shares the business name and stock without adding a second till.
+  The staff side holds the drink equipment. For takeaway drinks, keep
+  the collection shelf near the register. A wide window can take a
+  standing ledge. A narrow, shallow shop can show the customer side
+  of the counter while the equipment stays out of sight.
 - A restaurant or pub leaves a route from its door to a counter.
   Tables, banquettes, chairs and place settings use individual pivots.
   A pub keeps the taps at the back. A shallow window can show a pair of
@@ -187,10 +196,10 @@ and materials. Small table items appear only in the closest library.
   independently of any normalized text used for matching. When the
   trade remains uncertain, use wrapped parcels, carriers and tins.
 - Where a slope or a clipped corner rules out the whole room, a shop
-  floor can stop at a pier. Keep the entrance and at least three panes
-  together. The remaining bays take individual displays. For a deep
-  floor, leave space on both sides of the till and an aisle from the
-  entrance. Pin a kit with `stock-lamps` and `stock-editions` at both
+  floor can stop at a pier. A shortened retail floor keeps at least
+  three panes if available. The remaining bays take individual displays.
+  For a deep floor, leave space on both sides of the till and an aisle
+  from the entrance. Pin a kit with `stock-lamps` and `stock-editions` at both
   close levels before publishing tiles that request them.
 - A bank puts seats, a writing stand and a staffed counter around
   the entrance. Only an explicit `atm=yes` requests a cash machine,

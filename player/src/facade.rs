@@ -1307,7 +1307,10 @@ pub(crate) mod tests {
 
     #[test]
     fn step_individual_tenants_and_leave_the_upper_architecture_alone() {
-        let f: Facade = serde_json::from_value(sample()).unwrap();
+        let mut f: Facade = serde_json::from_value(sample()).unwrap();
+        // A shallow arcade with an independent doorway for each shop.
+        f.volumes[0].outline[2].y = 3.;
+        f.volumes[0].outline[3].y = 3.;
         let near = f.layout(0).parts;
         let names = |level| {
             f.layout(level)
@@ -1329,7 +1332,7 @@ pub(crate) mod tests {
         assert!(doors[0].at.translation.y < doors[1].at.translation.y);
         assert!(!names(2).iter().any(|p| p.starts_with("stock-")));
         assert!(names(3).len() < near.len());
-        let mut copy = sample();
+        let mut copy = serde_json::to_value(&f).unwrap();
         copy["volumes"][0]["fronts"][0]["shops"] = serde_json::json!([]);
         let apart: Facade = serde_json::from_value(copy).unwrap();
         let bays = |o: &Facade| {
@@ -1799,7 +1802,11 @@ pub(crate) mod tests {
             assert!(brightness(ink) > 0.17);
             assert_eq!(paints.lettering(&f.layout(1).signs[0]).unwrap(), ink);
             f.block = 5;
-            assert!(brightness(paints.lettering(&f.layout(0).signs[0]).unwrap()) < 0.21);
+            let pale = f.layout(0);
+            let on_pale = paints.lettering(&pale.signs[0]).unwrap();
+            assert!(brightness(on_pale) < 0.21);
+            let ratio = (brightness("cloth-stone") + 0.05) / (brightness(on_pale) + 0.05);
+            assert!(ratio >= 4.25, "faint {on_pale} lettering on pale canvas at {ratio}");
             f.block = 0;
         }
         assert!(inks.len() >= 3, "all canvas lettering uses {inks:?}");
@@ -1977,7 +1984,8 @@ pub(crate) mod tests {
             f.validate().unwrap();
             for level in [0, 1] {
                 let l = f.layout(level);
-                assert_eq!(!l.rooms.is_empty(), depth > 1.);
+                assert_eq!(l.rooms.len(), 1);
+                assert_eq!(l.parts.iter().any(|p| p.key == "roomShell"), depth > 1.);
                 let posts: Vec<_> = l
                     .parts
                     .iter()
@@ -1994,6 +2002,119 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn one_window_can_share_a_deep_floor_with_its_door() {
+        for (kind, stock) in [
+            ("cafe", &["bubble_tea", "orders"][..]),
+            ("cafe", &["juice", "orders", "pickup"]),
+            ("restaurant", &["spit", "orders"]),
+            ("shop", &["books", "postcards"]),
+            ("office", &["desks"]),
+            ("bank", &["bank1", "bank0"]),
+        ] {
+            for width in [3.7, 4.3, 4.8, 5.4] {
+                let mut f = single_business(kind, stock);
+                let v = &mut f.volumes[0];
+                v.outline[1].x = width - 5.;
+                v.outline[2].x = width - 5.;
+                v.fronts[0].end = width;
+                v.fronts[0].shops[0].end = width;
+                for seed in 0..5 {
+                    f.volumes[0].fronts[0].shops[0].tenant.seed = seed;
+                    f.validate().unwrap();
+                    for level in [0, 1] {
+                        let l = f.layout(level);
+                        let count = |k: &str| l.parts.iter().filter(|p| p.key == k).count();
+                        assert_eq!(count("roomShell"), 1, "{stock:?} {width}");
+                        assert_eq!(count("roomDoor"), 1);
+                        assert_eq!(count("roomGlass"), 1);
+                        let room = &l.parts[l.rooms[0].0.clone()];
+                        let shell = room.iter().find(|p| p.key == "roomShell").unwrap().at;
+                        let door = l.parts.iter().find(|p| p.key == "roomDoor").unwrap().at;
+                        for p in room {
+                            let dz = p.at.translation.z;
+                            let x = p.at.translation.x;
+                            assert!((x - shell.translation.x).abs() < 3.5 * shell.scale.x, "{}", p.key);
+                            if matches!(p.key.as_str(), "stock-juice" | "roomInfuser" | "stock-bank0") {
+                                assert!(dz < -2.);
+                            }
+                            if matches!(p.key.as_str(), "roomChair" | "roomBentwood" | "roomPerch") {
+                                assert!((x - door.translation.x).abs() > 0.825 * door.scale.x + 0.2);
+                            }
+                        }
+                        if stock.contains(&"orders") {
+                            assert_eq!(count("stock-orders"), 1);
+                        }
+                        if stock[0] == "juice" {
+                            assert_eq!(count("stock-juice"), 1);
+                        }
+                        if stock[0] == "bubble_tea" {
+                            assert_eq!(count("roomInfuser"), 1);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lined_windows_cull_their_contents_together_and_keep_exterior_parts_visible() {
+        for (kind, stock) in [
+            ("cafe", &["juice", "orders", "pickup"][..]),
+            ("shop", &["books", "postcards"]),
+            ("office", &["desks"]),
+            ("bank", &["bank0", "bank1"]),
+            ("bar", &["pumps", "bar1"]),
+        ] {
+            let mut f = single_business(kind, stock);
+            f.volumes[0].outline[2].y = 2.8;
+            f.volumes[0].outline[3].y = 2.8;
+            for shared in [false, true] {
+                if shared {
+                    let edge = &mut f.volumes[0].fronts[0];
+                    edge.suites.push(Suite {
+                        level: Some(0.),
+                        tenant: edge.shops.remove(0).tenant,
+                    });
+                }
+                f.validate().unwrap();
+                for level in [0, 1] {
+                    let l = f.layout(level);
+                    assert_eq!(l.rooms.len(), 1, "{kind} shared={shared}");
+                    let (span, opening) = &l.rooms[0];
+                    assert!(opening.visible(&GlobalTransform::IDENTITY, Vec3::new(1., 1., 4.), None));
+                    assert!(!opening.visible(&GlobalTransform::IDENTITY, Vec3::new(1., 1., -4.), None));
+                    assert!(!l.parts[span.clone()].is_empty());
+                    for (i, p) in l.parts.iter().enumerate() {
+                        assert!(!matches!(
+                            p.key.as_str(),
+                            "stock-juice" | "stock-pumps" | "stock-bank0" | "roomShell"
+                        ));
+                        if p.key.starts_with("stock-") || p.key.starts_with("back") {
+                            assert!(span.contains(&i), "{}", p.key);
+                        }
+                        if matches!(
+                            p.key.as_str(),
+                            "wide4-2"
+                                | "steel4-2"
+                                | "wood4-2"
+                                | "lamp"
+                                | "lightDoor"
+                                | "privacy"
+                                | "gate"
+                                | "scroll"
+                                | "decal"
+                                | "tent"
+                        ) {
+                            assert!(!span.contains(&i), "{}", p.key);
+                        }
+                    }
+                }
+                assert!(f.layout(2).rooms.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn a_single_dessert_window_shows_the_product_with_the_till_next_to_it() {
         for (kind, goods, width) in [
             ("bakery", "bakery0", 3.85),
@@ -2002,6 +2123,8 @@ pub(crate) mod tests {
         ] {
             let mut f = single_business(kind, &[goods, "orders"]);
             let v = &mut f.volumes[0];
+            v.outline[2].y = 3.;
+            v.outline[3].y = 3.;
             v.outline[1].x = width - 5.;
             v.outline[2].x = width - 5.;
             v.fronts[0].end = width;
@@ -2011,7 +2134,8 @@ pub(crate) mod tests {
                 f.validate().unwrap();
                 for level in [0, 1] {
                     let view = f.layout(level);
-                    assert!(view.rooms.is_empty());
+                    assert_eq!(view.rooms.len(), 1);
+                    assert!(!view.parts.iter().any(|p| p.key == "roomShell"));
                     let one = |key: &str| {
                         let mut matches = view.parts.iter().filter(|p| p.key == key);
                         let found = matches.next().unwrap_or_else(|| panic!("missing {key}"));
@@ -2036,7 +2160,55 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn drink_pickup_windows_keep_the_collection_shelf_and_brewer_in_sight() {
+    fn even_older_drink_shops_keep_appliances_off_the_glass() {
+        for (kind, prep) in [("juice", "stock-juice"), ("bubble_tea", "roomInfuser")] {
+            for depth in [2.6, 10.] {
+                let mut f = single_business("cafe", &[kind, "cafe1"]);
+                f.volumes[0].outline[2].y = depth;
+                f.volumes[0].outline[3].y = depth;
+                f.validate().unwrap();
+                for level in [0, 1] {
+                    let l = f.layout(level);
+                    let n = |key: &str| l.parts.iter().filter(|p| p.key == key).count();
+                    assert_eq!(n("stock-orders"), 1);
+                    assert_eq!(n(prep), usize::from(depth > 3.));
+                    assert!(
+                        !l.parts
+                            .iter()
+                            .any(|p| (p.key == prep || p.key == format!("stock-{kind}")) && p.at.translation.z > -2.)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wide_drink_pickup_has_a_short_service_line_and_a_standing_area() {
+        let mut f = single_business("cafe", &["juice", "orders", "pickup"]);
+        let v = &mut f.volumes[0];
+        v.outline[1].x = 15.;
+        v.outline[2].x = 15.;
+        v.fronts[0].end = 20.;
+        v.fronts[0].shops[0].end = 20.;
+        for seed in 0..7 {
+            f.volumes[0].fronts[0].shops[0].tenant.seed = seed;
+            f.validate().unwrap();
+            for level in [0, 1] {
+                let l = f.layout(level);
+                let n = |key: &str| l.parts.iter().filter(|p| p.key == key).count();
+                let x = |key: &str| l.parts.iter().find(|p| p.key == key).unwrap().at.translation.x;
+                assert!((1.25..2.1).contains(&(x("roomHandoff") - x("stock-orders")).abs()));
+                assert_eq!(n("roomCase") + n("roomChair") + n("roomPerch") + n("roomBooth"), 0);
+                assert_eq!(n("roomCooler"), 1);
+                assert_eq!(n("roomLedge"), 1);
+                assert!(n("backHearth") <= 1 && n("backGallery") <= 1);
+                assert!((x("roomLedge") - x("roomDoor")).abs() > 2.);
+            }
+        }
+    }
+
+    #[test]
+    fn drink_pickup_serves_from_a_single_work_area_behind_the_queue() {
         for (goods, prep) in [("bubble_tea", "roomInfuser"), ("juice", "stock-juice")] {
             let mut f = single_business("cafe", &[goods, "orders", "pickup"]);
             let v = &mut f.volumes[0];
@@ -2049,10 +2221,12 @@ pub(crate) mod tests {
                 f.validate().unwrap();
                 for level in [0, 1] {
                     let view = f.layout(level);
-                    for key in [prep, "roomHandoff"] {
-                        let mut pieces = view.parts.iter().filter(|p| p.key == key);
-                        let piece = pieces.next().unwrap();
-                        assert!(piece.at.translation.z > -1.1, "street pickup must be within reach");
+                    assert_eq!(view.rooms.len(), 1);
+                    for key in [prep, "stock-orders", "roomHandoff"] {
+                        let mut pieces = view.parts.iter().enumerate().filter(|(_, p)| p.key == key);
+                        let (i, piece) = pieces.next().unwrap_or_else(|| panic!("missing {key}"));
+                        assert!(view.rooms[0].0.contains(&i));
+                        assert!(piece.at.translation.z < -2., "{key} is in the window");
                         assert!(pieces.next().is_none());
                     }
                     let count = |key: &str| view.parts.iter().filter(|p| p.key == key).count();
@@ -2061,6 +2235,161 @@ pub(crate) mod tests {
                         assert!(count("roomColdCup") >= 2);
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_second_shop_front_opens_into_one_furnished_room_without_a_second_counter() {
+        for (family, stock) in [
+            ("cafe", &["tea", "cafe1"][..]),
+            ("cafe", &["juice", "orders", "pickup"]),
+            ("shop", &["books", "postcards"]),
+            ("bank", &["bank0", "bank1"]),
+        ] {
+            let mut f = single_business(family, stock);
+            let v = &mut f.volumes[0];
+            v.outline[1].x = 14.;
+            v.outline[2] = Vec2::new(14., 17.);
+            v.outline[3].y = 17.;
+            v.fronts[0].end = 19.;
+            v.fronts[0].shops[0].end = 19.;
+            v.fronts[0].grade = vec![0.32, 0.];
+            v.windows.push(1);
+            v.fronts.push(Front {
+                edge: 1,
+                start: 1.36,
+                end: 17.,
+                depth: 1.35,
+                grade: vec![0., 0.29],
+                display: Some([0, 0]),
+                gallery: None,
+                shops: vec![],
+                suites: vec![],
+            });
+            for seed in 0..5 {
+                f.volumes[0].fronts[0].shops[0].tenant.seed = seed;
+                f.validate().unwrap();
+                for level in [0, 1] {
+                    let l = f.layout(level);
+                    let count = |key: &str| l.parts.iter().filter(|p| p.key == key).count();
+                    assert_eq!(count("roomShell"), 2, "{family} seed {seed}");
+                    assert_eq!(count("roomDoor"), 1);
+                    let (range, _) = l
+                        .rooms
+                        .iter()
+                        .find(|(range, portal)| {
+                            portal.frame.back().x > 0.99 && l.parts[range.clone()].iter().any(|p| p.key == "roomShell")
+                        })
+                        .unwrap();
+                    let side = &l.parts[range.clone()];
+                    assert!(side.len() > 4);
+                    assert!(!side.iter().any(|p| matches!(
+                        p.key.as_str(),
+                        "stock-orders"
+                            | "stock-juice"
+                            | "stock-tea"
+                            | "stock-reception"
+                            | "stock-bank0"
+                            | "roomInfuser"
+                    )));
+                    if stock[0] == "tea" {
+                        assert!(side.iter().any(|p| p.key == "roomBentwood"));
+                        assert!(side.iter().any(|p| p.key == "roomRound" && p.at.translation.x > 12.));
+                        assert!(side.iter().any(|p| p.key == "roomFamily" && p.at.translation.x < 11.));
+                        assert_eq!(count("roomInfuser"), 1);
+                        assert_eq!(count("stock-cafe1"), 0);
+                        assert_eq!(count("roomCaddy") + count("roomBooth") + count("backLunch"), 0);
+                        assert!(side.iter().any(|p| p.key == "roomBentwood" && p.at.translation.x < 11.));
+                    }
+                    if stock[0] == "juice" {
+                        assert_eq!(count("stock-juice"), 1);
+                        assert_eq!(count("stock-orders"), 1);
+                        assert_eq!(count("roomRound") + count("roomChair") + count("roomBentwood"), 0);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_deep_counter_reserves_its_floor_even_when_it_reaches_the_opposite_street() {
+        let mut f = single_business("cafe", &["espresso", "orders"]);
+        let v = &mut f.volumes[0];
+        v.windows.push(2);
+        v.fronts.push(Front {
+            edge: 2,
+            start: 1.36,
+            end: 8.64,
+            depth: 1.35,
+            grade: vec![0.; 2],
+            display: Some([0, 0]),
+            gallery: None,
+            shops: vec![],
+            suites: vec![],
+        });
+        for depth in [5.1, 5.54, 5.8, 7., 9.8, 14.] {
+            f.volumes[0].outline[2].y = depth;
+            f.volumes[0].outline[3].y = depth;
+            f.validate().unwrap();
+            for level in [0, 1] {
+                let layout = f.layout(level);
+                let shells = layout
+                    .parts
+                    .iter()
+                    .filter(|p| p.key == "roomShell")
+                    .map(|p| p.at.scale.z * 5.8)
+                    .collect::<Vec<_>>();
+                // A 5.1 m building cannot take a 3.7 m room plus a
+                // 1.35 m well and the intervening partition.
+                let expected = if depth < 5.2 {
+                    0
+                } else if depth < 9.6 {
+                    1
+                } else {
+                    2
+                };
+                assert_eq!(shells.len(), expected, "footprint depth {depth}");
+                assert!(shells.iter().sum::<f32>() < depth);
+            }
+        }
+    }
+
+    #[test]
+    fn a_corner_entrance_moves_inland_when_its_first_bays_are_occupied() {
+        let mut f = single_business("cafe", &["juice", "orders", "pickup"]);
+        let v = &mut f.volumes[0];
+        v.outline[1].x = 17.;
+        v.outline[2].x = 17.;
+        v.fronts[0].start = 1.36;
+        v.fronts[0].end = 22.;
+        v.fronts[0].shops[0].end = 22.;
+        v.windows.push(3);
+        v.fronts.push(Front {
+            edge: 3,
+            start: 0.,
+            end: 10.64,
+            depth: 1.35,
+            grade: vec![0.; 2],
+            display: None,
+            gallery: None,
+            shops: v.fronts[0].shops.clone(),
+            suites: vec![],
+        });
+        v.fronts[1].shops[0].end = 10.64;
+        v.fronts[1].shops[0].tenant.family = "office".into();
+        v.fronts[1].shops[0].tenant.stock = vec!["desks".into()];
+        for seed in 0..5 {
+            f.volumes[0].fronts[0].shops[0].tenant.seed = seed;
+            f.validate().unwrap();
+            for level in [0, 1] {
+                let l = f.layout(level);
+                let mut prep = l.parts.iter().enumerate().filter(|(_, p)| p.key == "stock-juice");
+                let (i, p) = prep.next().unwrap();
+                assert!(l.rooms.iter().any(|(range, _)| range.contains(&i)));
+                assert!(p.at.translation.z < -2.);
+                assert!(p.at.translation.x > 0.8);
+                assert!(prep.next().is_none());
             }
         }
     }
@@ -2112,7 +2441,8 @@ pub(crate) mod tests {
                         }
                         let count = |key: &str| layout.parts.iter().filter(|p| p.key == key).count();
                         if width == 3.6 {
-                            assert!(layout.rooms.is_empty());
+                            assert!(!layout.parts.iter().any(|p| p.key == "roomShell"));
+                            assert!(layout.rooms.iter().all(|(span, _)| !span.is_empty()));
                             if goods.contains(&"pickup") {
                                 assert!(count("roomHandoff") + count("stock-orders") == 1);
                                 assert_eq!(count("roomRound") + count("roomPerch"), 0);
@@ -2162,10 +2492,15 @@ pub(crate) mod tests {
                             assert_eq!(count("roomCase"), 0);
                         } else {
                             assert_eq!(count(equipment), 1);
-                            assert_eq!(count("roomCase"), 1);
+                            let cold = matches!(stock, "juice" | "bubble_tea");
+                            assert_eq!(count("roomCase"), usize::from(!cold));
                             assert_eq!(count("roomDip"), 0);
                         }
-                        assert_eq!(count("roomRack") + count("roomCooler") + count("roomFamily"), 0);
+                        assert_eq!(
+                            count("roomCooler"),
+                            usize::from(matches!(stock, "juice" | "bubble_tea"))
+                        );
+                        assert_eq!(count("roomRack") + count("roomFamily"), 0);
                         assert_eq!(count("roomLedge") > 0, seated);
                         assert_eq!(count("roomPerch"), 2 * count("roomLedge"));
                         assert_eq!(count("roomHandoff"), usize::from(!seated));
@@ -2178,7 +2513,7 @@ pub(crate) mod tests {
                                     assert!((at.x - door.translation.x).abs() > 0.825 * door.scale.x + edge);
                                 }
                                 "roomInfuser" | "stock-juice" | "roomEspresso" => assert!(at.z < -4.5),
-                                "roomDip" | "roomCase" | "stock-orders" => assert!(at.z < -2.0),
+                                "roomDip" | "roomCase" | "roomCooler" | "stock-orders" => assert!(at.z < -2.0),
                                 "stock-pickup" | "stock-bubble_tea" | "stock-scoops" => panic!("duplicated display"),
                                 _ => {}
                             }
@@ -2204,7 +2539,8 @@ pub(crate) mod tests {
         for level in [0, 1] {
             let view = f.layout(level);
             let count = |key: &str| view.parts.iter().filter(|p| p.key == key).count();
-            assert_eq!(view.rooms.len(), 1);
+            assert_eq!(view.rooms.len(), 2, "a full room and a shallow window");
+            assert_eq!(count("roomShell"), 1);
             assert_eq!(count("roomGlass"), 6);
             assert_eq!(count("wide4-2"), 1);
             assert_eq!(count("roomDip"), 3);
@@ -2217,9 +2553,14 @@ pub(crate) mod tests {
             let doorway = view.parts.iter().find(|p| p.key == "roomDoor").unwrap().at;
             assert!(doorway.translation.x + doorway.scale.x * 0.825 < left + 7. * shell.scale.x);
         }
-        // A displaced room cannot steal access across the shallow section.
+        // A door inferred at the obstructed end moves with the room.
         f.volumes[0].fronts[0].shops[0].tenant.seed = 0;
-        assert!(f.layout(0).rooms.is_empty());
+        let moved = f.layout(0);
+        let at = |key: &str| moved.parts.iter().find(|p| p.key == key).unwrap().at;
+        let room = at("roomShell");
+        let door = at("roomDoor");
+        assert!(door.translation.x - door.scale.x * 0.825 > room.translation.x - 3.5 * room.scale.x);
+        assert_eq!(moved.parts.iter().filter(|p| p.key == "roomGlass").count(), 6);
     }
 
     #[test]
@@ -2237,8 +2578,10 @@ pub(crate) mod tests {
                 for level in [0, 1] {
                     let view = f.layout(level);
                     let count = |key: &str| view.parts.iter().filter(|p| p.key == key).count();
-                    assert!(view.rooms.is_empty());
-                    assert_eq!(count("roomInfuser"), 1);
+                    assert_eq!(view.rooms.len(), 1);
+                    assert!(!view.parts.iter().any(|p| p.key == "roomShell"));
+                    assert_eq!(count("roomInfuser"), 0);
+                    assert_eq!(count("stock-orders"), 1);
                     assert_eq!(count("backCafe"), 1);
                     assert_eq!(count("roomRound"), usize::from(seated));
                     assert_eq!(count("roomBentwood"), 2 * usize::from(seated));
@@ -2256,7 +2599,7 @@ pub(crate) mod tests {
             let view = f.layout(0);
             let unit = |k: &str| view.parts.iter().find(|p| p.key == k).unwrap().at.translation.x;
             let side = if seated { "roomRound" } else { "roomHandoff" };
-            assert!((unit("roomInfuser") - unit(side)).abs() > 3.);
+            assert!((unit("stock-orders") - unit(side)).abs() > 3.);
             f.volumes[0].fronts[0].depth = 0.48;
             assert!(f.layout(0).parts.iter().all(|p| !matches!(
                 p.key.as_str(),
@@ -2394,7 +2737,8 @@ pub(crate) mod tests {
         f.volumes[0].fronts[0].depth = 0.48;
         for level in [0, 1] {
             let plan = f.layout(level);
-            assert!(plan.rooms.is_empty());
+            assert_eq!(plan.rooms.len(), 1);
+            assert!(!plan.parts.iter().any(|p| p.key == "roomShell"));
             assert_eq!(plan.parts.iter().filter(|p| p.key == "stock-orders").count(), 1);
             assert!(plan.parts.iter().all(|p| p.key != "stock-pickup" && p.key != "stock-burgers"));
         }
@@ -2444,7 +2788,8 @@ pub(crate) mod tests {
                             .map(|p| p.at.translation.z)
                             .collect::<Vec<_>>()
                     };
-                    assert_eq!(view.rooms.is_empty(), shallow);
+                    assert_eq!(view.rooms.len(), 1);
+                    assert_eq!(positions("roomShell").is_empty(), shallow);
                     assert!(positions("stock-beauty").iter().any(|z| *z > -1.51));
                     assert!(positions("roomChair").len() + positions("roomBentwood").len() <= 2);
                     if stock != "beauty" {
@@ -2573,7 +2918,8 @@ pub(crate) mod tests {
                     f.validate().unwrap();
                     for level in [0, 1] {
                         let view = f.layout(level);
-                        assert!(view.rooms.is_empty());
+                        assert_eq!(view.rooms.len(), 1);
+                        assert!(!view.parts.iter().any(|p| p.key == "roomShell"));
                         let goods_in_glass: Vec<_> =
                             view.parts.iter().filter(|p| p.key.starts_with("stock-")).collect();
                         assert_eq!(goods_in_glass.len(), count, "{goods:?} at {width}, seed {seed}");
@@ -2652,7 +2998,12 @@ pub(crate) mod tests {
                 f.validate().unwrap();
                 for level in [0, 1] {
                     let scene = f.layout(level);
-                    assert_eq!(scene.rooms.len(), 1, "seed {seed}");
+                    let lined = scene
+                        .parts
+                        .iter()
+                        .any(|p| matches!(p.key.as_str(), "wide4-2" | "steel4-2" | "wood4-2"));
+                    assert_eq!(scene.rooms.len(), 1 + usize::from(lined), "seed {seed}");
+                    assert_eq!(scene.parts.iter().filter(|p| p.key == "roomShell").count(), 1);
                     let count = |key: &str| scene.parts.iter().filter(|p| p.key == key).count();
                     assert_eq!(count("screen"), 0, "no dead windows");
                     assert_eq!(count("stock-checkout"), 1);
@@ -2689,7 +3040,8 @@ pub(crate) mod tests {
         f.validate().unwrap();
         for level in [0, 1] {
             let scene = f.layout(level);
-            assert!(scene.rooms.is_empty());
+            assert_eq!(scene.rooms.len(), 1);
+            assert!(!scene.parts.iter().any(|p| p.key == "roomShell"));
             let count = |key: &str| scene.parts.iter().filter(|p| p.key == key).count();
             assert_eq!(count("screen"), 0);
             assert!(count("backShop") > 0 && count("backSlats") > 0);
@@ -2770,7 +3122,8 @@ pub(crate) mod tests {
         f.validate().unwrap();
         for level in [0, 1] {
             let layout = f.layout(level);
-            assert!(layout.rooms.is_empty());
+            assert_eq!(layout.rooms.len(), 1);
+            assert!(!layout.parts.iter().any(|p| p.key == "roomShell"));
             assert!(!layout.parts.iter().any(|p| p.key == "backCellar"));
             assert!(layout.parts.iter().any(|p| p.key == "roomCurtain"));
         }
@@ -2873,7 +3226,11 @@ pub(crate) mod tests {
         front.shops[0].tenant.seed = 0;
         for level in [0, 1] {
             let layout = f.layout(level);
-            assert!(layout.rooms.is_empty(), "no step up from a low door");
+            assert_eq!(layout.rooms.len(), 1);
+            assert!(
+                !layout.parts.iter().any(|p| p.key == "roomShell"),
+                "no step up from a low door"
+            );
             assert!(layout.parts.iter().any(|p| p.key == "roomRound"));
             assert!(layout.parts.iter().any(|p| p.key == "roomBentwood"));
             assert!(layout.parts.iter().any(|p| p.key == "roomCurtain"));
@@ -3214,7 +3571,8 @@ pub(crate) mod tests {
             f.validate().unwrap();
             for level in [0, 1] {
                 let scene = f.layout(level);
-                assert!(scene.rooms.is_empty());
+                assert_eq!(scene.rooms.len(), 1);
+                assert!(!scene.parts.iter().any(|p| p.key == "roomShell"));
                 let count = |key: &str| scene.parts.iter().filter(|p| p.key == key).count();
                 assert_eq!(count("stock-bank0"), 0);
                 assert_eq!(count("stock-bank1"), 1);
@@ -3417,6 +3775,9 @@ pub(crate) mod tests {
             value["volumes"][0]["fronts"][0]["shops"] = serde_json::json!([{
                 "end":10,"tenant":{"name":"Oak","family":"office","stock":["vet","waiting"],"seed":seed}
             }]);
+            // Exercise a display well even when some windows on a slope
+            // could share a deeper room in a larger building.
+            value["volumes"][0]["outline"] = serde_json::json!([[-5, 0], [5, 0], [5, 3], [-5, 3]]);
             let f: Facade = serde_json::from_value(value).unwrap();
             for level in [0, 1] {
                 let layout = f.layout(level);
@@ -3464,6 +3825,9 @@ pub(crate) mod tests {
             value["volumes"][0]["fronts"][0]["shops"] = serde_json::json!([{
                 "end":10,"tenant":{"name":"Small","family":trade,"stock":[stock],"seed":4}
             }]);
+            // Exercise a display well even when some windows on a slope
+            // could share a deeper room in a larger building.
+            value["volumes"][0]["outline"] = serde_json::json!([[-5, 0], [5, 0], [5, 3], [-5, 3]]);
             let f: Facade = serde_json::from_value(value).unwrap();
             for level in [0, 1] {
                 let layout = f.layout(level);
@@ -3782,6 +4146,8 @@ pub(crate) mod tests {
     fn high_cuteness_keeps_tenants_distinct_and_lays_out_a_second_display_layer() {
         let mut f: Facade = serde_json::from_value(sample()).unwrap();
         f.cuteness = 1.;
+        f.volumes[0].outline[2].y = 3.;
+        f.volumes[0].outline[3].y = 3.;
         f.style = "modern".into();
         let mut canopies = std::collections::HashSet::new();
         let mut entrances = std::collections::HashSet::new();

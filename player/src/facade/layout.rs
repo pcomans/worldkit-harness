@@ -43,6 +43,7 @@ struct Wall<'a, 'b> {
     foot: f32,
     depth: f32,
     color: &'static str,
+    displays: Vec<Part>,
 }
 
 impl Layout<'_> {
@@ -181,6 +182,7 @@ impl Volume {
                 foot: self.bottom,
                 depth: 1.35,
                 color,
+                displays: Vec::new(),
             };
             if let Some(edge) = fronts.next_if(|front| front.edge == i) {
                 wall.front(f, edge, base, rows);
@@ -368,7 +370,7 @@ impl Tenant {
     // coffee shops and breakfast rooms. It belongs on the staff side.
     fn coffee_or_breakfast(&self) -> bool {
         matches!(self.family.as_str(), "cafe" | "restaurant")
-            && matches!(self.stock[0].as_str(), "espresso" | "cafe0" | "brunch")
+            && matches!(self.stock[0].as_str(), "espresso" | "cafe0" | "brunch" | "tea")
     }
 
     // A dispenser needs standing room in front of its controls. The
@@ -376,6 +378,8 @@ impl Tenant {
     fn at_window(&self) -> &str {
         if self.family == "bank" {
             "bank1"
+        } else if self.drinks_counter() || matches!(self.stock[0].as_str(), "juice" | "bubble_tea") {
+            "plants"
         } else if self.coffee_or_breakfast() {
             if self.stock.iter().any(|s| s == "pastries") {
                 "pastries"
@@ -625,6 +629,13 @@ impl<'a> Wall<'a, '_> {
             if upstairs || !edge.suites.is_empty() {
                 self.lobby(f, edge, start, base);
             }
+        }
+        // Shallow displays on the same wall share an opening test
+        // and an across-street batch, including the shared lobby.
+        if !self.displays.is_empty() {
+            let start = self.out.parts.len();
+            self.out.parts.append(&mut self.displays);
+            self.portal(start, edge.start, edge.end - edge.start, self.foot, base - self.foot);
         }
         if rows > 0 {
             self.upstairs(f, edge, base, rows);
@@ -995,6 +1006,7 @@ impl<'a> Wall<'a, '_> {
             if self.level >= 2 {
                 continue;
             }
+            let contents = self.out.parts.len();
             let first = i * n / passages;
             let last = (i + 1) * n / passages;
             if first < last {
@@ -1016,6 +1028,7 @@ impl<'a> Wall<'a, '_> {
             } else {
                 self.office_bay(mid, sill, scale, i + usize::from(f.seed), false);
             }
+            self.collect_display(contents);
         }
         self.directory(edge, left + pier, span);
     }
@@ -1124,7 +1137,7 @@ impl<'a> Wall<'a, '_> {
             ((w - dw) / bay_width).round().clamp(1., 36.) as usize
         };
         let n = windows + usize::from(!returning);
-        let door = if returning {
+        let mut door = if returning {
             n
         } else if service {
             if seed % 2 == 0 { 0 } else { n - 1 }
@@ -1140,7 +1153,59 @@ impl<'a> Wall<'a, '_> {
         let span = (w - dw - (n + 1) as f32 * pier) / windows.max(1) as f32;
         let food = !venue && !t.bottle_shop() && matches!(t.family.as_str(), "cafe" | "restaurant" | "bakery" | "bar");
         let mount = Mount::for_shop(t, returning, w, span, top - high, band, food);
-        let entry_x = start + pier + door as f32 * (pier + span) + dw * 0.5;
+        let entrance = |bay: usize| start + pier + bay as f32 * (pier + span) + dw * 0.5;
+        let pair = !returning && windows == 1 && span >= 2.48 && t.mixed_display();
+        let secured = pair && t.stock[0] == "jewels";
+        // Fit one continuous floor behind as many panes as possible.
+        // The map assigns a tenant to the frontage. The entrance within
+        // it is inferred, so move it with the room if a corner cuts in.
+        // Keep the seeded entrance on a steep hill rather than moving
+        // access to another level of the street.
+        let room = t.plan().and_then(|plan| {
+            if self.level > 1 || edge.depth < 1.35 || windows == 0 {
+                return None;
+            }
+            let trim = if returning || t.order_counter() || t.family == "bank" {
+                windows.saturating_sub(2)
+            } else if t.shop_floor() {
+                windows.saturating_sub(3).min(8)
+            } else {
+                windows.saturating_sub(2).min(8)
+            };
+            let pitch = span + pier;
+            let slope = (edge.ground(start, self.width) - edge.ground(end, self.width)).abs();
+            for skipped in 0..=trim {
+                for left in 0..=skipped {
+                    let right = windows - (skipped - left);
+                    let a = start + left as f32 * pitch;
+                    let b = end - (windows - right) as f32 * pitch;
+                    let closest = door.clamp(left, right);
+                    let uphill = if edge.ground(a, self.width) > edge.ground(b, self.width) {
+                        left
+                    } else {
+                        right
+                    };
+                    let fit = |bay| self.room(edge, a, b, head, pier, entrance(bay));
+                    let moved = !returning && slope <= 0.45;
+                    if !returning && !moved && closest != door {
+                        continue;
+                    }
+                    let candidate = fit(closest).map(|r| (r, closest)).or_else(|| {
+                        (moved && closest != uphill)
+                            .then(|| fit(uphill).map(|r| (r, uphill)))
+                            .flatten()
+                    });
+                    if let Some((r, bay)) = candidate {
+                        if !returning {
+                            door = bay;
+                        }
+                        return Some((left..right + usize::from(!returning), r, plan));
+                    }
+                }
+            }
+            None
+        });
+        let entry_x = entrance(door);
         let on_glass = matches!(mount, Mount::Glass | Mount::Hanging | Mount::SecondOnGlass);
         let canopy = if !service
             && !venue
@@ -1220,44 +1285,9 @@ impl<'a> Wall<'a, '_> {
             }
         }
         self.mounted_name(f, t, mount, start, w, entry_x, head, band, top - high);
-        let pair = !returning && windows == 1 && span >= 2.48 && t.mixed_display();
-        let secured = pair && t.stock[0] == "jewels";
-        let room = t.plan().and_then(|plan| {
-            // A small drinks kiosk with collection only serves directly
-            // at the two windows. Leave the entrance between the work
-            // bench and collection shelf clear of seats and queues.
-            let kiosk = windows == 2
-                && t.order_counter()
-                && matches!(t.stock[0].as_str(), "bubble_tea" | "tea" | "juice")
-                && t.stock.iter().any(|s| s == "pickup");
-            if returning || (windows < 2 && !pair) || kiosk {
-                return None;
-            }
-            // A corner or a step can cut into one end of a shop.
-            // Try successively shorter runs of whole panes, keeping the
-            // entrance and its window displays in the same room. The side
-            // walls end inside piers, leaving ordinary wells beyond them.
-            let trim = if (t.order_counter() || t.family == "bank") && edge.depth >= 1.35 {
-                windows - 2
-            } else if t.shop_floor() && edge.depth >= 1.35 {
-                // A retail aisle needs a longer run than a service counter.
-                windows.saturating_sub(3).min(8)
-            } else {
-                0
-            };
-            for skipped in 0..=trim {
-                let min_left = skipped.saturating_sub(windows - door);
-                for left in min_left..=skipped.min(door) {
-                    let a = start + left as f32 * (span + pier);
-                    let b = end - (skipped - left) as f32 * (span + pier);
-                    if let Some(r) = self.room(edge, a, b, head, pier, entry_x) {
-                        self.furnish(r, plan, t, entry_x, dw);
-                        return Some((left..n - (skipped - left), r));
-                    }
-                }
-            }
-            None
-        });
+        if let Some((_, r, plan)) = &room {
+            self.furnish(*r, *plan, t, entry_x, dw);
+        }
         let mut x = start;
         let groups = windows >= 6;
         let shop_floor = t.shop_floor();
@@ -1279,7 +1309,7 @@ impl<'a> Wall<'a, '_> {
                 let centre = x + dw / 2.;
                 // The raised floor goes up to the frame. Sit the sill on
                 // the boards so the floor cannot cut through the step.
-                let (grade, lintel) = if let Some((_, r)) = &room {
+                let (grade, lintel) = if let Some((_, r, _)) = &room {
                     (r.floor - 0.006, r.floor + r.height)
                 } else {
                     (edge.ground(centre, self.width), head)
@@ -1327,6 +1357,7 @@ impl<'a> Wall<'a, '_> {
                 self.block(color, x, self.foot, 0., span, floor - self.foot, 1.15);
                 self.part(shutter, [centre, floor, 0.], [span / 3.4, (head - floor) / 2.8, 1.]);
                 if shutter != "garageRoll" {
+                    let contents = self.out.parts.len();
                     let s = ((head - floor) / 2.27).min(1.19);
                     self.part(
                         "backWorkshop",
@@ -1338,11 +1369,15 @@ impl<'a> Wall<'a, '_> {
                         let size = s.min(span / 2.56);
                         self.part(piece, [centre + left * 0.242 * span, floor, 0.], [size, size, 1.]);
                     }
+                    self.collect_display(contents);
                 }
                 x += span;
                 continue;
             }
-            let interior = room.as_ref().filter(|(bays, _)| bays.contains(&j)).map(|(_, r)| *r);
+            let interior = room
+                .as_ref()
+                .filter(|(bays, _, _)| bays.contains(&j))
+                .map(|(_, r, _)| *r);
             let sill = interior.map_or(grade + 0.03, |r| r.floor) + if food { 0.36 } else { 0.29 };
             // Glazed tile is a low accent under a few diner windows. On hills
             // keep the full plinth in the block's paint, even on the uphill end.
@@ -1380,6 +1415,7 @@ impl<'a> Wall<'a, '_> {
                 "steel4-2"
             };
             self.part(panel, [centre, sill, 0.], scale);
+            let contents = self.out.parts.len();
             if panel == "venueBay" {
                 // A closed club, performance hall or recording studio has
                 // acoustic panels and a single billing case by the entrance.
@@ -1444,25 +1480,15 @@ impl<'a> Wall<'a, '_> {
                                 self.part("stock-orders", [centre + dx, sill, 0.], [scale, scale, 1.]);
                             }
                         } else if till {
-                            let key = t.cafe_prep();
+                            // On a shallow lot only the customer side is
+                            // visible. Preparation stays behind the staff.
                             let s = (span / 1.35).min((head - sill) / 1.74).min(1.);
-                            let depth = self.depth / 1.35;
-                            if key.starts_with("stock-") {
-                                self.part(key, [centre, sill, 0.], [s, s, 1.]);
-                            } else {
-                                self.part(key, [centre, sill, -0.506 * depth], [s, s, depth]);
-                            }
+                            self.part("stock-orders", [centre, sill, 0.], [s, s, 1.]);
                         } else if self.depth >= 1.35 && head - sill > 1.82 {
                             let end_bay = if door == 0 || featured == 0 { n - 1 } else { 0 };
                             let choice = seed / 7 + bay_index;
                             if j == end_bay && pickup && !returning && room.is_none() && span >= 1.64 {
-                                self.part("roomHandoff", [centre, sill, -0.56], [1.; 3]);
-                                if self.level == 0 && t.cup() == "roomColdCup" {
-                                    for dx in [-0.39, -0.22, 0.32] {
-                                        self.part(t.cup(), [centre + dx, sill + 1.278, -0.554], [1.; 3]);
-                                    }
-                                    self.part("roomStraws", [centre + 0.047, sill + 1.278, -0.531], [1.; 3]);
-                                }
+                                self.handoff(t, [centre, sill, -0.56]);
                             } else if (j == end_bay || j.abs_diff(end_bay) % 4 == 2) && !pickup && span >= 1.99 {
                                 self.table(t, [centre, sill, -0.55], choice, self.level == 0);
                             } else if span >= 1.18 && j.abs_diff(end_bay) % 4 == 1 {
@@ -1686,6 +1712,9 @@ impl<'a> Wall<'a, '_> {
                 if t.screened() && !screen {
                     self.part("privacy", [centre, sill, 0.], scale);
                 }
+            }
+            if interior.is_none() {
+                self.collect_display(contents);
             }
             if !venue
                 && self.level == 0

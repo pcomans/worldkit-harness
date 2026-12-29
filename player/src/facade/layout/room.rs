@@ -18,7 +18,11 @@ pub(super) enum Plan {
 
 impl Tenant {
     pub(super) fn order_counter(&self) -> bool {
-        matches!(self.family.as_str(), "restaurant" | "cafe" | "bakery") && self.stock.iter().any(|s| s == "orders")
+        // Earlier releases describe prepared drinks by equipment alone.
+        // They still need a staff counter even without an orders marker.
+        (self.family == "cafe" && matches!(self.stock[0].as_str(), "juice" | "bubble_tea"))
+            || (matches!(self.family.as_str(), "restaurant" | "cafe" | "bakery")
+                && self.stock.iter().any(|s| s == "orders"))
     }
 
     pub(super) fn cup(&self) -> &'static str {
@@ -142,6 +146,9 @@ impl Volume {
                 limit(a, self.outline[self.next(i)]);
             }
         }
+        // Primary fronts take priority. A second street must clear
+        // both the main rooms and other returns of the same building.
+        let secondary = self.fronts.iter().any(|f| f.edge == edge && f.display.is_some());
         for other in &self.fronts {
             if other.edge == edge {
                 continue;
@@ -150,11 +157,22 @@ impl Volume {
             let tangent = (self.outline[self.next(other.edge)] - p).normalize();
             let a = p + tangent * other.start;
             let b = p + tangent * other.end;
-            let reserve = if other.depth >= 1.35 && other.shops.iter().any(|s| s.tenant.plan().is_some()) {
+            let reserve = if other.depth >= 1.35
+                && (other.shops.iter().any(|s| s.tenant.plan().is_some()) || (other.display.is_some() && secondary))
+            {
                 MAX_DEPTH
             } else {
                 other.depth
             };
+            // On a very thin building the opposite reservation can
+            // pass completely through this opening. In that case none
+            // of its three boundary segments need intersect the sweep.
+            let center = origin + along * (0.5 * (left + right)) - a;
+            if (0.0..other.end - other.start).contains(&tangent.dot(center))
+                && (0.0..=reserve + 0.001).contains(&tangent.perp_dot(center))
+            {
+                return 0.;
+            }
             let n = Vec2::new(-tangent.y, tangent.x) * reserve;
             limit(a, a + n);
             limit(a + n, b + n);
@@ -175,7 +193,7 @@ pub(super) struct Room {
 
 impl Wall<'_, '_> {
     pub(super) fn room(&self, edge: &Front, start: f32, end: f32, head: f32, pier: f32, door: f32) -> Option<Room> {
-        if self.level > 1 || edge.depth < 1.35 || edge.display.is_some() || !(5.15..=26.0).contains(&(end - start)) {
+        if self.level > 1 || edge.depth < 1.35 || !(3.65..=26.0).contains(&(end - start)) {
             return None;
         }
         let low = edge.ground(start, self.width);
@@ -191,7 +209,7 @@ impl Wall<'_, '_> {
         }
         // A high entrance lets a level floor and sill continue across
         // the slope. Limit the exposed downhill base and the doorstep.
-        let high_entry = hi - edge.ground(door, self.width) <= 0.17;
+        let high_entry = edge.display.is_some() || hi - edge.ground(door, self.width) <= 0.17;
         if hi - lo > (if high_entry { 0.90 } else { 0.28 }) || head - hi < 2.24 {
             return None;
         }
@@ -228,19 +246,125 @@ impl Wall<'_, '_> {
             [center, floor, 0.],
             [width / 7., height / 3., depth / MAX_DEPTH],
         );
-        if t.order_counter() {
+        if door_width == 0. {
+            self.side_room(r, plan, t);
+        } else if t.order_counter() || (t.family == "cafe" && t.coffee_or_breakfast()) {
             self.order_room(r, t, door_x, door_width * 0.5 + 0.12);
         } else if t.family == "bank" {
             self.branch(r, t, door_x, door_width * 0.5 + 0.12);
         } else {
             self.fixtures(r, plan, t, door_x, door_width);
         }
+        self.portal(start, left, width, floor, height);
+    }
+
+    // Keep the glass, notices, grilles, name strips and exterior trim
+    // attached to the street when a window's contents are culled.
+    pub(super) fn collect_display(&mut self, start: usize) {
+        self.displays.extend(self.out.parts.extract_if(start.., |part| {
+            let key = part.key.as_str();
+            key.starts_with("stock-")
+                || key.starts_with("back")
+                || key.starts_with("potted")
+                || (key.starts_with("room") && key != "roomNotice" && key != "roomCurtain")
+        }));
+    }
+
+    pub(super) fn portal(&mut self, start: usize, left: f32, width: f32, floor: f32, height: f32) {
+        let center = left + 0.5 * width;
         let half = Vec3::new(width * 0.5, height * 0.5 + 0.42, 0.46);
         let portal = Portal {
             frame: place(self.origin, [center, floor + height * 0.5, 0.], [1.; 3]),
             aperture: Aabb::from_min_max(-half, half),
         };
         self.out.rooms.push((start..self.out.parts.len(), portal));
+    }
+
+    // A second street shares the business, not a duplicate entrance or
+    // point of sale. Give its windows one common room with an open aisle.
+    fn side_room(&mut self, r: Room, plan: Plan, t: &Tenant) {
+        let Room {
+            left,
+            width,
+            depth,
+            floor,
+            height,
+        } = r;
+        let seed = usize::from(t.seed);
+        let pickup = t.stock.iter().any(|s| s == "pickup");
+        let cols = (width / 3.08).round().clamp(2., 9.) as usize;
+        let step = width / cols as f32;
+        let art = (seed / 5) % cols;
+        let cafe = matches!(t.family.as_str(), "cafe" | "bakery");
+        for i in 0..cols {
+            let x = left + (i as f32 + 0.5) * step;
+            let back = if i == art {
+                if plan == Plan::Dining && !cafe {
+                    "backLunch"
+                } else {
+                    "backGallery"
+                }
+            } else if plan == Plan::Retail {
+                t.display_wall(i)
+            } else if i.abs_diff(art) == 1 {
+                "backSlats"
+            } else {
+                "backHearth"
+            };
+            self.rear_panel(r, back, i, step);
+            if plan == Plan::Dining && !pickup && i != art && depth > 4.6 {
+                let at = [x, floor, 1.45 - depth];
+                if cafe && depth > 5.1 && step >= 2.22 {
+                    self.work_table(t, at, seed + i);
+                } else if cafe {
+                    self.table(t, at, seed + i, self.level == 0);
+                } else {
+                    self.lunch_table(at, seed + i, true);
+                }
+                self.pendant(x, floor, 1.43 - depth, height);
+            } else if i == art && plan != Plan::Retail {
+                self.loose("pottedPalm", [x - 0.56, floor, 1.24 - depth], 0.3);
+            }
+        }
+        if self.level == 0 && depth > 4.06 {
+            self.wall_art(r, plan, seed + 1, cafe);
+        }
+        if plan == Plan::Retail {
+            let aisle = if width < 4.15 { left + 0.56 } else { left + width * 0.5 };
+            self.merchandise(r, t, aisle, 0.56, false);
+            return;
+        }
+        if t.family == "laundry" && t.stock[0] == "clothing1" {
+            self.part("stock-clothing1", [left + width * 0.5, floor, 1.28 - depth], [1.; 3]);
+        }
+        if pickup {
+            self.part("pottedFig", [left + 0.58, floor, -0.84], [0.84; 3]);
+            if width > 4.25 {
+                self.standing_ledge(r, left + width - 1.07);
+            }
+            return;
+        }
+        if plan == Plan::Reception {
+            let aisle = if width < 5.1 { left + 0.66 } else { left + width * 0.5 };
+            self.seating(r, t, aisle, 0.66, true);
+            return;
+        }
+        let ledge = if t.family == "cafe" && width >= 6.3 { 2.16 } else { 0. };
+        if ledge > 0. {
+            self.window_seats(t, [left + 1.08, floor, -0.46], seed);
+            self.pendant(left + 1.08, floor, -0.61, height);
+        }
+        let n = ((width - ledge - 0.91) / 2.28).floor().clamp(1., 6.) as usize;
+        let step = (width - ledge - 0.91) / n as f32;
+        for i in 0..n {
+            let x = left + ledge + (i as f32 + 0.5) * step;
+            let z = -1.05 - 0.18 * ((seed + i) % 3) as f32;
+            self.table(t, [x, floor, z], seed / 7 + i, self.level == 0);
+            if i % 2 == 0 {
+                self.pendant(x, floor, z, height);
+            }
+        }
+        self.part("pottedFig", [left + width - 0.52, floor, -0.85], [0.86; 3]);
     }
 
     // A teller and, if mapped, a machine are reached from a common
@@ -266,7 +390,7 @@ impl Wall<'_, '_> {
             }
         }
         if self.level == 0 && depth > 4.06 {
-            self.wall_art(r, Plan::Reception, seed);
+            self.wall_art(r, Plan::Reception, seed, false);
         }
         let exchange = t.stock.iter().any(|key| key == "booth");
         let staff = if exchange { "stock-booth" } else { "stock-reception" };
@@ -401,7 +525,7 @@ impl Wall<'_, '_> {
             self.part(&equipment, [service_x, floor, 1.34 - depth], [1.; 3]);
         }
         if self.level == 0 && depth > 4.06 {
-            self.wall_art(r, plan, seed);
+            self.wall_art(r, plan, seed, rear == "backGallery");
         }
         if t.shop_floor() && depth >= 4.65 && !t.stock.iter().any(|s| s == "checkout") {
             // Opposite the rear merchandise. Keep a standing aisle for
@@ -423,7 +547,7 @@ impl Wall<'_, '_> {
         if t.salon() {
             self.salon(r, t, door_x, gap);
         } else if plan == Plan::Retail && !textiles {
-            self.merchandise(r, t, door_x, gap);
+            self.merchandise(r, t, door_x, gap, true);
         } else if !laundry && !textiles {
             self.seating(r, t, door_x, gap, reception);
         }
@@ -471,7 +595,7 @@ impl Wall<'_, '_> {
         } else {
             2.055
         } - depth;
-        let case = cafe
+        let case = (cafe && t.cup() != "roomColdCup")
             || match t.stock[0].as_str() {
                 "sandwich" | "pastries" | "pizza" => true,
                 "indian" | "orders" | "brunch" => seed % 3 != 0,
@@ -515,11 +639,17 @@ impl Wall<'_, '_> {
             let back = if i == menu {
                 "backCafe"
             } else if i == print {
-                if seated { "backLunch" } else { "backHearth" }
-            } else if cafe && i.abs_diff(menu) == 1 {
+                if cafe {
+                    "backGallery"
+                } else if seated {
+                    "backLunch"
+                } else {
+                    "backHearth"
+                }
+            } else if cafe && i.abs_diff(menu) == 1 && i.abs_diff(print) < menu.abs_diff(print) {
                 "backHearth"
             } else if cafe && count >= 5 && i == count / 2 {
-                "backGallery"
+                "backDrapes"
             } else {
                 "backSlats"
             };
@@ -527,7 +657,7 @@ impl Wall<'_, '_> {
         }
         if cafe {
             if self.level == 0 && depth > 4.06 {
-                self.wall_art(r, Plan::Dining, seed);
+                self.wall_art(r, Plan::Dining, seed, menu != print);
             }
             self.cafe_room(r, t, door, gap, register, counter);
             return;
@@ -618,10 +748,20 @@ impl Wall<'_, '_> {
         let run = (long - door).abs() - gap;
         if pickup {
             if run >= 1.93 && width >= 5.25 {
-                self.part("roomHandoff", [long - dir * 0.96, floor, counter - 0.32], [1.; 3]);
+                // Keep online collection within reach of the person
+                // making drinks, even in a shop with a long frontage.
+                let x = register + dir * 1.52;
+                self.handoff(t, [x, floor, counter - 0.32]);
+                if width > 7.6 {
+                    self.pendant(x, floor, counter - 0.28, height);
+                }
             }
             if run > 1.03 && depth > 4.23 {
                 self.part("pottedSnake", [long - dir * 0.54, floor, -0.72], [1.; 3]);
+                if width >= 11.5 && run >= 4.2 {
+                    self.standing_ledge(r, long - dir * 2.41);
+                    self.part("pottedPalm", [long - dir * 1.08, floor, 1.35 - depth], [1.; 3]);
+                }
             }
             return;
         }
@@ -689,6 +829,42 @@ impl Wall<'_, '_> {
         }
         if place_plant && (long - register).abs() > 3.28 {
             self.part("pottedFig", [long - dir * 0.71, floor, 1.27 - depth], [1.; 3]);
+        }
+    }
+
+    pub(super) fn handoff(&mut self, t: &Tenant, [x, floor, z]: [f32; 3]) {
+        self.part("roomHandoff", [x, floor, z], [1.; 3]);
+        if self.level == 0 && t.cup() == "roomColdCup" {
+            for dx in [-0.39, -0.22, 0.32] {
+                self.part(t.cup(), [x + dx, floor + 1.278, z + 0.006], [1.; 3]);
+            }
+            self.part("roomStraws", [x + 0.047, floor + 1.278, z + 0.029], [1.; 3]);
+        }
+    }
+
+    fn standing_ledge(&mut self, r: Room, x: f32) {
+        self.part("roomLedge", [x, r.floor, -0.459], [1.; 3]);
+        if self.level == 0 {
+            self.part("roomStraws", [x - 0.61, r.floor + 1.032, -0.445], [1.; 3]);
+        }
+        self.pendant(x, r.floor, -0.617, r.height);
+    }
+
+    // Shared work tables occupy the deeper part of a coffee lounge.
+    // Leave a vacant place and angle the chairs independently.
+    fn work_table(&mut self, t: &Tenant, [x, floor, z]: [f32; 3], choice: usize) {
+        self.part("roomFamily", [x, floor, z], [1.; 3]);
+        for (i, (a, b)) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)].into_iter().enumerate() {
+            let jitter = ((choice + i * 3) % 7) as f32 - 3.;
+            let turn = if b > 0. { std::f32::consts::PI } else { 0. };
+            self.loose(
+                "roomBentwood",
+                [x + a * 0.335, floor, z + b * (0.561 + jitter * 0.024)],
+                turn + jitter * 0.072,
+            );
+            if self.level == 0 && (choice + i) % 3 == 0 {
+                self.loose(t.cup(), [x + a * 0.43, floor + 0.758, z + b * 0.136], jitter);
+            }
         }
     }
 
@@ -854,7 +1030,7 @@ impl Wall<'_, '_> {
         }
     }
 
-    fn merchandise(&mut self, r: Room, t: &Tenant, door_x: f32, gap: f32) {
+    fn merchandise(&mut self, r: Room, t: &Tenant, door_x: f32, gap: f32, entry: bool) {
         let Room {
             left,
             width,
@@ -863,7 +1039,7 @@ impl Wall<'_, '_> {
             ..
         } = r;
         let shop_floor = t.shop_floor();
-        if shop_floor {
+        if entry && shop_floor {
             self.part("roomMat", [door_x, floor, -0.838], [1.; 3]);
         }
         let mut index = 0;
@@ -883,6 +1059,11 @@ impl Wall<'_, '_> {
             for i in 0..bays {
                 let x = a + (i as f32 + 0.5) * step;
                 let key = t.merchandise(t.display_index(index));
+                let key = if !entry && matches!(key, "checkout" | "orders" | "reception") {
+                    "plants"
+                } else {
+                    key
+                };
                 let shift = if i % 2 == 0 { 0.81 } else { 1.08 };
                 let item = if key == "plants" {
                     "pottedSnake".into()
@@ -900,7 +1081,10 @@ impl Wall<'_, '_> {
                     // A second row sits wholly behind the first. Turn it
                     // slightly to break repeated ranks of display stands.
                     let other = t.merchandise((index + 1) % t.stock.len());
-                    if other != key && other != "plants" {
+                    if other != key
+                        && other != "plants"
+                        && (entry || !matches!(other, "checkout" | "orders" | "reception"))
+                    {
                         self.loose(
                             &format!("stock-{other}"),
                             [x, floor, -2.35],
@@ -912,13 +1096,13 @@ impl Wall<'_, '_> {
         }
     }
 
-    fn wall_art(&mut self, r: Room, plan: Plan, seed: usize) {
+    fn wall_art(&mut self, r: Room, plan: Plan, seed: usize, rear_gallery: bool) {
         // The art has a fixed depth in its source module. Its hanging
         // plane is perpendicular to the street and flush with the plaster.
         for side in [0, 1] {
             let dir = if side == 0 { 1. } else { -1. };
             let x = r.left + r.width * side as f32 + dir * 1.139;
-            let art = if (side + seed) % 3 == 1 {
+            let art = if (rear_gallery && side == 0) || (side + seed) % 3 == 1 {
                 "backSlats"
             } else {
                 match plan {
