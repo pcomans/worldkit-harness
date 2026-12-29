@@ -17,6 +17,7 @@ comment above each patch says what it is for.
 | `bevy_pbr` | The buffers of the lights are reused, not made anew for every frame | Bevy's, [bevyengine/bevy#25869](https://github.com/bevyengine/bevy/pull/25869), merged after 0.20 was split off | a release has it |
 | `bevy_pbr` | Surfaces near the end of the built world fade into the horizon, in the pass that draws the sky (`AtmosphereEdge`). [`haze.rs`](../player/src/haze.rs) says where the world ends | ours; Bevy's `main` does not have it | Bevy has a way to do this from outside |
 | `bevy_render` | No 4 MB of books for every block of meshes | ours; Bevy's `main` does not have it | Bevy changes that code itself |
+| `bevy_render` | A graphics device is asked for its limits once, not at every draw. In a browser each time is some thirty calls into JavaScript: 12 % more frames per second in dense streets | ours; Bevy's `main` does not have it (2026-12-29) | Bevy stops asking at every draw |
 | `bevy_mesh` | A mesh with packed positions keeps the box they are fractions of when it goes to the graphics card. Without it nothing packed is drawn | ours; Bevy's `main` does not have it | Bevy mends it |
 
 `wesl`, which Bevy uses to put shaders together, is patched there too,
