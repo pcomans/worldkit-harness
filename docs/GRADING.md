@@ -1836,8 +1836,10 @@ straight runs, its foot under the ground; drawing only.
 The terrain the ground is built on is a bare-earth grid a metre apart. Most of
 a knob of rock was left out of it as "not ground", so rock drawn on it is a
 smooth hump. In a graded build of a place with a fetched point cloud, rock the
-map names (`natural=bare_rock` and `scree`) takes its shape from the survey's
-own points instead. A breakwater keeps its boulders, which the player lays.
+map names (`natural=bare_rock`) takes its shape from the survey's own points
+instead. A breakwater keeps its boulders, which the player lays. Scree
+(`natural=scree`) keeps the terrain's shape: its measured one stood there as
+jagged shards. Why is not known yet.
 
 **The shape** ([rock-grid.mjs](../pipeline/lib/rock-grid.mjs)) is the middle
 height of the points in each square of a 25 cm grid. Every point counts but:
@@ -1888,8 +1890,8 @@ draws.
 over 75 cm. The flats between, inside the outline, are drawn as `area_bare`.
 The survey shows that they are flat and even, not what they are made of: the
 earth is inferred. A flat with hardly anything rough within 8 m is a smooth
-ledge and stays rock, and so does all scree. Where the measured shape counts
-less than half, as among bushes, all of it stays rock.
+ledge and stays rock. Where the measured shape counts less than half, as among
+bushes, all of it stays rock.
 
 **The cost** is about 8 to 13 triangles a square metre at T0, 5 to 7 at T1 and
 3 to 4 at T2, as rough as the rock is. Nothing caps it: a tile that is all

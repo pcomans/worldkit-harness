@@ -1,4 +1,4 @@
-// The shape of mapped rock (natural=bare_rock, scree) as the survey measured
+// The shape of mapped rock (natural=bare_rock) as the survey measured
 // it (docs/GRADING.md, Mapped rock). The terrain the ground is built on is a
 // bare-earth grid a metre apart: most of a knob of rock was left out of it as
 // "not ground". Here every echo of the laser counts but noise and what grows:

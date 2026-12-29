@@ -123,7 +123,7 @@ test("two blocks that see a rock from other boxes measure it alike", () => {
 
 const rockArea = (shape, natural = "bare_rock") => ({ material: "area_rock", feature: { source_key: "w1", tags: { natural } }, shape });
 const OUTLINE = rectangle(8, 9, 24, 23);
-const rockOf = (natural) => mappedRock({ open: openRock({ areas: [rockArea(OUTLINE, natural)], over: [], clip: rectangle(0, 0, 32, 32) }), grids: [rockGrid(echoes(), BOX)], moved: () => 0.5 });
+const rockOf = () => mappedRock({ open: openRock({ areas: [rockArea(OUTLINE)], over: [], clip: rectangle(0, 0, 32, 32) }), grids: [rockGrid(echoes(), BOX)], moved: () => 0.5 });
 /** The slope as a tile's mesh of `step`-metre squares, half a metre raised by the grading. */
 function tile([x0, y0, x1, y1], step) {
   const vertices = [], triangles = [], at = new Map();
@@ -134,7 +134,7 @@ function tile([x0, y0, x1, y1], step) {
   }
   return { bounds: [x0, y0, x1, y1].map((m) => m * 1000), vertices, triangles };
 }
-const settled = (mesh, level, natural) => { meshRock(mesh, rockOf(natural), { level, keepOff: [2, 2, 2, 2] }); return mesh; };
+const settled = (mesh, level) => { meshRock(mesh, rockOf(), { level, keepOff: [2, 2, 2, 2] }); return mesh; };
 /** The mesh's height at a plan point (m). */
 function heightIn({ vertices, triangles }, x, y) {
   for (const { corners } of triangles) {
@@ -152,7 +152,6 @@ test("the ground takes the knob's shape on top of the grading, and nothing round
   for (const [x, y] of [[8, 15.5], [16.5, 9], [4, 4], [24, 20.5], [28.3, 9.1]]) assert.ok(Math.abs(heightIn(mesh, x, y) - heightIn(before, x, y)) < 1e-6);
   const keyAt = (x, y) => mesh.triangles.find((t) => t.corners.every((_, k) => { const [p, q] = [mesh.vertices[t.corners[k]].point, mesh.vertices[t.corners[(k + 1) % 3]].point]; return (q[0] - p[0]) * (y * 1000 - p[1]) - (q[1] - p[1]) * (x * 1000 - p[0]) >= 0; })).key;
   assert.deepEqual([keyAt(14.1, 17.1), keyAt(20.1, 17.1), keyAt(4.1, 4.2)], ["area:w1", "earth", "terrain"]);
-  assert.ok(settled(tile([0, 0, 32, 32], 1), 0, "scree").triangles.every((t) => t.key !== "earth"));
   assert.ok(mesh.triangles.length < 9000, `${mesh.triangles.length} triangles`);
   const far = ROCK_LEVELS.map((_, level) => settled(tile([0, 0, 32, 32], 2), level).triangles.length);
   assert.ok(far[0] > 1.3 * far[1] && far[1] > 1.2 * far[2], `${far}`);
@@ -200,13 +199,16 @@ test("rock that ends upright over the sea opens no gap along the shore, and the 
   }
 });
 
-test("scree beside bare rock stays scree", () => {
+test("scree keeps the terrain's shape, beside bare rock too", () => {
+  assert.deepEqual(openRock({ areas: [rockArea(OUTLINE, "scree")], over: [], clip: rectangle(0, 0, 32, 32) }), []);
   const scree = { material: "area_rock", feature: { source_key: "w3", tags: { natural: "scree" } }, shape: rectangle(16, 10, 24, 23) };
   const bare = rockArea([[[[8, 9], [24, 9], [24, 10], [16, 10], [16, 23], [8, 23]]]]);
   const open = openRock({ areas: [bare, scree], over: [], clip: rectangle(0, 0, 32, 32) });
   const mesh = tile([0, 0, 32, 32], 1);
   for (const t of mesh.triangles) if (t.key === "area:w1" && t.corners.every((v) => mesh.vertices[v].point[0] >= 16_000 && mesh.vertices[v].point[1] >= 10_000)) t.key = "area:w3";
   meshRock(mesh, mappedRock({ open, grids: open.map(() => rockGrid(echoes(), BOX)), moved: () => 0.5 }), { level: 0, keepOff: [2, 2, 2, 2] });
+  // The knob reaches into it, and is not measured there.
+  for (const { point: [x, y], height } of mesh.vertices) if (x >= 16_000 && y >= 10_000) assert.ok(Math.abs(height - slope(x / 1000) - 0.5) < 1e-6, `${x}, ${y}: ${height}`);
   const earth = mesh.triangles.filter((t) => t.key === "earth").map((t) => t.corners.map((v) => mesh.vertices[v].point));
   assert.ok(earth.length > 0 && earth.every((points) => points.every(([x]) => x <= 16_000) || points.every(([, y]) => y <= 10_000)));
 });

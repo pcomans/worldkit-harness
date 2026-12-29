@@ -1,4 +1,4 @@
-// The rock the map names in a build (natural=bare_rock, scree): where it lies
+// The rock the map names in a build (natural=bare_rock): where it lies
 // open to the sky, and its measured shape there (docs/GRADING.md, Mapped rock).
 // rock-grid.mjs reads the shape, rock-mesh.mjs puts it in the ground.
 
@@ -14,8 +14,8 @@ const EDGE_M = 0.02;
 // The outlines' edges are held by rows this high.
 const ROW_M = 5;
 
-/** Rock the map names. A breakwater is made of boulders, which the player lays (player/src/rocks.rs). */
-export const isNaturalRock = ({ material, feature }) => material === "area_rock" && ["bare_rock", "scree"].includes(feature.tags.natural);
+/** Rock the map names. A breakwater is made of boulders, which the player lays (player/src/rocks.rs); scree is loose stones and keeps the terrain's shape. */
+export const isNaturalRock = ({ material, feature }) => material === "area_rock" && feature.tags.natural === "bare_rock";
 
 /** Each natural rock's part that is ground: [{ area, open }]. areas: in the ground's order, the first on top; over: what lies on top of them all. */
 export function openRock({ areas, over, clip }) {
@@ -48,12 +48,11 @@ export function mappedRock({ open, grids, moved }) {
   });
   const rocks = open.map(({ area, open: shape }, k) => {
     const grid = grids[k], box = bounds(shape);
-    // Scree is loose stones, however flat it lies.
-    const rock = { key: `area:${area.feature.source_key}`, grid, mixed: area.feature.tags.natural === "bare_rock" };
+    const rock = { key: `area:${area.feature.source_key}`, grid };
     whole.add([box.min_x, box.min_y, box.max_x, box.max_y], rock);
     return rock;
   });
-  const keys = new Map(rocks.map(({ key, mixed }) => [key, mixed]));
+  const keys = new Set(rocks.map(({ key }) => key));
   const toEdge = (x, y) => {
     let best = EASE_M;
     for (const [a, b] of edges.near([x, y, x, y])) {
@@ -66,7 +65,7 @@ export function mappedRock({ open, grids, moved }) {
   return {
     rocks,
     /** Rock that earth may lie between. */
-    isMixed: (key) => keys.get(key) === true,
+    isMixed: (key) => keys.has(key),
     near: ([west, south, east, north]) => whole.near([west / 1000, south / 1000, east / 1000, north / 1000]).length > 0,
     // Whole mm in, as the mesh has them.
     weight(X, Y) {
