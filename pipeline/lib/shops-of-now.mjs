@@ -2,6 +2,7 @@
 //
 // What stands in a shop's window comes from the map's tags alone, and the finish
 // from the building's, or from its look where its described walls go on above.
+// Below walls that no look of now describes the finish stays: it matches them.
 // All else is of then: where a shop is and how wide takes a fit to walls and
 // ground, and so does a business the map or the rules of now have more. A
 // storefront's style and floors are not read again either. That takes a build.
@@ -13,7 +14,8 @@ import { facadeFinish } from "./runtime-buildings.mjs";
 
 /** (facade, look) -> { facade: the same with the goods and finish of now, gone:
  * the names of its businesses that the map and rules of now do not have there, which keep theirs }.
- * look: that of the described walls above it, if any. layers: passages.mjs readAsDrawn. */
+ * look: that of the walls above it, null where none of now describes them, undefined
+ * where the storefront is the whole building. layers: passages.mjs readAsDrawn. */
 export function shopsOfNow(mapFeatures, layers) {
   const tenants = tenantsIn(mapFeatures, layers), named = ({ name, seed }) => JSON.stringify([name, seed]);
   const buildings = new Map(layers.ruled.map(({ feature }) => [feature.source_key, feature]));
@@ -28,6 +30,6 @@ export function shopsOfNow(mapFeatures, layers) {
       return { ...place, tenant: tenant ?? place.tenant };
     };
     const volumes = facade.volumes.map((v) => ({ ...v, fronts: v.fronts.map((f) => ({ ...f, shops: f.shops.map(refit), suites: f.suites.map(refit) })) }));
-    return { facade: { ...facade, volumes, finish: facadeFinish(tags, look && shopBaseOf(look)) }, gone };
+    return { facade: { ...facade, volumes, finish: look === null ? facade.finish : facadeFinish(tags, look && shopBaseOf(look)) }, gone };
   };
 }

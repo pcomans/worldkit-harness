@@ -321,11 +321,11 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
   const refit = (facade, bytes, at) => {
     const map = shops ? null : mapOf(place, projection);
     shops ??= shopsOfNow(map, drawnOf(map));
-    const described = lookPaths.has(facade.key) && readTile(bytes, at).features.some((f) => f.key === facade.key);
-    const path = described && lookPaths.get(facade.key);
-    const { facade: now, gone } = shops(facade, described && readLook(json(path), path));
-    // A look that changed since is not in this world: the walls above are of then.
-    if (described && left.has(inRepo(path))) now.finish = facade.finish;
+    const under = readTile(bytes, at).features.some((f) => f.key === facade.key), path = lookPaths.get(facade.key);
+    // The walls above are of then: a look that changed since does not describe them,
+    // and one borrowed from another building is in no file of theirs.
+    const look = under ? (path && !left.has(inRepo(path)) ? readLook(json(path), path) : null) : undefined;
+    const { facade: now, gone } = shops(facade, look);
     for (const name of gone) left.add(`${facade.key}: the business ${name || "without a name"} is not one there by the map and rules of now`);
     kit.check(now);
     facades.set(facade.key, { at, now });

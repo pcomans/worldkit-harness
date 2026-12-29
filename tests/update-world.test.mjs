@@ -20,6 +20,7 @@ import { createProjection } from "../pipeline/lib/projection.mjs";
 import { FLAT_SWATCH_MATERIALS, SWATCH_MAPS, SWATCH_TEXTURE_FORMAT } from "../pipeline/lib/swatch-library.mjs";
 import { refuseMovedLandmarks, updatedLibrary, updateTile, updateWorld } from "../pipeline/lib/update-world.mjs";
 import { look } from "./fixtures/look-outlines.mjs";
+import { shopsOfNow } from "../pipeline/lib/shops-of-now.mjs";
 import { fitRecord } from "../pipeline/lib/look-facade.mjs";
 import { GltfWriter } from "../pipeline/lib/glb-writer.mjs";
 import { readTile } from "../pipeline/lib/glb-read.mjs";
@@ -278,6 +279,13 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   const refitted = updateWorld({ from: was, out: join(root, "refitted"), root: THEN, world: then, assets: ASSETS, harness: HARNESS });
   assert.deepEqual([refitted.landmarks, refitted.left], [[], []]);
   assert.deepEqual(inventory(join(root, "refitted/tiles")), asBuilt);
+  // Below walls that no look describes any more, the finish is the one it had.
+  const below = (dir) => Object.keys(inventory(join(dir, "tiles"))).filter((path) => path.endsWith(".glb"))
+    .flatMap((name) => shown(join(dir, "tiles"), name).objects.map((o) => JSON.parse(o))).find((o) => o.facade?.key === "w29").facade;
+  unlinkSync(join(THEN, relative(PLACES, join(glazed, "look.json"))));
+  updateWorld({ from: was, out: join(root, "undescribed"), root: THEN, world: commit(THEN), assets: ASSETS, harness: HARNESS });
+  assert.equal(below(join(root, "undescribed")).finish, below(was).finish);
+  assert.notEqual(below(was).finish, "auto");
 
   const facades = (dir) => Object.keys(inventory(join(dir, "tiles"))).filter((path) => path.endsWith(".glb"))
     .flatMap((name) => shown(join(dir, "tiles"), name).objects.map((o) => JSON.parse(o)))
@@ -490,6 +498,16 @@ test("landmarks may be added to the library, and those of the world keep their n
   refuseMovedLandmarks(having("a", "b"), having("a", "b", "c"));
   assert.throws(() => refuseMovedLandmarks(having("a", "b"), having("c", "a", "b")), /the landmarks a, b of the world went or moved/);
   assert.throws(() => refuseMovedLandmarks(having("a", "b"), having("a")), /the landmark b of the world/);
+});
+
+test("a storefront keeps its finish below walls that no look of now describes", () => {
+  const outline = [[0, 0], [10, 0], [10, 10], [0, 10]];
+  const building = { source_key: "w1", tags: { building: "yes" }, area: [[[...outline, outline[0]]]] };
+  const refit = shopsOfNow([building], { ruled: [{ feature: building }] });
+  const facade = { key: "w1", finish: "brick", volumes: [] };
+  assert.equal(refit(facade, null).facade.finish, "brick");
+  // Without such walls the storefront is the whole building, and the map decides.
+  assert.equal(refit(facade).facade.finish, "auto");
 });
 
 test("a compatible facade refresh keeps existing placements and refuses a changed layout or missing level", () => {
