@@ -10,7 +10,18 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/lib"))
 from export_building import lettering, solid
 from model_budget import check_model
-from structure_export import write_glb
+from structure_export import surface_values, write_glb
+
+# The modelling precision is independent of the normal and UV grid.
+# Include negative coordinates, wrapping textures and an exact seam.
+samples = np.array([-2.000008, -0.123456, 0, 0.999994, 1, 5.31619], dtype="<f4")
+original = samples.copy()
+assert surface_values(samples, None) is samples
+compact = surface_values(samples, 16)
+assert compact.dtype == samples.dtype
+np.testing.assert_array_equal(samples, original)
+np.testing.assert_array_equal(compact * 65536, np.rint(original * 65536))
+np.testing.assert_allclose(compact, original, rtol=0, atol=0.5 / 65536)
 
 font = Path(sys.argv[1])
 ink = bpy.data.materials.new("frame.ink")
@@ -29,6 +40,10 @@ with TemporaryDirectory() as directory:
     info = write_glb(Path(directory) / "sign.glb", [sign], {})
     plain = check_model("sign", (Path(directory) / "sign.glb").read_bytes())
     assert info["triangles"] == len(volume["triangles"])
+
+    compact = write_glb(Path(directory) / "compact.glb", [sign], {}, surface_bits=16)
+    assert compact["triangles"] == info["triangles"]
+    assert compact["bytes"] < info["bytes"]
 
     # Two solid paints on the same finish can share one instanced draw.
     def painted():

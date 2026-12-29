@@ -116,6 +116,13 @@ Run `npm ci` for the encoder dependencies. The exporter checks each GLB
 before writing it. To inspect existing files, run
 `"$WK_PYTHON" -B tools/lib/model_budget.py <files.glb...>`.
 
+For a shared model with many small parts, `write_glb(..., surface_bits=16)`
+rounds normal components and texture coordinates to a grid of 1/65536
+before packing. The maximum rounding error is half a grid step per
+component, less than 0.002 texel on a 256-pixel swatch. Check the finish
+in the player after changing the grid. Positions, indices, vertex colours
+and images stay exact. Omit `surface_bits` to keep full precision.
+
 Only the file size is a budget. The report includes triangles and material
 count, plus two estimates. Decoded bytes count vertex and index data and
 RGBA texture mip chains. GPU bytes count the same geometry with block

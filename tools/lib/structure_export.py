@@ -105,7 +105,16 @@ def geometry(objects, move=(0, 0, 0)):
     return batches
 
 
-def write_glb(path, objects, textures, move=(0, 0, 0), palette=None):
+def surface_values(values, bits):
+    """Snap shading attributes to a binary grid before lossless mesh packing."""
+    if bits is None:
+        return values
+    if type(bits) is not int or not 1 <= bits <= 23:
+        raise ValueError("surface_bits must be a number of fractional bits from 1 to 23")
+    return np.ldexp(np.rint(np.ldexp(values, bits)), -bits)
+
+
+def write_glb(path, objects, textures, move=(0, 0, 0), palette=None, *, surface_bits=None):
     data = bytearray()
     views, accessors, primitives, materials, images = [], [], [], [], []
     gltf = {
@@ -154,7 +163,7 @@ def write_glb(path, objects, textures, move=(0, 0, 0), palette=None):
         rows, index = np.unique(rows, axis=0, return_inverse=True)
         attributes = {
             "POSITION": accessor(rows[:, :3], "VEC3", True),
-            "NORMAL": accessor(rows[:, 3:6], "VEC3"),
+            "NORMAL": accessor(surface_values(rows[:, 3:6], surface_bits), "VEC3"),
         }
         if rows.shape[1] == 11:
             attributes["COLOR_0"] = accessor(rows[:, 8:], "VEC3")
@@ -189,7 +198,7 @@ def write_glb(path, objects, textures, move=(0, 0, 0), palette=None):
                 tile, image = finish
                 pbr["baseColorFactor"] = [1, 1, 1, rgba[3]]
             attributes["TEXCOORD_0"] = accessor(
-                (rows[:, 6:8] / tile).astype("<f4"), "VEC2"
+                surface_values((rows[:, 6:8] / tile).astype("<f4"), surface_bits), "VEC2"
             )
             pbr["baseColorTexture"] = texture(image, "image/jpeg")
         if rgba[3] < 0.99:
