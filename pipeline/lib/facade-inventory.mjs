@@ -2,33 +2,50 @@
 // no per-shop downloads to repair a missing insert or a missing alphabet.
 import { parseGlb } from "./glb-read.mjs";
 
-export function facadeInventory() {
+function components(level, file, bytes) {
+  let json;
+  try {
+    ({ json } = parseGlb(bytes));
+  } catch (error) {
+    throw Error(file + ": " + error.message, { cause: error });
+  }
+  if (json.meshes?.length !== 1) throw Error(file + ": expected a single facade mesh");
+  // The player looks up MaterialN for primitive N. A spare, missing or
+  // reordered slot can give even an unrelated window the wrong geometry.
+  const { primitives } = json.meshes[0];
+  if (!primitives?.length || primitives.length !== json.materials?.length)
+    throw Error(file + ": expected a material per facade primitive");
+  const labels = new Set(), parts = new Set(), letters = new Set();
+  for (const [index, { material }] of primitives.entries()) {
+    if (index !== material) throw Error(file + ": expected material " + index + ", got " + material);
+    const label = json.materials[index]?.name;
+    const [key, role, extra] = typeof label === "string" ? label.split(":") : [];
+    if (!key || !role?.slice(0, -1) || !role.endsWith(String(level)) || extra != null || labels.has(label))
+      throw Error(file + ": invalid or duplicate facade component " + label);
+    labels.add(label);
+    if (!key.startsWith("letter")) {
+      parts.add(key);
+      continue;
+    }
+    const glyph = /^letter(sans|slab|narrow|shared)-(\d+)-(\d+)$/u.exec(key);
+    if (!glyph || +glyph[2] > 0x10ffff || +glyph[3] <= 0) throw Error(file + ": invalid glyph " + key);
+    parts.add("ink-" + role.slice(0, -1));
+    letters.add(glyph[1] + "/" + glyph[2]);
+  }
+  return { file, parts, letters };
+}
+
+export function facadeInventory(previous) {
   const levels = [];
   function read(level, file, bytes) {
-    // Only the first two levels have signs and window displays.
-    if (level > 1) return;
-    let json;
-    try {
-      ({ json } = parseGlb(bytes));
-    } catch (error) {
-      throw Error(file + ": " + error.message, { cause: error });
+    const current = components(level, file, bytes);
+    // Layout, room and paint choices happen at runtime, including for
+    // parts never named in a tile. Check the actual names for glyphs below.
+    if (previous) {
+      const old = components(level, file, previous(file));
+      for (const key of old.parts) if (!current.parts.has(key)) throw Error(file + ": replacement lacks " + key);
     }
-    const parts = new Set(),
-      letters = new Set();
-    if (json.meshes?.length !== 1) throw Error(file + ": expected a single facade mesh");
-    for (const { material } of json.meshes[0].primitives) {
-      const label = json.materials?.[material]?.name;
-      const [key, role] = label?.split(":") ?? [];
-      if (!key || !role?.endsWith(String(level))) throw Error(file + ": invalid facade component " + label);
-      if (!key.startsWith("letter")) {
-        parts.add(key);
-        continue;
-      }
-      const glyph = /^letter(sans|slab|narrow|shared)-(\d+)-(\d+)$/u.exec(key);
-      if (!glyph || +glyph[2] > 0x10ffff || +glyph[3] <= 0) throw Error(file + ": invalid glyph " + key);
-      letters.add(glyph[1] + "/" + glyph[2]);
-    }
-    levels[level] = { file, parts, letters };
+    levels[level] = current;
   }
 
   function check({ key, volumes }) {

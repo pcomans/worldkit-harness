@@ -63,7 +63,7 @@ function writeModels(height, crown_radius_m = 2) {
 }
 
 /** The library's landmarks, in this order. */
-function writeLandmarks(...names) {
+function writeLandmarks(names, farPart = "roofL") {
   const dir = join(ASSETS, "models/structures");
   mkdirSync(dir, { recursive: true });
   const variants = names.map((name) => ({
@@ -81,7 +81,7 @@ function writeLandmarks(...names) {
     lods: [35, 95, 220, 2000].map((until_m, i) => {
       const file = `street-front-${i}.glb`;
       const writer = new GltfWriter({ meshopt: false });
-      const parts = ["stock-bakery0", "stock-pastries", "stock-bakery1", "stock-books", "stock-shop1",
+      const parts = i === 3 ? [farPart] : ["stock-bakery0", "stock-pastries", "stock-bakery1", "stock-books", "stock-shop1",
         ...[...new Set("BunsBooks")].map(ch => `lettershared-${ch.codePointAt(0)}-510`)];
       writer.json.asset.generator = "test kit " + names.length;
       writer.json.materials = parts.map(key => ({ name: key + ":iron" + i }));
@@ -228,7 +228,7 @@ writeFileSync(join(SELECTION, "frame.json"), JSON.stringify({ format: "world-har
 
 test("a finished world is given new tree kinds, sizes and models: file for file the world built with them", { timeout: 900_000 }, async () => {
   writeModels(2);
-  writeLandmarks("old-tower");
+  writeLandmarks(["old-tower"]);
   writeList(BEFORE);
   writeBuilding(33, ring(92, 14, 99, 40), 8, "old-tower");
   writeBuilding(34, TOWER, 9);
@@ -237,7 +237,8 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   const pinned = git(ASSETS, "rev-parse", "HEAD");
   git(PLACES, "worktree", "add", "-q", "--detach", THEN);
   writeModels(3);
-  writeLandmarks("old-tower", "made-up-hall", "made-up-tower");
+  const models = ["old-tower", "made-up-hall", "made-up-tower"];
+  writeLandmarks(models);
   writeList(NOW);
   writeBuilding(30, HALL, 12, "made-up-hall");
   writeBuilding(34, TOWER, 11, "made-up-tower");
@@ -312,6 +313,12 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
 
   // A landmark that stands is drawn as its file is now, and back again.
   const update = (from, name = `refused-${Math.random()}`) => updateWorld({ from, out: join(root, name), root: PLACES, world: git(PLACES, "rev-parse", "HEAD"), assets: ASSETS, harness: HARNESS });
+  // The layout and file names still agree, but a distant roof was renamed.
+  writeLandmarks(models, "otherRoof");
+  commit(PLACES);
+  assert.throws(() => update(out), /street-front-3.glb.*roofL/);
+  writeLandmarks(models);
+  commit(PLACES);
   // Refreshing the shell alone leaves the anchored garden in place.
   const roofOutline = ring(92, 14, 99, 40);
   writeBuilding(33, roofOutline, 8, "made-up-tower");
@@ -335,7 +342,7 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   writeFileSync(join(PLACES, "assets.lock.json"), JSON.stringify(pinOf(ASSETS)));
   commit(PLACES);
   assert.throws(() => update(join(root, "roof-waits")), /w33: a build has to place it .* the model old-tower it stands with changed/);
-  writeLandmarks("old-tower", "made-up-hall", "made-up-tower");
+  writeLandmarks(models);
   writeBuilding(33, roofOutline, 8, "made-up-tower");
   writeBuilding(34, TOWER, 11, "made-up-tower");
   commit(PLACES);

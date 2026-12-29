@@ -1520,11 +1520,8 @@ test("a world and its refresh require complete stock and NFC lettering in both n
         "letterslab-65-650",
         "lettershared-233-470",
         "lettershared-24215-1000",
-      ].map((part) => ({ name: part + ":iron" + level }));
-      // A material with no geometry cannot supply a part.
-      glb.json.meshes.push({
-        primitives: glb.json.materials.flatMap(({ name }, material) => (name === omit ? [] : [{ material }])),
-      });
+      ].map((part) => ({ name: part + ":iron" + level })).filter(({ name }) => name !== omit);
+      glb.json.meshes.push({ primitives: glb.json.materials.map((_, material) => ({ material })) });
       kit.read(level, "kit" + level + ".glb", glb.finish());
     }
     return kit;
@@ -1602,4 +1599,52 @@ test("a wall away from the street has windows from where its neighbours end, and
   const sides = (...walls) => fit({}, [tenant], lot, [faces[0], ...walls]).facade.volumes[0].sides;
   assert.deepEqual(sides(beside(4, 5.5), beside(), beside(9)), [{ edge: 1, foot: 5.5 }, { edge: 2, foot: 0 }]);
   assert.deepEqual(sides(beside(20), { kind: "party", party: [] }, beside(-2)), [{ edge: 3, foot: 0 }]);
+});
+
+test("a replacement facade library must preserve fixed parts and paint at each distance", async () => {
+  const { facadeInventory } = await import("../pipeline/lib/facade-inventory.mjs");
+  const { GltfWriter } = await import("../pipeline/lib/glb-writer.mjs");
+  const kit = (level, names) => {
+    const writer = new GltfWriter({ meshopt: false });
+    writer.json.materials = names.map((part) => ({ name: part + level }));
+    writer.json.meshes.push({ primitives: names.map((_, material) => ({ material })) });
+    return writer.finish();
+  };
+  for (const level of [0, 1, 2, 3]) {
+    const file = "front-" + level + ".glb";
+    const fixed = ["roofL:slate", "plaster:cream", "trim-umber:wood"];
+    const previous = kit(level, fixed);
+    const replace = (names) => facadeInventory(() => previous).read(level, file, kit(level, names));
+    assert.throws(
+      () => replace(["roofL:slate", "oldPlaster:cream", "trim-umber:wood"]),
+      (error) => error.message.includes(file) && error.message.includes("plaster"),
+    );
+    assert.throws(() => replace(fixed.slice(0, 2)), /trim-umber/);
+    assert.doesNotThrow(() => replace([...fixed.toReversed(), "newPart:iron"]));
+  }
+  const previous = kit(0, ["letterslab-65-530:gold"]);
+  const replace = (letter) => facadeInventory(() => previous).read(0, "front-0.glb", kit(0, [letter]));
+  assert.throws(() => replace("letterslab-65-530:chalk"), /ink-gold/);
+  assert.doesNotThrow(() => replace("letterslab-66-470:gold"));
+});
+
+test("the player pairs each facade primitive with its material in file order", async () => {
+  const { facadeInventory } = await import("../pipeline/lib/facade-inventory.mjs");
+  const { GltfWriter } = await import("../pipeline/lib/glb-writer.mjs");
+  const read = (names, slots) => {
+    const writer = new GltfWriter({ meshopt: false });
+    writer.json.materials = names.map(name => ({ name }));
+    writer.json.meshes.push({ primitives: slots.map(material => ({ material })) });
+    facadeInventory().read(2, "distant.glb", writer.finish());
+  };
+  const pair = ["roof:slate2", "frame:wood2"];
+  // A material with no geometry cannot supply a part.
+  assert.throws(() => read(pair, [0]), /distant.glb.*material/);
+  assert.throws(() => read(pair, [1, 0]), /distant.glb.*material/);
+  assert.throws(() => read(pair, [0, 0]), /distant.glb.*material/);
+  assert.throws(() => read([pair[0], pair[0]], [0, 1]), /distant.glb.*roof/);
+  assert.throws(() => read(["roof:slate2:0"], [0]), /distant.glb.*roof/);
+  assert.throws(() => read(["roof:slate1"], [0]), /distant.glb.*roof/);
+  assert.throws(() => read([], []), /distant.glb.*material/);
+  assert.doesNotThrow(() => read(pair, [0, 1]));
 });

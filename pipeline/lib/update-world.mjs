@@ -294,7 +294,7 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
     }
   }
   const looks = objectLooks(place, projection, join(out, "assets/trees"));
-  const kit = facadeInventory();
+  const kit = facadeInventory((file) => readFileSync(join(from, "assets/models/structures", file)));
   const structures = readStructures(join(out, "assets"), kit);
   const before = json(join(from, "tiles", OBJECT_LIBRARY_FILE));
   const { library: after, kept } = updatedLibrary(before, JSON.parse(JSON.stringify(objectLibrary(looks.treeModels, structures, solids))));

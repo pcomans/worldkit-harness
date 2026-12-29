@@ -141,6 +141,10 @@ uses the spelling supplied by the map. The [inventory check](../pipeline/lib/fac
 checks both close levels for the requested goods and the glyphs of both
 names in the chosen typeface or the common character set. A missing
 part stops a build or asset refresh with the building key and file.
+At all four distances the material slots must match the primitive order.
+A refresh must keep each level’s component keys and ink colors, including
+pieces the player chooses without naming them in a tile. The set of glyphs
+may change as long as every displayed name can still be typeset.
 
 The Blender [packer](../tools/lib/pack-structure.mjs) groups compatible
 vertex and index arrays into shared meshopt views. Material slots remain
