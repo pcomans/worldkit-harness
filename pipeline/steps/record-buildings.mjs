@@ -2,6 +2,15 @@ import { pierUnder } from "../lib/pier-decks.mjs";
 import { polysOf } from "../lib/building-parts.mjs";
 import { centroid } from "../lib/geometry.mjs";
 
+// A simple, uncut mass. The runtime fitter can use this same record as
+// soon as the roof decision is known, before generating a static look.
+export function plainRecord(key, drawn, box) {
+  return {
+    source_key: key, footprint: drawn, base_elevation_m: box.base_elevation_m,
+    height_m: box.height_m, polys: polysOf({ drawn }), ...(box.raised ? { raised: true } : {}),
+  };
+}
+
 /** The record of every building the build draws from the map, by the quarter
  * holding its footprint's centroid: what every level's boxes are made from. */
 export function recordBuildings({
@@ -30,7 +39,7 @@ export function recordBuildings({
     const banded = bandsOf.get(feature.source_key) ?? lookBandsOf.get(feature.source_key);
     if (drawn.length === 0 || (banded ? !banded.bands.length : raisedOf.get(feature.source_key)?.drawable === false)) continue;
     const [x, y] = centroid(footprint);
-    const painted = file ? { look: true, surfaces: file.surfaces } : {};
+    const painted = file && !file.runtime ? { look: true, surfaces: file.surfaces } : {};
     const pier = pierUnder(footprint, piers.decks);
     const record = () => {
       const box = boxOf.get(feature.source_key);
@@ -46,7 +55,7 @@ export function recordBuildings({
       const changed = drawn !== footprint;
       const shapes = openingsOf.get(feature.source_key);
       const roof = file ? file.gable : roofOf(feature, footprint, { changed, openings: !!shapes, box });
-      return { pier, source_key: feature.source_key, footprint: drawn, base_elevation_m: box.base_elevation_m, height_m: box.height_m, polys: polysOf({ drawn }), ...(box.raised ? { raised: true } : {}),
+      return { pier, ...plainRecord(feature.source_key, drawn, box),
         ...(shapes ? { near: shapes } : {}), ...(roof ? { roof } : {}), ...painted };
     };
     const quarter = ownerAt(x, y);

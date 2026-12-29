@@ -5,7 +5,7 @@ import { intersect } from "./booleans.mjs";
 import { bounds, boundsOverlap } from "./geometry.mjs";
 import { KIND_INDEX, OBJECT_KINDS } from "./object-kinds.mjs";
 import { FLAGS } from "./street-objects.mjs";
-import { STRUCTURE, isLandmark } from "./structure-models.mjs";
+import { STRUCTURE, isStructure } from "./structure-models.mjs";
 import { round3 } from "./util.mjs";
 
 const materials = { lawn: "area_grass", garden: "area_wood", scrub: "area_scrub", paved: "area_paved" };
@@ -32,7 +32,7 @@ export function worldLandscape(key, surfaces, world, base, heading) {
 export function resolveAsset(ref, structures, trees) {
   const { kind, variant, id, model = 0, scale = 1, at, heading_deg } = ref;
   const catalogue = kind === "structure" ? STRUCTURE : OBJECT_KINDS[KIND_INDEX.get(kind)];
-  const variants = kind === "structure" ? structures.filter((v) => !isLandmark(v)) : catalogue?.model && catalogue.variants;
+  const variants = kind === "structure" ? structures.filter(isStructure) : catalogue?.model && catalogue.variants;
   const index = variants ? variants.findIndex((v) => v.name === variant) : -1;
   if (index < 0) throw Error(`${id}: no ${kind} asset named ${variant}`);
   if (kind === "tree" && !trees.get(variant)?.[model]) throw Error(`${id}: no tree model ${variant}/${model}`);

@@ -814,46 +814,9 @@ function generateFacade(look, massing, options) {
   return out;
 }
 
-// `noFrames`: why the building goes without window frames, or null.
-function drawFacade(look, massing, { palette = PALETTE, frame = null, gable = null, groundAt = null, noFrames = null }) {
-  const key = look.key.map_id;
-  const fail = (message) => {
-    throw new Error(`${key}: ${message}`);
-  };
-  const markOf = (value, what) => {
-    const match = /^([a-z]+): \S/u.exec(typeof value === "string" ? value : "");
-    if (!match || !MARKS.includes(match[1])) fail(`the massing's ${what} is not an evidence mark ("<mark>: <note>"): ${JSON.stringify(value)}`);
-    return value;
-  };
-  if (massing.drawn !== undefined) fail("the massing's drawn is retired (pre-alpha): the generator reads the map's ring as the build reads it");
-  for (const field of ["map_id", "snapshot", "outline", "base", "height", "levels", "members", "stands_on", "neighbours", "streets"]) if (!(field in massing)) fail(`the massing has no ${field} (docs/LOOKS.md)`);
-  if (massing.map_id !== key) fail(`the look is for ${key}, the massing is ${massing.map_id}`);
-  if (!Array.isArray(massing.members)) fail("the massing's members is not a list");
-  if ((massing.courtyards?.length || look.fit.courtyards?.length) && (gable || massing.members.length)) fail("a courtyard requires a flat roof without building parts");
-  if (gable && massing.members.length > 0) fail("a gable requires a single outline");
-  if (massing.members.length > 0) return partsFacade(look, massing, { palette, groundAt, noFrames });
-  const bottom = massing.bottom_m ?? 0;
-  const peak = massing.height?.m;
-  if (!(Number.isFinite(peak) && peak > 0)) fail(`the massing's height ${JSON.stringify(massing.height)} is not a positive number of metres`);
-  // The cap includes a strip of wall for mesh closure. It still counts
-  // toward the measured height available for the map's levels.
-  const eave = gable ? peak - gable.rise_m : peak;
-  const H = gable ? r4(eave - GABLE_SEAT_M) : peak;
-  if (!(Number.isFinite(bottom) && bottom >= 0 && bottom < H)) fail(`the massing's bottom ${bottom} m is not from 0 up to its height ${H} m`);
-  markOf(massing.height.ev, "height mark");
-  if (!Number.isFinite(massing.base?.elevation_m)) fail("the massing's base elevation is not a number");
-  markOf(massing.base.ev, "base mark");
-  if (massing.levels !== null && !(Number.isInteger(massing.levels) && massing.levels > 0)) fail(`the massing's levels ${massing.levels} is not a whole number of storeys or null`);
-
-  const fit = fitCheck({ key: look.key, fit: { ...look.fit, members: [] } }, { map_id: massing.map_id, snapshot: massing.snapshot, outline: massing.outline, courtyards: massing.courtyards, members: [], stands_on: massing.stands_on });
-  if (!fit.fits) fail(`the look does not fit the map's outline: ${fit.failures.join("; ")}`);
-  const plan = fit.outline;
-  if (signedRingArea(plan) <= 0) fail("the look's fit record runs clockwise: record it counter-clockwise (fitRecord)");
-  // The building's frame (e0's start, u along e0): its own, or, for a piece
-  // of a building in parts, the building's, given by partsFacade, so every
-  // piece is made in one frame and nothing is carried between frames.
-  const { origin, u, v, toFrame } = frame ?? buildingFrame(plan);
-  const P = plan.map(toFrame);
+// Share the wall and street measurement with the modular kit. Its
+// input can be a mapped setback, a cut passage or the outer shell.
+function wallSurvey(massing, fit, P, toFrame, bottom, H, fail) {
   const n = P.length;
   const T = P.map((p, k) => unit(sub(P[(k + 1) % n], p)));
   const L = P.map((p, k) => Math.hypot(...sub(P[(k + 1) % n], p)));
@@ -863,70 +826,6 @@ function drawFacade(look, massing, { palette = PALETTE, frame = null, gable = nu
   const S0 = [];
   L.reduce((s, l, k) => ((S0[k] = s), s + l), 0);
   const perimeter = L.reduce((a, b) => a + b, 0);
-  const along = (p) => {
-    let best = [Infinity, 0];
-    for (let k = 0; k < n; k += 1) {
-      const t = Math.max(0, Math.min(L[k], dot(sub(p, P[k]), T[k])));
-      const d = Math.hypot(...sub(p, add(P[k], mul(T[k], t))));
-      if (d < best[0]) best = [d, S0[k] + t];
-    }
-    return best[1];
-  };
-  // A perimeter position (any real) to [edge, metres along it].
-  const onEdge = (pos) => {
-    const s = ((pos % perimeter) + perimeter) % perimeter;
-    for (let k = n - 1; k >= 0; k -= 1) if (s >= S0[k] - 1e-9) return [k, Math.max(0, s - S0[k])];
-    return [0, s];
-  };
-  const seenBy = `seen: look ${look.written.model} ${look.written.date}`;
-  const ruleBy = look.seen_faces.length ? "guess: dressed by rule from the seen faces" : "guess: dressed by rule with no faces seen";
-  // A seen answer's evidence, per field, from the reader's provenance (one
-  // place): asked again from a photo, inferred by a migration from the
-  // look's own text, else seen by the look's model (carried, or never
-  // migrated). A field the rule dressed takes the rule's line (ruled).
-  const seenOf = (param, zone, field = "pick") => {
-    const p = look.provenance.find((x) => x.part === look.part.id && x.param === param && x.zone === zone && x.field === field);
-    if (p?.mark === "asked") return `seen: asked ${p.asked.model} ${p.asked.date} (${p.from})`;
-    if (p?.mark === "inferred") return `inferred: ${p.from} of look ${look.written.model} ${look.written.date}, by ${p.by}`;
-    // Aerial evidence can establish the roof without a visible facade.
-    // The roofline pick describes the top of the wall, not the roof plane.
-    if (!look.seen_faces.length && !["roof_material", "roof_colour", "roof_shape", "ridge_axis", "rooftop_features"].includes(param)) return ruleBy;
-    return seenBy;
-  };
-  const marks = {};
-  const mark = (name, value, ev) => {
-    marks[name] = { value: r4(value), ev };
-    return value;
-  };
-  const listed = [];
-  mark("height_m", peak, massing.height.ev);
-  if (gable) mark("gable_seat_m", GABLE_SEAT_M, "guess: top wall included in the roof cap to keep the solid closed at its lowest eave");
-  mark("base_elevation_m", massing.base.elevation_m, massing.base.ev);
-  mark("run_turn_deg", RUN_TURN_DEG, "guess: edges turning less than this make one face (design section 3)");
-  mark("party_m", PARTY_M, "guess: a neighbour's wall this close is a party wall (design section 3)");
-  mark("party_deg", PARTY_DEG, "guess: a party wall's walls run within this of parallel (design section 3)");
-  mark("party_min_m", PARTY_MIN_M, "guess: a party wall is at least this long (design section 3)");
-  mark("street_m", STREET_M, "guess: a street centre line this near faces the run (design section 3)");
-  mark("levels_storey_range_m", LEVELS_STOREY_M[1] - LEVELS_STOREY_M[0], `guess: a storey from the map's levels is used between ${LEVELS_STOREY_M[0]} and ${LEVELS_STOREY_M[1]} m`);
-  mark("closed_inset_m", CLOSED_INSET_M, "guess: the core's inset behind a plain wall");
-  const ruled = {};
-  try {
-    look = byRule(look, palette, listed, ruled);
-  } catch (error) {
-    fail(error.message);
-  }
-  const honoured = [];
-  const notDrawn = [...look.not_drawn];
-  const picks = look.picks;
-  const first = (id) => picks[id][0];
-  const special = (value) => value === "cannot_tell";
-  const why = (param) => `the photos do not show it: ${INSTEAD[param] ?? "nothing is drawn"}`;
-  const say = (param, value, drawn, reason, zone = null) => {
-    const at = zone ? { param, zone, value } : { param, value };
-    if (drawn && !special(value)) honoured.push({ ...at, ev: ruled[zone ? `${param}.${zone}` : param] ?? seenOf(param, zone) });
-    else notDrawn.push({ ...at, reason: special(value) ? why(param, value, zone) : reason });
-  };
-
   // ---- runs, neighbours, party walls, street faces ----
   const runOf = new Array(n).fill(-1);
   const runs = [];
@@ -1027,7 +926,7 @@ function drawFacade(look, massing, { palette = PALETTE, frame = null, gable = nu
   const streetSegIds = massing.streets.flatMap((st) => st.line.slice(1).map(() => st.id));
   // Which runs face a street (and the streets each faces) with these
   // neighbours' outlines able to hide it.
-  const streetRuns = (outlineSegs) => {
+  const streetRuns = (outlineSegs, reach = STREET_M) => {
     const ids = runs.map(() => new Set());
     const run = runs.map((edges, r) => {
       let faced = 0;
@@ -1041,7 +940,7 @@ function drawFacade(look, massing, { palette = PALETTE, frame = null, gable = nu
           const street = hit(p, out, streetSegs);
           const other = Math.min(hit(p, out, outlineSegs), hit(p, out, own));
           total += L[k] / count;
-          if (street <= STREET_M && street < other) {
+          if (street <= reach && street < other) {
             faced += L[k] / count;
             ids[r].add(streetSegIds[streetSegs.findIndex((seg) => hit(p, out, [seg]) === street)]);
           }
@@ -1058,6 +957,137 @@ function drawFacade(look, massing, { palette = PALETTE, frame = null, gable = nu
   // building at every height of this one it stands beside (a lot-line wall
   // above a lower neighbour keeps the side_walls pick).
   const hidingAt = (z0, z1) => neighbourWalls.filter((nb) => (nb.sibling ? besideOver(z0, z1)(nb) : beside(nb))).flatMap((nb) => segs(nb.ring));
+  return { n, T, L, N, turn, sharp, S0, perimeter, runOf, runs, cyclic, runLength, courts, neighbours, beside, party, partyShare, partyAt, streetRuns, hidingAt };
+}
+
+export function streetFaces(massing, bottom, top, reach) {
+  const { toFrame } = buildingFrame(massing.outline);
+  const P = massing.outline.map(toFrame);
+  const { party, streetRuns, hidingAt, runOf } = wallSurvey(massing, massing, P, toFrame, bottom, top, (detail) => {
+    throw Error(massing.map_id + ": " + detail);
+  });
+  const barriers = hidingAt(bottom,top);
+  // A deck can wrap around a slip. A walkway across the water on
+  // the same pier is still beyond the first edge of the deck.
+  for (const ring of massing.deck?.flat() ?? []) {
+    const points = ring.map(toFrame);
+    points.forEach((p, i) => barriers.push([p, points[(i + 1) % points.length]]));
+  }
+  const { run, ids } = streetRuns(barriers, reach);
+  return P.map((_, k) => {
+    const r=runOf[k];
+    // Retain short exposed sections of otherwise shared walls. An
+    // unobstructed ray to the street must have observed this run.
+    const visible=run[r] || (party[k].length>0 && ids[r].size>0);
+    return {kind:visible?"street":"side",party:party[k],streets:visible?[...ids[r]].sort():[]};
+  });
+}
+
+// `noFrames`: why the building goes without window frames, or null.
+function drawFacade(look, massing, { palette = PALETTE, frame = null, gable = null, groundAt = null, noFrames = null }) {
+  const key = look.key.map_id;
+  const fail = (message) => {
+    throw new Error(`${key}: ${message}`);
+  };
+  const markOf = (value, what) => {
+    const match = /^([a-z]+): \S/u.exec(typeof value === "string" ? value : "");
+    if (!match || !MARKS.includes(match[1])) fail(`the massing's ${what} is not an evidence mark ("<mark>: <note>"): ${JSON.stringify(value)}`);
+    return value;
+  };
+  if (massing.drawn !== undefined) fail("the massing's drawn is retired (pre-alpha): the generator reads the map's ring as the build reads it");
+  for (const field of ["map_id", "snapshot", "outline", "base", "height", "levels", "members", "stands_on", "neighbours", "streets"]) if (!(field in massing)) fail(`the massing has no ${field} (docs/LOOKS.md)`);
+  if (massing.map_id !== key) fail(`the look is for ${key}, the massing is ${massing.map_id}`);
+  if (!Array.isArray(massing.members)) fail("the massing's members is not a list");
+  if ((massing.courtyards?.length || look.fit.courtyards?.length) && (gable || massing.members.length)) fail("a courtyard requires a flat roof without building parts");
+  if (gable && massing.members.length > 0) fail("a gable requires a single outline");
+  if (massing.members.length > 0) return partsFacade(look, massing, { palette, groundAt, noFrames });
+  const bottom = massing.bottom_m ?? 0;
+  const peak = massing.height?.m;
+  if (!(Number.isFinite(peak) && peak > 0)) fail(`the massing's height ${JSON.stringify(massing.height)} is not a positive number of metres`);
+  // The cap includes a strip of wall for mesh closure. It still counts
+  // toward the measured height available for the map's levels.
+  const eave = gable ? peak - gable.rise_m : peak;
+  const H = gable ? r4(eave - GABLE_SEAT_M) : peak;
+  if (!(Number.isFinite(bottom) && bottom >= 0 && bottom < H)) fail(`the massing's bottom ${bottom} m is not from 0 up to its height ${H} m`);
+  markOf(massing.height.ev, "height mark");
+  if (!Number.isFinite(massing.base?.elevation_m)) fail("the massing's base elevation is not a number");
+  markOf(massing.base.ev, "base mark");
+  if (massing.levels !== null && !(Number.isInteger(massing.levels) && massing.levels > 0)) fail(`the massing's levels ${massing.levels} is not a whole number of storeys or null`);
+
+  const fit = fitCheck({ key: look.key, fit: { ...look.fit, members: [] } }, { map_id: massing.map_id, snapshot: massing.snapshot, outline: massing.outline, courtyards: massing.courtyards, members: [], stands_on: massing.stands_on });
+  if (!fit.fits) fail(`the look does not fit the map's outline: ${fit.failures.join("; ")}`);
+  const plan = fit.outline;
+  if (signedRingArea(plan) <= 0) fail("the look's fit record runs clockwise: record it counter-clockwise (fitRecord)");
+  // The building's frame (e0's start, u along e0): its own, or, for a piece
+  // of a building in parts, the building's, given by partsFacade, so every
+  // piece is made in one frame and nothing is carried between frames.
+  const { origin, u, v, toFrame } = frame ?? buildingFrame(plan);
+  const P = plan.map(toFrame);
+  const { n, T, L, N, turn, sharp, S0, perimeter, runOf, runs, cyclic, runLength, courts, neighbours, beside, party, partyShare, partyAt, streetRuns, hidingAt } = wallSurvey(massing, fit, P, toFrame, bottom, H, fail);
+  const along = (p) => {
+    let best = [Infinity, 0];
+    for (let k = 0; k < n; k += 1) {
+      const t = Math.max(0, Math.min(L[k], dot(sub(p, P[k]), T[k])));
+      const d = Math.hypot(...sub(p, add(P[k], mul(T[k], t))));
+      if (d < best[0]) best = [d, S0[k] + t];
+    }
+    return best[1];
+  };
+  // A perimeter position (any real) to [edge, metres along it].
+  const onEdge = (pos) => {
+    const s = ((pos % perimeter) + perimeter) % perimeter;
+    for (let k = n - 1; k >= 0; k -= 1) if (s >= S0[k] - 1e-9) return [k, Math.max(0, s - S0[k])];
+    return [0, s];
+  };
+  const seenBy = `seen: look ${look.written.model} ${look.written.date}`;
+  const ruleBy = look.seen_faces.length ? "guess: dressed by rule from the seen faces" : "guess: dressed by rule with no faces seen";
+  // A seen answer's evidence, per field, from the reader's provenance (one
+  // place): asked again from a photo, inferred by a migration from the
+  // look's own text, else seen by the look's model (carried, or never
+  // migrated). A field the rule dressed takes the rule's line (ruled).
+  const seenOf = (param, zone, field = "pick") => {
+    const p = look.provenance.find((x) => x.part === look.part.id && x.param === param && x.zone === zone && x.field === field);
+    if (p?.mark === "asked") return `seen: asked ${p.asked.model} ${p.asked.date} (${p.from})`;
+    if (p?.mark === "inferred") return `inferred: ${p.from} of look ${look.written.model} ${look.written.date}, by ${p.by}`;
+    // Aerial evidence can establish the roof without a visible facade.
+    // The roofline pick describes the top of the wall, not the roof plane.
+    if (!look.seen_faces.length && !["roof_material", "roof_colour", "roof_shape", "ridge_axis", "rooftop_features"].includes(param)) return ruleBy;
+    return seenBy;
+  };
+  const marks = {};
+  const mark = (name, value, ev) => {
+    marks[name] = { value: r4(value), ev };
+    return value;
+  };
+  const listed = [];
+  mark("height_m", peak, massing.height.ev);
+  if (gable) mark("gable_seat_m", GABLE_SEAT_M, "guess: top wall included in the roof cap to keep the solid closed at its lowest eave");
+  mark("base_elevation_m", massing.base.elevation_m, massing.base.ev);
+  mark("run_turn_deg", RUN_TURN_DEG, "guess: edges turning less than this make one face (design section 3)");
+  mark("party_m", PARTY_M, "guess: a neighbour's wall this close is a party wall (design section 3)");
+  mark("party_deg", PARTY_DEG, "guess: a party wall's walls run within this of parallel (design section 3)");
+  mark("party_min_m", PARTY_MIN_M, "guess: a party wall is at least this long (design section 3)");
+  mark("street_m", STREET_M, "guess: a street centre line this near faces the run (design section 3)");
+  mark("levels_storey_range_m", LEVELS_STOREY_M[1] - LEVELS_STOREY_M[0], `guess: a storey from the map's levels is used between ${LEVELS_STOREY_M[0]} and ${LEVELS_STOREY_M[1]} m`);
+  mark("closed_inset_m", CLOSED_INSET_M, "guess: the core's inset behind a plain wall");
+  const ruled = {};
+  try {
+    look = byRule(look, palette, listed, ruled);
+  } catch (error) {
+    fail(error.message);
+  }
+  const honoured = [];
+  const notDrawn = [...look.not_drawn];
+  const picks = look.picks;
+  const first = (id) => picks[id][0];
+  const special = (value) => value === "cannot_tell";
+  const why = (param) => `the photos do not show it: ${INSTEAD[param] ?? "nothing is drawn"}`;
+  const say = (param, value, drawn, reason, zone = null) => {
+    const at = zone ? { param, zone, value } : { param, value };
+    if (drawn && !special(value)) honoured.push({ ...at, ev: ruled[zone ? `${param}.${zone}` : param] ?? seenOf(param, zone) });
+    else notDrawn.push({ ...at, reason: special(value) ? why(param, value, zone) : reason });
+  };
+
   const seen = new Set(look.seen_faces);
 
   // ---- storeys and zones ----

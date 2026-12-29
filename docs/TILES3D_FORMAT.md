@@ -1,4 +1,4 @@
-# 3D Tiles format, version 12: the world tree and its tiles
+# 3D Tiles format, version 13: the world tree and its tiles
 
 The build (`pipeline/build-slice.mjs`) writes the world as one OGC 3D Tiles
 1.1 tileset: a `tileset.json`, subtree files and one GLB (glTF 2.0 binary)
@@ -9,6 +9,11 @@ the [player](../player/README.md) reads it (`player/src/tile.rs`,
 open it. This document is the contract between the writer
 (`pipeline/lib/tiles3d-write.mjs`) and every reader: everything a reader must
 handle is here, and nothing else occurs in the files.
+
+**Changes from version 12.** An inferred building can place one shared
+Blender kit. Its tile supplies the dimensions, architecture, tenant and
+ornament. A player that treated the file as a finished model would draw
+every part at the same location. This version refuses version 12.
 
 **Changes from version 11** (2026-12-27, so that phones can load every
 landmark up close). The GLBs of [structures](STRUCTURE_MODELS.md) and
@@ -243,7 +248,7 @@ and layer. Keep the skirt bottom as the tile's lowest point.
 
 | Property | Type | Meaning |
 |---|---|---|
-| `format_version` | UINT16 | 12. Refuse another. |
+| `format_version` | UINT16 | 13. Refuse another. |
 | `water_level_m` | FLOAT64 | Optional: the water's height. Absent: no water is drawn (the place says `"none"`, PLACE.md). Present, it must be a number. |
 | `level_vertical_tolerance_m` | FLOAT64[5] | T0 to T4: how far a tile's land may lie off the survey (the build's meshing tolerance; not the selection's error). |
 | `level_skirt_m` | FLOAT64[5] | T0 to T4: the skirts' depth baked in the tiles. |
@@ -413,7 +418,7 @@ collision, material indices or tiles without lights.
 A GLB may carry `asset.extras.objects`: when present, a nonempty
 array of the street objects whose anchor is in the tile's quarter, at the
 levels their kind shows (docs/CHUNK_FORMAT.md, Street objects): T0 and T1,
-a [landmark](STRUCTURE_MODELS.md#landmarks) at every level. Each entry
+a [landmark](STRUCTURE_MODELS.md#landmarks) or runtime facade at every level. Each ordinary entry
 has exactly `kind`, `variant` and `model` (whole numbers: the kind's index
 in the kind table, the variant's index and, for a tree, its model's index
 among the variant's in `library.json`; 0 for the harness's own models),
@@ -430,6 +435,82 @@ the tile's frame) and places it at `at`; at level 0 it gives it the
 library's collision shape at that scale. The writer refuses an entry with
 other keys, a number not whole, a heading over 65535 or a
 scale not positive, naming the tile and the entry.
+
+Only the `facade` kind requires one more key, `facade`. The quarter
+containing the building centre owns the entire building. Every level
+carries the same configuration. Its anchor is the midpoint of the longest
+usable street edge at the building base. Local +X follows that edge
+counterclockwise, +Y points up and -Z into the lot. The finest tile
+collides with each extruded volume. Courtyards and passages stay open.
+
+The library's `street-front` variant declares `config.family = "facade"`
+and `config.layout = 8`. Rebuild the tiles and use the matching player.
+Layout 8 requires the exposed wall heights in `sides` and adds shared
+interiors, furniture and screened venue entrances to the kit. The player
+fits a room behind several panes when the outline and grade permit one.
+The same display keys serve shallower wells. No room or furniture
+transforms are written into a tile.
+Both close libraries must contain all the letters
+and merchandise their tenants use. The builder and the updater check this
+against the packed Blender parts. With the same layout, four filenames
+and distance limits, the updater can refresh the kit for every instance
+without rebuilding tiles.
+
+- `key` is the mapped way or relation. A landmark update removes the
+  whole object and its collision by this key.
+- `volumes` holds up to 128 solids in this same frame, including
+  setbacks and the parts above passages. `bottom` and `top` measure
+  heights from the anchor in metres. The lower edge can extend below
+  the sidewalk. The entire building has at most 2,048 vertices.
+- Each volume's `outline` is an array of local [X, depth] pairs in metres. The first
+  loop runs counterclockwise. Each index in `holes` starts a clockwise
+  courtyard. Each loop closes implicitly. `roof` holds triples of vertex
+  indices in counterclockwise order. The player fits two shared Blender
+  half-triangles to each triangle.
+- Building `floors` is an integer from 1 through 128. `style`
+  is `victorian`, `edwardian`, `modern`, `commercial`, `deco`, `classical` or `timber`. A mapped
+  `finish` selects `brick`, `plaster`, `chalk` (siding) or `slate`.
+  Otherwise `auto` picks from the style. Building `seed` is an unsigned
+  16-bit choice. A second unsigned 16-bit seed, `block`, groups the
+  shop paint and awnings of neighboring buildings. `cuteness` runs
+  independently from 0 to 1.
+- Each volume lists `windows`, the outer edge indices eligible for
+  upper-floor joinery, and `sides`, the other outer walls that rise at
+  least a storey above what stands beside them. Each side has its `edge`
+  and a `foot`, the height above the anchor from which it is free: the
+  roof of its highest neighbour, or 0. A volume's `fronts` are ordered by outer
+  `edge` index, a subset of these edges. Each contains `start`
+  and `end` distances along that edge and a `grade` array of relative
+  ground heights at evenly spaced samples over the **whole** edge,
+  including both ends. `depth` is the available recess, 1.35 for a
+  full display, 0.48 for a shallow one or 0.26 at a tight turn.
+  All distances are in metres.
+- A front's optional `gallery` is a pair of offsets in metres along the
+  edge. The interval lies within the front, spans at least 2 m and follows
+  the longest continuous stretch of an adjacent mapped first-floor walk.
+  The rail is part of the building. It adds no traversable surface.
+- Each front's `shops` are ordered from left to right as seen from the
+  street. Each has a `tenant` and extends from the previous boundary to
+  its own `end`. Any remaining span serves the front's `suites` through a
+  shared entrance. If both lists are empty, `display` can point to a
+  nearby shop in the same volume by its [front index, shop index] pair.
+  Only the owner carries the tenant. A front with none of these is
+  residential.
+- Each suite has a `tenant` and a `level` in map storeys. Zero means a
+  shared street entrance, negative values are below ground and null means
+  an indoor location without a known level. The directory can list an
+  occupant even when no upper window fits at the indicated level.
+- Each tenant has its mapped `name` (or the empty string), an optional
+  `secondary` label in another script, an independent unsigned 16-bit
+  `seed`, a `family` for signs and finishes, and a `stock` list of shared
+  displays, primary display first. Both labels retain the original spelling.
+  NFC applies only during glyph lookup. See [businesses.mjs](../pipeline/lib/businesses.mjs).
+
+The four files of `street-front` are component libraries. Each material
+names its component, a colon, a paint and the original distance level.
+A letter component encodes its typeface, Unicode scalar and advance in
+thousandths of an em. The player shares mesh and material handles by
+file and component. The indoor displays sit behind glass.
 
 ### Materials
 

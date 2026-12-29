@@ -215,3 +215,11 @@ test("an area can select its own named terrain survey", () => {
   check("East_2021");
   assert.throws(() => check("../other"), /terrain_survey/u);
 });
+
+test("building cuteness is optional and uses the closed unit interval", () => {
+  const place = syntheticPlace(temporaryDir());
+  for (const n of [0, 0.55, 1]) validatePlace({ ...place, building_cuteness: n });
+  for (const n of [null, "0.1", false, NaN, -0.01, 1.01]) {
+    assert.throws(() => validatePlace({ ...place, building_cuteness: n }), /building_cuteness.*0.*1/u);
+  }
+});

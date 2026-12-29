@@ -41,6 +41,8 @@ pub struct Surface {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StreetObject {
+    #[serde(default)]
+    pub facade: Option<crate::facade::Facade>,
     pub kind: usize,
     pub variant: usize,
     pub model: usize,
@@ -338,6 +340,19 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
                 colliders.extend(glb.collider(glb.item("nodes", &geometry["node"])?, geometry["convexHull"] == true)?);
             }
         }
+        let objects: Vec<StreetObject> = if extras["objects"].is_null() {
+            vec![]
+        } else {
+            serde_json::from_value(extras["objects"].clone())?
+        };
+        for object in &objects {
+            if let Some(facade) = &object.facade {
+                if object.variant != 0 || object.model != 0 || object.scale != 1. || object.heading > 65535 {
+                    return Err(format!("tile {id:?}: invalid facade placement").into());
+                }
+                facade.validate()?;
+            }
+        }
         Ok(Unpacked {
             id,
             parts,
@@ -348,11 +363,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
             shore,
             colliders,
             fixtures: fixtures(extras, id)?,
-            objects: if extras["objects"].is_null() {
-                vec![]
-            } else {
-                serde_json::from_value(extras["objects"].clone())?
-            },
+            objects,
         })
     }
 }

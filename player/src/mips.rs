@@ -26,34 +26,74 @@ pub fn halved(fingers: bool, width: u32, levels: u32) -> bool {
 /// Reads as `from` does, and prepares models on the way.
 pub struct Prepared {
     from: Box<dyn ErasedAssetReader>,
-    pictures: bool,
+    source: Source,
+}
+
+#[derive(PartialEq)]
+enum Source {
+    Own,
+    World,
+    Streets,
 }
 
 impl Prepared {
     pub fn models(from: Box<dyn ErasedAssetReader>) -> Self {
-        Self { from, pictures: false }
+        Self {
+            from,
+            source: Source::Own,
+        }
+    }
+
+    pub fn world(from: Box<dyn ErasedAssetReader>) -> Self {
+        Self {
+            from,
+            source: Source::World,
+        }
     }
 
     /// Prepares WebP pictures too. They come out as KTX2, which their loader must be told.
     pub fn models_and_pictures(from: Box<dyn ErasedAssetReader>) -> Self {
-        Self { from, pictures: true }
+        Self {
+            from,
+            source: Source::Streets,
+        }
     }
 }
 
 impl AssetReader for Prepared {
     async fn read<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
         let kind = path.extension().and_then(|e| e.to_str());
-        if kind != Some("glb") && !(self.pictures && kind == Some("webp")) {
+        if kind != Some("glb") && !(self.source == Source::Streets && kind == Some("webp")) {
             return self.from.read(path).await;
         }
-        // When the cover lifts all tree species become eligible together. Bound the entire
-        // fetch-to-prepare interval, before any input is copied into the page's WASM heap.
-        // Keep pictures independent: the ground may need them before models can start.
+        // "facades" selects a queue position, never a different object in the store.
+        let (path, facade) = match (self.source == Source::World, path.strip_prefix("facades")) {
+            (true, Ok(file)) => (file, true),
+            _ => (path, false),
+        };
         #[cfg(target_arch = "wasm32")]
-        let _slot = if fingers() {
-            static MODELS: async_lock::Semaphore = async_lock::Semaphore::new(3);
-            static PICTURES: async_lock::Semaphore = async_lock::Semaphore::new(4);
-            Some(if kind == Some("glb") { &MODELS } else { &PICTURES }.acquire().await)
+        if self.source == Source::World && !facade {
+            // Trees can wait for the opening street. Don't reserve model slots while waiting.
+            crate::pace::shown().await;
+        }
+
+        // When the cover lifts all tree species become eligible together. Bound the
+        // fetch-to-prepare interval on desktop too, before hundreds of MB of input can
+        // accumulate behind the workers. Phones share those slots with the opening
+        // models and have a separate limit for the pictures needed by the ground.
+        #[cfg(target_arch = "wasm32")]
+        let _slot = if fingers() || (self.source == Source::World && !facade) {
+            Some(if kind == Some("glb") {
+                static MODELS: async_lock::Semaphore = async_lock::Semaphore::new(3);
+                static ORDINARY: async_lock::Mutex<()> = async_lock::Mutex::new(());
+                // Let just one ordinary request queue for a slot ahead of a facade.
+                // Drop the turn as soon as we have the slot so all three run in parallel.
+                let _turn = if facade { None } else { Some(ORDINARY.lock().await) };
+                MODELS.acquire().await
+            } else {
+                static PICTURES: async_lock::Semaphore = async_lock::Semaphore::new(4);
+                PICTURES.acquire().await
+            })
         } else {
             None
         };
@@ -66,7 +106,7 @@ impl AssetReader for Prepared {
         } else if kind == Some("webp") {
             crate::work::run::<Picture>(bytes).await
         } else {
-            crate::work::run::<Prepare>(bytes).await
+            crate::work::submit::<Prepare>(bytes, facade).await
         };
         let made = made.map_err(|e| failed(format!("{}: {e}", path.display())))?;
         Ok(Box::new(VecReader::new(made.0)))
@@ -74,7 +114,7 @@ impl AssetReader for Prepared {
 
     async fn read_meta<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
         // The street files have none: a page would ask its server for each in vain.
-        if self.pictures {
+        if self.source == Source::Streets {
             return Err(AssetReaderError::NotFound(path.to_owned()));
         }
         self.from.read_meta(path).await
@@ -104,9 +144,10 @@ impl Job for Prepare {
         let Glb { mut json, bin } = Glb::open(bytes)?;
         // The structure exporter uses the same lossless buffer views as world tiles.
         // Expand them here, before appending textures. Bevy expects a single ordinary buffer.
-        let mut bin = if json["extensionsRequired"].as_array().is_some_and(|list| {
-            list.iter().any(|ext| ext == "EXT_meshopt_compression")
-        }) {
+        let mut bin = if json["extensionsRequired"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|ext| ext == "EXT_meshopt_compression"))
+        {
             bevy_3d_tiles_prepare::decode_meshopt_views(&mut json, Some(bin))?
         } else {
             bin.to_vec()

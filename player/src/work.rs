@@ -14,13 +14,17 @@ pub trait Job {
     fn run(bytes: &[u8]) -> Result<Self::Made, Error>;
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub async fn run<J: Job>(bytes: Vec<u8>) -> Result<J::Made, Error> {
+    submit::<J>(bytes, false).await
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn submit<J: Job>(bytes: Vec<u8>, _first: bool) -> Result<J::Made, Error> {
     J::run(&bytes)
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use browser::run;
+pub use browser::submit;
 
 #[cfg(target_arch = "wasm32")]
 pub mod browser {
@@ -39,6 +43,7 @@ pub mod browser {
             bytes: Uint8Array,
             fingers: bool,
             ticket: &JsValue,
+            first: bool,
         ) -> Result<JsValue, JsValue>;
         fn release(ticket: &JsValue);
     }
@@ -79,7 +84,7 @@ pub mod browser {
         })
     }
 
-    pub async fn run<J: Job>(bytes: Vec<u8>) -> Result<J::Made, Error> {
+    pub async fn submit<J: Job>(bytes: Vec<u8>, first: bool) -> Result<J::Made, Error> {
         let input = Uint8Array::from(&bytes[..]);
         drop(bytes);
         let ticket = Ticket(js_sys::Object::new().into());
@@ -89,6 +94,7 @@ pub mod browser {
             input,
             crate::touch::fingers(),
             &ticket.0,
+            first,
         )
         .await
         .map_err(said)?;

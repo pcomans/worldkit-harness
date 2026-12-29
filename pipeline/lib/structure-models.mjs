@@ -12,7 +12,10 @@ import { OBJECT_KINDS } from "./object-kinds.mjs";
 export const STRUCTURE = { kind: "structure", index: OBJECT_KINDS.length, radius_m: 0.25, levels: [0, 1], shadow: true };
 /** A single building's model. Every tile level carries it, so it is in view as far as its last distance level reaches. */
 export const LANDMARK = { kind: "landmark", index: OBJECT_KINDS.length + 1, radius_m: 0.25, levels: [0, 1, 2, 3, 4], shadow: true };
+export const FACADE = { ...LANDMARK, kind: "facade", index: LANDMARK.index + 1 };
+export const isFacade = (v) => v.config?.family === "facade";
 export const isLandmark = (variant) => variant.config?.family === "landmark";
+export const isStructure = (v) => !isLandmark(v) && !isFacade(v);
 /** A building's landmark ({ name, heading_deg, position }: building-draw.mjs) as an object of its tile. landmarks: the library's. */
 export function landmarkObject(key, model, landmarks) {
   const variant_index = landmarks.findIndex((v) => v.name === model.name);
@@ -45,12 +48,15 @@ const outline = {
 
 export function validateVariant({ name, config, lods, colliders, bounds_m }) {
   const landmark = config?.family === "landmark";
-  if (typeof name !== "string" || !/^[a-z0-9][a-z0-9-]*$/u.test(name) || !(landmark || (Object.hasOwn(outline, config?.family) &&
+  if (typeof name !== "string" || !/^[a-z0-9][a-z0-9-]*$/u.test(name) || !(landmark || config?.family === "facade" || (Object.hasOwn(outline, config?.family) &&
       positive(config.width ?? config.length) && positive(config.depth)))) throw Error("Invalid structure " + name);
   if (lods?.length !== 4 || !lods.every((m, i) => m.file === name + "-" + i + ".glb" &&
       /^[0-9a-f]{64}$/u.test(m.sha256) && positive(m.bytes) && positive(m.triangles) &&
       positive(m.until_m) && (!i || m.until_m > lods[i-1].until_m))) throw Error(name + ": invalid distance level");
-  if (landmark) {
+  if (config?.family === "facade") {
+    if (config.layout !== 8) throw Error(name + ": expected facade layout 8");
+    if (name !== "street-front" || !Array.isArray(colliders) || colliders.length || bounds_m) throw Error(name + ": invalid facade kit");
+  } else if (landmark) {
     // Its collision body and outline are its building file's.
     if (colliders?.length || bounds_m?.length !== 2 || !bounds_m.every((p) => triple(p, Number.isFinite)) ||
         !bounds_m[0].every((low, i) => low < bounds_m[1][i])) throw Error(name + ": invalid landmark bounds or collision");
@@ -58,7 +64,7 @@ export function validateVariant({ name, config, lods, colliders, bounds_m }) {
       triple(box.centre_m, Number.isFinite) && triple(box.size_m, positive))) throw Error(name + ": invalid collision boxes");
 }
 
-export function readStructures(assets = fileURLToPath(new URL("../../assets/", import.meta.url))) {
+export function readStructures(assets = fileURLToPath(new URL("../../assets/", import.meta.url)), inventory) {
   const dir = join(assets, "models/structures");
   if (!existsSync(dir)) return [];
   const { version, variants } = JSON.parse(readFileSync(join(dir, "library.json"), "utf8"));
@@ -67,10 +73,11 @@ export function readStructures(assets = fileURLToPath(new URL("../../assets/", i
   return variants.map(({ name, config, lods, collision, bounds_m }, index) => {
     const variant = { index, name, config, lods, colliders: collision, ...(bounds_m && { bounds_m }) };
     validateVariant(variant);
-    for (const m of lods) {
+    for (const [level, m] of lods.entries()) {
       const bytes = readFileSync(join(dir, m.file));
       if (bytes.length !== m.bytes || createHash("sha256").update(bytes).digest("hex") !== m.sha256)
         throw Error(dir + ": wrong structure file " + m.file);
+      if (isFacade(variant)) inventory?.read(level, m.file, bytes);
     }
     return variant;
   });
@@ -82,7 +89,7 @@ export function placeStructures(features, members = [], catalogue) {
   const mapped = new Map(features.map((f) => [f.source_key, f]));
   const reserved = new Set();
   // Counted within its kind, as the library lists it.
-  const variants = catalogue.filter((v) => !isLandmark(v));
+  const variants = catalogue.filter(isStructure);
   const placements = members.map(({ id, variant, heading_deg, evidence, bench, snapshot, paving }) => {
     const feature = mapped.get(id);
     if (!feature || reserved.has(id) || !Number.isFinite(heading_deg) || heading_deg < 0 || heading_deg >= 360 ||
@@ -152,7 +159,7 @@ export function placeStructures(features, members = [], catalogue) {
 // Island and shelter can land in different quarters. Use the island's ground
 // sample at each level, then follow its Blender +X grade, not the street below.
 export function supportShelters(placements, catalogue, heights) {
-  const variants = catalogue.filter((v) => !isLandmark(v));
+  const variants = catalogue.filter(isStructure);
   const config = (o) => variants[o.variant_index].config;
   const islands = placements.filter((o) => config(o).family === "island");
   if (!islands.length) return;

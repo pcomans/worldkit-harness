@@ -11,6 +11,8 @@ import { fullFootprint } from "./open-water.mjs";
 // a record that overhangs; heights over each mesh's own range. 16 bits
 // always: there is no setting for fewer (owner, 2026-12-03).
 
+import { checkFacade } from "./runtime-buildings.mjs";
+import { FACADE } from "./structure-models.mjs";
 import { checkLights } from "./architectural-lights.mjs";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -42,7 +44,11 @@ function checkObjects(objects, where) {
   if (!Array.isArray(objects) || !objects.length) throw new Error(`${where}: a nonempty list`);
   objects.forEach((o, i) => {
     const keys = Object.keys(o).sort().join(",");
-    if (keys !== "at,flags,heading,kind,model,scale,variant") throw new Error(`${where}[${i}]: keys ${keys}`);
+    if (o.kind === FACADE.index) {
+      if (o.scale !== 1 || o.variant !== 0 || o.model !== 0) throw Error(`${where}[${i}]: invalid facade placement`);
+      checkFacade(o.facade);
+    }
+    if (keys !== (o.kind === FACADE.index ? "at,facade,flags,heading,kind,model,scale,variant" : "at,flags,heading,kind,model,scale,variant")) throw new Error(`${where}[${i}]: keys ${keys}`);
     for (const k of ["kind", "variant", "model", "flags", "heading"]) if (!Number.isInteger(o[k]) || o[k] < 0) throw new Error(`${where}[${i}]: ${k} ${o[k]}`);
     if (o.heading > 65535) throw new Error(`${where}[${i}]: heading ${o.heading}`);
     if (!Number.isFinite(o.scale) || o.scale <= 0) throw new Error(`${where}[${i}]: scale ${o.scale}`);
@@ -50,7 +56,7 @@ function checkObjects(objects, where) {
   });
 }
 
-export const FORMAT_VERSION = 12;
+export const FORMAT_VERSION = 13;
 const Q_MAX = 65535;
 const FLAT_STEP = 2 ** -16;
 const DEG = Math.PI / 180;

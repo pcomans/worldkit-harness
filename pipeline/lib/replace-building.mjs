@@ -11,6 +11,7 @@ import { distanceToLine, pointInMultiPolygon } from "./geometry.mjs";
 import { MASK_SIZE, parseGlb, readTile } from "./glb-read.mjs";
 import { GltfWriter } from "./glb-writer.mjs";
 import { T_LEVELS, tileId, tileSizeM } from "./quad-grid.mjs";
+import { FACADE } from "./structure-models.mjs";
 import { tileStage } from "./tile-meshes.mjs";
 import { tileGlb, tileLinesMm } from "./tiles3d-write.mjs";
 
@@ -100,20 +101,31 @@ function landmarkTile(tile, { near, object }, projection, materials) {
  * mapped buildings inside it that are drawn on their own: they stay), lamps
  * (where its lights stood: [east, height, south]), near (its solids to collide
  * with), object (its model's entry, at a plan position), stood ({ near, object }
- * of the landmark it was before, or null) }. A small building is not drawn in
+ * of the landmark it was before, or null), facade (whether the player makes the
+ * building: its tiles hold an entry for it, no walls) }. A small building is not drawn in
  * the coarse tiles: the model is added there all the same.
  * Returns the bytes. Refused: a finest tile without the old building or one of
  * its lights, a tile that draws it as one with another, and one that does not
  * hold the landmark `stood` exactly.
  */
-export function replaceBuilding(bytes, tile, { key, footprint, others, lamps, near, object, stood }, { projection, materials }) {
+export function replaceBuilding(bytes, tile, { key, footprint, others, lamps, near, object, stood, facade }, { projection, materials }) {
   const where = `tile ${tileId(tile.L, tile.x, tile.y)}: ${key}`;
   const opened = reopen(bytes);
   if (stood) takeOutLandmark(opened.writer, bytes, landmarkTile(tile, stood, projection, materials), tile, where);
+  else if (facade) takeOutFacade(opened.writer, key, where);
   else takeOutBuilding(opened, bytes, tile, { key, footprint, others, lamps }, projection, where);
   graft(opened.writer, landmarkTile(tile, { near, object }, projection, materials));
   prune(opened.writer);
   return opened.writer.finish();
+}
+
+// The facade owns its whole body, including the collider the player makes.
+// Its street midpoint can be far from the centroid and outside the owner tile.
+function takeOutFacade(writer, key, where) {
+  const { objects = [] } = writer.json.asset.extras;
+  const fronts = objects.filter(o => o.kind === FACADE.index && o.facade?.key === key);
+  if (fronts.length !== 1) throw Error(`${where}: ${fronts.length} facades of it: that needs a build`);
+  objects.splice(objects.indexOf(fronts[0]), 1);
 }
 
 /** Takes the landmark that the tile `landmark` holds alone out of the tile `bytes` being written. */

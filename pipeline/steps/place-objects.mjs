@@ -1,5 +1,5 @@
 import { resolveAsset } from "../lib/landscape.mjs";
-import { STRUCTURE, placeStructures, readStructures, supportShelters } from "../lib/structure-models.mjs";
+import { STRUCTURE, placeStructures, supportShelters } from "../lib/structure-models.mjs";
 import { intersect } from "../lib/booleans.mjs";
 import { join } from "node:path";
 import { area, bounds, boundsOverlap, distanceToLine, pointInMultiPolygon, ribbonParts } from "../lib/geometry.mjs";
@@ -23,7 +23,7 @@ const roadKind = (highway) => (highway === "service" ? "service" : /^(motorway|t
  * the finished land. Returns `objectsIn`: tile id -> its objects as the tile
  * holds them (tile-meshes.mjs), and the build's data. */
 export async function placeObjects({
-  workers, land, landscape = [],
+  workers, land, structures, landscape = [],
   site: { structureFeatures, gridIdAt, assets, place, water, projection, clip, piers },
   world: { tree, pieces },
   layers: { features, areas, buildings, allBuildings },
@@ -76,7 +76,6 @@ export async function placeObjects({
     count.drawn += drawn;
     for (const [why, n] of Object.entries(listed)) count.listed[why] = (count.listed[why] ?? 0) + n;
   }
-  const structures = readStructures(assets);
   const { placements } = placeStructures(structureFeatures, place.structures, structures);
   const structurePads = [];
   for (const { pad, ...member } of placements) {

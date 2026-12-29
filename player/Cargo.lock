@@ -7481,6 +7481,7 @@ dependencies = [
  "bevy_3d_tiles_prepare",
  "bevy_rapier3d",
  "bytemuck",
+ "icu_normalizer",
  "image",
  "js-sys",
  "ktx2",

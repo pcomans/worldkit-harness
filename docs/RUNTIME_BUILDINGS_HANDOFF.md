@@ -1,0 +1,211 @@
+# Runtime buildings
+
+## Goal for mapped businesses
+
+Automatically turn every business mapped in OpenStreetMap into a convincing,
+visually distinctive establishment within its building, without per-establishment
+authoring or asset downloads.
+
+Infer the storefront, signage, furnishings, merchandise and visible interior
+from the business type, subtype, cuisine, name and other available OSM tags.
+Preserve the real establishment name, never reproduce real logos, and keep
+the building’s architectural identity independent of its tenants.
+
+The same shared procedural assets should generate thousands of individually
+recognizable establishments, including multiple businesses in a single
+building, at city and ultimately global scale.
+
+A player may download shared assets on first encountering a business type.
+For example, every bakery can reuse the same display cases and bread meshes.
+The existing tile carries the establishment’s name and configuration.
+
+## Multiple establishments
+
+World format 13 pairs the builder and player with layout 8 of the shared
+building kit. Regenerate the source tiles when the layout changes.
+
+- [Business inference](../pipeline/lib/businesses.mjs) joins map points
+  and areas to footprints before the wall fit. An address match, lot area
+  and map identity break ties. The same named point inside a shop area
+  represents one establishment. Match complete numbers in building
+  address lists. A named shop right beside a wall can use a 0.6 m map
+  tolerance only if the address agrees where known, the wall is alone
+  within 1.4 m and the path crosses no street or building.
+  A single tenant can take the building's street when its own address
+  is missing and the house numbers agree where known. Name cues only
+  refine general tags.
+- [Frontage fitting](../pipeline/lib/runtime-buildings.mjs) preserves
+  the shell and its courtyards, reserves space for display wells and
+  orders tenants along public walls. The longest usable street edge
+  anchors the building. An index retrieves the same 60 m neighborhood
+  for each wall survey. Public pedestrian squares contribute their
+  perimeter. Architecture tags, materials, dates and proportions guide
+  the upper floors independently of tenants. Art Deco piers and classical
+  arches follow the mapped setbacks.
+- A shop with no usable street can face a public footway within 12 m.
+  The wall survey still rejects intervening buildings and party walls.
+  Crossings, sidewalks, private paths and ways on other levels do not
+  qualify. A shop on a measured pier uses the continuous deck at its
+  own height. The route and a 0.9 m landing must be on the deck, and a
+  sight line across a gap in the deck cannot qualify a wall. The shop
+  stops at the deck surface so the space beneath stays clear.
+- Low buildings on surveyed piers can use timber cladding where mapped
+  materials and architectural styles allow it. The player fits paired
+  windows and returning eaves. First-floor walks that run alongside a
+  wall can add a gallery. On a pier the mapped outline can include the
+  covered walk. Accept a public path up to 1.5 m inside only for a
+  nearly parallel segment. Exclude tunnels and indoor corridors. A
+  bridge or layer number alone never creates a gallery.
+- [Street blocks](../pipeline/lib/street-blocks.mjs) group storefronts
+  by the faces enclosed by mapped streets. In an open network or at a
+  map edge, paint follows the frontage street. A shop selects one of
+  three values of its block's paint. The building's own finish is separate.
+- [Player layout](../player/src/facade/layout.rs) fits the Blender parts
+  to the outline and steps doors and display windows with the street.
+  The two closest levels include furnishings and signs. A tenant seed
+  selects one of three typefaces. A long name can wrap on a space.
+  Letters follow short, adjoining sign boards on a curve. Other shops
+  use arched window lettering, hanging signs, printed canvas, raised
+  letters on the masonry or a framed sign. A second script may use the
+  window, a vertical enamel sign, a separate line on the fascia or the
+  main slope of a canvas with the first name on the hanging edge.
+  Long displays alternate groups of merchandise with roller shades.
+  The Blender exporter builds a common glyph set from map extracts.
+  The assets README explains how to extend this set for another region.
+- Shared lobbies preserve businesses on other floors and on crowded lots.
+  The closest level shows a directory. Explicit integer upper levels can
+  occupy furnished windows behind the building's own joinery. Tenants
+  without a safe opening stay in the directory. The names of upper
+  tenants go at the entry, leaving the windows unobstructed.
+- The build reports `establishments` in `todo.json`. Matched and placed
+  refer to tenants of owned building records after deduplication.
+  Shared counts tenants in the directory, including those with an
+  upstairs display. Skips include the building key, count and reason.
+  This is a placement check. It does not measure unmatched map points
+  or whether a sign is legible at a given camera distance.
+- [Tile contract](TILES3D_FORMAT.md) describes ownership, local axes and
+  the updater. Compare a combined two-cell build against the same cells
+  built separately, including a business across the boundary from its
+  building centre. The owner must contain one copy at each tile level.
+
+## Rooms and street openings
+
+Layout 8 uses a single camera for the street and the furnishings.
+[Room placement](../player/src/facade/layout/room.rs) clips the entire
+frontage against the footprint, courtyard edges and the space reserved
+for other fronts. The two near levels use one room behind the windows
+and door when the frontage is 5.15 to 26 m wide and has two windows
+and at least 3.7 m of clear depth. The floor and sills remain level.
+A frontage can rise by 0.28 m, or up to 0.90 m with the door within
+0.17 m of the high end. The room can extend 5.8 m into the building.
+A smaller or steeper shop keeps its fitted window wells. These rooms
+show what might be visible from the pavement. The building collision
+remains solid.
+
+The player groups the contents below one visibility parent. It checks
+the camera side and the view frustum against the bounds of the openings.
+The walls, piers and joinery mask the gaps between panes in the depth
+pass. Turning the camera never constructs a mesh, a new camera or a
+render target for a window. All tenants share the same furniture meshes
+and materials. Small table items appear only in the closest library.
+
+- A restaurant or pub leaves a route from its door to a counter.
+  Tables, banquettes, chairs and place settings use individual pivots.
+  A pub keeps the taps at the back. A shallow window can show a pair of
+  chairs and a round table or just a low curtain and a plant.
+- Shops present their goods at the glass with shelves farther in. A
+  takeaway counter can use this arrangement too.
+- Appointments and work spaces put equipment behind the waiting area.
+  Screens cover the bottom of sensitive windows. A shared entrance has
+  one check-in station even if the lobby spans many windows.
+- Clubs, theatres and recording studios put notices on closed panels
+  near a two-leaf entry. A cinema can keep one ticket bay.
+
+The volume field `sides` carries the height above which each additional
+wall is clear of its neighbours. The player continues the street rows
+above this height. The field is required even for a volume with no
+exposed sides. Rebuild both the source tiles and the player together.
+
+## Scaling the shared kit
+
+Layout 7 added 25 furnishings and displays for offices, hospitality,
+shops and services to the 25 new groups in layout 6. A mapped walk
+beside the first upper floor of a timber building can place a balcony.
+Normal, shaded and furnished bays share the same module. Tall sheds
+use a louvred panel over the paired windows. Low two-storey workshops
+keep their upper windows when the storeys are at least 2.3 m high.
+A repair shop can use glazed doors and raised or closed shutters. A
+cinema can project a stepped marquee. Adjacent displays can have
+different rear walls. Each name
+uses the spelling supplied by the map. The [inventory check](../pipeline/lib/facade-inventory.mjs)
+checks both close levels for the requested goods and the glyphs of both
+names in the chosen typeface or the common character set. A missing
+part stops a build or asset refresh with the building key and file.
+
+The Blender [packer](../tools/lib/pack-structure.mjs) groups compatible
+vertex and index arrays into shared meshopt views. Material slots remain
+independent. The four libraries weigh 10,363,884, 4,053,808, 100,744 and
+12,884 bytes respectively. Adding a tenant changes the tile configuration
+and reuses the loaded geometry.
+
+The builder fits eligible simple boxes after choosing the roof. A fit
+replaces the inferred facade before generating its static mesh. In a
+city-scale comparison on the same map this saved 6,723 redundant meshes.
+The same 7,189 building records had identical placements and omissions.
+That comparison used massing alone. Check terrain, storefront heights
+and entrances separately with graded slices and gameplay.
+
+The next map comparison gained 95 establishments in 38 buildings by
+looking for pedestrian access. A total of 10,892 of 11,021 matched
+establishments found a place. No previously placed tenant disappeared.
+Expanded business matching then placed 11,078 of 11,208 in 7,192
+buildings in the massing comparison. Across 54 graded cells, 2,104 of
+2,113 matched tenants of owned records had a placement at all five
+tile levels, including 160 in shared entries. Comparing against the
+previous 2,084 placements showed 20 additions and no losses. These local
+slices have outstanding terrain and road failures, also present before
+the change. They do not establish release readiness.
+In Chromium with touch emulation each of the four libraries loaded once
+over two trips away and back. The separate
+avatar metadata request returned 404.
+
+## Materials and distance
+
+The shared Blender kit uses existing fal swatches and ceramic tile. Its
+exporter stores each image once per GLB. The closest level has colour,
+tangent normals and packed roughness. The next uses 96 px previews.
+The two far levels use paint. Default ranges end at 35, 95, 220 and
+2,000 m. The two close levels share the lettering system and include
+Open Sans SemiBold, Arvo Bold and Anton.
+
+[Wall repeats](../player/src/facade.rs) adjust each face of a box to
+the size of its wall in quarter-octave steps. Placement stays exact.
+The cache keeps the last 128 new wall meshes per level alive. Weak
+handles let other buildings reuse live repeats without keeping all the
+walls of a city in memory. The player checks for dead handles every
+256 insertions. The other fittings retain their authored UVs.
+
+Only the copy of a facade in the visible tile expands into parts. At
+the two far levels, [shell assembly](../player/src/facade/shell.rs)
+combines the Blender meshes in building coordinates. It multiplies
+vertex paint by material colour and packs the result like a tile.
+The visible level owns this mesh. From 35 to 95 m, the player groups
+the parts of each building by material and shadow casting. Each room
+remains separate so it can disappear when its windows leave the view.
+Within 35 m, furnishings, signs and textured walls are instanced. Unused
+fittings and letters stay in CPU memory. On first use the player packs
+each mesh and uploads it once. All placements at that level share its
+handle.
+
+The opening screen waits for the visible tile copies of nearby facades
+in the two close levels. In the browser, nearby buildings and their
+ground get the connection first. Requests for more distant tiles and
+other world models such as trees start once the street is on screen.
+At most three ordinary world models are fetched and prepared at once,
+so a whole district of trees cannot queue in memory on the page.
+
+On touch browsers the player spreads the initial skyline assembly across
+frames and waits for wall repeats and shells to reach the GPU before
+switching the visible level. Check a dense street at
+walking and driving speeds, including a return trip. Count requests by
+content hash to distinguish new tiles from repeated kit downloads.

@@ -1,8 +1,13 @@
 //! Each authored level is a separate flat GLB. A tile owns its instances.
-//! Bevy shares their handles, and frees a level when its last instance leaves.
-use crate::stream::RETRY_S;
+//! Ordinary structures release unused levels. The four shared facade files
+//! stay resident once requested, including when a tile leaves the view.
+use crate::{
+    facade::{Draw, Facade, Kit, Portal, Prepared},
+    stream::RETRY_S,
+};
 use bevy::{
     asset::RenderAssetUsages,
+    camera::primitives::Frustum,
     gltf::{Gltf, GltfLoaderSettings, GltfMesh},
     prelude::*,
 };
@@ -24,10 +29,12 @@ struct DisplayedLevel {
 
 #[derive(Component)]
 pub struct Instance {
+    facade: Option<Facade>,
     levels: Vec<(f32, String)>,
     /// What the model fills in its own frame. A landmark is as near as its nearest part.
     bounds: [Vec3; 2],
     shown: Option<(usize, Entity)>,
+    prepared: Option<Prepared>,
     pending: Option<(usize, Handle<Gltf>, Option<f32>)>,
 }
 
@@ -36,9 +43,15 @@ impl Instance {
         Self {
             levels: levels.iter().map(|(m, path)| (m * farther, path.clone())).collect(),
             bounds,
+            facade: None,
             shown: None,
             pending: None,
+            prepared: None,
         }
+    }
+    pub fn with_facade(mut self, facade: Option<Facade>) -> Self {
+        self.facade = facade;
+        self
     }
     fn distance(&self, at: &GlobalTransform, viewer: Vec3) -> f32 {
         let p = at.affine().inverse().transform_point3(viewer);
@@ -46,6 +59,11 @@ impl Instance {
     }
     pub fn loading(&self) -> bool {
         self.pending.is_some()
+    }
+    /// A visible street frontage has no geometry in the tile itself.
+    /// Hidden tiles, the two far levels and detail swaps can finish later.
+    pub fn holds_opening(&self) -> bool {
+        self.facade.is_some() && self.shown.is_none() && matches!(self.pending, Some((0 | 1, ..)))
     }
     fn wanted(&self, distance: f32) -> Option<usize> {
         if let Some((i, _)) = self.shown {
@@ -58,26 +76,120 @@ impl Instance {
     }
 }
 
+/// Only placements in tiles entering and leaving this frame's cut can
+/// change owners. Ordinary structures already prepare in hidden tiles.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct TileChange<'w, 's> {
+    children: Query<'w, 's, &'static Children>,
+    placed: Query<'w, 's, &'static mut Instance>,
+}
+
+impl TileChange<'_, '_> {
+    pub fn transfer(&mut self, commands: &mut Commands, leaving: &[Entity], entering: &[Entity]) {
+        if leaving.is_empty() || entering.is_empty() {
+            return;
+        }
+        let mut owners = bevy::platform::collections::HashMap::new();
+        for children in self.children.iter_many(leaving).flatten() {
+            for id in children.iter() {
+                if let Ok(b) = self.placed.get(id)
+                    && let Some(f) = &b.facade
+                    && (b.shown.is_some() || b.pending.is_some())
+                {
+                    owners.insert(f.key.clone(), id);
+                }
+            }
+        }
+        if owners.is_empty() {
+            return;
+        }
+        for children in self.children.iter_many(entering).flatten() {
+            for id in children.iter() {
+                let Some(f) = self.placed.get(id).ok().and_then(|b| b.facade.as_ref()) else {
+                    continue;
+                };
+                let Some(old) = owners.remove(&f.key) else { continue };
+                let [mut from, mut to] = self.placed.get_many_mut([old, id]).unwrap();
+                if from.facade != to.facade || from.levels != to.levels {
+                    continue;
+                }
+                // The tile-local transforms and collisions stay where they
+                // were placed. Only the drawing and work in progress move.
+                to.shown = from.shown.take();
+                to.pending = from.pending.take();
+                to.prepared = from.prepared.take();
+                if let Some((_, child)) = to.shown {
+                    commands.entity(child).insert(ChildOf(id));
+                }
+            }
+        }
+    }
+}
+
+fn ready(draws: &[Draw], submitted: Option<&crate::upload::Submitted>) -> bool {
+    submitted.is_none_or(|s| draws.iter().all(|(mesh, _, _)| s.meshes.contains(&mesh.id())))
+}
+
+/// One visibility decision for an entire interior. Keep all the meshes
+/// resident as the camera turns. Each pane sees the same world-space room.
+pub fn admit_rooms(
+    cameras: Query<(&GlobalTransform, Option<&Frustum>, &Camera), With<Camera3d>>,
+    mut rooms: Query<(&GlobalTransform, &Portal, &mut Visibility)>,
+) {
+    for (building, portal, mut visibility) in &mut rooms {
+        let seen = cameras
+            .iter()
+            .any(|(at, view, c)| c.is_active && portal.visible(building, at.translation(), view));
+        visibility.set_if_neq(if seen {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+}
+
 pub fn select(
     mut commands: Commands,
     cameras: Query<&GlobalTransform, With<Camera3d>>,
-    mut placed: Query<(Entity, &GlobalTransform, &mut Instance)>,
+    mut placed: Query<(Entity, &GlobalTransform, &mut Instance, Option<&ChildOf>)>,
+    tiles: Query<&Visibility>,
     server: Res<AssetServer>,
     files: Res<Assets<Gltf>>,
     meshes: Res<Assets<GltfMesh>>,
+    mut geometry: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     submitted: Option<Res<crate::upload::Submitted>>,
     time: Res<Time>,
+    mut kits: Local<std::collections::HashMap<String, Kit>>,
 ) -> Result {
-    for (parent, at, mut instance) in &mut placed {
+    // The first skyline file can unlock thousands of buildings together.
+    // Spread that initial assembly across frames on a touch browser. An
+    // existing building changing level never waits for one of these slots.
+    let mut skyline_slots = 40usize;
+    for (parent, at, mut instance, tile) in &mut placed {
         // Its place in the world is worked out at the end of the frame it was made in.
         if instance.is_added() {
             continue;
         }
-        let distance = cameras
-            .iter()
-            .map(|c| instance.distance(at, c.translation()))
-            .fold(f32::INFINITY, f32::min);
-        let Some(i) = instance.wanted(distance) else {
+        // Each map level can carry the same facade. Only expand the copy in
+        // the current tile cut. The other tiles retain their placements and
+        // the shared kit stays resident when the cut changes.
+        let hidden = instance.facade.is_some()
+            && tile.is_some_and(|owner| matches!(tiles.get(owner.parent()), Ok(Visibility::Hidden)));
+        let wanted = if hidden {
+            None
+        } else {
+            let distance = cameras
+                .iter()
+                .map(|c| instance.distance(at, c.translation()))
+                .fold(f32::INFINITY, f32::min);
+            instance.wanted(distance)
+        };
+        let Some(i) = wanted else {
+            if instance.shown.is_none() && instance.pending.is_none() {
+                continue;
+            }
+            instance.prepared = None;
             instance.pending = None;
             if let Some((_, old)) = instance.shown.take() {
                 commands.entity(old).despawn();
@@ -85,19 +197,29 @@ pub fn select(
             continue;
         };
         if instance.shown.is_some_and(|(current, _)| current == i) {
-            instance.pending = None;
+            if instance.pending.is_some() {
+                instance.prepared = None;
+                instance.pending = None;
+            }
             continue;
         }
         let path = instance.levels[i].1.clone();
         if instance.pending.as_ref().is_none_or(|(asking, _, _)| *asking != i) {
+            let kit = instance.facade.is_some();
             let file = server
                 .load_builder()
-                .with_settings(|s: &mut GltfLoaderSettings| {
-                    // The main memory keeps no copy of what is drawn.
-                    s.load_meshes = RenderAssetUsages::RENDER_WORLD;
+                .with_settings(move |s: &mut GltfLoaderSettings| {
+                    // A kit includes many parts a street may never draw, including
+                    // entire alphabets. Prepare the ones a visible layout needs.
+                    s.load_meshes = if kit {
+                        RenderAssetUsages::MAIN_WORLD
+                    } else {
+                        RenderAssetUsages::RENDER_WORLD
+                    };
                     s.load_materials = RenderAssetUsages::RENDER_WORLD;
                 })
                 .load(path.clone());
+            instance.prepared = None;
             instance.pending = Some((i, file, None));
         }
         let (_, handle, failed) = instance.pending.as_mut().unwrap();
@@ -115,7 +237,8 @@ pub fn select(
             }
             continue;
         }
-        let file = files.get(&*handle).ok_or("missing structure file")?;
+        let handle = handle.clone();
+        let file = files.get(&handle).ok_or("missing structure file")?;
         let [mesh] = file.meshes.as_slice() else {
             return Err(format!("{path}: expected one structure mesh").into());
         };
@@ -126,7 +249,39 @@ pub fn select(
         // On touch the file can be loaded several frames before its meshes reach
         // the GPU. A mesh spawned in that gap can stay invisible indefinitely.
         // The upload queue takes the images of the file before its meshes.
-        if submitted.as_ref().is_some_and(|s| parts.iter().any(|p| !s.meshes.contains(&p.mesh.id()))) {
+        // Ordinary files draw every mesh. For kits, wait below on the actual
+        // parts of this placement, including scaled walls and distant shells.
+        let resident = instance.facade.is_some() && kits.contains_key(&path);
+        if instance.facade.is_none()
+            && submitted
+                .as_ref()
+                .is_some_and(|s| parts.iter().any(|p| !s.meshes.contains(&p.mesh.id())))
+        {
+            continue;
+        }
+        // Wall repeats and distant shells join the upload queue after their source GLB.
+        // Hold their handles until the full replacement can be shown together.
+        if instance.prepared.is_none()
+            && let Some(facade) = &instance.facade
+        {
+            if !resident {
+                kits.insert(
+                    path.clone(),
+                    Kit::read(handle.clone(), file, parts, &server, &path, &geometry, &mut materials)?,
+                );
+            }
+            let kit = kits.get_mut(&path).unwrap();
+            if submitted.is_some() && kit.skyline() && instance.shown.is_none() {
+                if skyline_slots == 0 {
+                    continue;
+                }
+                skyline_slots -= 1;
+            }
+            instance.prepared = Some(kit.prepare(facade, &mut geometry)?);
+        }
+        if let Some(prepared) = &instance.prepared
+            && !ready(&prepared.draws, submitted.as_deref())
+        {
             continue;
         }
         // Keep the old level visible until its replacement and textures are ready.
@@ -138,11 +293,33 @@ pub fn select(
                 ChildOf(parent),
             ))
             .id();
-        for (j, part) in parts.iter().enumerate() {
-            let material: Handle<StandardMaterial> = server
-                .get_handle(format!("{path}#Material{j}/std"))
-                .ok_or_else(|| format!("{path}: missing material {j}"))?;
-            commands.spawn((Mesh3d(part.mesh.clone()), MeshMaterial3d(material), ChildOf(child)));
+        if let Some(prepared) = instance.prepared.take() {
+            let mut rooms = prepared.rooms.into_iter().peekable();
+            let mut owner = child;
+            let mut end = 0;
+            for (i, (mesh, material, transform)) in prepared.draws.into_iter().enumerate() {
+                if i == end {
+                    owner = child;
+                }
+                if rooms.peek().is_some_and(|(range, _)| range.start == i) {
+                    let (range, portal) = rooms.next().unwrap();
+                    end = range.end;
+                    owner = commands
+                        .spawn((portal, Transform::IDENTITY, Visibility::Inherited, ChildOf(child)))
+                        .id();
+                }
+                let mut part = commands.spawn((Mesh3d(mesh), MeshMaterial3d(material), transform, ChildOf(owner)));
+                if !prepared.shadows[i] {
+                    part.insert(bevy::light::NotShadowCaster);
+                }
+            }
+        } else {
+            for (j, part) in parts.iter().enumerate() {
+                let material: Handle<StandardMaterial> = server
+                    .get_handle(format!("{path}#Material{j}/std"))
+                    .ok_or_else(|| format!("{path}: missing material {j}"))?;
+                commands.spawn((Mesh3d(part.mesh.clone()), MeshMaterial3d(material), ChildOf(child)));
+            }
         }
         if let Some((_, old)) = instance.shown.replace((i, child)) {
             commands.entity(old).despawn();
@@ -155,6 +332,20 @@ pub fn select(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wall_waits_for_its_scaled_mesh_on_touch() {
+        let mut submitted = crate::upload::Submitted::default();
+        let wall = vec![(
+            Handle::<Mesh>::default(),
+            Handle::<StandardMaterial>::default(),
+            Transform::IDENTITY,
+        )];
+        assert!(!ready(&wall, Some(&submitted)));
+        submitted.meshes.insert(wall[0].0.id());
+        assert!(ready(&wall, Some(&submitted)));
+        assert!(ready(&wall, None));
+    }
 
     #[test]
     fn a_landmark_is_as_near_as_its_nearest_part_and_a_kiosk_as_its_middle() {
@@ -173,22 +364,90 @@ mod tests {
     }
 
     #[test]
+    fn a_change_of_tile_keeps_the_draws_and_pending_upload_of_the_matching_building() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut world = World::new();
+        let [coarse, left, right] = [(); 3].map(|_| world.spawn_empty().id());
+        let building = |world: &mut World, tile, key: &str| {
+            let mut value = crate::facade::tests::sample();
+            value["key"] = key.into();
+            let f: Facade = serde_json::from_value(value).unwrap();
+            let b =
+                Instance::new(&[(95., "near".into()), (220., "street".into())], f.bounds(), 1.).with_facade(Some(f));
+            world.spawn((b, ChildOf(tile))).id()
+        };
+        let [a, b] = ["w7", "w9"].map(|key| building(&mut world, coarse, key));
+        let drawn = world.spawn(ChildOf(a)).id();
+        let room = world.spawn(ChildOf(drawn)).id();
+        world.get_mut::<Instance>(a).unwrap().shown = Some((1, drawn));
+        world.get_mut::<Instance>(a).unwrap().pending = Some((0, default(), Some(0.5)));
+        world.get_mut::<Instance>(b).unwrap().pending = Some((1, default(), None));
+        let other = building(&mut world, left, "w3");
+        let pending = building(&mut world, left, "w9");
+        let next = building(&mut world, right, "w7");
+        let changed = building(&mut world, coarse, "w11");
+        let different = building(&mut world, left, "w11");
+        world.get_mut::<Instance>(changed).unwrap().pending = Some((1, default(), None));
+        world.get_mut::<Instance>(different).unwrap().levels[1].1 = "new".into();
+        let change = |world: &mut World, old: Vec<_>, new: Vec<_>, retire: bool| {
+            world
+                .run_system_once(move |mut commands: Commands, mut change: TileChange| {
+                    change.transfer(&mut commands, &old, &new);
+                    if retire {
+                        for entity in &old {
+                            commands.entity(*entity).despawn();
+                        }
+                    }
+                })
+                .unwrap();
+        };
+        let check = |world: &World, to| {
+            let b = world.get::<Instance>(to).unwrap();
+            assert_eq!(b.shown, Some((1, drawn)));
+            assert_eq!(world.get::<ChildOf>(drawn).unwrap().parent(), to);
+            assert_eq!(world.get::<ChildOf>(room).unwrap().parent(), drawn);
+            assert_eq!(b.pending.as_ref().unwrap().2, Some(0.5));
+        };
+        change(&mut world, vec![coarse], vec![left, right], false);
+        check(&world, next);
+        assert!(!world.get::<Instance>(different).unwrap().loading());
+        assert!(!world.get::<Instance>(other).unwrap().loading());
+        assert!(world.get::<Instance>(pending).unwrap().loading());
+        assert!(world.get::<Instance>(a).unwrap().shown.is_none());
+        assert!(!world.get::<Instance>(a).unwrap().loading());
+        change(&mut world, vec![left, right], vec![coarse], true);
+        check(&world, a);
+        assert!(world.get::<Instance>(b).unwrap().loading());
+        assert!(world.get_entity(right).is_err());
+    }
+
+    #[test]
     fn a_landmark_just_placed_asks_for_the_level_of_where_it_stands() {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default(), TransformPlugin))
             .init_asset::<Gltf>()
             .init_asset::<GltfMesh>()
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
             .add_systems(Update, select);
         app.world_mut().spawn((Camera3d::default(), Transform::default()));
         app.update();
         let levels = [(40.0, "near.glb".to_owned()), (2000.0, "far.glb".to_owned())];
         let tower = app
             .world_mut()
-            .spawn((Instance::new(&levels, default(), 1.0), Transform::from_xyz(500.0, 0.0, 0.0)))
+            .spawn((
+                Instance::new(&levels, default(), 1.0),
+                Transform::from_xyz(500.0, 0.0, 0.0),
+            ))
             .id();
         let asked = [(); 3].map(|()| {
             app.update();
-            app.world().get::<Instance>(tower).unwrap().pending.as_ref().map(|(i, ..)| *i)
+            app.world()
+                .get::<Instance>(tower)
+                .unwrap()
+                .pending
+                .as_ref()
+                .map(|(i, ..)| *i)
         });
         assert_eq!(asked, [None, Some(1), Some(1)]);
     }

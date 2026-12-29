@@ -12,7 +12,7 @@ function cost(job, size) {
   return (64 << 20) + size * (job.startsWith("tile") ? 24 : 12);
 }
 
-export function away(program, job, bytes, fingers, ticket) {
+export function away(program, job, bytes, fingers, ticket, first = false) {
   return new Promise((done, failed) => {
     const charge = fingers ? cost(job, bytes.byteLength) : 0;
     if (charge > ROOM) {
@@ -20,7 +20,7 @@ export function away(program, job, bytes, fingers, ticket) {
       bytes.buffer.transfer(0);
       return;
     }
-    Object.assign(ticket, { program, job, bytes, fingers, done, failed, charge });
+    Object.assign(ticket, { program, job, bytes, fingers, done, failed, charge, first });
     waiting.push(ticket);
     share();
   });
@@ -91,9 +91,10 @@ function hire(program) {
 
 function share() {
   while (waiting.length) {
-    // Don't let a stream of small jobs starve a large one at the front.
-    const ground = waiting.findIndex(({ job }) => job !== "model");
-    const index = Math.max(ground, 0);
+    // The opening waits for a handful of shared facade files. Serve those in order,
+    // then the ground, then the remaining models. Keep the same memory limit for all.
+    const first = waiting.findIndex(task => task.first);
+    const index = first >= 0 ? first : Math.max(0, waiting.findIndex(({ job }) => job !== "model"));
     const task = waiting[index];
     if (reserved + task.charge > ROOM) return;
     if (!idle.length) {

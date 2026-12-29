@@ -3,6 +3,7 @@
 mod car;
 mod cliffs;
 mod debug;
+mod facade;
 #[cfg(not(target_arch = "wasm32"))]
 mod film;
 mod finish;
@@ -173,7 +174,16 @@ fn main() -> AppExit {
         check_adapter(adapter.device_type, &adapter.name)
     })
     .add_systems(Startup, open)
-    .add_systems(Update, (opened, props::arrive, structures::select))
+    .add_systems(
+        Update,
+        (opened, props::arrive, structures::select.after(stream::StreamSet)),
+    )
+    .add_systems(
+        PostUpdate,
+        structures::admit_rooms
+            .after(VisibilitySystems::UpdateFrusta)
+            .before(VisibilitySystems::VisibilityPropagate),
+    )
     .add_systems(PostUpdate, props::bound.before(VisibilitySystems::CalculateBounds));
     if options.film.is_some() {
         #[cfg(not(target_arch = "wasm32"))]

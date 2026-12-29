@@ -16,7 +16,7 @@ export async function addBuildings({
   site: { assets, place, lattice },
   files: { fileBuildings },
   land, writer, observer, quarterRecords, landscape = [],
-  buildings: { quarterPads, quarterShelters, quarterFileSolids, quarterLookSolids },
+  buildings: { runtimeOf, quarterPads, quarterShelters, quarterFileSolids, quarterLookSolids },
   boxes: { shellsAt, nearBoxes, farFileSolids },
   objects: { objectsIn, structurePads, structures },
 }) {
@@ -31,19 +31,22 @@ export async function addBuildings({
   const own = ({ L, x, y }) => {
     const level = 18 - L;
     const names = L === 18 ? [tileId(L, x, y)] : tilesUnder(L, x, y, 18).map((u) => tileId(18, u.x, u.y));
-    const records = at(names, quarterRecords), shelters = at(names, quarterShelters), heroes = at(names, quarterFileSolids);
+    const looks = at(names, quarterLookSolids);
+    const owned = at(names, quarterRecords);
+    const runtime = owned.flatMap(r => runtimeOf.get(r.source_key) ?? []);
+    const records = owned.filter(r => !runtimeOf.has(r.source_key)), shelters = at(names, quarterShelters), heroes = at(names, quarterFileSolids);
     // Walls start a tolerance below the ground, so they reach the mesh, and
     // the roof stays. A look's building is its solids (and the storeys kept
     // under a passage) at level 0, its record's boxes in its colours from afar.
     const buildings = level === 0 ? records.flatMap((record) => (record.look
       ? paintBoxes(record, fileBuildings.get(record.source_key).passageBase ?? []) : nearBoxes(record, LEVELS[0].vertical_tolerance_m)))
       : level === 1 ? records.flatMap((record) => nearBoxes(record, LEVELS[1].vertical_tolerance_m)) : shellsAt(records, far[level]);
-    const pieces = level === 0 ? [...shelters, ...heroes.map((f) => (f.model ? { ...f.near, unseen: true } : f.near)), ...at(names, quarterLookSolids).map((f) => f.near)]
+    const pieces = level === 0 ? [...shelters, ...heroes.map((f) => (f.model ? { ...f.near, unseen: true } : f.near)), ...looks.map(f => f.near)]
       : level === 1 ? [...shelters, ...heroes.flatMap((f) => f.far ?? [])] : [...shelters.filter((p) => (p.through ?? 4) >= level), ...farFileSolids(heroes, far[level])];
     const [w, s, e, n] = lattice.rect(L, x, y).map((v) => v / 1000);
     const rect = { min_x: w, min_y: s, max_x: e, max_y: n };
     if (level <= 1 && landscape.length) pieces.push(...surfacePieces(landscape, rect));
-    return { buildings, pieces, objects: [...objectsIn.get(tileId(L, x, y)) ?? [], ...heroes.filter((f) => f.model).map(placed)], pads: level <= 2 ? pads.filter((pad) => boundsOverlap(bounds(pad.shape), rect)) : [] };
+    return { buildings, pieces, objects: [...objectsIn.get(tileId(L, x, y)) ?? [], ...heroes.filter((f) => f.model).map(placed), ...runtime], pads: level <= 2 ? pads.filter((pad) => boundsOverlap(bounds(pad.shape), rect)) : [] };
   };
   using shared = workers.share("land", { dir: land.tiles, origin: place.origin, materials });
   await workers.inOrder(writer.worldTiles.length, (k) => {

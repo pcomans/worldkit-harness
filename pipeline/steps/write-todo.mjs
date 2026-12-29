@@ -19,7 +19,7 @@ export function writeTodo({
   walls: { omittedBarriers, flaggedBarriers },
   decks: { inventoryListed, betweenListed, raisedListed, deckSquare, roadEdges },
   pieces: { piecesNotShipped },
-  buildings: { fileEntries, lookEntries, inferredEntries, inferredRefused, buildingsLifted },
+  buildings: { fileEntries, lookEntries, inferredEntries, inferredRefused, establishments, buildingsLifted },
   buildingLists: { heightEntries, roofEntries, measuredElsewhere, buildingsLowBase, buildingRules, passagesListed },
   objects,
   issues: { deckSmears },
@@ -52,10 +52,11 @@ export function writeTodo({
   // "not measured").
   const fidelity = (() => {
     const keysOf = (kind) => [...fileBuildings.values()].filter((f) => (f.inferred ? "inferred" : f.look ? "configured" : f.member ? "family_hero" : "unique_hero") === kind).map((f) => f.key).sort(compareSourceKeys);
-    const [inferred, configured, family_hero, unique_hero] = ["inferred", "configured", "family_hero", "unique_hero"].map(keysOf);
+    const inferred = inferredEntries.map(entry => entry.key).sort(compareSourceKeys);
+    const [configured, family_hero, unique_hero] = ["configured", "family_hero", "unique_hero"].map(keysOf);
     return { inferred, configured, family_hero, unique_hero, counts: { massing: allBuildings.length - inferred.length - configured.length - family_hero.length - unique_hero.length, inferred: inferred.length, configured: configured.length, family_hero: family_hero.length, unique_hero: unique_hero.length }, massing_is: "every other building the build draws from the map (its box, or its bands in parts)" };
   })();
-  writeFileSync(join(out, "todo.json"), stableJson({ format: "world-harness/todo", version: 2, ...listed, ...(pieces.length ? { pieceFailing } : {}), pieces: pieceReports, ...(fileEntries.length ? { building_files: fileEntries } : {}), looks: lookEntries, inferred_looks: { drawn: inferredEntries, refused: inferredRefused }, fidelity, ...(tree ? { photos_needed: photosNeeded } : {}),
+  writeFileSync(join(out, "todo.json"), stableJson({ format: "world-harness/todo", version: 2, ...listed, ...(pieces.length ? { pieceFailing } : {}), pieces: pieceReports, ...(fileEntries.length ? { building_files: fileEntries } : {}), looks: lookEntries, inferred_looks: { drawn: inferredEntries, refused: inferredRefused }, fidelity, ...(establishments ? { establishments } : {}), ...(tree ? { photos_needed: photosNeeded } : {}),
     omitted_barriers: omittedBarriers, flagged_barriers: flaggedBarriers,
     // The buildings' rules (building-rules.mjs): parts not drawn, overlaps
     // clipped, raised bases.

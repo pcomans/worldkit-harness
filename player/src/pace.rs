@@ -13,23 +13,26 @@ use std::{
 /// Loading work a frame may start. The last piece can run over.
 const SHARE: Duration = Duration::from_millis(6);
 
-/// Whether the world around has loaded, and who waits for that.
+/// Whether the opening street is on screen, and who waits for it.
 static SHOWN: Mutex<(bool, Vec<Waker>)> = Mutex::new((false, Vec::new()));
 
 static SPENT: Mutex<(Duration, Vec<Waker>)> = Mutex::new((Duration::ZERO, Vec::new()));
 
 pub fn plugin(app: &mut App) {
-    app.add_systems(Last, |streaming: Res<Streaming>, mut told: Local<bool>| {
-        if !*told && streaming.around() {
-            *told = true;
-            let waiting = {
-                let mut shown = SHOWN.lock().unwrap();
-                shown.0 = true;
-                std::mem::take(&mut shown.1)
-            };
-            waiting.into_iter().for_each(Waker::wake);
-        }
-    });
+    app.add_systems(
+        Last,
+        |streaming: Res<Streaming>, opening: Res<crate::opening::Opening>, mut told: Local<bool>| {
+            if !*told && streaming.around() && opening.over {
+                *told = true;
+                let waiting = {
+                    let mut shown = SHOWN.lock().unwrap();
+                    shown.0 = true;
+                    std::mem::take(&mut shown.1)
+                };
+                waiting.into_iter().for_each(Waker::wake);
+            }
+        },
+    );
     app.add_systems(First, || {
         let waiting = {
             let mut spent = SPENT.lock().unwrap();
@@ -40,7 +43,12 @@ pub fn plugin(app: &mut App) {
     });
 }
 
-/// Waits until the world around has loaded: what can come later must not take the line from what cannot.
+/// Farther tiles share the same connection as the models that hold the opening.
+pub fn is_shown() -> bool {
+    SHOWN.lock().unwrap().0
+}
+
+/// Wait for the first street, including its nearby buildings, before requesting the scenery.
 pub async fn shown() {
     poll_fn(|cx| {
         let mut shown = SHOWN.lock().unwrap();

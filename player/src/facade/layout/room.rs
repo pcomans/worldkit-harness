@@ -1,0 +1,496 @@
+//! An interior is a single cell shared by the street windows. The
+//! façade, mullions and door cover the opaque pixels in the normal depth
+//! pass. The contents use the same camera and shared meshes as the street.
+use super::super::Portal;
+use super::{Front, Tenant, Volume, Wall, place};
+use bevy::camera::primitives::Aabb;
+use bevy::prelude::*;
+
+const MAX_DEPTH: f32 = 5.8;
+const MIN_DEPTH: f32 = 3.7;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Plan {
+    Dining,
+    Reception,
+    Retail,
+}
+
+impl Tenant {
+    pub(super) fn plan(&self) -> Option<Plan> {
+        if self.venue()
+            || self.repair_shop()
+            || matches!(self.stock[0].as_str(), "motors" | "workbench" | "billiards" | "arcade")
+        {
+            return None;
+        }
+        Some(match self.family.as_str() {
+            "bar" if self.bottle_shop() => Plan::Retail,
+            "restaurant" | "cafe" | "bar"
+                if !self.stock.iter().any(|s| s == "pickup")
+                    && !matches!(
+                        self.stock[0].as_str(),
+                        "bubble_tea" | "scoops" | "pastries" | "sandwich" | "burgers"
+                    ) =>
+            {
+                Plan::Dining
+            }
+            "shop" | "clothing" | "grocery" | "bakery" | "pharmacy" | "cafe" | "restaurant" => Plan::Retail,
+            "office" | "bank" | "hairdresser" | "gym" | "laundry" => Plan::Reception,
+            _ => return None,
+        })
+    }
+
+    fn counter(&self, plan: Plan) -> (&'static str, String) {
+        if plan == Plan::Retail {
+            let stock = self.merchandise(usize::from(self.stock.len() > 1));
+            return (self.backdrop(), format!("stock-{stock}"));
+        }
+        if plan == Plan::Reception {
+            return match self.stock[0].as_str() {
+                "vet" => ("backSlats", "stock-vet".into()),
+                "booth" | "shared" | "clinic" | "waiting" | "rehab" => ("backGallery", "stock-reception".into()),
+                "lodging" | "consult" | "classroom" | "playroom" | "spa" | "tattoo" => {
+                    ("backStudy", "stock-reception".into())
+                }
+                key => (self.backdrop(), format!("stock-{key}")),
+            };
+        }
+        let (wall, prop) = match self.stock[0].as_str() {
+            _ if self.drinks_counter() => ("backCellar", "stock-pumps"),
+            "spit" => ("backKitchen", "stock-spit"),
+            "wok" | "simmer" => ("backKitchen", "stock-wok"),
+            "sushi" | "catch" => ("backKitchen", "stock-sushi"),
+            "grill" | "rotisserie" => ("backKitchen", "stock-grill"),
+            "tea" => ("backHearth", "stock-tea"),
+            "espresso" | "brunch" => ("backHearth", "stock-espresso"),
+            _ if self.family == "bar" => ("backCellar", "stock-bar0"),
+            _ if self.family == "cafe" => ("backCafe", "stock-espresso"),
+            "pasta" | "banquet" => ("backCellar", "stock-bottles"),
+            _ => ("backDining", "stock-banquet"),
+        };
+        (wall, prop.into())
+    }
+}
+
+impl Volume {
+    // Sweep the full width inward. Clip each wall to the width first,
+    // including courtyard edges and short diagonal returns. Reserve the
+    // depth of other openings as well, even on a different street.
+    fn available_depth(&self, edge: usize, left: f32, right: f32) -> f32 {
+        let origin = self.outline[edge];
+        let along = (self.outline[self.next(edge)] - origin).normalize();
+        let to_local = |p: Vec2| Vec2::new(along.dot(p - origin), along.perp_dot(p - origin));
+        let mut depth = MAX_DEPTH;
+        let mut limit = |a: Vec2, b: Vec2| {
+            let (mut a, mut b) = (to_local(a), to_local(b));
+            if a.x > b.x {
+                std::mem::swap(&mut a, &mut b);
+            }
+            if b.x < left - 0.025 || a.x > right + 0.025 {
+                return;
+            }
+            let slope = (b.y - a.y) / (b.x - a.x).max(1e-6);
+            let za = a.y + (left - 0.025 - a.x).max(0.) * slope;
+            let zb = b.y - (b.x - right - 0.025).max(0.) * slope;
+            if za.max(zb) > 0.001 {
+                depth = depth.min(za.min(zb) - 0.095);
+            }
+        };
+        for (i, &a) in self.outline.iter().enumerate() {
+            if i != edge {
+                limit(a, self.outline[self.next(i)]);
+            }
+        }
+        for other in &self.fronts {
+            if other.edge == edge {
+                continue;
+            }
+            let p = self.outline[other.edge];
+            let tangent = (self.outline[self.next(other.edge)] - p).normalize();
+            let a = p + tangent * other.start;
+            let b = p + tangent * other.end;
+            let reserve = if other.depth >= 1.35 && other.shops.iter().any(|s| s.tenant.plan().is_some()) {
+                MAX_DEPTH
+            } else {
+                other.depth
+            };
+            let n = Vec2::new(-tangent.y, tangent.x) * reserve;
+            limit(a, a + n);
+            limit(a + n, b + n);
+            limit(b + n, b);
+        }
+        depth
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Room {
+    left: f32,
+    width: f32,
+    pub(super) floor: f32,
+    height: f32,
+    depth: f32,
+}
+
+impl Wall<'_, '_> {
+    pub(super) fn room(&self, edge: &Front, start: f32, end: f32, head: f32, pier: f32, door: f32) -> Option<Room> {
+        if self.level > 1 || edge.depth < 1.35 || edge.display.is_some() || !(5.15..=26.0).contains(&(end - start)) {
+            return None;
+        }
+        let low = edge.ground(start, self.width);
+        let high = edge.ground(end, self.width);
+        let mut lo = low.min(high);
+        let mut hi = low.max(high);
+        for (index, &grade) in edge.grade.iter().enumerate() {
+            let x = self.width * index as f32 / (edge.grade.len() - 1) as f32;
+            if (start..end).contains(&x) {
+                lo = lo.min(grade);
+                hi = hi.max(grade);
+            }
+        }
+        // A high entrance lets a level floor and sill continue across
+        // the slope. Limit the exposed downhill base and the doorstep.
+        let high_entry = hi - edge.ground(door, self.width) <= 0.17;
+        if hi - lo > (if high_entry { 0.90 } else { 0.28 }) || head - hi < 2.24 {
+            return None;
+        }
+        let left = start + pier * 0.54;
+        let right = end - pier * 0.54;
+        let depth = self.volume.available_depth(edge.edge, left, right);
+        if depth < MIN_DEPTH {
+            return None;
+        }
+        // Flat interior floor across all panes, kept above the high
+        // point of the sidewalk and below the lowest sill.
+        let floor = hi + 0.03;
+        Some(Room {
+            left,
+            width: right - left,
+            floor,
+            height: head + 0.035 - floor,
+            depth,
+        })
+    }
+
+    pub(super) fn furnish(&mut self, r: Room, plan: Plan, t: &Tenant, door_x: f32, door_width: f32) {
+        let Room {
+            left,
+            width,
+            floor,
+            height,
+            depth,
+        } = r;
+        let start = self.out.parts.len();
+        let center = left + width * 0.5;
+        let seed = usize::from(t.seed);
+        self.part(
+            "roomShell",
+            [center, floor, 0.],
+            [width / 7., height / 3., depth / MAX_DEPTH],
+        );
+        let reception = plan == Plan::Reception;
+        let (rear, equipment) = t.counter(plan);
+        let count = (width / 3.08).round().clamp(2., 9.) as usize;
+        let step = width / count as f32;
+        let behind = if door_x > center { 0 } else { count - 1 };
+        for i in 0..count {
+            let backdrop = if i == behind {
+                rear
+            } else if (i + seed) % 3 == 0 {
+                "backSlats"
+            } else if plan == Plan::Retail {
+                t.display_wall(i)
+            } else if reception {
+                "backGallery"
+            } else if t.family == "cafe" {
+                "backCafe"
+            } else {
+                "backDining"
+            };
+            // Backdrop modules have their back plane 1.08 m from origin.
+            self.part(
+                backdrop,
+                [left + (i as f32 + 0.5) * step, floor, 1.11 - depth],
+                [step / 2.54, height / 2.27, 1.],
+            );
+        }
+        let service_x = left + (behind as f32 + 0.5) * step;
+        if t.drinks_counter() {
+            // A working strip behind the taps and chairs facing the
+            // counter. Keep the frontage for small tables and the aisle.
+            let offset = if depth >= 4.86 { 2.16 } else { 1.42 };
+            let x = if behind == 0 {
+                service_x.min(door_x - door_width * 0.5 - 0.75)
+            } else {
+                service_x.max(door_x + door_width * 0.5 + 0.75)
+            };
+            self.part(&equipment, [x, floor, offset - depth], [1.; 3]);
+            for side in [-1., 1.] {
+                self.loose(
+                    "roomBentwood",
+                    [x + side * 0.34, floor, offset - depth + 0.06],
+                    std::f32::consts::PI + side * 0.14,
+                );
+            }
+        } else if equipment == "stock-plants" {
+            self.part("pottedFig", [service_x, floor, 1.05 - depth], [1.; 3]);
+        } else {
+            self.part(&equipment, [service_x, floor, 1.34 - depth], [1.; 3]);
+        }
+        if self.level == 0 && depth > 4.06 {
+            self.wall_art(r, plan, seed);
+        }
+        if width > 6.5 {
+            let x = if behind == 0 { left + width - 0.79 } else { left + 0.79 };
+            self.part(
+                if seed % 2 == 0 { "pottedFig" } else { "pottedPalm" },
+                [x, floor, 1.23 - depth],
+                [1.; 3],
+            );
+        }
+        let gap = door_width * 0.5 + 0.12;
+        if plan == Plan::Retail {
+            self.merchandise(r, t, door_x, gap);
+        } else {
+            self.seating(r, t, door_x, gap, reception);
+        }
+        let half = Vec3::new(width * 0.5, height * 0.5 + 0.42, 0.46);
+        let portal = Portal {
+            frame: place(self.origin, [center, floor + height * 0.5, 0.], [1.; 3]),
+            aperture: Aabb::from_min_max(-half, half),
+        };
+        self.out.rooms.push((start..self.out.parts.len(), portal));
+    }
+
+    // Street displays sit close to the glass, with a walkable strip
+    // down the actual entrance. Smaller shops may only have space on one
+    // side. One or two stock groups per run leave the rear aisles visible.
+    fn merchandise(&mut self, r: Room, t: &Tenant, door_x: f32, gap: f32) {
+        let Room {
+            left,
+            width,
+            floor,
+            depth,
+            ..
+        } = r;
+        let mut index = 0;
+        for (a, b) in [(left, door_x - gap), (door_x + gap, left + width)] {
+            if b - a < 1.43 {
+                continue;
+            }
+            let bays = ((b - a) / 2.71).round().clamp(1., 6.) as usize;
+            let step = (b - a) / bays as f32;
+            for i in 0..bays {
+                let x = a + (i as f32 + 0.5) * step;
+                let key = t.merchandise(if index % 2 == 0 {
+                    0
+                } else {
+                    (index / 2 + 1) % t.stock.len()
+                });
+                let shift = if i % 2 == 0 { 0.17 } else { 0.44 };
+                let item = if key == "plants" {
+                    "pottedSnake".into()
+                } else {
+                    format!("stock-{key}")
+                };
+                let z = if key == "plants" { -0.76 } else { -shift };
+                self.part(&item, [x, floor, z], [1.; 3]);
+                index += 1;
+                if self.level == 0 && depth >= 5.23 && i % 2 == 0 {
+                    // A second row sits wholly behind the first. Turn it
+                    // slightly to break repeated ranks of display stands.
+                    let other = t.merchandise((index + 1) % t.stock.len());
+                    if other != key && other != "plants" {
+                        self.loose(
+                            &format!("stock-{other}"),
+                            [x, floor, -2.35],
+                            if i % 4 == 0 { 0.17 } else { -0.17 },
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn wall_art(&mut self, r: Room, plan: Plan, seed: usize) {
+        // The art has a fixed depth in its source module. Its hanging
+        // plane is perpendicular to the street and flush with the plaster.
+        for side in [0, 1] {
+            let dir = if side == 0 { 1. } else { -1. };
+            let x = r.left + r.width * side as f32 + dir * 1.139;
+            let art = if (side + seed) % 3 == 1 {
+                "backSlats"
+            } else {
+                match plan {
+                    Plan::Dining if side == 0 => "backGallery",
+                    Plan::Dining => "backDining",
+                    Plan::Reception => "backGallery",
+                    Plan::Retail => "backStudy",
+                }
+            };
+            let mut at = place(self.origin, [x, r.floor, -r.depth * 0.5], [1., r.height / 2.27, 1.]);
+            at.rotate_local_y(dir * std::f32::consts::FRAC_PI_2);
+            self.out.parts.push(super::Part {
+                key: art.into(),
+                at,
+                paint: None,
+            });
+        }
+    }
+
+    fn seating(&mut self, r: Room, t: &Tenant, door_x: f32, gap: f32, reception: bool) {
+        let Room {
+            left,
+            width,
+            height,
+            floor,
+            depth,
+        } = r;
+        let seed = usize::from(t.seed);
+        let rows = if depth >= 5.17 && !reception && !t.drinks_counter() {
+            2
+        } else {
+            1
+        };
+        // Keep the path from the actual door clear. Deduct space for a
+        // host or a plant before deciding how many tables fit each row.
+        let mut host = t.family == "restaurant" && width >= 7.5;
+        for (side, (mut a, mut b)) in [(left, door_x - gap), (door_x + gap, left + width)]
+            .into_iter()
+            .enumerate()
+        {
+            if b - a < 0.66 {
+                continue;
+            }
+            let toward = if side == 0 { 1. } else { -1. };
+            if let Some(display) = t.public_office() {
+                if b - a >= 1.28 {
+                    let x = if side == 0 { b - 0.66 } else { a + 0.66 };
+                    self.part(display, [x, floor, -0.35], [1.; 3]);
+                    if side == 0 { b -= 1.33 } else { a += 1.33 }
+                }
+                // Leave room to queue. A shared office can use the
+                // remaining space for a couple of waiting seats.
+                if t.stock[0] == "booth" || b - a < 1.88 {
+                    continue;
+                }
+            }
+            if host && b - a >= 3.01 {
+                host = false;
+                let x = if side == 0 { b - 0.38 } else { a + 0.38 };
+                self.loose("roomHost", [x, floor, -0.88], toward * 0.28);
+                if side == 0 { b -= 0.82 } else { a += 0.82 }
+            }
+            let pitch = if reception { 2.46 } else { 2.15 };
+            let mut cols = ((b - a) / pitch).floor().clamp(0., 5.) as usize;
+            if cols == 0 && b - a >= 1.88 {
+                cols = 1
+            }
+            if b - a - pitch * cols as f32 >= 0.69 {
+                let x = if side == 0 { a + 0.335 } else { b - 0.335 };
+                self.loose("pottedSnake", [x, floor, -0.68], seed as f32 * 0.017);
+                if side == 0 { a += 0.67 } else { b -= 0.67 }
+            }
+            for j in 0..cols {
+                let x = a + (b - a) * (j as f32 + 0.5) / cols as f32;
+                for row in 0..rows {
+                    let choice = seed / 7 + row + 3 * j + side;
+                    let z = 1.02 + 0.055 * (choice % 3) as f32 + row as f32 * 1.86;
+                    if reception {
+                        // Seats face the lobby. Keep the front of the check-in
+                        // desk and the path to it free of merchandise.
+                        for i in [-1., 0., 1.] {
+                            self.loose("roomChair", [x + i * 0.547, floor, -z], std::f32::consts::PI);
+                        }
+                    } else {
+                        self.table(t, [x, floor, -z], choice, row == 0 && self.level == 0);
+                    }
+                    if row == 0 && (j % 2 == 0 || cols < 3) && !reception {
+                        let h = (height - 0.66).clamp(1.72, 2.21);
+                        self.part("roomPendant", [x, floor + h, -z], [1.; 3]);
+                        self.part("roomCable", [x, floor + h + 0.25, -z], [1., height - h - 0.25, 1.]);
+                    }
+                }
+            }
+        }
+    }
+
+    fn loose(&mut self, name: &str, xyz: [f32; 3], yaw: f32) {
+        let mut at = place(self.origin, xyz, [1.; 3]);
+        at.rotate_local_y(yaw);
+        self.out.parts.push(super::Part {
+            key: name.into(),
+            at,
+            paint: None,
+        });
+    }
+
+    // One shallow, lined window. Leave a clear gap to the curtain and
+    // the back panelling. A corner return often has only a few inches
+    // behind the glass, too little for a seat or even a pot.
+    pub(super) fn pub_window(&mut self, t: &Tenant, x: f32, sill: f32, span: f32, choice: usize) {
+        if self.depth < 1.35 {
+            return;
+        }
+        if span >= 1.92 && choice % 4 != 1 {
+            self.table(t, [x, sill, -0.55], choice, false);
+        } else if span >= 0.82 {
+            self.part("pottedSnake", [x, sill, -0.56], [0.83; 3]);
+        }
+    }
+
+    fn table(&mut self, t: &Tenant, [x, floor, z]: [f32; 3], choice: usize, detail: bool) {
+        use std::f32::consts::FRAC_PI_2;
+        let cafe = t.family == "cafe";
+        let bar = t.family == "bar";
+        let drinks = t.drinks_counter();
+        let booth = !drinks && !cafe && (choice % 3 == 0 || bar);
+        let round = !booth && (drinks || cafe || choice % 5 == 1);
+        let chair = if drinks || cafe || t.seed % 2 == 1 {
+            "roomBentwood"
+        } else {
+            "roomChair"
+        };
+        let top = floor + 0.758;
+        self.part(if round { "roomRound" } else { "roomTable" }, [x, floor, z], [1.; 3]);
+        if booth {
+            self.part("roomBooth", [x, floor, z - 0.59], [1.; 3]);
+        }
+        for side in [-1., 1.] {
+            let turn = side * FRAC_PI_2;
+            // Leave space to pull out a chair. A turned chair should not
+            // turn its soup plate, or its neighbour, with it.
+            let jitter = ((choice + usize::from(side > 0.)) % 5) as f32 - 2.;
+            let seat = x + side * (0.591 + jitter * 0.018);
+            self.loose(
+                chair,
+                [seat, floor, z + if booth { 0.087 } else { jitter * 0.046 }],
+                -turn + jitter * 0.105,
+            );
+            if detail && !drinks {
+                if cafe {
+                    if side > 0. || choice % 3 == 0 {
+                        self.loose(
+                            "roomCup",
+                            [x + side * 0.198, top, z - 0.028 * jitter],
+                            0.46 + jitter * 1.27,
+                        );
+                    }
+                } else {
+                    self.loose(
+                        "roomService",
+                        [x + side * if round { 0.189 } else { 0.222 }, top, z + 0.016 * jitter],
+                        turn,
+                    );
+                }
+            }
+        }
+        if self.level == 0 && (bar || (detail && t.stock[0] == "pasta" && choice % 2 == 0)) {
+            self.loose("roomBottle", [x + 0.025, top, z - 0.202], 0.23 * choice as f32);
+        }
+        if detail && !drinks && choice % 3 != 1 {
+            self.loose("roomPosy", [x - 0.022, top, z + 0.086], choice as f32 * 0.37);
+        }
+    }
+}

@@ -1,5 +1,7 @@
 // One build: the land, then the buildings and street objects on it. build-slice.mjs makes a private
 // copy of the code (lib/code-copy.mjs) and runs this file from it.
+import { facadeInventory } from "./lib/facade-inventory.mjs";
+import { readStructures, isFacade } from "./lib/structure-models.mjs";
 import { buildInputs } from "./lib/shared-cache.mjs";
 import { workerPool } from "./lib/worker-pool.mjs";
 import { resolveBuildingFiles } from "./steps/resolve-building-files.mjs";
@@ -51,14 +53,17 @@ export async function buildWorld(args, observer, command) {
 
   const files = resolveBuildingFiles({ site, world, layers });
   took("the building files read");
-  const shapes = shapeBuildings({ site, world, layers, files, terrain, plans });
+  const inventory = facadeInventory();
+  const structures = readStructures(site.assets, inventory);
+  const shapes = shapeBuildings({ runtime: structures.some(isFacade), decks, site, world, layers, files, terrain, plans });
   const quarterRecords = recordBuildings({ site, layers, files, decks, shapes });
-  const buildings = buildBuildings({ site, world, layers, files, plans, decks, shapes });
+  const buildings = buildBuildings({ site, world, layers, files, plans, decks, shapes, quarterRecords });
+  for (const { facade } of buildings.runtimeOf.values()) inventory.check(facade);
   const buildingLists = listBuildings({ site, world, layers, decks, shapes, buildings });
   const boxes = tileBuildings({ files, quarterRecords, shapes, layers });
   took("buildings shaped");
   const landscape = [...files.fileBuildings.values()].flatMap((f) => f.solids?.landscape ?? []);
-  const objects = await placeObjects({ workers, land: folder, site, world, layers, plans, decks, landscape });
+  const objects = await placeObjects({ workers, land: folder, site, world, layers, plans, decks, structures, landscape });
   took("street objects placed");
   const materials = await addBuildings({ workers, site, files, land: folder, writer, observer, quarterRecords, buildings, boxes, objects, landscape });
   took("buildings and street objects put on the land");

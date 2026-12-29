@@ -11,13 +11,37 @@ async function pool(name) {
     answer(data = {}) { this.onmessage({ data }); }
   };
   const { away, release } = await import("./workers.js?" + name);
-  function tile(mib) {
+  function tile(mib, job = "tile", first = false) {
     const key = {};
-    const result = away({}, "tile", new Uint8Array(mib * (1 << 20)), true, key);
+    const result = away({}, job, new Uint8Array(mib * (1 << 20)), true, key, first);
     return { result, drop: () => release(key) };
   }
   return { hands, sent, tile };
 }
+
+test("the opening kit takes the next turn, in order and within the same memory budget", async () => {
+  const { hands, sent, tile } = await pool("first");
+  const tree = tile(1, "model"), ground = tile(1);
+  const near = tile(10, "model", true), block = tile(2, "model", true);
+  hands.forEach(h => h.answer());
+  assert.equal(sent[0].task.bytes.byteLength, 10 << 20);
+  sent[0].answer({ made: [] });
+  await near.result;
+  assert.equal(sent.length, 1);
+  near.drop();
+  assert.equal(sent[1].task.bytes.byteLength, 2 << 20);
+  assert.equal(sent[2].task.job, "tile");
+  sent[1].answer({ made: [] });
+  await block.result;
+  block.drop();
+  assert.equal(sent[3].task.job, "model");
+  sent[2].answer({ made: [] });
+  sent[3].answer({ made: [] });
+  await Promise.all([ground.result, tree.result]);
+  ground.drop();
+  tree.drop();
+  hands.forEach(h => h.terminate());
+});
 
 test("a big tile keeps its reservation through handoff", async () => {
   const { hands, sent, tile } = await pool("large");

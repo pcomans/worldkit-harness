@@ -17,8 +17,9 @@ export function buildBuildings({
   plans: { nearGridM, groundHeight },
   decks: { ownerAt, drawnRoads, cornerParts },
   shapes: {
-    boxOf, worldAt, pieceList, passageOf, lookListedOf, inferredRefused,
+    boxOf, worldAt, pieceList, passageOf, lookListedOf, inferredRefused: refusals, facadeForRecord,
   },
+  quarterRecords,
 }) {
   // The pieces listed per way and building (passagesListed.openings).
   const openingsByWay = [];
@@ -74,8 +75,40 @@ export function buildBuildings({
   const fileEntries = [];
   const lookEntries = [];
   const inferredEntries = [];
+  const runtimeOf = new Map();
+  const establishments = facadeForRecord && { matched: 0, placed: 0, shared: 0, skipped: [] };
+  if (facadeForRecord) {
+    const earlier = new Map(refusals.map(r => [r.key, r.why]));
+    const byKey = new Map(allBuildings.map(b => [b.feature.source_key,b]));
+    for (const [owner, records] of quarterRecords) for (const record of records) {
+      const result = facadeForRecord(record);
+      if (!result) continue;
+      const { object, count, reason } = result, key = record.source_key;
+      establishments.matched += count;
+      if (!object) {
+        if (count) establishments.skipped.push({ key, count, reason });
+        continue;
+      }
+      const { facade } = object;
+      const fronts = facade.volumes.flatMap(v => v.fronts);
+      const shared = fronts.reduce((n,f)=> n + f.suites.length,0);
+      const placed = shared + fronts.reduce((n,f)=> n + f.shops.length,0);
+      if (placed !== count || runtimeOf.has(key)) throw Error(key + ": runtime tenant count or owner mismatch");
+      establishments.placed += placed;
+      establishments.shared += shared;
+      runtimeOf.set(key, object);
+      const middle = centroid(byKey.get(key).footprint);
+      inferredEntries.push({
+        key, from: null, at: worldAt(middle), owner, facade, triangles: 0,
+        ...(earlier.has(key) ? { earlier_refusal: earlier.get(key) } : {}),
+      });
+    }
+    console.log(`runtime establishments on owned map records: ${establishments.placed} of ${establishments.matched}, ${establishments.shared} with shared entries`);
+  }
+  const inferredRefused = refusals.filter(r => !runtimeOf.has(r.key));
   const facesOf = (report) => report.faces.map((x) => ({ edge: x.edge, kind: x.kind, ...(x.streets ? { streets: x.streets } : {}), openings: report.openings.filter((o) => o.edge === x.edge).length }));
   for (const f of fileBuildings.values()) {
+    if (runtimeOf.has(f.key)) continue;
     const { solids } = f;
     const base = f.building.fit.base.elevation_m;
     const steps = edgeSteps(f.key, f.fit.outline, base, groundHeight, nearGridM);
@@ -171,7 +204,7 @@ export function buildBuildings({
     for (const s of listed) console.log(`    ${s.edge} (world ${s.from.join(", ")} to ${s.to.join(", ")}): the ground drawn ${s.ground_m.join(" to ")} m${s.gap_m > STEP_LISTED_M ? `; the base stands up to ${s.gap_m} m over it (at world ${s.gap_at.join(", ")}): open beneath the wall` : ""}${s.buried_m > STEP_LISTED_M ? `; up to ${s.buried_m} m of the wall's foot in the ground` : ""}`);
   }
   inferredEntries.sort((a, b) => compareSourceKeys(a.key, b.key));
-  if (inferredEntries.length || inferredRefused.length) console.log(`buildings dressed by a guess (todo.json inferred_looks; docs/LOOKS.md, Inferred looks): ${inferredEntries.length}, ${inferredEntries.filter((e) => e.from).length} after a building near them, ${inferredEntries.filter((e) => !e.from).length} plainly by their size; ${inferredRefused.length} left as boxes, the generator refusing them`);
+  if (inferredEntries.length || inferredRefused.length) console.log(`buildings dressed by a guess (todo.json inferred_looks; docs/LOOKS.md, Inferred looks): ${inferredEntries.length}, ${inferredEntries.filter((e) => e.from).length} after a building near them, ${inferredEntries.filter((e) => !e.from && !e.facade).length} plainly by their size, ${inferredEntries.filter(e => e.facade).length} by a runtime family; ${inferredRefused.length} left as boxes, the generator refusing them`);
   // The lifted buildings listed: where each is (its outline's middle, world
   // x, z, and location), the smallest square holding its outline and the
   // cells it touches (filed as a piece is, docs/WORLD.md), its numbers and
@@ -193,7 +226,7 @@ export function buildBuildings({
   }
 
   return {
-    openingsByWay, wallsAcross, quarterPads, quarterShelters, quarterFileSolids, quarterLookSolids, fileEntries, lookEntries, inferredEntries, inferredRefused,
+    runtimeOf, establishments, openingsByWay, wallsAcross, quarterPads, quarterShelters, quarterFileSolids, quarterLookSolids, fileEntries, lookEntries, inferredEntries, inferredRefused,
     buildingsLifted,
   };
 }

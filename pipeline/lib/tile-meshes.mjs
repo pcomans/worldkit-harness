@@ -323,7 +323,7 @@ export function tileStage(mesh, { level, rect, skirt_m, name }) {
   // kind, variant and model in the library, its flags, its heading (65536ths
   // of a turn clockwise from north) and its anchor (east, height, south).
   if (mesh.objects?.length) {
-    stage.objects = mesh.objects.map((o) => ({ kind: o.kind_index, variant: o.variant_index, model: o.model_index, flags: o.flags, heading: o.heading, scale: o.scale, at: o.position }));
+    stage.objects = mesh.objects.map((o) => ({ kind: o.kind_index, variant: o.variant_index, model: o.model_index, flags: o.flags, heading: o.heading, scale: o.scale, at: o.position, ...(o.facade && { facade: o.facade }) }));
   }
   // At T0 the records' convex shapes; the ground, water, pieces and decks
   // collide as their drawn parts (skirts left out), which the writer reads.

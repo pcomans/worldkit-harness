@@ -1,11 +1,11 @@
 import { buildingsInParts, roofTagged } from "../lib/building-parts.mjs";
 import { fitCheck, openRing, readBuildingFile } from "../lib/building-file.mjs";
-import { farSurfaces, prepareLook } from "../lib/look-facade.mjs";
+import { farSurfaces, prepareLook, streetFaces } from "../lib/look-facade.mjs";
 import { generateMember } from "../lib/member-file.mjs";
 import { checkBuildingClearance } from "../lib/building-clearance.mjs";
 import { buildingFileSolids } from "../lib/building-draw.mjs";
 import { classify } from "../lib/classify.mjs";
-import { area, bounds, centroid } from "../lib/geometry.mjs";
+import { area, bounds, centroid, clipLine, distanceToLine, signedRingArea } from "../lib/geometry.mjs";
 import { openingCeilings } from "../lib/passages.mjs";
 import { mappedSupport } from "../lib/piers.mjs";
 import { LEVELS } from "../lib/slice.mjs";
@@ -14,6 +14,10 @@ import { squareOfPoints } from "../lib/world-tree.mjs";
 import { INFERRED_LOOK, inferredLook, mayHaveFront, sharesOf } from "../lib/inferred-look.mjs";
 import { outlineDigest } from "../lib/roof-heights.mjs";
 import { chooseLookRoof, chooseRoof } from "../lib/roof-shapes.mjs";
+import { BoxIndex, boxesMeet, grow } from "../lib/way-geometry.mjs";
+import { streetBlocks } from "../lib/street-blocks.mjs";
+import { tenantsIn, facadeFor } from "../lib/runtime-buildings.mjs";
+import { plainRecord } from "./record-buildings.mjs";
 import { shapeMasses } from "./mass-buildings.mjs";
 import { unpaintedNearBoxes } from "./near-boxes.mjs";
 
@@ -24,17 +28,79 @@ export function heroTop(positions) {
   return top;
 }
 
+function region({ min_x, min_y, max_x, max_y }) {
+  return [min_x, min_y, max_x, max_y];
+}
+const vicinity = (footprint) => grow(region(bounds(footprint)), 60);
+
 export function lookNeighbourhood(footprint) {
-  const bb = bounds(footprint);
-  const NEAR_M = 60;
-  return (o) => !(o.max_x < bb.min_x - NEAR_M || o.min_x > bb.max_x + NEAR_M || o.max_y < bb.min_y - NEAR_M || o.min_y > bb.max_y + NEAR_M);
+  const box = vicinity(footprint);
+  return (other) => boxesMeet(box, region(other));
+}
+
+// Index the same 60 m survey once, retaining the order and complete lines
+// the wall tests use. A coarser grid limits the storage of long ways.
+export function facadeSurvey(buildings, features) {
+  const plots = new BoxIndex(), roads = new BoxIndex(), paths = new BoxIndex(), upper = new BoxIndex();
+  const coarse = box => box.map(x => x / 8);
+  const streets = [], walks = [];
+  for (const b of buildings) {
+    const plan = b.drawn;
+    if (plan?.length) plots.add(coarse(region(bounds(plan))), b);
+  }
+  for (const f of features) {
+    const t = f.tags;
+    if ((t.bridge && t.bridge !== "no") || (t.tunnel && t.tunnel !== "no")) continue;
+    const walk = t.highway === "pedestrian" || t.highway === "footway";
+    if (walk) {
+      if ((t.indoor && t.indoor !== "no") || ["private", "no", "permit"].includes(t.access) ||
+          ["private", "no", "permit"].includes(t.foot)) continue;
+      // An explicit floor is evidence for an exterior gallery. The layer
+      // number alone only orders crossings. Neither creates a ground entry.
+      if (t.level === "1" && (t.layer == null || t.layer === "1") && f.line?.length >= 2)
+        upper.add(coarse(region(bounds([[f.line]]))), f);
+      if (t.level != null && Number(t.level) !== 0) continue;
+    }
+    if (t.layer != null && Number(t.layer) !== 0) continue;
+    if (walk) {
+      // Consider a public walkway only for an establishment with no
+      // usable street. Keep footways out of the block and road surveys.
+      if (t.highway === "footway") {
+        if (f.line?.length >= 2 && !["sidewalk", "crossing", "traffic_island"].includes(t.footway)) {
+          walks.push(f);
+          paths.add(coarse(region(bounds([[f.line]]))), f);
+        }
+        continue;
+      }
+      // A public square has a perimeter in place of a road centreline.
+      // The street survey still checks intervening buildings and party walls.
+      if (f.area) {
+        for (const [line] of f.area) streets.push({ source_key: f.source_key, tags: t, line });
+        continue;
+      }
+    }
+    if (f.line?.length >= 2 && (t.highway === "pedestrian" || classify(f)?.road_class === "vehicle")) streets.push(f);
+  }
+  for (const s of streets) roads.add(coarse(region(bounds([[s.line]]))), s);
+  return {
+    streets, walks,
+    walksNear: b => paths.near(coarse(vicinity(b.footprint))),
+    upperNear: b => upper.near(coarse(vicinity(b.footprint))),
+    near(b) {
+      const box = coarse(vicinity(b.footprint));
+      return {
+        neighbours: plots.near(box).filter(x => x.feature.source_key !== b.feature.source_key),
+        streets: roads.near(box),
+      };
+    },
+  };
 }
 
 /** Dress the masses (mass-buildings.mjs) in the building files: the heroes,
  * the family members, the looks and the looks inferred for the rest.
  * `onDressed(key, generated)` is given what the generator made of each look,
  * which is not kept. */
-export function shapeBuildings({ site, world, layers, files: { fileBuildings }, terrain, plans, onDressed = null }) {
+export function shapeBuildings({ runtime = false, decks, site, world, layers, files: { fileBuildings }, terrain, plans, onDressed = null }) {
   const { projection, mapFeatures, piers, clip } = site;
   const { roofShapes, roofChoices } = world;
   const { partsNotDrawn, partShapes, allBuildings, openingsPlanned } = layers;
@@ -171,9 +237,11 @@ export function shapeBuildings({ site, world, layers, files: { fileBuildings }, 
   // From afar (docs/LOOKS.md, From afar; T1 to T4) a look's building is its
   // record's boxes, as the plain build draws them (its bands, in parts), in
   // the look's colours: a surface per band (look-facade.mjs farSurfaces).
+  let facadeForRecord;
   const lookListedOf = new Map(); // map key -> what the build lists of a look's dressing
   const lookBandsOf = new Map(); // map key -> a look's building's bands (rule e), as bandsOf
   {
+    const tenants = runtime && tenantsIn(mapFeatures, layers);
     const lookBuildings = [...fileBuildings.values()].filter((f) => f.look);
     const failures = [];
     const byKey = new Map(allBuildings.map((b) => [b.feature.source_key, b]));
@@ -198,22 +266,64 @@ export function shapeBuildings({ site, world, layers, files: { fileBuildings }, 
       const box = boxOf.get(key);
       return box.base_elevation_m + box.height_m;
     };
-    const streetLines = lookBuildings.length ? mapFeatures.filter((f) => f.line?.length >= 2 && (f.tags.highway === "pedestrian" || classify(f)?.road_class === "vehicle")
-      && !(f.tags.bridge && f.tags.bridge !== "no") && !(f.tags.tunnel && f.tags.tunnel !== "no") && !(f.tags.layer != null && Number(f.tags.layer) !== 0)) : [];
-    const drawnBoxes = new Map(allBuildings.filter((x) => x.drawn?.length).map((x) => [x, bounds(x.drawn)]));
+    const survey = facadeSurvey(allBuildings, runtime || lookBuildings.length ? mapFeatures : []);
+    const blockAt = runtime && streetBlocks(survey.streets);
+    const streetNames = new Map([...survey.streets, ...survey.walks].map(s => [s.source_key, s.tags.name]));
+    const centreline = s => ({ id: s.source_key, line: s.line.map(([x, y]) => [round3(x), round3(y)]) });
+    const surroundings = (b) => {
+      const near = survey.near(b);
+      const neighbours = near.neighbours.flatMap((x) => {
+        const nb = boxOf.get(x.feature.source_key);
+        const top = drawnTopOf(x.feature.source_key);
+        return x.drawn.map((polygon, k) => ({ id: x.drawn.length > 1 ? `${x.feature.source_key}#${k}` : x.feature.source_key, outline: openRing(polygon[0]), courtyards: polygon.slice(1).map(openRing), top_m: round3(top), ...(nb.raised ? { bottom_m: round3(nb.base_elevation_m) } : {}) }));
+      });
+      const streets = near.streets.map(centreline);
+      return { neighbours, streets };
+    };
+    // Only an owned record knows the final band plan, including openings,
+    // clipped footprints and slabs. Simple boxes are final once the roof
+    // choice has been made. Keep their fit for the later placement pass.
+    const owned = runtime && new Set(layers.buildings.map(b => b.feature.source_key));
+    if (runtime) facadeForRecord = (record, context = null) => {
+      const b = byKey.get(record.source_key);
+      const { source_key: key, tags, area: map } = b.feature;
+      const file = fileBuildings.get(key);
+      if (file?.runtime) return file.runtime;
+      const original = map[0].map(openRing);
+      const stores = tenants(original[0], key, tags, original.slice(1));
+      if (!stores.length && tags.building !== "apartments") return null;
+      const omit = (reason) => ({ count: stores.length, reason });
+      if (file && !file.inferred) return omit("authored");
+      if (!mayHaveFront(tags)) return omit("no facade");
+      const pier = record.pier;
+      if (record.raised || (pier && record.base_elevation_m !== pier.top)) return omit("raised");
+      if (record.roof || record.canopy) return omit("roof");
+      const base = { elevation_m: record.base_elevation_m };
+      const { neighbours, streets } = context ?? surroundings(b);
+      const block = blockAt(centroid(b.footprint));
+      const grade = pier ? () => 0 : (x, y) => groundHeight(x, y) - base.elevation_m;
+      const upperWalks = pier && survey.upperNear(b).flatMap(f => clipLine(f.line, pier.area));
+      const fit = (routes, walk) => {
+        // Decks can be a storey above land. A street seen across water
+        // or a hole in the deck gives no ground-floor access.
+        if (pier) routes = routes.flatMap(({ id, line }) => clipLine(line, pier.area).map(line => ({ id, line })));
+        if (!routes.length) return null;
+        const massing = { map_id: key, levels: levelsOf(tags), block, base, neighbours, streets: routes, deck: pier?.area, upperWalks };
+        const solids = streetVolumes(record, massing, walk ? 12 : undefined);
+        return facadeFor(massing, solids, tags, stores, grade, streetNames, site.place.building_cuteness);
+      };
+      let object = fit(streets, false);
+      if (!object && stores.length) object = fit(survey.walksNear(b).map(centreline), true);
+      return object ? { count: stores.length, object } : omit("no safe street entrance");
+    };
     for (const f of lookBuildings) {
+      let fittingRuntime = false;
       try {
         const b = byKey.get(f.key);
         if (roofTagged(f.tags)) throw new Error(`${f.key}: a roof (building=roof): a look dresses walls (NOT YET BUILT for a roof)`);
         if (raisedOf.has(f.key)) throw new Error(`${f.key}: on a raised base (rule c): a look on a raised base is NOT YET BUILT`);
         const box = boxOf.get(f.key);
-        const near = lookNeighbourhood(b.footprint);
-        const neighbours = [...drawnBoxes].filter(([x, box]) => x.feature.source_key !== f.key && near(box)).map(([x]) => x).flatMap((x) => {
-          const nb = boxOf.get(x.feature.source_key);
-          const top = drawnTopOf(x.feature.source_key);
-          return x.drawn.map((polygon, k) => ({ id: x.drawn.length > 1 ? `${x.feature.source_key}#${k}` : x.feature.source_key, outline: openRing(polygon[0]), courtyards: polygon.slice(1).map(openRing), top_m: round3(top), ...(nb.raised ? { bottom_m: round3(nb.base_elevation_m) } : {}) }));
-        });
-        const streets = streetLines.filter((s) => near(bounds([[s.line]]))).map((s) => ({ id: s.source_key, line: s.line.map(([x, y]) => [round3(x), round3(y)]) }));
+        const { neighbours, streets } = surroundings(b);
         const listed = [];
         const inParts = inLookParts.listed.parts.find((x) => x.key === f.key);
         const refused = inLookParts.listed.refused.find((x) => x.key === f.key);
@@ -261,6 +371,19 @@ export function shapeBuildings({ site, world, layers, files: { fileBuildings }, 
         });
         if (roofShapes) roofChoices.set(f.key, decision);
         else if (gable || decision.not_sloped) listed.push({ what: "roof", reason: decision.text });
+        // Only free-standing, intact boxes qualify as inferred looks. Skip
+        // the expensive static mesh only after the shared kit has fitted.
+        // A building in the surrounding context still needs its far look.
+        if (runtime && f.inferred && !gable && f.stands_on === "ground" &&
+            owned.has(f.key) && decks.ownerAt(...f.middle)) {
+          fittingRuntime = true;
+          const fit = facadeForRecord(plainRecord(f.key, b.drawn, box), { neighbours, streets });
+          fittingRuntime = false;
+          if (fit?.object) {
+            f.runtime = fit;
+            continue;
+          }
+        }
         // Keep the shell on its low datum. Only street openings use local grade.
         const groundAt = f.stands_on === "ground" && !box.raised && !f.passageBase
           ? (east, north) => groundHeight(east, north) - base.elevation_m : null;
@@ -273,6 +396,7 @@ export function shapeBuildings({ site, world, layers, files: { fileBuildings }, 
         Object.assign(f, { solids, fit, building: { fit: building.fit }, generated: { report: generated.report }, surfaces, gable });
         lookListedOf.set(f.key, listed);
       } catch (error) {
+        if (fittingRuntime) throw error;
         if (f.inferred) {
           fileBuildings.delete(f.key);
           roofChoices.delete(f.key);
@@ -287,6 +411,29 @@ export function shapeBuildings({ site, world, layers, files: { fileBuildings }, 
 
   return {
     heightChoices, raisedOf, boxOf, inParts, bandsOf, canopyOf, roofOf, worldAt, openingsOf,
-    pieceList, openedList, passageOf, lookListedOf, lookBandsOf, inferredRefused, drawnGround, modeled,
+    pieceList, openedList, passageOf, lookListedOf, lookBandsOf, inferredRefused, drawnGround, modeled, facadeForRecord,
   };
+}
+
+// Ground walls use the actual street-facing segments of the cut mass.
+// No part of a portal may acquire a display or a stair. Its sides and
+// soffit remain solid at exactly the heights used by the passage check.
+function streetVolumes(record, massing, reach) {
+  const boxes = unpaintedNearBoxes(record, record.pier ? 0 : LEVELS[0].vertical_tolerance_m);
+  const outside = record.near && (record.bands?.[0].plan ?? record.footprint).map(([loop]) => [...loop, loop[0]]);
+  return boxes.flatMap(box => box.footprint.map(polygon => {
+    const [plan,...courtyards] = polygon.map(openRing);
+    const outline = signedRingArea(plan) > 0 ? plan : plan.reverse();
+    const bottom = round3(box.base_elevation_m - record.base_elevation_m);
+    const top = round3(bottom + box.height_m);
+    const faces = streetFaces({ ...massing, outline, courtyards }, bottom, top, reach);
+    if (outside && (box.band ?? 0) === 0) {
+      for (const [i,a] of outline.entries()) {
+        const b = outline[(i+1)%outline.length];
+        const middle = [(a[0]+b[0])/2, (a[1]+b[1])/2];
+        if (!outside.some(wall => distanceToLine(middle, wall)<0.01)) faces[i]={ kind:"party", party:[] };
+      }
+    }
+    return { outline, courtyards, bottom: !record.pier && bottom<=0 ? Math.min(-0.25,bottom) : bottom, top, faces };
+  }));
 }

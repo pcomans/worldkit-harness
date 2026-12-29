@@ -5,12 +5,22 @@ import json
 import struct
 import subprocess
 from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 
 import bpy
 import numpy as np
 
 from model_budget import check_model
+
+
+@dataclass(frozen=True)
+class Finish:
+    """A tintable JPEG with optional linear-space PNG detail maps."""
+    tile_m: float
+    colour: bytes
+    normal: bytes | None = None
+    metallic_roughness: bytes | None = None
 
 
 def srgb(v):
@@ -73,7 +83,19 @@ def geometry(objects, move=(0, 0, 0)):
             def y_up(a):
                 return np.column_stack((a[:, 0], a[:, 2], -a[:, 1]))
 
-            rows = np.column_stack((y_up(xyz), y_up(n), uv))[indices].astype("<f4")
+            columns = [y_up(xyz), y_up(n), uv]
+            # Optional linear point colours let an instanced mesh share
+            # one surface across differently painted opaque details.
+            paint = mesh.color_attributes.get("COLOR_0")
+            if paint is not None:
+                if paint.domain != "POINT" or paint.data_type != "FLOAT_COLOR":
+                    raise ValueError(f"{obj.name}: COLOR_0 must be a float point colour")
+                colors = np.empty((len(mesh.vertices), 4), dtype=np.float32)
+                paint.data.foreach_get("color", colors.ravel())
+                if not ((colors >= 0).all() and (colors <= 1).all() and (colors[:, 3] == 1).all()):
+                    raise ValueError(f"{obj.name}: COLOR_0 expects opaque colours in [0, 1]")
+                columns.append(colors[ids, :3])
+            rows = np.column_stack(columns)[indices].astype("<f4")
             if not len(rows) or not np.isfinite(rows).all():
                 raise ValueError(f"{obj.name}: invalid geometry")
             for slot in np.unique(slots):
@@ -115,8 +137,18 @@ def write_glb(path, objects, textures, move=(0, 0, 0), palette=None):
         accessors.append(a)
         return len(accessors) - 1
 
+    image_ids = {}
+
+    def texture(payload, mime="image/png"):
+        if payload not in image_ids:
+            image_ids[payload] = len(images)
+            images.append({"bufferView": view(payload), "mimeType": mime})
+        return {"index": image_ids[payload]}
+
     triangles = 0
     for mat, parts in geometry(objects, move).items():
+        if len({a.shape[1] for a in parts}) != 1:
+            raise ValueError(f"{mat.name}: inconsistent COLOR_0 on a shared material")
         rows = np.concatenate(parts)
         triangles += len(rows) // 3
         rows, index = np.unique(rows, axis=0, return_inverse=True)
@@ -124,6 +156,8 @@ def write_glb(path, objects, textures, move=(0, 0, 0), palette=None):
             "POSITION": accessor(rows[:, :3], "VEC3", True),
             "NORMAL": accessor(rows[:, 3:6], "VEC3"),
         }
+        if rows.shape[1] == 11:
+            attributes["COLOR_0"] = accessor(rows[:, 8:], "VEC3")
         rgba = list(mat.diffuse_color)
         roughness, metallic = mat.roughness, mat.metallic
         if palette is not None:
@@ -137,17 +171,27 @@ def write_glb(path, objects, textures, move=(0, 0, 0), palette=None):
             "roughnessFactor": roughness,
             "metallicFactor": metallic,
         }
-        if mat.name in textures:
-            tile, image = textures[mat.name]
-            attributes["TEXCOORD_0"] = accessor(
-                (rows[:, 6:] / tile).astype("<f4"), "VEC2"
-            )
-            pbr.update(
-                baseColorTexture={"index": len(images)},
-                baseColorFactor=[1, 1, 1, rgba[3]],
-            )
-            images.append({"bufferView": view(image), "mimeType": "image/jpeg"})
         material = {"name": mat.name, "pbrMetallicRoughness": pbr}
+        if "emissiveFactor" in mat:
+            emission = list(mat["emissiveFactor"])
+            if len(emission) != 3 or not all(0 <= channel <= 1 for channel in emission):
+                raise ValueError(f"{mat.name}: invalid emissive factor")
+            material["emissiveFactor"] = emission
+        if mat.name in textures:
+            finish = textures[mat.name]
+            if isinstance(finish, Finish):
+                tile, image = finish.tile_m, finish.colour
+                if finish.normal:
+                    material["normalTexture"] = texture(finish.normal)
+                if finish.metallic_roughness:
+                    pbr["metallicRoughnessTexture"] = texture(finish.metallic_roughness)
+            else:
+                tile, image = finish
+                pbr["baseColorFactor"] = [1, 1, 1, rgba[3]]
+            attributes["TEXCOORD_0"] = accessor(
+                (rows[:, 6:8] / tile).astype("<f4"), "VEC2"
+            )
+            pbr["baseColorTexture"] = texture(image, "image/jpeg")
         if rgba[3] < 0.99:
             material.update(alphaMode="BLEND", doubleSided=True)
         primitives.append(

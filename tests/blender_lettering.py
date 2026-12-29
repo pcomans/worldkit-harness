@@ -1,4 +1,5 @@
 """Run with WK_PYTHON and a local Latin font path. See STRUCTURE_MODELS.md."""
+import json
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,6 +9,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/lib"))
 from export_building import lettering, solid
+from model_budget import check_model
 from structure_export import write_glb
 
 font = Path(sys.argv[1])
@@ -25,7 +27,40 @@ np.testing.assert_allclose((high - low)[1:], [0.06, 0.6], atol=1e-5)
 assert len(points) - len(volume["triangles"]) / 2 == 2 * (6 - 4)
 with TemporaryDirectory() as directory:
     info = write_glb(Path(directory) / "sign.glb", [sign], {})
+    plain = check_model("sign", (Path(directory) / "sign.glb").read_bytes())
     assert info["triangles"] == len(volume["triangles"])
+
+    # Two solid paints on the same finish can share one instanced draw.
+    def painted():
+        path = Path(directory) / "paint.glb"
+        write_glb(path, [obj], {})
+        data = path.read_bytes()
+        return json.loads(data[20 : 20 + int.from_bytes(data[12:16], "little")]), check_model("paint", data)
+
+    deps = bpy.context.evaluated_depsgraph_get()
+    mesh = bpy.data.meshes.new_from_object(sign.evaluated_get(deps))
+    obj = bpy.data.objects.new("paint", mesh)
+    bpy.context.collection.objects.link(obj)
+    colors = mesh.color_attributes.new("COLOR_0", "FLOAT_COLOR", "POINT")
+    for i, item in enumerate(colors.data):
+        item.color = (0.2 if i % 2 else 0.72, 0.5, 0.3, 1.0)
+    doc, budget = painted()
+    [primitive] = doc["meshes"][0]["primitives"]
+    attrs = primitive["attributes"]
+    assert "COLOR_0" in attrs
+    color = doc["accessors"][attrs["COLOR_0"]]
+    assert color["count"] == doc["accessors"][attrs["POSITION"]]["count"]
+    assert color["type"] == "VEC3" and color["componentType"] == 5126
+    # The player stores RGB attributes as float4 with opaque alpha.
+    for key in ["decoded_bytes", "gpu_bytes"]:
+        assert budget[key] == plain[key] + color["count"] * 16, budget
+    colors.data[0].color = (0.8, 0.1, 0.2, 0.5)
+    try:
+        painted()
+    except ValueError as err:
+        assert "COLOR_0" in str(err)
+    else:
+        raise AssertionError("lost vertex alpha")
 
 for text in ["A\u4E00", " ", "A\nB"]:
     try:

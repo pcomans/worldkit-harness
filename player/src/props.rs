@@ -48,8 +48,17 @@ struct Kind {
     variants: Vec<Variant>,
 }
 
+#[derive(Default, Deserialize)]
+struct ModelConfig {
+    #[serde(default)]
+    family: String,
+    layout: Option<u32>,
+}
+
 #[derive(Deserialize)]
 struct Variant {
+    #[serde(default)]
+    config: ModelConfig,
     index: usize,
     name: String,
     solid: Option<Solid>,
@@ -135,7 +144,7 @@ struct Model {
 
 enum Source {
     Solid(Model),
-    Structure(Vec<(f32, String)>, [Vec3; 2], Vec<Shape>),
+    Structure(Vec<(f32, String)>, [Vec3; 2], Vec<Shape>, bool),
     /// A tree file, fetched when the first one is placed.
     Tree {
         file: Option<String>,
@@ -451,6 +460,9 @@ impl Variant {
         draw_m: f32,
         hashes: &HashMap<String, String>,
     ) -> Result<Option<Vec<(f32, String)>>, Error> {
+        if self.config.family == "facade" && self.config.layout != Some(8) {
+            return Err(format!("{} requires facade layout 8", self.name).into());
+        }
         let mut levels = Vec::new();
         let mut published = 0;
         let mut last = 0.;
@@ -463,7 +475,12 @@ impl Variant {
                 published += 1;
                 // Remove only this range boundary. The next affordable level now reaches closer.
                 if affordable(&level.file, level.bytes) {
-                    levels.push((level.until_m, object(hash, "glb")));
+                    let file = if self.config.family == "facade" {
+                        object(&format!("facades/{hash}"), "glb")
+                    } else {
+                        object(hash, "glb")
+                    };
+                    levels.push((level.until_m, file));
                 }
             }
         }
@@ -471,7 +488,9 @@ impl Variant {
         if published == 0 {
             return Ok(None);
         }
-        if published != self.lods.len() || self.colliders.is_empty() != self.bounds_m.is_some() {
+        if published != self.lods.len()
+            || self.colliders.is_empty() != (self.bounds_m.is_some() || self.config.family == "facade")
+        {
             return Err(format!("incomplete structure {}", self.name).into());
         }
         Ok(Some(levels))
@@ -556,7 +575,12 @@ impl Props {
                 if let Some(levels) = structure {
                     out.insert(
                         (kind.index, variant.index, 0),
-                        Source::Structure(levels, variant.bounds_m.unwrap_or_default(), variant.colliders),
+                        Source::Structure(
+                            levels,
+                            variant.bounds_m.unwrap_or_default(),
+                            variant.colliders,
+                            variant.config.family == "facade",
+                        ),
                     );
                 }
                 let sizes = variant.models.iter().enumerate().filter(|(_, m)| {
@@ -702,18 +726,35 @@ impl Props {
                 e.id()
             };
             let collision = match source {
-                Source::Structure(levels, bounds, boxes) => {
+                Source::Structure(levels, bounds, boxes, kit) => {
+                    if *kit != o.facade.is_some() {
+                        error!("tile {:?} mismatched building kit", tile.id);
+                        commands.trigger(crate::IncompleteScene);
+                        continue;
+                    }
+                    let bounds = o.facade.as_ref().map_or(*bounds, crate::facade::Facade::bounds);
                     if levels.is_empty() {
                         commands.trigger(crate::IncompleteScene);
                     } else {
                         commands.spawn((
-                            crate::structures::Instance::new(levels, *bounds, farther),
+                            crate::structures::Instance::new(levels, bounds, farther).with_facade(o.facade.clone()),
                             place,
                             Visibility::default(),
                             ChildOf(visual),
                         ));
                     }
                     if tile.id.level == FINEST {
+                        if let Some(facade) = &o.facade {
+                            match facade.collider() {
+                                Ok(collider) => {
+                                    commands.spawn((collider, place, ChildOf(root)));
+                                }
+                                Err(err) => {
+                                    error!("tile {:?}: {err}", tile.id);
+                                    commands.trigger(crate::IncompleteScene);
+                                }
+                            }
+                        }
                         for shape in boxes {
                             let (collider, centre) = shape.collider(scale);
                             commands.spawn((
@@ -824,6 +865,47 @@ mod tests {
         render::{RenderPlugin, settings::WgpuSettings},
     };
     use serde_json::json;
+
+    #[test]
+    fn facade_layout_must_match_the_kit() {
+        for layout in [
+            None,
+            Some(1),
+            Some(2),
+            Some(3),
+            Some(4),
+            Some(5),
+            Some(6),
+            Some(7),
+            Some(8),
+        ] {
+            let kit: Variant = serde_json::from_value(json!({
+                "index":0, "name":"street-front", "config":{"family":"facade","layout":layout},
+                "lods":[{"file":"kit.glb","until_m":35,"bytes":512}]
+            }))
+            .unwrap();
+            let hashes = HashMap::from([("models/structures/kit.glb".to_owned(), "a".repeat(64))]);
+            assert_eq!(kit.structure_levels(2000., &hashes).is_ok(), layout == Some(8));
+        }
+    }
+
+    #[test]
+    fn the_opening_kit_gets_priority_with_the_same_underlying_object() {
+        use bevy::asset::io::AssetReader;
+        let kit: Variant = serde_json::from_value(json!({
+            "index": 0, "name": "bay", "config": {"family":"facade","layout":8},
+            "lods":[{"file":"bay.glb","until_m":35,"bytes":512}]
+        }))
+        .unwrap();
+        let hashes = HashMap::from([("models/structures/bay.glb".to_owned(), "assets/models/bay".to_owned())]);
+        let levels = kit.structure_levels(2000., &hashes).unwrap().unwrap();
+        let path = levels[0].1.strip_prefix("world://").unwrap();
+        assert_eq!(path, "facades/assets/models/bay.glb");
+        let dir = Dir::default();
+        dir.insert_asset("assets/models/bay.glb".as_ref(), tree_file());
+        let reader = crate::mips::Prepared::world(Box::new(MemoryAssetReader { root: dir }));
+        bevy::tasks::block_on(reader.read(path.as_ref())).unwrap();
+    }
 
     #[test]
     fn oversize_levels_never_enter_the_load_or_retry_queue() {

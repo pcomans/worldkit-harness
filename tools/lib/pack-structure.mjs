@@ -16,17 +16,39 @@ export function pack(file) {
     throw Error("expected a plain single-mesh Blender export");
   const extensions = ["EXT_meshopt_compression"];
   writer.json = { ...doc, materials: doc.materials ?? [], bufferViews: [], extensionsRequired: extensions, extensionsUsed: extensions };
-  for (const { byteOffset = 0, byteLength } of doc.bufferViews) {
+  const source = doc.bufferViews.map(({ byteOffset = 0, byteLength }) => {
     if (byteOffset + byteLength > bin.length) throw Error("structure view leaves the file");
-    writer.view(bin.subarray(byteOffset, byteOffset + byteLength));
-  }
+    return bin.subarray(byteOffset, byteOffset + byteLength);
+  });
+  // Materials stay independently selectable. Pack compatible accessors into
+  // a shared buffer view so thousands of small fittings and letters don't
+  // each need a meshopt header, a JSON view and a decoder allocation.
+  const streams = new Map();
+  const unused = new Set(doc.accessors);
+  const add = (a, semantic, bytes, stride) => {
+    const key = semantic + "/" + a.componentType + "/" + a.type;
+    if (!streams.has(key)) streams.set(key, {
+      mode: stride ? "ATTRIBUTES" : "INDICES", stride, chunks: [], accessors: [], length: 0, count: 0,
+    });
+    const stream = streams.get(key);
+    stream.accessors.push(a);
+    if (stream.length) a.byteOffset = stream.length;
+    stream.chunks.push(bytes);
+    stream.length += bytes.byteLength;
+    stream.count += a.count;
+  };
+  const input = (a) => {
+    if (!unused.delete(a) || a.byteOffset || !Number.isInteger(a.bufferView))
+      throw Error("expected a separate view per Blender accessor");
+    return source[a.bufferView];
+  };
   for (const part of doc.meshes[0].primitives) {
     const count = doc.accessors[part.attributes.POSITION].count;
     const indices = doc.accessors[part.indices];
-    const view = writer.views[indices.bufferView];
-    if (indices.componentType !== 5125 || indices.count * 4 !== view.bytes.length || indices.count % 3)
+    const raw = input(indices);
+    if (indices.componentType !== 5125 || indices.count * 4 !== raw.length || indices.count % 3)
       throw Error("expected u32 triangle indices");
-    const original = new Uint32Array(view.bytes.buffer, view.bytes.byteOffset, indices.count);
+    const original = new Uint32Array(raw.buffer, raw.byteOffset, indices.count);
     const remap = new Uint32Array(count).fill(0xffffffff);
     // glTF reserves the largest index for primitive restart.
     const Index = count <= 65535 ? Uint16Array : Uint32Array;
@@ -38,19 +60,26 @@ export function pack(file) {
     });
     if (next !== count) throw Error("unreferenced structure vertices");
     indices.componentType = count <= 65535 ? 5123 : 5125;
-    Object.assign(view, { bytes: new Uint8Array(ordered.buffer), mode: "INDICES", count: indices.count });
-    for (const id of Object.values(part.attributes)) {
+    add(indices, "indices", new Uint8Array(ordered.buffer));
+    for (const [semantic, id] of Object.entries(part.attributes)) {
       const a = doc.accessors[id];
-      const v = writer.views[a.bufferView];
+      const inputBytes = input(a);
       const stride = { VEC2: 8, VEC3: 12 }[a.type];
-      if (a.count !== count || a.componentType !== 5126 || count * stride !== v.bytes.length || v.mode)
+      if (a.count !== count || a.componentType !== 5126 || count * stride !== inputBytes.length)
         throw Error("expected a separate float array per structure attribute");
-      const bytes = new Uint8Array(v.bytes.length);
+      const bytes = new Uint8Array(inputBytes.length);
       for (let i = 0; i < count; i++)
-        for (let j = 0; j < stride; j++) bytes[remap[i] * stride + j] = v.bytes[i * stride + j];
-      Object.assign(v, { bytes, stride, mode: "ATTRIBUTES", count });
+        for (let j = 0; j < stride; j++) bytes[remap[i] * stride + j] = inputBytes[i * stride + j];
+      add(a, semantic, bytes, stride);
     }
   }
+  for (const stream of streams.values()) {
+    const { chunks, length, mode, count, stride } = stream;
+    const id = writer.view(Buffer.concat(chunks, length), { mode, count, stride });
+    for (const a of stream.accessors) a.bufferView = id;
+  }
+  if (unused.size) throw Error("unused Blender accessor");
+  for (const image of doc.images ?? []) image.bufferView = writer.view(source[image.bufferView]);
   return writer.finish();
 }
 

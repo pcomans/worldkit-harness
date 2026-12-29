@@ -36,3 +36,46 @@ for (const count of [6, 65535, 65536]) test(`lossless structure with ${count} ve
     for (let j = 0; j < 3; j++) assert.equal(vertices[indices[i]*3+j], points[order[i]*3+j]);
   }
 });
+
+test("small material groups share streams without changing indices, UVs, colours or images", () => {
+  const writer = new GltfWriter({meshopt:false});
+  const image = Buffer.from([0, 19, 43, 166, 193, 164, 255]);
+  writer.json.images = [{bufferView:writer.view(image), mimeType:"image/png"}];
+  function values(v,type) {
+    const ar=type==="SCALAR"?Uint32Array.from(v):Float32Array.from(v);
+    return writer.accessor({type, count: v.length/({VEC2:2,VEC3:3,SCALAR:1})[type],
+      componentType:type==="SCALAR"?5125:5126, bufferView:writer.view(new Uint8Array(ar.buffer))});
+  }
+  const primitives=[];
+  for(let p=0;p<16;p++){
+    const pos=values([p,0,0,p+1,0,0,p,1,0],"VEC3");
+    const color=values([1,0,0,0,1,0,0,0,1],"VEC3");
+    const uv=values([0,0,2,0,0,2],"VEC2");
+    primitives.push({attributes:{POSITION:pos,COLOR_0:color,TEXCOORD_0:uv},indices:values([1,2,0],"SCALAR")});
+  }
+  writer.json.meshes.push({primitives});
+  const file=pack(writer.finish());
+  const n=file.readUInt32LE(12),doc=JSON.parse(file.subarray(20,20+n)),bin=file.subarray(28+n);
+  const picture=doc.bufferViews[doc.images[0].bufferView];
+  assert.deepEqual(bin.subarray(picture.byteOffset,picture.byteOffset+picture.byteLength),image);
+  assert.ok(doc.bufferViews.length<=5,`${doc.bufferViews.length} views for four attribute and index streams plus one image`);
+  const arrays=doc.bufferViews.map(v=>{
+    if (!v.extensions) return null;
+    const p=v.extensions.EXT_meshopt_compression;
+    const decoded=new Uint8Array(v.byteLength);
+    MeshoptDecoder.decodeGltfBuffer(decoded,p.count,p.byteStride,bin.subarray(p.byteOffset,p.byteOffset+p.byteLength),p.mode);
+    return decoded.buffer;
+  });
+  const read=k=>{
+    const {type,count,bufferView,byteOffset=0}=doc.accessors[k];
+    const ArrayType=type==="SCALAR"?Uint16Array:Float32Array;
+    assert.equal(byteOffset%ArrayType.BYTES_PER_ELEMENT,0);
+    return [...new ArrayType(arrays[bufferView],byteOffset,count*({VEC2:2,VEC3:3,SCALAR:1})[type])];
+  };
+  for (const [i,p] of doc.meshes[0].primitives.entries()){
+    assert.deepEqual(read(p.indices),[0,1,2]);
+    assert.deepEqual(read(p.attributes.POSITION),[i+1,0,0,i,1,0,i,0,0]);
+    assert.deepEqual(read(p.attributes.TEXCOORD_0),[2,0,0,2,0,0]);
+    assert.deepEqual(read(p.attributes.COLOR_0),[0,1,0,0,0,1,1,0,0]);
+  }
+});

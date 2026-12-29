@@ -12,15 +12,18 @@ import { fileURLToPath } from "node:url";
 
 import { treeFiles } from "../pipeline/lib/derive-trees.mjs";
 import { digest, fileDigest, inventory } from "../pipeline/lib/file-inventory.mjs";
+import { bandBoxes } from "../pipeline/lib/building-parts.mjs";
+import { LEVELS } from "../pipeline/lib/slice.mjs";
 import { joinedKey } from "../pipeline/lib/join-blocks.mjs";
 import { KIND_INDEX, OBJECT_KINDS } from "../pipeline/lib/object-kinds.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
 import { FLAT_SWATCH_MATERIALS, SWATCH_MAPS, SWATCH_TEXTURE_FORMAT } from "../pipeline/lib/swatch-library.mjs";
 import { refuseMovedLandmarks, updatedLibrary, updateWorld } from "../pipeline/lib/update-world.mjs";
 import { fitRecord } from "../pipeline/lib/look-facade.mjs";
+import { GltfWriter } from "../pipeline/lib/glb-writer.mjs";
 import { readTile } from "../pipeline/lib/glb-read.mjs";
 import { gridX } from "../pipeline/lib/quad-grid.mjs";
-import { LANDMARK } from "../pipeline/lib/structure-models.mjs";
+import { FACADE, LANDMARK, STRUCTURE } from "../pipeline/lib/structure-models.mjs";
 import { squareOfPoints, writeTreesFiles } from "../pipeline/lib/world-tree.mjs";
 import SWATCHES from "../pipeline/kit/palette.json" with { type: "json" };
 import { pinOf } from "../tools/world-assets.mjs";
@@ -71,6 +74,23 @@ function writeLandmarks(...names) {
       return { file, bytes: file.length, sha256: digest(file), triangles: 1, until_m };
     }),
   }));
+  // A compatible re-export changes the kit bytes, leaving the building
+  // anchors, layout contract and distance levels alone.
+  variants.push({
+    name: "street-front", config: { family: "facade", layout: 8 }, collision: [],
+    lods: [35, 95, 220, 2000].map((until_m, i) => {
+      const file = `street-front-${i}.glb`;
+      const writer = new GltfWriter({ meshopt: false });
+      const parts = ["stock-bakery0", "stock-pastries", "stock-bakery1", "stock-books", "stock-shop1",
+        ...[...new Set("BunsBooks")].map(ch => `lettershared-${ch.codePointAt(0)}-510`)];
+      writer.json.asset.generator = "test kit " + names.length;
+      writer.json.materials = parts.map(key => ({ name: key + ":iron" + i }));
+      writer.json.meshes.push({primitives: parts.map((_,material) => ({material}))});
+      const bytes = writer.finish();
+      writeFileSync(join(dir, file), bytes);
+      return { file, bytes: bytes.length, sha256: digest(bytes), triangles: 1, until_m };
+    }),
+  });
   writeFileSync(join(dir, "library.json"), JSON.stringify({ version: 1, variants }));
   commit(ASSETS);
   writeFileSync(join(PLACES, "assets.lock.json"), JSON.stringify(pinOf(ASSETS)));
@@ -83,6 +103,7 @@ function writeLandmarks(...names) {
 const ring = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const closed = (points) => [...points, points[0]];
 const HALL = ring(70, 14, 92, 40), TOWER = ring(-98, 12, -78, 26), KIOSK = ring(-60, 14, -50, 24), HUT = ring(-40, 14, -34, 20), DOME = ring(-72, 14, -64, 22);
+const SHOP = ring(4, 64, 10, 69);
 const BUILDINGS = [
   { id: 30, points: closed(HALL), tags: { building: "yes", height: "8" } },
   { id: 31, points: closed(ring(74, 18, 84, 30)), tags: { "building:part": "yes", height: "20" } },
@@ -92,6 +113,9 @@ const BUILDINGS = [
   { id: 35, points: closed(KIOSK), tags: { building: "shed", height: "4" } },
   { id: 36, points: closed(HUT), tags: { building: "shed", height: "4" } },
   { id: 37, points: closed(DOME), tags: { building: "yes", height: "9" } },
+  { id: 38, points: closed(SHOP), tags: { building: "retail", height: "8", "building:levels": "2", shop: "bakery", name: "Buns" } },
+  { id: 39, points: closed(ring(11, 64, 17, 69)), tags: { building: "retail", height: "8", "building:levels": "2", shop: "books", name: "Books" } },
+  { id: 40, points: closed(ring(12, 65, 16, 68)), tags: { "building:part": "yes", height: "14" } },
 ];
 /** A building's own file, a box `height` tall on `base` with a light before its door, drawn by the library's `model` if it names one. */
 const folderOf = (id, outline) => join(STREET, "world", squareOfPoints(projection, outline), "buildings", `w${id}`);
@@ -220,11 +244,24 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   writeBuilding(35, KIOSK, 5, "made-up-hall");
   writeBuilding(36, HUT, 5, "made-up-hall");
   writeBuilding(37, DOME, 10, "made-up-tower", 8); // another model, higher up
+  writeBuilding(38, SHOP, 8, "made-up-hall");
   const now = commit(PLACES);
   await Promise.all([build(THEN, join(root, "then")), build(PLACES, join(root, "now"))]);
   const finishedThen = (name, places) => finished(name, join(root, "then"), places, pinned);
   const was = finishedThen("was", then);
 
+  const facades = (dir) => Object.keys(inventory(join(dir, "tiles"))).filter((path) => path.endsWith(".glb"))
+    .flatMap((name) => shown(join(dir, "tiles"), name).objects.map((o) => JSON.parse(o)))
+    .filter((o) => o.kind === FACADE.index).map((o) => o.facade.key).sort();
+  const bookshop = readJson(join(root, "then/todo.json")).inferred_looks.drawn.find(f => f.key === "w39");
+  // Compare to the exact stored tops, on the original decimetre grid
+  // measured up from the lowest wall and its terrain tolerance.
+  const boxes = bandBoxes([{ lo_m:0, hi_m:8, plan:[HALL] },{ lo_m:8, hi_m:14, plan:[HALL] }], 0, LEVELS[0].vertical_tolerance_m);
+  assert.deepEqual(bookshop?.facade?.volumes.map(v => v.top), boxes.map(b => Number((b.base_elevation_m + b.height_m).toFixed(3))));
+  assert.equal(bookshop.facade.volumes[1].bottom, bookshop.facade.volumes[0].top);
+  assert.deepEqual(bookshop.facade.volumes.flatMap(v => v.fronts.flatMap(f => f.shops.map(s => s.tenant.name))), ["Books"]);
+  // One entry per owner at each of the five tile levels.
+  assert.deepEqual(facades(was), [...Array(5).fill("w38"), ...Array(5).fill("w39")]);
   const out = join(root, "updated");
   const said = updateWorld({ from: was, out, root: PLACES, world: now, assets: ASSETS, harness: "b".repeat(40) });
   assert.deepEqual(said.kinds.filter(([a, b]) => a !== b).sort(), [["unknown", "ginkgo", 1], ["unknown", "monterey_cypress", 1], ["unknown", "monterey_pine", 1]]);
@@ -243,7 +280,8 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   assert.equal(roof[0].position[1], 14);
   assert.equal(said.trees, 8 + planted.length);
   assert.deepEqual(said.left, []);
-  assert.deepEqual(said.landmarks.sort(), ["w30", "w34", "w35", "w36", "w37"]);
+  assert.deepEqual(said.landmarks.sort(), ["w30", "w34", "w35", "w36", "w37", "w38"]);
+  assert.deepEqual(facades(out), Array(5).fill("w39"));
   assert.deepEqual(inventory(join(out, "assets")), inventory(join(root, "now/assets")));
   const [made, built] = [join(out, "tiles"), join(root, "now/tiles")].map((dir) => ({ dir, files: inventory(dir) }));
   assert.deepEqual(Object.keys(made.files), Object.keys(built.files));
@@ -344,12 +382,23 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   writeBuilding(34, TOWER, 11, "made-up-tower");
   // A path through a new landmark: only a build knows the room it has.
   const map = join(STREET, "place.osm"), mapped = readFileSync(map), drawn = temporaryDir();
-  writeObjectsPlace(drawn, { ways: [...WAYS, ...BUILDINGS, { id: 40, points: [[-55, 10], [-55, 28]], tags: { highway: "footway", tunnel: "building_passage" } },
-    { id: 41, points: [[-68, 10], [-68, 28]], tags: { highway: "footway", tunnel: "building_passage" } }] });
+  const passages = [...WAYS, ...BUILDINGS, { id: 41, points: [[-55, 10], [-55, 28]], tags: { highway: "footway", tunnel: "building_passage" } },
+    { id: 42, points: [[-68, 10], [-68, 28]], tags: { highway: "footway", tunnel: "building_passage" } }];
+  writeObjectsPlace(drawn, { ways: passages });
   cpSync(join(drawn, "place.osm"), map);
   commit(PLACES);
   const through = (...keys) => keys.map((key) => [key, "a road or path runs through it"]);
   assert.deepEqual(update(was, "passage").waiting.sort(), through("w35", "w37"));
+  // The map of now has the shop reach over a tile's edge: in the tile that names, another building stands.
+  const longer = ring(4, 64, 10, 100);
+  writeObjectsPlace(drawn, { ways: [...WAYS, ...BUILDINGS.map((b) => (b.id === 38 ? { ...b, points: closed(longer) } : b))] });
+  cpSync(join(drawn, "place.osm"), map);
+  writeBuilding(38, longer, 8, "made-up-hall");
+  commit(PLACES);
+  assert.throws(() => update(was), /w38 is drawn in tile 18\/218456\/189328, and the map of now puts it in 18\/218456\/189329/);
+  writeBuilding(38, SHOP, 8, "made-up-hall");
+  writeObjectsPlace(drawn, { ways: passages });
+  cpSync(join(drawn, "place.osm"), map);
   // Back at the file it was built with, while the world shows the one after: that is not forgotten.
   writeBuilding(37, DOME, 9, "old-tower");
   commit(PLACES);
@@ -406,4 +455,20 @@ test("landmarks may be added to the library, and those of the world keep their n
   refuseMovedLandmarks(having("a", "b"), having("a", "b", "c"));
   assert.throws(() => refuseMovedLandmarks(having("a", "b"), having("c", "a", "b")), /the landmarks a, b of the world went or moved/);
   assert.throws(() => refuseMovedLandmarks(having("a", "b"), having("a")), /the landmark b of the world/);
+});
+
+test("a compatible facade refresh keeps existing placements and refuses a changed layout or missing level", () => {
+  const variant = { name: "street-front", index: 0, config: { family: "facade", layout: 8 }, colliders: [],
+    lods: [35, 95, 220, 2000].map((until_m, i) => ({ file: `street-front-${i}.glb`, until_m, sha256: "a".repeat(64), bytes: 200, triangles: 10 })) };
+  const library = (v) => ({ kinds: [{ ...FACADE, draw_m: 2000, variants: [v] }] });
+  const before = library(variant), after = library({ ...variant, lods: variant.lods.map(l => ({ ...l, sha256: "b".repeat(64), bytes: 210, triangles: 11 })) });
+  assert.deepEqual(updatedLibrary(before, after), { library: after, kept: [] });
+  const appending = (lib, variants) => ({ kinds: [{ ...STRUCTURE, variants }, ...lib.kinds] });
+  const old = appending(before, ["pier"]), added = appending(after, ["pier", "quay"]);
+  assert.deepEqual(updatedLibrary(old, added), { library: added, kept: [] });
+  assert.throws(() => updatedLibrary(old, appending(after, ["quay", "pier"])), /needs a build/);
+  for (const change of [{ name: "other" }, { config: { family: "facade", layout: 6 } }, { lods: variant.lods.slice(1) }, { index: 1 }]) {
+    assert.throws(() => updatedLibrary(before, library({ ...variant, ...change })), /facade.*needs a build/);
+  }
+  assert.throws(() => updatedLibrary(before, { kinds: [] }), /facade.*needs a build/);
 });

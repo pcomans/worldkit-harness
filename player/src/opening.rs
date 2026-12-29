@@ -10,6 +10,7 @@ use crate::{
     look::Programs,
     options::Options,
     stream::{Ground, Streaming},
+    structures,
     walker::Walker,
 };
 
@@ -19,8 +20,9 @@ const AT_MOST_S: f32 = 90.0;
 const FRAME_AT_MOST_S: f32 = 0.25;
 /// The first frames with everything in view ask for programs of their own.
 const STEADY: u32 = 5;
-/// How much of the bar the world's index is worth. The tiles around the player are the rest.
+/// Leave the end of the bar for the street and its rendering programs.
 const INDEX: f32 = 0.1;
+const STREET: f32 = 0.1;
 
 /// How far along the start is.
 #[derive(Resource, Default, Debug, PartialEq)]
@@ -36,7 +38,7 @@ pub fn plugin(app: &mut App) {
         ..default()
     })
     .add_systems(PreUpdate, hold_keys.after(InputSystems).run_if(waiting))
-    .add_systems(Update, advance.run_if(waiting));
+    .add_systems(Update, advance.after(structures::select).run_if(waiting));
     #[cfg(not(target_arch = "wasm32"))]
     if !scripted {
         app.add_plugins(drawn::plugin);
@@ -59,12 +61,21 @@ fn advance(
     streaming: Res<Streaming>,
     walker: Single<&Walker>,
     programs: Res<Programs>,
+    buildings: Query<&structures::Instance>,
+    mut street: Local<u32>,
     time: Res<Time<Real>>,
     mut waited: Local<f32>,
 ) {
     *waited = longer(*waited, time.delta_secs());
     let stands = !matches!(walker.held, Some(Ground::Coming | Ground::Solid));
-    let ready = streaming.around() && stands && programs.steady() >= STEADY;
+    // The first tile can stand a frame before selection requests its
+    // buildings. Give their draws time to reach the renderer, too.
+    *street = if streaming.around() && stands && !buildings.iter().any(structures::Instance::holds_opening) {
+        *street + 1
+    } else {
+        0
+    };
+    let ready = *street >= STEADY && programs.steady() >= STEADY;
     let next = opening.next(streaming.near(), ready || *waited > AT_MOST_S);
     opening.set_if_neq(next);
 }
@@ -78,7 +89,7 @@ impl Opening {
     fn next(&self, near: Option<(usize, usize)>, over: bool) -> Self {
         let part = match near {
             _ if over => 1.0,
-            Some((stand, all)) => INDEX + (1.0 - INDEX) * stand as f32 / all.max(1) as f32,
+            Some((stand, all)) => INDEX + (1.0 - INDEX - STREET) * stand as f32 / all.max(1) as f32,
             None => 0.0,
         };
         Self {
@@ -322,6 +333,8 @@ mod tests {
         assert!(some.part > 0.5 && some.part < 1.0 && !some.over);
         // More turned out to be needed.
         assert_eq!(some.next(Some((3, 30)), false).part, some.part);
+        let street = some.next(Some((4, 4)), false);
+        assert!(street.part > some.part && street.part < 1. && !street.over);
         let end = some.next(Some((3, 30)), true);
         assert!(end.part == 1.0 && end.over);
     }

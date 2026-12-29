@@ -42,7 +42,7 @@ impl Plugin for WorldSourcePlugin {
             app.register_asset_source(
                 "world",
                 AssetSourceBuilder::new(move || {
-                    Box::new(crate::mips::Prepared::models(Box::new(
+                    Box::new(crate::mips::Prepared::world(Box::new(
                         crate::folder::FolderReader::new(
                             &build,
                             concat!(env!("CARGO_MANIFEST_DIR"), "/../assets").as_ref(),
@@ -67,7 +67,7 @@ impl Plugin for WorldSourcePlugin {
         app.register_asset_source(
             "world",
             AssetSourceBuilder::new(move || {
-                Box::new(crate::mips::Prepared::models(Box::new(WorldReader {
+                Box::new(crate::mips::Prepared::world(Box::new(WorldReader {
                     base: base.clone().into(),
                     cache: cache_dir(),
                     closed_until: Mutex::new(None),
@@ -345,11 +345,6 @@ impl AssetReader for WorldReader {
                 None => answer?,
             }));
         }
-        // Trees are most of what the first place needs, and one can walk there without them.
-        #[cfg(target_arch = "wasm32")]
-        if path.extension().is_some_and(|e| e == "glb") {
-            crate::pace::shown().await;
-        }
         let kept = self.cache.as_ref().map(|c| c.join(name));
         if let Some(bytes) = kept.as_ref().and_then(|k| std::fs::read(k).ok())
             && digest(&bytes).await? == name
@@ -535,9 +530,9 @@ impl AssetLoader for ReleaseLoader {
         let tileset: serde_json::Value =
             serde_json::from_slice(&ctx.read_asset_bytes(object(&manifest.tileset, "json")).await?)?;
         let world: World = serde_json::from_value(tileset["metadata"]["properties"].clone())?;
-        if world.format_version != 12 {
+        if world.format_version != 13 {
             return Err(format!(
-                "the world is format {}: this player reads format 12",
+                "the world is format {}: this player reads format 13",
                 world.format_version
             )
             .into());

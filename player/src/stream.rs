@@ -396,7 +396,7 @@ fn stream(
     mut props: ResMut<Props>,
     mut streets: Streets,
     (mut haze, graphics, options): (ResMut<Haze>, Res<Graphics>, Res<Options>),
-    mut visibility: Query<&mut Visibility, With<TileVisual>>,
+    (mut visibility, mut buildings): (Query<&mut Visibility, With<TileVisual>>, crate::structures::TileChange),
     (undressed, submitted): (Query<(), With<Undressed>>, Option<Res<crate::upload::Submitted>>),
 ) {
     let Some(release) = releases.get(&world.0) else { return };
@@ -509,6 +509,10 @@ fn stream(
         streaming.near = Some((stand, all));
         streaming.around = stand == all;
     }
+    #[cfg(target_arch = "wasm32")]
+    let background = streaming.around && crate::pace::is_shown();
+    #[cfg(not(target_arch = "wasm32"))]
+    let background = streaming.around;
     // On a phone the previous requests still cost memory until they are released.
     let mut in_flight = streaming
         .nodes
@@ -567,7 +571,7 @@ fn stream(
                     top: level,
                 }
             }
-            (State::Wanted, Content::Glb(hash)) if in_flight < most && (streaming.around || first(id)) && allow => {
+            (State::Wanted, Content::Glb(hash)) if in_flight < most && (background || first(id)) && allow => {
                 in_flight += 1;
                 State::Loading(server.load(object(hash, "tile")))
             }
@@ -643,9 +647,10 @@ fn stream(
     let drawn: bevy::platform::collections::HashSet<_> = drawn.into_iter().collect();
     let below = TileId::containing(FINEST, frame.to_earth(viewer.position).0);
     let mut lowest = f32::MAX;
+    let (mut leaving, mut entering, mut retired) = (Vec::new(), Vec::new(), Vec::new());
     streaming.nodes.retain(|id, node| {
         let keep = node.used == now || (!viewer.budget.full && now - node.used < keep_s);
-        node.shown = drawn.contains(id);
+        let was_shown = std::mem::replace(&mut node.shown, drawn.contains(id));
         if let State::Ready {
             root, visual, floor, ..
         } = &mut node.state
@@ -655,8 +660,15 @@ fn stream(
             }
             lowest = lowest.min(*floor);
             let (root, visual) = (*root, *visual);
+            if node.shown != was_shown {
+                if node.shown {
+                    entering.push(visual);
+                } else {
+                    leaving.push(visual);
+                }
+            }
             if !keep {
-                commands.entity(root).despawn();
+                retired.push(root);
             } else if let Ok(mut v) = visibility.get_mut(visual) {
                 v.set_if_neq(if drawn.contains(id) {
                     Visibility::Inherited
@@ -667,6 +679,12 @@ fn stream(
         }
         keep
     });
+    // Keep the displayed children alive until the new owners have taken
+    // them, even when a memory limit retires the old tiles immediately.
+    buildings.transfer(&mut commands, &leaving, &entering);
+    for root in retired {
+        commands.entity(root).despawn();
+    }
     if lowest < f32::MAX {
         viewer.lowest = lowest;
     }

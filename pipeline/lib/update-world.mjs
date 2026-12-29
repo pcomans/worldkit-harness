@@ -39,10 +39,11 @@ import { openingPlan, readAsDrawn } from "./passages.mjs";
 import { loadPlace } from "./place.mjs";
 import { squareTree } from "./planted-trees.mjs";
 import { createProjection } from "./projection.mjs";
-import { T_LEVELS, contentUri, gridX, tileAt, tileId } from "./quad-grid.mjs";
+import { T_LEVELS, contentUri, createPlanLattice, gridX, tileId } from "./quad-grid.mjs";
 import { replaceBuilding } from "./replace-building.mjs";
 import { FLAGS, drawnAs, headingUnits, objectLooks } from "./street-objects.mjs";
-import { LANDMARK, STRUCTURE, isLandmark, landmarkObject, readStructures, retainForLand } from "./structure-models.mjs";
+import { facadeInventory } from "./facade-inventory.mjs";
+import { FACADE, LANDMARK, STRUCTURE, isLandmark, landmarkObject, readStructures, retainForLand } from "./structure-models.mjs";
 import { readSwatchLibrary, tileMaterials } from "./swatch-library.mjs";
 import { MATERIALS } from "./tile-meshes.mjs";
 import { FORMAT_VERSION, tileLinesMm } from "./tiles3d-write.mjs";
@@ -98,8 +99,13 @@ export function treeFinder(entries, projection, looks, worn) {
 }
 
 /** A tile's GLB with its trees as `find` (treeFinder) gives them: the same bytes but for those entries. */
-export function updateTile(bytes, tile, find) {
+export function updateTile(bytes, tile, find, checkFacade) {
   const { json } = parseGlb(bytes);
+  // Every placement occurs at L18. A tile with no trees still needs
+  // its retained signs and displays to exist in the replacement kit.
+  if (tile.L === 18) for (const object of json.asset.extras.objects ?? []) {
+    if (object.kind === FACADE.index) checkFacade(object.facade);
+  }
   if (!json.asset.extras.objects?.some((o) => o.kind === TREE)) return bytes;
   const end = 20 + bytes.readUInt32LE(12);
   if (JSON.stringify(json) !== bytes.toString("utf8", 20, end).trimEnd()) throw new Error(`tile ${tileId(tile.L, tile.x, tile.y)}: its JSON is not as the build writes it`);
@@ -124,8 +130,17 @@ export function updatedLibrary(before, after) {
   const named = ({ kinds }, name) => kinds.find((k) => k.kind === name);
   const moved = before.kinds.filter((k) => (named(after, k.kind) ?? k).index !== k.index);
   if (moved.length) throw new Error(`${moved.map((k) => k.kind).join(", ")}: numbered otherwise than when the world was built: that needs a build`);
+  // A repaint or a mesh revision changes the file contents. Keep the
+  // layout contract, variant numbers, filenames and ranges of every kit.
+  const facade = (library) => {
+    const kit = named(library, FACADE.kind);
+    return kit && { ...kit, variants: kit.variants.map(v => ({ ...v,
+      lods: v.lods.map(({ sha256, bytes, triangles, ...level }) => level),
+    })) };
+  };
+  if (!isDeepStrictEqual(facade(before), facade(after))) throw Error("the facade layout or its distance levels changed: that needs a build");
   const structures = named(before, STRUCTURE.kind)?.variants.length;
-  const but = (library) => ({ ...library, kinds: library.kinds.filter((k) => !own(k) && k.kind !== LANDMARK.kind)
+  const but = (library) => ({ ...library, kinds: library.kinds.filter((k) => !own(k) && k.kind !== LANDMARK.kind && k.kind !== FACADE.kind)
     .map((k) => (k.index === TREE ? { ...k, variants: null } : k.kind === STRUCTURE.kind ? { ...k, variants: k.variants.slice(0, structures) } : k)) });
   if (!isDeepStrictEqual(but(before), but(after))) throw new Error("this checkout's library differs from the world's in more than its trees, landmarks, street objects and new structures: that needs a build");
   const kinds = [...before.kinds.filter(own), ...after.kinds.filter((k) => !own(k))].sort((a, b) => a.index - b.index);
@@ -197,9 +212,6 @@ export function newLandmarks(root, place, projection, folders, variants) {
     return { key, footprint, others, ...previous, near, middle, folder, object: landmarkObject(key, model, variants) };
   });
 }
-
-/** The tile of level L a plan point lies in. */
-const tileOf = (projection, L, point) => ({ L, ...tileAt(L, ...projection.toLonLat(point)) });
 
 const gitIn = (repo) => (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 256 << 20 });
 /** A file of a commit, or null where it has none. */
@@ -282,7 +294,8 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
     }
   }
   const looks = objectLooks(place, projection, join(out, "assets/trees"));
-  const structures = readStructures(join(out, "assets"));
+  const kit = facadeInventory();
+  const structures = readStructures(join(out, "assets"), kit);
   const before = json(join(from, "tiles", OBJECT_LIBRARY_FILE));
   const { library: after, kept } = updatedLibrary(before, JSON.parse(JSON.stringify(objectLibrary(looks.treeModels, structures, solids))));
   for (const kind of kept) left.add(`tiles/${OBJECT_LIBRARY_FILE}: ${kind}`);
@@ -297,18 +310,22 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
   const variantIn = ({ kinds }, { kind, variant }) => kinds.find((k) => k.index === kind).variants[variant];
   const nameIn = (library, tree) => variantIn(library, tree).name;
   const find = treeFinder(lists.entries.values(), projection, looks, (tree) => variantIn(before, tree));
-  const changed = new Set();
+  const changed = new Set(), facades = new Map(); // facade key -> its tile at level 18
   for (const name of Object.keys(tiles)) {
     const [, side, L, x, y] = /^([we])\/t\/(17|18)\/(\d+)\/(\d+)\.glb$/u.exec(name) ?? [];
     if (!side) continue;
     const bytes = readFileSync(join(from, "tiles", name));
-    const updated = updateTile(bytes, { L: +L, x: gridX(side, +L, +x), y: +y }, (tile, tree) => {
+    const at = { L: +L, x: gridX(side, +L, +x), y: +y };
+    const updated = updateTile(bytes, at, (tile, tree) => {
       const now = find(tile, tree);
       if (L === "18") {
         const step = JSON.stringify([nameIn(before, tree), nameIn(after, now)]);
         counts.set(step, (counts.get(step) ?? 0) + 1);
       }
       return now;
+    }, (facade) => {
+      kit.check(facade);
+      facades.set(facade.key, at);
     });
     if (updated.equals(bytes)) continue;
     write(name, updated);
@@ -321,11 +338,15 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
   for (const { folder, was, waits } of waiting) for (const name of was.map(modelOf).filter(Boolean))
     if (!isDeepStrictEqual(modelIn(before, name), modelIn(after, name))) throw new Error(`${folder}: a build has to place it (${waits}), and the model ${name} it stands with changed: give the new model a new name`);
   for (const { folder } of [...landmarks, ...waiting]) for (const path of left) if (dirname(path) === folder) left.delete(path);
+  const lattice = createPlanLattice(projection);
   for (const { middle, folder, ...building } of landmarks) {
+    const [stands, facade] = [{ L: 18, ...lattice.at(18, middle) }, facades.get(building.key)];
+    // The map may have been corrected since. What stands in the tile it names now is another building.
+    if (facade && !isDeepStrictEqual(facade, stands)) throw new Error(`${building.key} is drawn in tile ${tileId(18, facade.x, facade.y)}, and the map of now puts it in ${tileId(18, stands.x, stands.y)}: that needs a build`);
     for (const L of T_LEVELS) {
-      const tile = tileOf(projection, L, middle), name = contentUri(L, tile.x, tile.y);
+      const tile = { L, ...lattice.at(L, middle) }, name = contentUri(L, tile.x, tile.y);
       if (!tiles[name]) throw new Error(`${building.key} stands in tile ${name}, which the world does not have`);
-      write(name, replaceBuilding(readFileSync(join(out, "tiles", name)), tile, building, { projection, materials }));
+      write(name, replaceBuilding(readFileSync(join(out, "tiles", name)), tile, { ...building, facade: !!facade }, { projection, materials }));
       changed.add(name);
     }
   }

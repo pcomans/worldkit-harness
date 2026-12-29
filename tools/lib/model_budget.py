@@ -24,10 +24,11 @@ def check_model(name, glb):
                 raise ValueError(f"{name}: expected triangles")
             attributes = part["attributes"]
             count = accessors[attributes["POSITION"]]["count"]
-            for idx in attributes.values():
-                # Float attributes in the player's mesh, including the UVs.
+            for semantic, idx in attributes.items():
+                # The player expands vertex paint to float RGBA, even for opaque RGB.
                 a = accessors[idx]
-                geometry += a["count"] * {"VEC2": 8, "VEC3": 12, "VEC4": 16}[a["type"]]
+                shape = "VEC4" if semantic == "COLOR_0" else a["type"]
+                geometry += a["count"] * {"VEC2": 8, "VEC3": 12, "VEC4": 16}[shape]
             if "indices" in part:
                 indices = accessors[part["indices"]]
                 count = indices["count"]

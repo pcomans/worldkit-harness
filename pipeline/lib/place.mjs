@@ -13,7 +13,7 @@ import { OBJECT_KINDS } from "./object-kinds.mjs";
 import { canonicalMultiPolygon } from "./geometry.mjs";
 import { invariant } from "./util.mjs";
 
-const FIELDS = ["id", "display_name", "origin", "clip_polygon", "areas", "osm", "terrain", "terrain_grid_m", "chunk_size_m", "terrain_survey", "survey_heights", "water_level_m", "survey_water_level_m", "sea_area", "far_levels", "graded_road_classes", "grading", "world", "road_limits", "road_surveys", "structure_inventory", "structures", "object_palette", "paint_shares"];
+const FIELDS = ["id", "display_name", "origin", "clip_polygon", "areas", "osm", "terrain", "terrain_grid_m", "chunk_size_m", "terrain_survey", "survey_heights", "water_level_m", "survey_water_level_m", "sea_area", "far_levels", "graded_road_classes", "grading", "world", "road_limits", "road_surveys", "structure_inventory", "structures", "object_palette", "paint_shares", "building_cuteness"];
 // The grading settings a place may set (docs/PLACE.md, grading), each a
 // positive number: the check's change-of-grade and cross-fall limits
 // (pavement-ways.mjs, DEFAULT_LIMITS), the farthest grading may move a
@@ -90,6 +90,10 @@ function checkPlace(place, files) {
   // sea_cells, the hand-typed list, was replaced by sea_area.
   invariant(place.sea_cells === undefined, "place.sea_cells was replaced by sea_area (docs/PLACE.md): state the area whose water is in scope as one ring of [lon, lat] points; the build finds its sea cells from the map's coastline");
   for (const key of Object.keys(place)) invariant(FIELDS.includes(key), `place has unknown field "${key}"`);
+  if (place.building_cuteness !== undefined) {
+    invariant(Number.isFinite(place.building_cuteness) && place.building_cuteness >= 0 && place.building_cuteness <= 1,
+      "place.building_cuteness must be a number from 0 to 1");
+  }
   invariant(place.survey_heights === undefined || place.survey_heights === "defaults_only", 'place.survey_heights must be "defaults_only" when set');
   // The water level: every place states it, in metres (the heights'
   // datum), or "none" (no water drawn); there is no default.
