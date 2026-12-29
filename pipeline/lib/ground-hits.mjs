@@ -49,9 +49,9 @@ export function declaredCloud(placePath) {
 /** A thread's own reader of the cloud (tile-worker.mjs readGround). */
 export function openCloud({ path, datum, origin, footprints, steep, basins }) {
   const within = (list) => { const squares = new Set(Array.from({ length: list.length / 2 }, (_, k) => `${list[2 * k]},${list[2 * k + 1]}`)); return (x, y) => squares.has(`${Math.floor(x / STEEP_M)},${Math.floor(y / STEEP_M)}`); };
-  const ept = readEpt(path), onSteep = within(steep), inBasin = within(basins);
+  const ept = readEpt(path), onSteep = within(steep), inBasin = basins.length ? within(basins) : null;
   const toWall = wallDistance(footprints, AT_BUILDINGS.from_m);
-  return { ept, inBasin, asked: (x, y) => onSteep(x, y) || inBasin(x, y) || toWall(x, y) !== Infinity, askedFiner: onSteep,
+  return { ept, inBasin, asked: (x, y) => onSteep(x, y) || inBasin?.(x, y) || toWall(x, y) !== Infinity, askedFiner: onSteep,
     toPlan: planTransform(ept.srs.wkt, datum, createProjection(origin), { min: ept.bounds.slice(0, 2), max: ept.bounds.slice(3, 5) }, path).toPlan };
 }
 
@@ -59,9 +59,10 @@ export function openCloud({ path, datum, origin, footprints, steep, basins }) {
 export async function nodeHits({ ept, asked, askedFiner, inBasin, toPlan }, path, finer) {
   const hits = [], returns = [], at = [0, 0];
   const visit = (p) => {
-    if (NOTHING.has(p.cls) || p.withheld) return;
+    // Where there is no basin only ground hits count, and most of a city's points are others.
+    if (p.cls !== GROUND && !inBasin || NOTHING.has(p.cls) || p.withheld) return;
     toPlan(p.x, p.y, at);
-    if (inBasin(at[0], at[1])) returns.push(at[0], at[1]);
+    if (inBasin?.(at[0], at[1])) returns.push(at[0], at[1]);
     if (p.cls === GROUND && (finer ? askedFiner : asked)(at[0], at[1])) hits.push(at[0], at[1], p.z);
   };
   if (path.endsWith(".bin")) readEptBinary(path, ept, visit); else await readLas(path, () => visit);
