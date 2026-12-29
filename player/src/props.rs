@@ -321,24 +321,27 @@ pub fn bound(
     known.retain(|id, _| meshes.contains(*id));
 }
 
-/// The colour of an image as a whole, without the black gaps between the patches of a bark.
+/// The colour of an image as a whole, without the black gaps between the patches of a bark. Every
+/// eighth row of blocks stands for all: unpacking a whole bark holds up the picture.
 fn mean_colour(image: &Image) -> Result<Color> {
-    let texels = (image.width() * image.height()) as usize;
     let data = image.data.as_ref().ok_or("an image has no data")?;
-    let mut plain = vec![0; texels * 4];
     let bark = match image.texture_descriptor.format {
         TextureFormat::Bc1RgbaUnormSrgb => texpresso::Format::Bc1,
         TextureFormat::Bc3RgbaUnormSrgb => texpresso::Format::Bc3,
         other => return Err(format!("bark in {other:?} has no colours to read").into()),
     };
     let (w, h) = (image.width() as usize, image.height() as usize);
-    bark.decompress(&data[..bark.compressed_size(w, h)], w, h, &mut plain);
+    let row = bark.compressed_size(w, 4);
     let linear: [f32; 256] = std::array::from_fn(|v| Color::srgb_u8(v as u8, 0, 0).to_linear().red);
+    let mut plain = vec![0; w * 4 * 4];
     let (mut sum, mut n) = (Vec3::ZERO, 0.0);
-    for [r, g, b, _] in plain.as_chunks::<4>().0 {
-        if r.max(g).max(b) > &16 {
-            sum += Vec3::from([r, g, b].map(|v| linear[*v as usize]));
-            n += 1.0;
+    for blocks in data[..bark.compressed_size(w, h)].chunks_exact(row).step_by(8) {
+        bark.decompress(blocks, w, 4, &mut plain);
+        for [r, g, b, _] in plain.as_chunks::<4>().0 {
+            if r.max(g).max(b) > &16 {
+                sum += Vec3::from([r, g, b].map(|v| linear[*v as usize]));
+                n += 1.0;
+            }
         }
     }
     let [r, g, b] = (sum / f32::max(n, 1.0)).to_array();
