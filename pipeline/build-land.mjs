@@ -12,6 +12,7 @@ import { planBarriers } from "./steps/plan-barriers.mjs";
 import { createTileWriter } from "./steps/create-tile-writer.mjs";
 import { massBuildings } from "./steps/mass-buildings.mjs";
 import { placePieces } from "./steps/place-pieces.mjs";
+import { surveyRock } from "./steps/survey-rock.mjs";
 import { meshNear } from "./steps/mesh-near.mjs";
 import { meshFar } from "./steps/mesh-far.mjs";
 import { restoreTiles, saveTiles } from "./steps/tile-checkpoint.mjs";
@@ -44,7 +45,9 @@ export async function buildLand({ run, observer, inputs, land, held, took }) {
   let nearTiles;
   if (tiles) nearTiles = restoreTiles(tiles, { writer, fit });
   else {
-    nearTiles = await meshNear({ workers, site, world, starts, layers, terrain, plans, walls, decks, writer, massing, pieces });
+    const rock = await surveyRock({ site, world, layers, terrain, plans, decks });
+    took("mapped rock measured");
+    nearTiles = await meshNear({ workers, site, world, starts, layers, terrain, rock, plans, walls, decks, writer, massing, pieces });
     took("the near tiles made");
     await meshFar({ workers, site, world, layers, terrain, decks, writer, nearTiles });
     if (fit) done.save("tiles", (folder) => saveTiles(folder, { writer, fit, nearTiles }));
