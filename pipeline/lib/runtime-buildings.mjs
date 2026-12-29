@@ -555,13 +555,16 @@ function extendDisplays(fronts, ring, main) {
   }
 }
 
-// Map the described masonry or paint to the nearest finish in the shared kit.
+// Map the described masonry or paint to the nearest finish in the shared kit:
+// its brick is red, its chalk is white siding, its plaster smooth and light.
 // Tenant paint and sign choices stay independent of the building.
-function describedFinish(wall) {
+export function describedFinish(wall) {
   if (!wall) return null;
-  if (wall.material === "brick") return "brick";
   if (["black", "charcoal", "dark_grey", "blue_grey"].includes(wall.colour)) return "slate";
-  if (["white", "light_grey", "cream"].includes(wall.colour)) return "chalk";
+  const light = ["white", "light_grey", "cream"].includes(wall.colour);
+  if (light && wall.material === "wood_siding") return "chalk";
+  if (light) return "plaster";
+  if (wall.material === "brick") return "brick";
   if (["beige", "tan", "taupe"].includes(wall.colour) || wall.material === "stone_terracotta") return "plaster";
   return null;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { facadeFor as plan, tenantsIn, checkFacade } from "../pipeline/lib/runtime-buildings.mjs";
+import { describedFinish, facadeFor as plan, tenantsIn, checkFacade } from "../pipeline/lib/runtime-buildings.mjs";
 
 const facadeFor = (m, faces, tags, pick, ...args) =>
   plan(
@@ -1424,6 +1424,16 @@ test("the mapped shop fits the visible glass below the described storeys, leavin
   assert.deepEqual(file(0).surfaces, file(3).surfaces, "fitting a shop preserves the original distance colours");
   assert.ok(facades[2]?.object?.facade?.volumes[0].top < records[2].height_m, "a low shop retains its described roof");
   assert.equal(file(2).generated.report.storeys[0].z[0], facades[2].object.facade.volumes[0].top);
+});
+
+test("a described wall gets siding only where siding was seen, and red brick only where the brick is not painted", () => {
+  const finish = (material, colour) => describedFinish({ material, colour });
+  assert.equal(finish("wood_siding", "white"), "chalk");
+  assert.equal(finish("painted_smooth", "white"), "plaster");
+  assert.equal(finish("stone_terracotta", "cream"), "plaster");
+  assert.equal(finish("brick", "red_brick"), "brick");
+  assert.equal(finish("brick", "white"), "plaster");
+  assert.equal(finish("brick", "charcoal"), "slate");
 });
 
 test("a glazed ground floor can share the upper facade finish and needs real headroom", async () => {
