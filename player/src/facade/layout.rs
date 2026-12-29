@@ -1230,7 +1230,7 @@ impl<'a> Wall<'a, '_> {
                 "roomGlass"
             } else if venue && !(t.stock[0] == "cinema" && j == featured && !returning) {
                 "venueBay"
-            } else if named || screen || clear || t.screened() || span < 1.84 || seed % 5 == 0 {
+            } else if named || screen || clear || t.order_counter() || t.screened() || span < 1.84 || seed % 5 == 0 {
                 "wide4-2"
             } else if historic || seed % 3 == 1 {
                 "wood4-2"
@@ -1250,6 +1250,49 @@ impl<'a> Wall<'a, '_> {
                 }
                 if named {
                     self.glass_name(t, mount, centre, sill, head, span);
+                }
+            } else if t.order_counter() {
+                let till = !returning && j == featured;
+                let pickup = t.stock.iter().any(|s| s == "pickup");
+                if room.is_none() {
+                    // The single shallow counter faces the main entrance.
+                    // The returns share its work area, never another till.
+                    let wall = if till {
+                        "backCafe"
+                    } else if bay_index % 2 == 0 {
+                        "backHearth"
+                    } else {
+                        "backSlats"
+                    };
+                    self.part(wall, [centre, sill, 0.], scale);
+                    if till {
+                        let s = (span / 1.31).min((head - sill) / 1.69).min(1.);
+                        self.part("stock-orders", [centre, sill, 0.], [s, s, 1.]);
+                    } else if self.depth >= 1.35 && span > 1.18 && head - sill > 1.82 && bay_index == 0 {
+                        self.part("roomRack", [centre, sill, -0.59], [1.; 3]);
+                    }
+                }
+                if named {
+                    self.glass_name(t, mount, centre, sill, head, span);
+                } else if !returning && self.level == 0 && span > 1.19 && (pickup || seed % 3 == 0) {
+                    let notice = if !on_glass {
+                        featured
+                    } else if door == 0 {
+                        2
+                    } else if door + 1 < n {
+                        door + 1
+                    } else {
+                        door.saturating_sub(2)
+                    };
+                    if j == notice {
+                        let side = if j < door { 1. } else { -1. };
+                        let at = centre + side * (0.5 * span - 0.50);
+                        self.part(
+                            "roomNotice",
+                            [at, sill + 0.32 * (head - sill), -0.071 * self.depth / 1.35],
+                            [1.; 3],
+                        );
+                    }
                 }
             } else if room.is_some() {
                 if t.screened() {

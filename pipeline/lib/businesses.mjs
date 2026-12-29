@@ -23,7 +23,7 @@ function recipe(family, displays, values) {
 recipe("restaurant", "restaurant0 restaurant1", "restaurant food_court bistro diner");
 recipe("restaurant", "pizza restaurant1 restaurant0", "pizza");
 recipe("restaurant", "thai restaurant0 restaurant1", "thai");
-recipe("restaurant", "indian restaurant1 restaurant0", "indian curry pakistani");
+recipe("restaurant", "indian restaurant1 restaurant0", "indian curry pakistani bangladeshi bengali nepalese sri_lankan");
 recipe("restaurant", "dim_sum banquet restaurant1", "dim_sum dumpling dumplings");
 recipe("restaurant", "dim_sum banquet restaurant0 restaurant1", "chinese cantonese sichuan szechuan");
 recipe("restaurant", "tacos restaurant0 restaurant1", "mexican taco tacos burrito tex-mex salvadoran");
@@ -39,7 +39,7 @@ recipe("restaurant", "banchan grill noodles", "korean korean_bbq");
 recipe("restaurant", "banquet restaurant0 restaurant1", "french mediterranean american greek spanish");
 recipe("restaurant", "noodles restaurant0 restaurant1", "noodle noodles ramen vietnamese japanese asian pho");
 recipe("restaurant", "sushi restaurant1 restaurant0", "sushi");
-recipe("restaurant", "pickup restaurant0", "fast_food takeaway");
+recipe("restaurant", "orders", "fast_food takeaway");
 recipe("bar", "bar0 bar1 bottles", "bar cocktail_bar cocktails");
 recipe("bar", "pumps bar1 bottles", "pub biergarten taproom brewpub");
 recipe("bar", "nightlife flyers", "nightclub discotheque");
@@ -424,6 +424,46 @@ function practice(t) {
   return specific(t["healthcare:speciality"]) ?? role ?? specific(t.amenity) ?? "clinic";
 }
 
+// A cuisine describes what is served. Service tags describe how the room
+// works. Keep the cuisine fitting so the player can choose equipment,
+// then add the fixtures that distinguish seating from collection.
+function diningRoom(t, stock) {
+  const noSeats = t.takeaway === "only" || t.indoor_seating === "no";
+  const table =
+    ["table", "table_service"].includes(t.service) ||
+    t["service:table"] === "yes" ||
+    (t.amenity === "restaurant" && t.self_service === "no");
+  const counter =
+    ["fast_food", "food_court"].includes(t.amenity) ||
+    ["yes", "only"].includes(t.self_service) ||
+    ["counter", "counter_service"].includes(t.service) ||
+    t["service:counter"] === "yes" ||
+    stock.includes("pickup") ||
+    stock.includes("orders");
+  // Use water and everyday tableware in place of stemware when the
+  // mapped menu suggests it. Offering takeaway does not rule out seating.
+  const everyday = t["diet:halal"] === "yes" || t.alcohol === "no" || t["drink:alcohol"] === "no";
+  const quick = !table && counter;
+  if (noSeats || quick || everyday) {
+    const main = stock[0];
+    const items = ["orders"];
+    if (!["orders", "restaurant0", "restaurant1"].includes(main)) items.unshift(main);
+    // The same till doubles as a payment station for table service.
+    if (noSeats) items.push("pickup");
+    else if (!quick) items.push("restaurant0");
+    return items;
+  }
+  if (table && counter) {
+    const dishes = stock.filter((s) => s !== "pickup" && s !== "orders");
+    // A burger or sandwich case in the first slot would request
+    // merchandise racks. Keep it as a supporting ingredient instead.
+    if (!dishes.length) return recipes.get("restaurant").stock;
+    if (["burgers", "sandwich"].includes(dishes[0])) dishes.reverse();
+    return dishes;
+  }
+  return stock;
+}
+
 function fittings(t, seed) {
   const name = signNames(t).name.toLowerCase();
   const hint = hints.find(([re]) => re.test(name))?.[1];
@@ -476,7 +516,9 @@ function fittings(t, seed) {
     const main = name ? seedOf("display/" + seed) % 3 : 0;
     stock = [stock[main], ...stock.filter((_, i) => i !== main)];
   }
-  if (t.takeaway === "only" && food.has(t.amenity)) {
+  if (family === "restaurant" && food.has(t.amenity)) {
+    stock = diningRoom(t, stock);
+  } else if (t.takeaway === "only" && food.has(t.amenity)) {
     stock = [...new Set([stock[0], "pickup"])];
   }
   return { family, stock };

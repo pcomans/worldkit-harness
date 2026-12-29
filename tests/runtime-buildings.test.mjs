@@ -234,6 +234,34 @@ test("business tags compose furnishings, cuisine and merchandise, with a general
   assert.notDeepEqual(choose({ amenity: "cafe", takeaway: "only" }), choose({ amenity: "cafe" }));
 });
 
+test("dining service is independent of cuisine, signage and the host building", () => {
+  const choose = (tags) => tenants(fit({ amenity: "restaurant", ...tags }, []))[0].stock;
+  assert.deepEqual(choose({ amenity: "fast_food" }), ["orders"]);
+  assert.deepEqual(choose({ cuisine: "burger", "service:table": "yes" }), ["restaurant0", "burgers"]);
+  assert.deepEqual(choose({ cuisine: "sandwich", self_service: "no" }), ["restaurant1", "sandwich"]);
+  assert.deepEqual(choose({ amenity: "food_court", cuisine: "mexican" }), ["tacos", "orders"]);
+  assert.deepEqual(choose({ amenity: "fast_food", cuisine: "chicken", indoor_seating: "no" }), [
+    "rotisserie",
+    "orders",
+    "pickup",
+  ]);
+  assert.deepEqual(choose({ cuisine: "sushi", takeaway: "only" }), ["sushi", "orders", "pickup"]);
+  assert.deepEqual(choose({ cuisine: "pizza", self_service: "yes" }), ["pizza", "orders"]);
+  // The same everyday tableware can accompany waiter service.
+  assert.deepEqual(choose({ cuisine: "bengali", "diet:halal": "yes" }), ["indian", "orders", "restaurant0"]);
+  assert.deepEqual(choose({ cuisine: "pasta", alcohol: "no", service: "table" }), ["pasta", "orders", "restaurant0"]);
+  assert.deepEqual(choose({ cuisine: "bangladeshi", service: "table" }), ["indian", "restaurant1", "restaurant0"]);
+  assert.ok(!choose({ cuisine: "italian", takeaway: "yes" }).includes("orders"));
+  assert.ok(!choose({ amenity: "pub", self_service: "yes" }).includes("orders"));
+  const tags = { name: "Small Spoon", cuisine: "sandwich" };
+  const a = fit({ ...tags, amenity: "fast_food" }, []);
+  const b = fit({ ...tags, amenity: "restaurant", service: "table" }, []);
+  assert.deepEqual(structure(a.facade), structure(b.facade));
+  assert.equal(tenants(a)[0].name, tags.name);
+  assert.equal(tenants(b)[0].name, tags.name);
+  assert.ok(!tenants(b)[0].stock.some((key) => ["pickup", "orders"].includes(key)));
+});
+
 test("the kit never becomes a street prop and cannot be placed as a full GLB", async () => {
   const { validateVariant } = await import("../pipeline/lib/structure-models.mjs");
   const v = {

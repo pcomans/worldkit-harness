@@ -153,9 +153,19 @@ and materials. Small table items appear only in the closest library.
   Tables, banquettes, chairs and place settings use individual pivots.
   A pub keeps the taps at the back. A shallow window can show a pair of
   chairs and a round table or just a low curtain and a plant.
+- A restaurant with `orders` has one register. The menu faces the
+  entrance. Counter service can still include tables. In a dining room
+  the companion `restaurant0` fitting favours booths and everyday
+  tableware. Drinks and table service are inferred independently.
+  When `takeaway=only` or `indoor_seating=no` adds `pickup` to
+  `orders`, leave the queue open and omit dining seats. The short
+  side holds the service counter and the other bay can take a drink
+  fridge, packet rack and collection shelf. A shallow shop has just
+  one till, beside its main door. Upper suites and corners keep their
+  own windows. Pin the kit with `stock-orders` and the loose dining
+  furniture at both near levels before updating the goods.
 - Shops present selected goods at the glass. In a deep room, leave
   walking space in front of the merchandise and a route to the till.
-  A takeaway counter can use this arrangement too.
 - A self-service laundry leaves an open waiting area and lines machines
   up at the back. A staffed cleaner has a clothing rail and a collection
   counter. Explicit service tags take precedence over clues in a name.
@@ -253,7 +263,10 @@ vertex paint by material colour and packs the result like a tile.
 The visible level owns this mesh. From 35 to 95 m, the player groups
 the parts of each building by material and shadow casting. Each room
 remains separate so it can disappear when its windows leave the view.
-Within 35 m, furnishings, signs and textured walls are instanced. Unused
+Within 35 m, furnishings, signs and textured walls are instanced. On
+each Blender piece, opaque parts with matching texture maps and
+metalness share a finish through vertex colours. Glazing, lettering,
+lamps and runtime tints stay separate. Unused
 fittings and letters stay in CPU memory. On first use the player packs
 each mesh and uploads it once. All placements at that level share its
 handle.

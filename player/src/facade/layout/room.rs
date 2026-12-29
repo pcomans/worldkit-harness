@@ -17,6 +17,10 @@ pub(super) enum Plan {
 }
 
 impl Tenant {
+    pub(super) fn order_counter(&self) -> bool {
+        self.family == "restaurant" && self.stock.iter().any(|s| s == "orders")
+    }
+
     pub(super) fn plan(&self) -> Option<Plan> {
         if self.venue()
             || self.repair_shop()
@@ -26,6 +30,7 @@ impl Tenant {
         }
         Some(match self.family.as_str() {
             "bar" if self.bottle_shop() => Plan::Retail,
+            "restaurant" if self.order_counter() => Plan::Dining,
             "restaurant" | "cafe" | "bar"
                 if !self.stock.iter().any(|s| s == "pickup")
                     && !matches!(
@@ -188,12 +193,34 @@ impl Wall<'_, '_> {
         } = r;
         let start = self.out.parts.len();
         let center = left + width * 0.5;
-        let seed = usize::from(t.seed);
         self.part(
             "roomShell",
             [center, floor, 0.],
             [width / 7., height / 3., depth / MAX_DEPTH],
         );
+        if t.order_counter() {
+            self.order_room(r, t, door_x, door_width * 0.5 + 0.12);
+        } else {
+            self.fixtures(r, plan, t, door_x, door_width);
+        }
+        let half = Vec3::new(width * 0.5, height * 0.5 + 0.42, 0.46);
+        let portal = Portal {
+            frame: place(self.origin, [center, floor + height * 0.5, 0.], [1.; 3]),
+            aperture: Aabb::from_min_max(-half, half),
+        };
+        self.out.rooms.push((start..self.out.parts.len(), portal));
+    }
+
+    fn fixtures(&mut self, r: Room, plan: Plan, t: &Tenant, door_x: f32, door_width: f32) {
+        let Room {
+            left,
+            width,
+            floor,
+            depth,
+            ..
+        } = r;
+        let center = left + width * 0.5;
+        let seed = usize::from(t.seed);
         let reception = plan == Plan::Reception;
         let (rear, equipment) = t.counter(plan);
         let count = (width / 3.08).round().clamp(2., 9.) as usize;
@@ -213,12 +240,7 @@ impl Wall<'_, '_> {
             } else {
                 "backDining"
             };
-            // Backdrop modules have their back plane 1.08 m from origin.
-            self.part(
-                backdrop,
-                [left + (i as f32 + 0.5) * step, floor, 1.11 - depth],
-                [step / 2.54, height / 2.27, 1.],
-            );
+            self.rear_panel(r, backdrop, i, step);
         }
         let service_x = left + (behind as f32 + 0.5) * step;
         let laundry = t.family == "laundry";
@@ -272,12 +294,174 @@ impl Wall<'_, '_> {
         } else if !laundry && !textiles {
             self.seating(r, t, door_x, gap, reception);
         }
-        let half = Vec3::new(width * 0.5, height * 0.5 + 0.42, 0.46);
-        let portal = Portal {
-            frame: place(self.origin, [center, floor + height * 0.5, 0.], [1.; 3]),
-            aperture: Aabb::from_min_max(-half, half),
+    }
+
+    // A single service point faces the entrance. Its working side has
+    // room for a person to move between the equipment and the rear wall.
+    fn order_room(&mut self, r: Room, t: &Tenant, door: f32, gap: f32) {
+        let Room {
+            left,
+            width,
+            height,
+            floor,
+            depth,
+        } = r;
+        let right = left + width;
+        let seed = usize::from(t.seed);
+        let to_right = door < left + 0.5 * width;
+        let dir = if to_right { 1. } else { -1. };
+        let seated = !t.stock.iter().any(|s| s == "pickup");
+        let waiter = t.stock.iter().any(|s| s == "restaurant0");
+        // In a takeaway the prep counter occupies the short side, the
+        // collection shelf and drinks the opposite bay. A small gap down
+        // the spine of even a narrow shop is kept free for the queue.
+        let short = if to_right { left } else { right };
+        let long = if to_right { right } else { left };
+        let register = if seated {
+            door.clamp(left + 0.74, right - 0.74)
+        } else {
+            short + dir * (width * 0.228).clamp(1.97, 3.17)
         };
-        self.out.rooms.push((start..self.out.parts.len(), portal));
+        let counter = 2.055 - depth;
+        let case = match t.stock[0].as_str() {
+            "sandwich" | "pastries" | "pizza" => true,
+            "indian" | "orders" | "brunch" => seed % 3 != 0,
+            _ => false,
+        };
+        self.part("stock-orders", [register, floor, counter], [1.; 3]);
+        let (unit, offset) = if case {
+            ("roomCase", 1.203)
+        } else {
+            ("roomCooler", 0.979)
+        };
+        let extension = if seated { dir } else { -dir };
+        self.part(unit, [register + extension * offset, floor, counter - 0.506], [1.; 3]);
+        self.part("roomMat", [door, floor, -0.838], [1.; 3]);
+
+        // Hang the menu over the register. A single landscape and plain
+        // panelling break up the rest of the wall without repeating art.
+        let count = (width / 3.08).round().clamp(2., 9.) as usize;
+        let step = width / count as f32;
+        let menu = ((register - left) / step).floor() as usize;
+        let print = if to_right { count - 1 } else { 0 };
+        for i in 0..count {
+            let back = if i == menu {
+                "backCafe"
+            } else if i == print {
+                if seated { "backLunch" } else { "backHearth" }
+            } else {
+                "backSlats"
+            };
+            self.rear_panel(r, back, i, step);
+        }
+        if !seated {
+            let size = if case { 1.714 } else { 0.947 };
+            if case {
+                self.part("roomCooler", [long - dir * 0.62, floor, counter - 0.485], [1.; 3]);
+            }
+            // Work away from the door. A narrow bay can take a rack but
+            // not always a shelf as well. Keep its projecting corners clear.
+            let run = (long - door).abs() - gap;
+            if run >= size + 0.84 && width >= 6.15 {
+                self.part("roomHandoff", [long - dir * size, floor, counter + 0.019], [1.; 3]);
+            }
+            if run >= 1.12 {
+                self.loose("roomRack", [door + dir * (gap + 0.64), floor, -1.09], -dir * 0.42);
+            }
+            return;
+        }
+        if width > 6.1 {
+            self.part(
+                if seed % 2 == 0 { "pottedPalm" } else { "pottedFig" },
+                [long - dir * 0.64, floor, 1.23 - depth],
+                [1.; 3],
+            );
+        }
+        for (side, (mut a, mut b)) in [(left, door - gap), (door + gap, right)].into_iter().enumerate() {
+            // The shallowest shops have room to queue but not to walk
+            // around a booth directly in front of the cooler.
+            if depth < 4.86 && (side == 1) == to_right {
+                if to_right {
+                    a = a.max(register + 1.98);
+                } else {
+                    b = b.min(register - 1.98);
+                }
+            }
+            let cols = ((b - a) / 2.11).floor().clamp(0., 6.) as usize;
+            // Fit a second, offset row beyond the ordering aisle, clear
+            // of the rear plant and at least one metre from the counter.
+            if depth >= 5.16 && (side == 1) == to_right && b - a > 4.55 {
+                let room_end = long - dir * 1.44;
+                let row_start = register + dir * 2.84;
+                let count = ((room_end - row_start).abs() / 2.28).floor().clamp(0., 4.) as usize;
+                for col in 0..count {
+                    let x = row_start + dir * 2.28 * (col as f32 + 0.5);
+                    self.lunch_table([x, floor, -3.48], seed + col, waiter || col % 2 == 0);
+                }
+            }
+            for j in 0..cols {
+                let x = a + (b - a) * (j as f32 + 0.5) / cols as f32;
+                let choice = seed / 7 + side + j;
+                let z = -1.05 - 0.044 * (choice % 3) as f32;
+                let family = j == 0 || choice % 3 == 1 || (waiter && j + 1 == cols);
+                self.lunch_table([x, floor, z], choice, family);
+                if j % 2 == 0 {
+                    self.pendant(x, floor, z, height);
+                }
+            }
+        }
+    }
+
+    fn lunch_table(&mut self, [x, floor, z]: [f32; 3], choice: usize, family: bool) {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        self.part(if family { "roomFamily" } else { "roomTable" }, [x, floor, z], [1.; 3]);
+        if family {
+            self.part("roomBooth", [x, floor, z - 0.587], [1.; 3]);
+        }
+        let top = floor + 0.758;
+        let turn = (choice % 5) as f32 - 2.;
+        for side in [-1., 1.] {
+            let jitter = ((choice + usize::from(side > 0.)) % 5) as f32 - 2.;
+            if family {
+                self.loose(
+                    "roomChair",
+                    [x + side * 0.337, floor, z + 0.539 + jitter * 0.019],
+                    PI + jitter * 0.084,
+                );
+            } else {
+                self.loose(
+                    "roomChair",
+                    [x + side * 0.596, floor, z + jitter * 0.046],
+                    -side * FRAC_PI_2 + jitter * 0.079,
+                );
+            }
+            if self.level == 0 && (family || choice % 3 == 0) {
+                let dx = if family { 0.431 } else { 0.261 };
+                self.part(
+                    "roomTumbler",
+                    [x + side * dx, top, z + side * 0.141 + jitter * 0.016],
+                    [1.; 3],
+                );
+            }
+        }
+        if self.level == 0 {
+            self.loose("roomCaddy", [x, top, z - 0.205], turn * 0.059);
+        }
+    }
+
+    fn rear_panel(&mut self, r: Room, key: &str, i: usize, step: f32) {
+        // Backdrop modules have their back plane 1.08 m from origin.
+        self.part(
+            key,
+            [r.left + (i as f32 + 0.5) * step, r.floor, 1.11 - r.depth],
+            [step / 2.54, r.height / 2.27, 1.],
+        );
+    }
+
+    fn pendant(&mut self, x: f32, floor: f32, z: f32, height: f32) {
+        let h = (height - 0.66).clamp(1.72, 2.21);
+        self.part("roomPendant", [x, floor + h, z], [1.; 3]);
+        self.part("roomCable", [x, floor + h + 0.25, z], [1., height - h - 0.25, 1.]);
     }
 
     // Run the shelves along the back, with a single workbench and a
@@ -539,9 +723,7 @@ impl Wall<'_, '_> {
                         self.table(t, [x, floor, -z], choice, row == 0 && self.level == 0);
                     }
                     if row == 0 && (j % 2 == 0 || cols < 3) && !reception {
-                        let h = (height - 0.66).clamp(1.72, 2.21);
-                        self.part("roomPendant", [x, floor + h, -z], [1.; 3]);
-                        self.part("roomCable", [x, floor + h + 0.25, -z], [1., height - h - 0.25, 1.]);
+                        self.pendant(x, floor, -z, height);
                     }
                 }
             }

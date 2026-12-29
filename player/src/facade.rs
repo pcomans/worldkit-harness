@@ -1819,6 +1819,95 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn casual_dining_has_a_single_rear_register_and_an_approach_from_the_door() {
+        for stock in [&["indian", "orders"][..], &["orders"], &["spit", "orders", "pickup"]] {
+            let mut f = single_business("restaurant", stock);
+            for seed in 0..13 {
+                f.volumes[0].fronts[0].shops[0].tenant.seed = seed;
+                for level in [0, 1] {
+                    let plan = f.layout(level);
+                    assert_eq!(plan.rooms.len(), 1);
+                    let door = plan.parts.iter().find(|p| p.key == "roomDoor").unwrap();
+                    let pieces = &plan.parts[plan.rooms[0].0.clone()];
+                    let count = |key: &str| pieces.iter().filter(|p| p.key == key).count();
+                    assert_eq!(count("stock-orders"), 1);
+                    assert_eq!(count("backCafe"), 1);
+                    assert_eq!(count("roomMat"), 1);
+                    assert_eq!(count("roomCooler") + count("roomCase"), 1);
+                    let seated = !stock.contains(&"pickup");
+                    assert_eq!(count("roomFamily") > 0, seated);
+                    assert_eq!(count("roomCaddy") > 0, seated && level == 0);
+                    assert_eq!(count("roomTumbler") > 0, seated && level == 0);
+                    for part in pieces {
+                        let at = part.at.translation;
+                        match part.key.as_str() {
+                            "stock-orders" | "roomCooler" | "roomCase" => assert!(at.z < -2.0),
+                            "roomChair" | "roomBooth" | "roomFamily" | "roomBentwood" | "roomTable" => {
+                                assert!(seated);
+                                let dx = (at.x - door.at.translation.x).abs();
+                                let half = match part.key.as_str() {
+                                    "roomBooth" => 0.77,
+                                    "roomFamily" => 0.675,
+                                    "roomTable" => 0.405,
+                                    _ => 0.275,
+                                };
+                                assert!(dx >= door.at.scale.x * 0.825 + half, "{} {seed}", part.key);
+                            }
+                            "roomHost" | "roomService" | "roomPosy" | "roomBottle" | "backDining" => {
+                                panic!("unsuitable fixture {}", part.key)
+                            }
+                            key if key.starts_with("stock-") => panic!("repeated window stock {key}"),
+                            _ => (),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn takeaway_keeps_the_queue_clear_with_a_shelf_and_drinks_in_view() {
+        for seed in 0..15 {
+            let mut f = single_business("restaurant", &["sandwich", "orders", "pickup"]);
+            f.volumes[0].fronts[0].shops[0].tenant.seed = seed;
+            for level in [0, 1] {
+                let plan = f.layout(level);
+                let door = plan.parts.iter().find(|p| p.key == "roomDoor").unwrap().at;
+                let one = |key: &str| {
+                    let mut hits = plan.parts.iter().filter(|p| p.key == key);
+                    let part = hits.next().unwrap_or_else(|| panic!("missing {key}"));
+                    assert!(hits.next().is_none(), "duplicate {key}");
+                    part.at.translation
+                };
+                let prep = one("roomCase");
+                let fridge = one("roomCooler");
+                let shelf = one("roomHandoff");
+                let rack = one("roomRack");
+                assert!((prep.x - fridge.x).abs() > 2.3);
+                assert!((prep.x - shelf.x).abs() > 1.5);
+                assert!((shelf.x - door.translation.x).abs() >= 0.825 * door.scale.x + 0.74);
+                assert!((rack.x - door.translation.x).abs() >= 0.825 * door.scale.x + 0.48);
+                assert!((-2.1..-0.6).contains(&rack.z));
+                assert!(shelf.z < -1.46);
+                assert_eq!(plan.parts.iter().filter(|p| p.key == "roomNotice").count(), usize::from(level == 0));
+                assert!(!plan.parts.iter().any(|p| p.key == "roomCurtain"));
+            }
+        }
+    }
+
+    #[test]
+    fn shallow_order_windows_share_one_counter_and_keep_the_corner_free() {
+        let mut f = single_business("restaurant", &["burgers", "orders", "pickup"]);
+        f.volumes[0].fronts[0].depth = 0.48;
+        for level in [0, 1] {
+            let plan = f.layout(level);
+            assert!(plan.rooms.is_empty());
+            assert_eq!(plan.parts.iter().filter(|p| p.key == "stock-orders").count(), 1);
+            assert!(plan.parts.iter().all(|p| p.key != "stock-pickup" && p.key != "stock-burgers"));
+        }
+    }
+
+    #[test]
     fn cloth_is_cut_at_one_counter_with_aisles_between_fabric_racks() {
         for level in [0, 1] {
             let f = single_business("shop", &["rolls", "bolts", "cutting"]);
