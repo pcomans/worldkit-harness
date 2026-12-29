@@ -71,7 +71,14 @@ building kit. Regenerate the source tiles when the layout changes.
   main slope of a canvas with the first name on the hanging edge.
   Long displays alternate groups of merchandise with roller shades.
   The Blender exporter builds a common glyph set from map extracts.
-  The assets README explains how to extend this set for another region.
+  A glyph can span a complete grapheme. For example, Bengali vowels
+  that print before a consonant and joined consonants have a single
+  position and advance on a curved sign. The shape is shared by all
+  occurrences across names. Both the checker and the player preserve
+  the mapped text, normalize only for display and ignore directional
+  marks when counting ink. The assets README explains how to extend
+  this set for another region. Text requiring joining or reordering
+  across graphemes still needs further shaping support.
 - Shared lobbies preserve businesses on other floors and on crowded lots.
   The closest level shows a directory. Explicit integer upper levels can
   occupy furnished windows behind the building's own joinery. Tenants

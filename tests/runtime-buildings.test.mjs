@@ -531,6 +531,7 @@ test("keep the mapped spelling, and a second mapped writing system where availab
   assert.equal(sign({ name: original, brand: "Other" }).secondary, undefined);
   assert.equal(sign({ official_name: original }).name, original);
   assert.equal(sign({ "name:ko": "가게" }).name, "가게");
+  assert.equal(sign({ name: original, "name:bn": "ফুল" }).secondary, "ফুল");
   assert.equal(sign({ "name:etymology": "Flower" }).name, "");
 });
 
@@ -1834,7 +1835,7 @@ test("a world and its refresh require complete stock and NFC lettering in both n
   const { GltfWriter } = await import("../pipeline/lib/glb-writer.mjs");
   const { updateTile } = await import("../pipeline/lib/update-world.mjs");
   const { FACADE } = await import("../pipeline/lib/structure-models.mjs");
-  const inventory = (omit) => {
+  const inventory = (omit, joined = "cluster-2453.2495-720") => {
     const kit = facadeInventory();
     for (let level = 0; level < 2; level++) {
       const glb = new GltfWriter({ meshopt: false });
@@ -1844,13 +1845,18 @@ test("a world and its refresh require complete stock and NFC lettering in both n
         "letterslab-65-650",
         "lettershared-233-470",
         "lettershared-24215-1000",
+        joined,
       ].map((part) => ({ name: part + ":iron" + level })).filter(({ name }) => name !== omit);
       glb.json.meshes.push({ primitives: glb.json.materials.map((_, material) => ({ material })) });
       kit.read(level, "kit" + level + ".glb", glb.finish());
     }
     return kit;
   };
-  const original = "A" + "e\u0301";
+  // A component can hold one grapheme. It must never encode a whole word.
+  for (const key of ["cluster-65.66-720", "cluster-2453.2495-0", "cluster-2453.55296-700"]) {
+    assert.throws(() => inventory("", key), /invalid glyph/);
+  }
+  const original = "A" + "e\u0301" + " কি\u200e";
   const tenant = { stock: ["books", "shop1"], seed: 256, name: original, secondary: "店" };
   const facade = { key: "w234", volumes: [{ fronts: [{ shops: [], suites: [{ tenant }] }] }] };
   const tile = new GltfWriter({ meshopt: false });
@@ -1861,6 +1867,7 @@ test("a world and its refresh require complete stock and NFC lettering in both n
   assert.throws(() => inventory("letterslab-65-650:iron0").check(facade), /w234.*kit0.glb.*U\+0041/);
   assert.throws(() => inventory("lettershared-233-470:iron0").check(facade), /w234.*kit0.glb.*U\+00E9/);
   assert.throws(() => inventory("lettershared-24215-1000:iron1").check(facade), /w234.*kit1.glb.*U\+5E97/);
+  assert.throws(() => inventory("cluster-2453.2495-720:iron0").check(facade), /w234.*kit0.glb.*U\+0995 U\+09BF/);
   const broken = inventory("stock-shop1:iron1");
   assert.throws(() => broken.check(facade), /w234.*kit1.glb.*stock-shop1/);
   assert.throws(() => updateTile(bytes, { L: 18, x: 1, y: 1 }, () => {}, broken.check), /w234.*kit1.glb.*stock-shop1/);

@@ -7495,6 +7495,7 @@ dependencies = [
  "sha2",
  "texpresso",
  "tokio",
+ "unicode-segmentation",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

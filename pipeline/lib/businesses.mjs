@@ -499,6 +499,7 @@ const scripts = [
   /\p{Script=Hangul}/u,
   /\p{Script=Cyrillic}/u,
   /\p{Script=Greek}/u,
+  /\p{Script=Bengali}/u,
 ];
 export function signNames(tags) {
   const languages = Object.keys(tags)

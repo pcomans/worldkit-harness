@@ -2,6 +2,7 @@
 //! curve often consists of several short ways sharing one shop doorway.
 use super::{Facade, Front, Part, Tenant, Wall, frame, place};
 use bevy::prelude::*;
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::facade) enum Setting {
@@ -307,12 +308,12 @@ impl Mount {
         if let Some(other) = &t.secondary {
             // Stack only ideographs that can stand upright without
             // shaping punctuation or breaking up a Latin word.
-            let upright = (2..=6).contains(&other.chars().count())
+            let upright = (2..=6).contains(&other.graphemes(true).count())
                 && other
                     .chars()
                     .all(|c| matches!(c as u32, 0x3400..=0x4dbf | 0x4e00..=0x9fff));
             return match choice {
-                1 | 6 | 9 if other.chars().count() <= 12 && span > 1.55 => Self::SecondOnGlass,
+                1 | 6 | 9 if other.graphemes(true).count() <= 12 && span > 1.55 => Self::SecondOnGlass,
                 2 | 4 | 7 if upright && clearance > 3.28 => Self::Lantern,
                 0 | 2 | 5 | 7 | 10 if clearance > 3.42 && w >= 3.8 => Self::Tent,
                 _ => Self::Fascia,
@@ -327,7 +328,7 @@ impl Mount {
         if t.venue() || (t.repair_shop() && w >= 5.1) {
             return if choice % 3 == 0 { Self::Masonry } else { Self::Fascia };
         }
-        let short = t.name.chars().count() <= 20;
+        let short = t.name.graphemes(true).count() <= 20;
         match choice {
             0 | 10 if clearance > 3.42 && w >= 3.8 && (food || choice == 10) => Self::Tent,
             0 | 2 | 10 if clearance > 2.93 && w >= 2.75 && (food || choice != 10) => Self::Awning,
@@ -374,7 +375,8 @@ impl<'a> Wall<'a, '_> {
         } else {
             &t.name
         };
-        let curved = !second && (t.seed / 13) % 2 == 0 && (3..=14).contains(&text.chars().count()) && span > 1.72;
+        let curved =
+            !second && (t.seed / 13) % 2 == 0 && (3..=14).contains(&text.graphemes(true).count()) && span > 1.72;
         let (key, setting, ink) = if curved {
             ("scroll", Setting::Arc, "ink-honey")
         } else {

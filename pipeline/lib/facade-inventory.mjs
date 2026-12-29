@@ -1,6 +1,7 @@
 // Check the actual shared geometry while the catalogue is read. There are
 // no per-shop downloads to repair a missing insert or a missing alphabet.
 import { parseGlb } from "./glb-read.mjs";
+import { signLetters } from "./sign-text.mjs";
 
 function components(level, file, bytes) {
   let json;
@@ -23,14 +24,25 @@ function components(level, file, bytes) {
     if (!key || !role?.slice(0, -1) || !role.endsWith(String(level)) || extra != null || labels.has(label))
       throw Error(file + ": invalid or duplicate facade component " + label);
     labels.add(label);
-    if (!key.startsWith("letter")) {
+    // A joined shape is an additional component. Older kits need no
+    // rewrite and a player using only single letters can still load it.
+    const joined = key.startsWith("cluster-");
+    if (!joined && !key.startsWith("letter")) {
       parts.add(key);
       continue;
     }
-    const glyph = /^letter(sans|slab|narrow|shared)-(\d+)-(\d+)$/u.exec(key);
-    if (!glyph || +glyph[2] > 0x10ffff || +glyph[3] <= 0) throw Error(file + ": invalid glyph " + key);
+    const glyph = /^(?:letter(sans|slab|narrow|shared)|cluster)-(\d+(?:\.\d+)*)-(\d+)$/u.exec(key);
+    const invalid = () => Error(file + ": invalid glyph " + key);
+    if (!glyph || Number(glyph[3]) <= 0) throw invalid();
+    const codes = glyph[2].split(".").map(Number);
+    if (joined !== (codes.length > 1) || codes.some(n => n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff)))
+      throw invalid();
+    const character = String.fromCodePoint(...codes);
+    const [one, extraLetter] = signLetters(character);
+    const id = (glyph[1] ?? "shared") + "/" + character;
+    if (one !== character || extraLetter || letters.has(id)) throw invalid();
     parts.add("ink-" + role.slice(0, -1));
-    letters.add(glyph[1] + "/" + glyph[2]);
+    letters.add(id);
   }
   return { file, parts, letters };
 }
@@ -62,11 +74,11 @@ export function facadeInventory(previous) {
               if (!parts.has("stock-" + id)) throw Error(key + ": " + file + " lacks stock-" + id);
             }
             for (const text of [tenant.name, tenant.secondary ?? ""])
-              for (const c of text.normalize("NFC")) {
-                if (/\p{White_Space}/u.test(c)) continue;
-                const code = c.codePointAt(0);
-                if (!letters.has(face + "/" + code) && !letters.has("shared/" + code)) {
-                  const scalar = "U+" + code.toString(16).toUpperCase().padStart(4, "0");
+              for (const c of signLetters(text)) {
+                if (!letters.has(face + "/" + c) && !letters.has("shared/" + c)) {
+                  const scalar = [...c]
+                    .map((ch) => "U+" + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, "0"))
+                    .join(" ");
                   throw Error(
                     key +
                       ": " +

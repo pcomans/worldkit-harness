@@ -18,6 +18,7 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Weak},
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -104,6 +105,32 @@ impl Tenant {
             && (1..=4).contains(&self.stock.len())
             && self.stock.iter().all(|stock| !stock.is_empty())
     }
+}
+
+// Single-scalar letters retain their typeface. All faces share a joined
+// grapheme as one positioned outline with one advance, even on a curved sign.
+fn sign_letter(name: &str) -> Result<Option<(String, f32)>> {
+    let (face, code, joined) = if let Some(label) = name.strip_prefix("letter") {
+        let (face, code) = label.split_once('-').ok_or("missing sign font")?;
+        if !matches!(face, "shared" | "sans" | "slab" | "narrow") {
+            return Err(format!("invalid sign font {face}").into());
+        }
+        (face, code, false)
+    } else if let Some(code) = name.strip_prefix("cluster-") {
+        ("shared", code, true)
+    } else {
+        return Ok(None);
+    };
+    let (sequence, advance) = code.rsplit_once('-').ok_or("invalid letter")?;
+    let advance: u32 = advance.parse()?;
+    let mut glyph = String::new();
+    for scalar in sequence.split('.') {
+        glyph.push(char::from_u32(scalar.parse()?).ok_or("bad sign character")?);
+    }
+    if advance == 0 || joined != sequence.contains('.') || glyph.graphemes(true).count() != 1 {
+        return Err(format!("invalid sign glyph {name}").into());
+    }
+    Ok(Some((format!("{face}/{glyph}"), advance as f32 / 1000.)))
 }
 
 fn sign_face(seed: u16) -> &'static str {
@@ -540,7 +567,8 @@ impl Kit {
             } else {
                 material
             };
-            let letter = name.starts_with("letter");
+            let glyph = sign_letter(name)?;
+            let letter = glyph.is_some();
             if letter {
                 kit.paints
                     .entry(format!("ink-{paint}"))
@@ -548,12 +576,10 @@ impl Kit {
             } else if name.starts_with("cloth-") || name.starts_with("trim-") {
                 kit.paints.insert(name.to_owned(), material.clone());
             }
-            let key = if let Some(letter) = name.strip_prefix("letter") {
-                let (code, advance) = letter.rsplit_once('-').ok_or("invalid letter")?;
-                let (face, scalar) = code.split_once('-').ok_or("missing sign font")?;
-                let ch = char::from_u32(scalar.parse()?).ok_or("bad sign character")?;
-                let glyph = format!("{face}/{ch}");
-                kit.advances.insert(glyph.clone(), advance.parse::<f32>()? / 1000.);
+            let key = if let Some((glyph, advance)) = glyph {
+                if kit.advances.insert(glyph.clone(), advance).is_some() {
+                    return Err(format!("duplicate sign glyph {glyph}").into());
+                }
                 glyph
             } else {
                 name.to_owned()
@@ -600,8 +626,13 @@ impl Kit {
         let mut letters = Vec::new();
         let mut spaces = Vec::new();
         let normalized = icu_normalizer::ComposingNormalizer::new_nfc().normalize(sign.text);
-        for c in normalized.chars() {
-            if c.is_whitespace() {
+        for c in normalized.graphemes(true) {
+            // Bidirectional formatting marks carry no ink and occupy no space.
+            let initial = c.chars().next().unwrap();
+            if matches!(initial as u32, 0x061c | 0x200e | 0x200f | 0x202a..=0x202e | 0x2066..=0x2069) {
+                continue;
+            }
+            if c.chars().all(char::is_whitespace) {
                 spaces.push((letters.len(), pen));
                 pen += 0.31;
                 continue;
@@ -610,13 +641,21 @@ impl Kit {
             if !self.advances.contains_key(&glyph) {
                 glyph = format!("shared/{c}");
             }
-            let origin = pen;
-            pen += self
+            let advance = *self
                 .advances
                 .get(&glyph)
-                .ok_or_else(|| format!("missing sign character {glyph}"))?
-                + 0.035;
-            letters.push((glyph, origin, pen - origin - 0.035));
+                .ok_or_else(|| format!("missing sign character {glyph}"))?;
+            letters.push((glyph, pen, advance));
+            // Extra tracking would break the Bengali headline between syllables.
+            pen += advance
+                + if (0x0980..=0x09ff).contains(&(initial as u32)) {
+                    0.
+                } else {
+                    0.035
+                };
+        }
+        if letters.is_empty() {
+            return Ok(());
         }
         if sign.setting == layout::Setting::Column {
             let step = sign.height / letters.len() as f32;
@@ -1459,6 +1498,46 @@ pub(crate) mod tests {
         let mut meshes = Assets::<Mesh>::default();
         let err = kit.prepare(&f, &mut meshes).unwrap_err().to_string();
         assert!(err.contains(&f.key) && err.contains("missing sign character"), "{err}");
+    }
+
+    #[test]
+    fn a_sign_places_each_joined_grapheme_once_and_keeps_the_original_name() {
+        let mut value = sample();
+        let name = "কিস্তু\u{200e}";
+        value["volumes"][0]["fronts"][0]["shops"][0]["tenant"]["name"] = serde_json::json!(name);
+        let f: Facade = serde_json::from_value(value).unwrap();
+        let kit = Kit {
+            _file: default(),
+            level: 0,
+            pieces: default(),
+            paints: default(),
+            walls: default(),
+            repeats: default(),
+            shell: default(),
+            advances: [("shared/কি".to_owned(), 0.72), ("shared/স্তু".to_owned(), 0.9)]
+                .into_iter()
+                .collect(),
+        };
+        let mut letters = Vec::new();
+        kit.lettering(&f.layout(0).signs[0], &mut letters).unwrap();
+        assert_eq!(letters.len(), 2);
+        assert_eq!(letters[0].key, "shared/কি");
+        assert_eq!(letters[1].key, "shared/স্তু");
+        let spacing = letters[0].at.translation.distance(letters[1].at.translation);
+        // The joining headline must touch across adjacent Bengali glyphs.
+        assert!((spacing / letters[0].at.scale.x - 0.72).abs() < 0.0001);
+        let (key, advance) = sign_letter("cluster-2453.2495-720").unwrap().unwrap();
+        assert_eq!(key, letters[0].key);
+        assert_eq!(advance, 0.72);
+        for label in [
+            "cluster-65.66-720",
+            "cluster-65-500",
+            "lettershared-2453.2495-720",
+            "cluster-2453.55296-700",
+        ] {
+            assert!(sign_letter(label).is_err(), "{label}");
+        }
+        assert_eq!(f.volumes[0].fronts[0].shops[0].tenant.name, name);
     }
 
     #[test]
