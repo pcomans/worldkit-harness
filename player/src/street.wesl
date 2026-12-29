@@ -33,7 +33,7 @@ struct Street {
     // 1: this surface takes paint and wear. 2: it is cut into slabs. 3: it is grass. 4: other open ground.
     // 5: a rock face. 6: the floor of a wood. 7: earth with bushes or reeds in patches. 8: turf, short and even.
     // 9: ground the map says nothing about. 10: the same, with what is inferred of it in orange.
-    // 11: the broken face of a bank on it.
+    // 11: the broken face of a bank on it. 12: land laid open, as for building.
     kind: u32,
     mapped: u32,
 }
@@ -54,6 +54,15 @@ const SLAB = 0.914;
 const ROCK_M = 4.5;
 // How deep its cracks and grain are drawn, against how deep the relief was made.
 const ROCK_DEPTH = 1.5;
+
+// The painted earth lies this high in its texture.
+const EARTH_LEVEL: f32 = 0.65;
+// The grass likewise, whose texture tells more of its height than the earth's does.
+const GRASS_LEVEL: f32 = 0.4;
+const GRASS_RELIEF: f32 = 0.35;
+// How much height counts where two grounds meet, and how sharp the edge is.
+const HEIGHT_COUNTS: f32 = 5.0;
+const SHARP: f32 = 3.0;
 
 // From 0 to 1, by chance. In whole numbers, which every machine works out alike: the same sum as `hash`
 // in verge.rs, so that what grows there grows where the ground is green.
@@ -97,6 +106,40 @@ fn unmown(p: vec2<f32>, up: f32) -> f32 {
 // How far ground that the map says nothing about is planted: it is too steep to be paved. The same sum as `planted` in verge.rs.
 fn planted(p: vec2<f32>, up: f32) -> f32 {
     return smoothstep(0.0, 1.0, (0.985 - up) / 0.034 + 0.8 * (stains(p / 3.0 + 113.0) - 0.5));
+}
+
+// How far weeds have taken bare land. The same sum as `weedy` in verge.rs.
+fn weedy(p: vec2<f32>, up: f32) -> f32 {
+    return smoothstep(0.68, 0.84, stains(p / 6.0 + 151.0) + 1.6 * min(1.0 - up, 0.15)) * smoothstep(0.60, 0.75, up);
+}
+
+// The tracks of vehicles, all going about one way: how deep a place lies in one from 0 to 1, and which way
+// the ground there faces, in the plan. Too far off to be told apart, they are gone. Inferred, like their ways.
+fn tracks(p: vec2<f32>, way: vec2<f32>, chance: f32, pixel: f32) -> vec3<f32> {
+    // They bend, and pass each other at any distance.
+    let bend = 9.0 * (noise(p / 31.0 + chance) - 0.5) + 2.0 * (noise(p / 9.0 + chance) - 0.5);
+    let across = dot(p, vec2(-way.y, way.x)) + bend;
+    let lane = floor(across / 8.0);
+    let middle = (fract(across / 8.0) - 0.5) * 8.0 + 4.5 * (hash(vec2<i32>(i32(lane), i32(chance))) - 0.5);
+    // Two wheels, 1.9 m apart.
+    let wheel = abs(middle) - 0.95;
+    let soft = max(0.10, pixel);
+    let inside = 1.0 - smoothstep(0.20 - soft / 2.0, 0.20 + soft, abs(wheel));
+    let faded = smoothstep(0.50, 0.85, noise(vec2(lane * 3.7 + chance, dot(p, way) / 14.0)));
+    let depth = inside * faded * (1.0 - smoothstep(0.25, 0.70, pixel));
+    // Its sides face its middle.
+    let faces = -sign(middle) * clamp(wheel / 0.2, -1.0, 1.0) * depth;
+    return vec3(depth, faces * vec2(-way.y, way.x));
+}
+
+// How much of the ground is what covers `share` of it, where the two lie this high: what is deeper fills up
+// first, and what stands out stays clear, so that the edge follows the stones and the blades.
+fn prevails(share: f32, height: f32, other: f32) -> f32 {
+    let mine = share * exp(HEIGHT_COUNTS * height);
+    let theirs = (1.0 - share) * exp(HEIGHT_COUNTS * other);
+    let most = max(mine, theirs);
+    let a = pow(mine / most, SHARP);
+    return a / (a + pow(theirs / most, SHARP));
 }
 
 // How much of a line of this half-width covers the pixel, by distance from it.
@@ -229,6 +272,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var colour = street.tint.rgb * tone * mix(0.84, 1.16, smoothstep(0.3, 0.7, broad));
     var roughness = clamp(street.tint.a + (relief.b - 0.5) * 0.25, 0.3, 1.0);
 
+    var ruts = vec2<f32>(0.0);
+
     // The street map.
     let at = (in.uv - street.offset) / street.size;
     let map = vec4<f32>(
@@ -271,7 +316,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     } else if street.kind == 3u {
         // Soil shows where the grass is worn. It is dug, so its own height decides the ragged edge.
         let soil = textureSampleGrad(colour_layers, ground_sampler, plan / 2.6, 3u, dx / 2.6, dy / 2.6);
-        let bare = smoothstep(0.35, 0.65, worn_ground(plan) + (soil.a - 0.65) * 3.5);
+        let bare = prevails(worn_ground(plan), soil.a - EARTH_LEVEL, (near.a - GRASS_LEVEL) * GRASS_RELIEF);
         colour = mix(colour, soil.rgb * vec3<f32>(0.172, 0.126, 0.082), bare);
     } else if street.kind == 6u {
         // Leaves lie deeper in some places, and elsewhere the dark earth shows between them.
@@ -292,6 +337,26 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let grown = smoothstep(0.35, 0.65, overgrown(plan) + (0.5 - near.a) * 0.5);
         let humps = smoothstep(0.32, 0.68, stains(plan / 1.7 + 23.0));
         colour = mix(colour, grass.rgb * vec3<f32>(0.20, 0.20, 0.20) * mix(0.5, 1.35, humps), grown * 0.85);
+    } else if street.kind == 12u {
+        // Packed pale by what drives over it, and dark where it was dug or lies damp, its hollows first.
+        let dug = smoothstep(0.50, 0.66, stains(plan / 17.0 + 201.0) + (EARTH_LEVEL - near.a) * 0.15);
+        colour *= mix(vec3<f32>(1.12, 1.12, 1.12), vec3<f32>(0.60, 0.58, 0.58), dug);
+        colour *= mix(vec3<f32>(1.0), vec3<f32>(0.80, 0.80, 0.86), smoothstep(0.42, 0.62, stains(plan / 41.0 + 83.0)));
+        let one = tracks(plan, vec2<f32>(0.86, 0.51), 5.0, pixel);
+        let other = tracks(plan, vec2<f32>(-0.34, 0.94), 40.0, pixel);
+        let driven = (one + other) * level_ground;
+        // The ground's bitangent points north, against z.
+        ruts = vec2(driven.y, -driven.z);
+        colour *= 1.0 - 0.20 * min(driven.x, 1.0);
+        // Weeds, most of them dry, thinning out into single tufts.
+        let weeds = weedy(plan, in.world_normal.y);
+        if weeds > 0.0 {
+            let tufts = 0.9 * (noise(plan * 1.9) - 0.5) + 0.7 * (noise(plan * 5.3) - 0.5);
+            let grass = textureSampleGrad(colour_layers, ground_sampler, turned * plan / 1.9, 2u, turned * dx / 1.9, turned * dy / 1.9);
+            let dry = smoothstep(0.1, 0.6, noise(plan / 5.3 + 7.0));
+            let green = grass.rgb * mix(vec3<f32>(0.40, 0.33, 0.36), vec3<f32>(0.82, 0.47, 0.70), dry) * mix(0.8, 1.15, grime);
+            colour = mix(colour, green, prevails(clamp(weeds + tufts * min(1.0, 4.0 * weeds), 0.0, 1.0), (grass.a - GRASS_LEVEL) * GRASS_RELIEF, near.a - EARTH_LEVEL) * 0.85);
+        }
     } else if street.kind == 8u {
         // Too short for its blades to be told apart: only their grain.
         let grain = textureSampleGrad(colour_layers, ground_sampler, turned * plan / 0.8, 2u, turned * dx / 0.8, turned * dy / 0.8);
@@ -319,8 +384,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let grass = textureSampleGrad(colour_layers, ground_sampler, turned * plan / 1.9, 2u, turned * dx / 1.9, turned * dy / 1.9);
         let dry = smoothstep(0.3, 0.7, noise(plan / 5.3 + 7.0));
         let green = grass.rgb * mix(vec3<f32>(0.27, 0.28, 0.27), vec3<f32>(0.474, 0.302, 0.448), dry) * mix(0.8, 1.15, grime);
-        let bare = smoothstep(0.35, 0.65, worn_ground(plan) + (near.a - 0.65) * 3.5);
-        colour = mix(colour, mix(green, near.rgb * vec3<f32>(0.172, 0.126, 0.082), bare), garden);
+        let soil = textureSampleGrad(colour_layers, ground_sampler, plan / 2.6, 3u, dx / 2.6, dy / 2.6);
+        let bare = prevails(worn_ground(plan), soil.a - EARTH_LEVEL, (grass.a - GRASS_LEVEL) * GRASS_RELIEF);
+        colour = mix(colour, mix(green, soil.rgb * vec3<f32>(0.172, 0.126, 0.082), bare), garden);
         roughness = mix(roughness, 0.95, garden);
     }
     if street.kind == 5u {
@@ -336,12 +402,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let normal = normalize(in.world_normal);
         let around = on_face.xz + on_face.y * vec2<f32>(0.6, -0.8);
         var holds = overgrown(plan) * smoothstep(0.30, 0.55, normal.y);
+        var low = 0.5;
         if street.kind != 3u {
             // Unmapped, weeds hold on between them too: about two parts green for one that is bare, as aerial
             // photos show such ground among houses.
             holds = max(holds, smoothstep(0.15, 0.70, normal.y) + 1.6 * (stains(around / 3.7 + 31.0) - 0.5));
+            // Its texture lies higher.
+            low = 0.62;
         }
-        let grown = smoothstep(0.4, 0.6, holds + (0.5 - near.a) * 0.4);
+        let grown = smoothstep(0.4, 0.6, holds + (low - near.a) * 0.4);
         var face_colour = vec3<f32>(0.0);
         if grown < 1.0 {
             face_colour = rock(normal, on_face, face_dx, face_dy, grime);
@@ -370,7 +439,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 }
     let tangent = normalize(in.world_tangent.xyz);
     let bitangent = cross(in.world_normal, tangent) * in.world_tangent.w;
-    let bump = (relief.xy * 2.0 - 1.0) * bumpy;
+    let bump = (relief.xy * 2.0 - 1.0) * bumpy + ruts * 0.35;
     pbr_input.N = normalize(in.world_normal + tangent * bump.x + bitangent * bump.y + lean);
 
 @if(PREPASS_PIPELINE)

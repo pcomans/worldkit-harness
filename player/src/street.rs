@@ -111,7 +111,7 @@ impl MaterialExtension for Street {
 /// and whether it takes paint (1), is cut into slabs (2), is grass that wears through (3), other open ground (4),
 /// a rock face (5), the floor of a wood (6), earth with bushes or reeds in patches (7),
 /// turf, short and even (8), or unknown (9, 10 with what is inferred of it in orange, and 11 the
-/// broken face of a bank on it).
+/// broken face of a bank on it), or land laid open (12).
 fn made_of(name: &str) -> Option<(u32, [f32; 4], u32)> {
     Some(match name {
         "road_vehicle" => (0, [0.062, 0.062, 0.063, 0.88], 1),
@@ -121,10 +121,10 @@ fn made_of(name: &str) -> Option<(u32, [f32; 4], u32)> {
         "area_paved" => (1, [0.165, 0.158, 0.142, 0.88], 0),
         // The map says nothing about this ground: a neutral grey that claims nothing. Where it is too steep
         // to be paved it is planted, and too steep to be mown it is a bank, of rock and earth with weeds on it.
-        "terrain" => (3, [0.125, 0.119, 0.107, 0.93], 9),
-        MARKED_TERRAIN => (3, [0.125, 0.119, 0.107, 0.93], 10),
-        SHORE => (3, [0.125, 0.119, 0.107, 0.93], 4),
-        INFERRED_CLIFF => (3, [0.125, 0.119, 0.107, 0.93], 11),
+        "terrain" => (1, [0.125, 0.119, 0.107, 0.93], 9),
+        MARKED_TERRAIN => (1, [0.125, 0.119, 0.107, 0.93], 10),
+        SHORE => (1, [0.125, 0.119, 0.107, 0.93], 4),
+        INFERRED_CLIFF => (1, [0.125, 0.119, 0.107, 0.93], 11),
         "area_rock" => (3, [0.125, 0.119, 0.107, 0.93], 5),
         "area_grass" | "area_park" | "area_leisure" => (2, [0.055, 0.072, 0.024, 0.94], 3),
         "area_landuse" | "area_basin" => (2, [0.072, 0.068, 0.034, 0.95], 3),
@@ -136,8 +136,10 @@ fn made_of(name: &str) -> Option<(u32, [f32; 4], u32)> {
         "area_court" => (0, [0.046, 0.063, 0.040, 0.88], 0),
         "area_rubber" => (0, [0.112, 0.037, 0.026, 0.94], 0),
         "area_yard" => (0, [0.088, 0.086, 0.081, 0.90], 0),
-        "area_bare" | "area_earth" => (3, [0.118, 0.096, 0.070, 0.95], 4),
-        "area_sand" => (3, [0.36, 0.30, 0.21, 0.95], 4),
+        "area_bare" => (3, [0.165, 0.128, 0.088, 0.95], 12),
+        // Raked or rolled: no clods or stones.
+        "area_earth" => (1, [0.118, 0.096, 0.070, 0.95], 4),
+        "area_sand" => (1, [0.36, 0.30, 0.21, 0.95], 4),
         _ => return None,
     })
 }
@@ -162,7 +164,8 @@ pub fn cover(name: &str) -> Option<Cover> {
         "area_wetland" => Cover::Marsh,
         "area_grassland" => Cover::Meadow,
         "area_turf" | "area_court" | "area_rubber" => Cover::Kept,
-        "area_sand" | "area_bare" | "area_earth" | "area_rock" => Cover::Soil,
+        "area_sand" | "area_earth" | "area_rock" => Cover::Soil,
+        "area_bare" => Cover::Bare,
         "terrain" | MARKED_TERRAIN | SHORE | INFERRED_CLIFF => Cover::Unknown,
         _ => return None,
     })
@@ -182,7 +185,7 @@ const LAYERS: [[f32; 4]; 6] = [
     [0.1784, 0.2027, 0.2301, 4.0],
     [0.8079, 0.7952, 0.7198, 3.0],
     [0.1516, 0.2253, 0.0752, 3.0],
-    [0.5600, 0.5794, 0.5782, 4.0],
+    [0.5538, 0.5569, 0.5490, 3.0],
     [0.1432, 0.0879, 0.0439, 1.8],
     [0.2, 0.2, 0.2, 4.5],
 ];

@@ -450,6 +450,7 @@ fn cliffs(parts: &mut Vec<(Surface, Part)>, id: TileId) {
             Some(
                 Cover::Unknown
                     | Cover::Soil
+                    | Cover::Bare
                     | Cover::Wood
                     | Cover::Scrub
                     | Cover::Marsh

@@ -55,6 +55,8 @@ pub enum Cover {
     Lawn,
     Rough,
     Soil,
+    /// Land laid open: a building site, a cleared plot.
+    Bare,
     Wood,
     Scrub,
     Marsh,
@@ -73,7 +75,7 @@ enum Growth {
     Mown,
     Rough,
     Dry,
-    /// Long grass that is inferred: the map says nothing about the ground.
+    /// Long grass that is inferred: in gardens the map says nothing about, and as weeds on bare land.
     Garden,
     Ivy,
     Shrub,
@@ -140,6 +142,15 @@ pub fn planted(p: Vec2, up: f32) -> f32 {
     let n = noise(q) * 0.5 + noise(q * 2.7 + 17.0) * 0.3 + noise(q * 7.1 + 5.0) * 0.2;
     let t = ((0.985 - up) / 0.034 + 0.8 * (n - 0.5)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// How far weeds have taken bare land, from 0 to 1: `up` is the upward part of its normal. They hold on in
+/// tufts, over about 2 % of level ground and a fifth at 25 degrees, where nobody drives, and on no face. Inferred. The same sum as `weedy` in street.wesl.
+pub fn weedy(p: Vec2, up: f32) -> f32 {
+    let q = p / 6.0 + 151.0;
+    let n = noise(q) * 0.5 + noise(q * 2.7 + 17.0) * 0.3 + noise(q * 7.1 + 5.0) * 0.2;
+    let smooth = |t: f32| t.clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * t.clamp(0.0, 1.0));
+    smooth((n + 1.6 * (1.0 - up).min(0.15) - 0.68) / 0.16) * smooth((up - 0.60) / 0.15)
 }
 
 /// From 0 to 1, by chance. In whole numbers, which every machine works out alike: the same sum as
@@ -234,6 +245,7 @@ pub fn patches(ground: &[Triangle], built: &[f32], size: Vec2, offset: Vec2) -> 
                 Cover::Unknown if up.y > 0.8 && planted(cell.as_vec2() / 2.0 + offset, up.y) > 0.5 => {
                     Some(Growth::Garden)
                 }
+                Cover::Bare if weedy(cell.as_vec2() / 2.0 + offset, up.y) > 0.5 => Some(Growth::Garden),
                 _ => growth.filter(|_| up.y > steepest),
             };
             let top = (y, up, growth, *cover);
@@ -789,6 +801,12 @@ mod tests {
         assert!(count(Cover::Unknown, 18.0, Growth::Shrub) > 50 && count(Cover::Unknown, 11.0, Growth::Shrub) == 0);
         // Too steep for grass, it is left to what grows on a bank.
         assert_eq!((garden(40.0), garden(80.0)), (0, 0));
+        // Weeds hold on in patches of a building site, more of them on a bank, and none on an infield.
+        let weeds = |cover, degrees| count(cover, degrees, Growth::Garden);
+        let (level, bank) = (weeds(Cover::Bare, 0.0), weeds(Cover::Bare, 25.0));
+        assert!((10..200).contains(&level) && bank > 5 * level, "{level} and {bank}");
+        assert_eq!((weeds(Cover::Soil, 25.0), weeds(Cover::Bare, 60.0)), (0, 0));
+        assert_eq!(count(Cover::Bare, 25.0, Growth::Shrub), 0);
         // A roof over the western half keeps all of it bare, and a cellar under the rest nothing.
         let mut ground = lawn(Cover::Unknown);
         for corner in ground.iter_mut().flat_map(|t| &mut t.0) {

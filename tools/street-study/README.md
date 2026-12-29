@@ -42,6 +42,7 @@ cut short in the OSM extract can also end abruptly at the edge of the paint.
 | `rocks.json` | `rocks.py` | yes, from map data |
 | `waves.webp` | `waves.mjs` | yes |
 | `models/car-*.glb` | `cars.mjs`, from the street car kit of `pcomans/treasure-island` | yes, with that repository |
+| `ground_3_*.webp`, bare earth | `earth.mjs` | yes |
 | `ground_4_*.webp`, the litter under trees | `litter.mjs` | yes |
 | other `ground_*.webp` | `ground.py`, from generated originals | only with the originals; the finished files are in worldkit-assets |
 | `models/undergrowth.glb`, ivy and shrubs | `undergrowth.py`, a Blender model with the shrub atlas of `pcomans/treasure-island` | yes, with that repository |
@@ -66,6 +67,9 @@ python tools/street-study/rocks.py area.geojsonl "$OUT"
 node tools/street-study/waves.mjs waves.png
 cwebp -exact -sharp_yuv -q 80 -alpha_q 80 waves.png -o "$OUT/waves.webp"
 python tools/street-study/ground.py "$ORIGINALS/ground" "$OUT"
+node tools/street-study/earth.mjs earth
+cwebp -exact -q 80 -alpha_q 80 earth.color.png -o "$OUT/ground_3_color.webp"
+cwebp -exact -q 80 -alpha_q 80 earth.relief.png -o "$OUT/ground_3_relief.webp"
 node tools/street-study/litter.mjs litter
 cwebp -exact -q 80 -alpha_q 80 litter.color.png -o "$OUT/ground_4_color.webp"
 cwebp -exact -q 80 -alpha_q 80 litter.relief.png -o "$OUT/ground_4_relief.webp"
