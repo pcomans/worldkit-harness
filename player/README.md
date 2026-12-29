@@ -30,9 +30,8 @@ kill %1
 | F | Get in the nearest car | Get out |
 | Esc | Menu: teleport, graphics, controls, credits | The same |
 
-While buildings close by are still loading, a small mark of three buildings stands in the top right
-corner: two with windows and the outline of a third. A plain or missing building is then still on its
-way. Loads of less than a second do not show it, nor do pictures and films. For what could not be loaded
+While buildings close by are still loading, a small sign in the top right corner says so and blinks
+softly: "Loading buildings", beside three of them. A plain or missing building is then still on its way. Loads of less than a second do not show it, nor do pictures and films. For what could not be loaded
 there is a message at the top instead.
 
 ## Run it

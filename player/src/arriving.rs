@@ -1,7 +1,8 @@
-//! A small mark in a corner while buildings close by are still on their way: two that stand, with their
-//! windows, and the outline of a third. So a plain or missing one is not taken for a fault.
+//! A small sign in a corner while buildings close by are still on their way, so that a plain or missing one
+//! is not taken for a fault: "Loading buildings", beside two that stand, with their windows, and the
+//! outline of a third. It blinks softly.
 
-use std::time::Duration;
+use std::{f32::consts::TAU, time::Duration};
 
 use bevy::{prelude::*, time::common_conditions::on_real_timer};
 
@@ -20,6 +21,10 @@ const LATE_S: f32 = 1.0;
 /// On a drive one place is there and the next is not: the mark stays through such gaps.
 const QUIET_S: f32 = 1.5;
 const FADE_S: f32 = 0.5;
+/// From bright to bright: slow enough to play on beside it.
+const BLINK_S: f32 = 1.6;
+/// What the blink leaves of the words and the buildings. The plate behind them stays.
+const DIM: f32 = 0.3;
 
 #[derive(Resource, Default)]
 struct Mark {
@@ -39,9 +44,23 @@ impl Mark {
     }
 }
 
-/// The fill and the edge of a piece of the mark, once it is fully there.
+/// A piece of the mark, once it is fully there.
 #[derive(Component)]
-struct Ink(Color, Color);
+struct Ink {
+    fill: Color,
+    edge: Color,
+    blinks: bool,
+}
+
+impl Ink {
+    fn new(fill: Color) -> Self {
+        Self {
+            fill,
+            edge: Color::NONE,
+            blinks: true,
+        }
+    }
+}
 
 pub fn plugin(app: &mut App) {
     // Pictures and films show the world alone.
@@ -58,13 +77,16 @@ fn draw(mut commands: Commands) {
     let corner = if fingers() { FREE } else { Vec2::new(16.0, 40.0) };
     let plate = commands
         .spawn((
-            Ink(Color::srgba(0.0, 0.0, 0.0, 0.45), Color::NONE),
+            Ink {
+                blinks: false,
+                ..Ink::new(Color::srgba(0.0, 0.0, 0.0, 0.65))
+            },
             Node {
                 position_type: PositionType::Absolute,
                 right: px(corner.x),
                 top: px(corner.y),
-                padding: UiRect::axes(px(7), px(6)),
-                column_gap: px(2),
+                padding: UiRect::axes(px(10), px(8)),
+                column_gap: px(3),
                 align_items: AlignItems::End,
                 border_radius: BorderRadius::all(px(6)),
                 ..default()
@@ -72,36 +94,52 @@ fn draw(mut commands: Commands) {
         ))
         .id();
     commands.spawn(Clear).add_child(plate);
-    let white = Color::srgba(1.0, 1.0, 1.0, 0.85);
     // Windows tell those that stand from bars in a chart.
-    for (height, fill, rows) in [(11, white, 2), (19, white, 4), (15, Color::NONE, 0)] {
+    for (height, fill, rows) in [(18, Color::WHITE, 2), (30, Color::WHITE, 4), (24, Color::NONE, 0)] {
         let building = commands
             .spawn((
-                Ink(fill, white),
+                Ink {
+                    edge: Color::WHITE,
+                    ..Ink::new(fill)
+                },
                 Node {
-                    width: px(9),
+                    width: px(14),
                     height: px(height),
-                    border: UiRect::all(px(1)),
+                    border: UiRect::all(px(1.5)),
                     ..default()
                 },
                 ChildOf(plate),
             ))
             .id();
-        for (row, left) in (0..rows).flat_map(|row| [(row, 1), (row, 4)]) {
+        for (row, left) in (0..rows).flat_map(|row| [(row, 1.5), (row, 6.5)]) {
             commands.spawn((
-                Ink(Color::srgba(0.0, 0.0, 0.0, 0.7), Color::NONE),
+                Ink::new(Color::srgba(0.0, 0.0, 0.0, 0.75)),
                 Node {
                     position_type: PositionType::Absolute,
                     left: px(left),
-                    top: px(1 + 4 * row),
-                    width: px(2),
-                    height: px(2),
+                    top: px(2.0 + 6.0 * row as f32),
+                    width: px(3),
+                    height: px(3),
                     ..default()
                 },
                 ChildOf(building),
             ));
         }
     }
+    commands.spawn((
+        Ink::new(Color::WHITE),
+        Text::new("Loading\nbuildings"),
+        TextFont {
+            font_size: FontSize::Px(14.0),
+            ..default()
+        },
+        TextColor(Color::NONE),
+        Node {
+            margin: UiRect::left(px(7)),
+            ..default()
+        },
+        ChildOf(plate),
+    ));
 }
 
 fn look(
@@ -124,19 +162,26 @@ fn fade(
     mark: Res<Mark>,
     time: Res<Time<Real>>,
     mut shown: Local<f32>,
-    mut pieces: Query<(&Ink, &mut BackgroundColor, &mut BorderColor)>,
+    mut lit: Local<f32>,
+    mut pieces: Query<(&Ink, &mut BackgroundColor, &mut BorderColor, Option<&mut TextColor>)>,
 ) {
-    let to = f32::from(mark.up);
-    // The pieces start out without their colors.
-    if *shown == to {
+    if !mark.up && *shown == 0.0 {
         return;
     }
+    // Each time it comes up it starts bright.
+    *lit = if *shown == 0.0 { 0.0 } else { *lit + time.delta_secs() };
     let step = time.delta_secs() / FADE_S;
-    *shown += (to - *shown).clamp(-step, step);
-    let part = |color: Color| color.with_alpha(color.alpha() * *shown);
-    for (Ink(fill, edge), mut ground, mut border) in &mut pieces {
-        ground.0 = part(*fill);
-        *border = BorderColor::all(part(*edge));
+    *shown += (f32::from(mark.up) - *shown).clamp(-step, step);
+    let blink = DIM.lerp(1.0, 0.5 + 0.5 * (*lit * TAU / BLINK_S).cos());
+    for (ink, mut ground, mut border, words) in &mut pieces {
+        let part = *shown * if ink.blinks { blink } else { 1.0 };
+        let part = |color: Color| color.with_alpha(color.alpha() * part);
+        if let Some(mut words) = words {
+            words.0 = part(ink.fill);
+        } else {
+            ground.0 = part(ink.fill);
+        }
+        *border = BorderColor::all(part(ink.edge));
     }
 }
 
