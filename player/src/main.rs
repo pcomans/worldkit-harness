@@ -110,6 +110,13 @@ fn main() -> AppExit {
         .set(WebAssetPlugin {
             silence_startup_warning: true,
         });
+    // Web builds ship the avatar and streets without Bevy sidecars, and the
+    // world reader has none either. Avoid a 404 before loading the avatar.
+    #[cfg(target_arch = "wasm32")]
+    let plugins = plugins.set(bevy::asset::AssetPlugin {
+        meta_check: bevy::asset::AssetMetaCheck::Never,
+        ..default()
+    });
     // Some keyboards also advertise as gamepads. Opening them during the
     // unused controller scan triggers macOS's Input Monitoring prompt.
     #[cfg(target_os = "macos")]
