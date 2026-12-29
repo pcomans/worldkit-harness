@@ -158,7 +158,7 @@ function takeOutBuilding({ writer, raw }, bytes, tile, { key, footprint, others,
       while (root.get(a) !== a) a = root.set(a, root.get(root.get(a))).get(a);
       return a;
     };
-    const at = new Map();
+    const at = new Map(), middles = [];
     for (const p of m.primitives) for (let t = 0; t < p.indices.length; t += 3) {
       const corners = [0, 1, 2].map((c) => corner(p, p.indices[t + c]));
       corners.forEach((c, k) => {
@@ -167,12 +167,14 @@ function takeOutBuilding({ writer, raw }, bytes, tile, { key, footprint, others,
         at.set(c, planOf([...p.p.subarray(3 * p.indices[t + k], 3 * p.indices[t + k] + 3)]));
       });
       for (const c of corners.slice(1)) root.set(find(c), find(corners[0]));
+      middles.push({ of: corners[0], at: [0, 1].map((k) => corners.reduce((sum, c) => sum + at.get(c)[k], 0) / 3) });
     }
-    const own = new Set();
+    const own = new Set(), within = Map.groupBy(m.kind === "buildings" ? middles : [], ({ of }) => find(of));
     if (m.kind === "buildings") for (const [id, corners] of Map.groupBy(at.keys(), find)) {
       const points = corners.map((c) => at.get(c));
       if (points.every((p) => depth(p) > -EDGE_M) && !points.every(inOther)) own.add(id);
-      else if (points.some((p) => depth(p) > INSIDE_M && !inOther(p))) throw new Error(`${where} is drawn as one with what stands beside it: that needs a build`);
+      // A box's corners lie on the outline, its roof within it.
+      else if ([...points, ...within.get(id).map((face) => face.at)].some((p) => depth(p) > INSIDE_M && !inOther(p))) throw new Error(`${where} is drawn as one with what stands beside it: that needs a build`);
     }
     const isOwn = (p, v) => (m.kind === "pieces" ? read.features[p.feature_ids[v]].key === key : own.has(find(corner(p, v))));
 
