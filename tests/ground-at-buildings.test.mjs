@@ -302,11 +302,17 @@ test("the ground hits are read from the place's point cloud, round its buildings
   assert.ok(readFileSync(placePath));
 });
 
-test("hits on a building are told from those on the ground beside it", () => {
-  const hits = hitsOf((x, y) => (off(x, y) < 1 ? 9 : 5)), open = openHits(hits, [HOUSE]), low = [...hits].filter((z, k) => k % 3 === 2 && z === 5).length;
-  assert.ok(![...open].some((z, k) => k % 3 === 2 && z > 5));
-  assert.equal(open.length / 3, low);
-  assert.deepEqual(openHits(hits, []), Float32Array.from(hits));
+test("further hits are the building's or the ground's as the nearest hit before them is", () => {
+  const flat = (x, y) => (off(x, y) < 1 ? 9 : 5), known = [[], []], more = [];
+  const coarse = hitsOf(flat); for (let k = 0; k < coarse.length; k += 3) known[coarse[k + 2] > 5 ? 1 : 0].push(...coarse.slice(k, k + 3));
+  for (let k = 0; k < coarse.length; k += 3) { const [x, y] = [coarse[k] + 0.1, coarse[k + 1] + 0.1]; more.push(x, y, flat(x, y)); }
+  const [open, built] = known.map((list) => Float32Array.from(list)), kept = openHits(Float32Array.from(more), { open, built }, [HOUSE]);
+  assert.ok(![...kept].some((z, k) => k % 3 === 2 && z > 5));
+  assert.equal(kept.length, more.filter((z, k) => k % 3 === 2 && z === 5).length * 3);
+  // With no hit near enough to ask, one inside a wall is the building's and one outside is not.
+  const none = { open: new Float32Array(0), built: new Float32Array(0) }, alone = openHits(Float32Array.from(more), none, [HOUSE]);
+  assert.equal(alone.length, more.filter((x, k) => k % 3 === 0 && off(x, more[k + 1]) > 0).length * 3);
+  assert.deepEqual(openHits(coarse, none, []), Float32Array.from(coarse));
 });
 
 test("a garage door in a building's face stays there; one on the step in open ground moves, and the map with it", () => {

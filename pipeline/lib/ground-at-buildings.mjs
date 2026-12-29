@@ -90,17 +90,26 @@ export const hidesGround = ({ area, tags }) => area != null && tags.building != 
 /** A building the map says is gone, with none in its place on the same outline. An older survey can still have it. */
 export const goneBuilding = ({ area, tags }) => area != null && (tags.building ?? "no") === "no" && GONE.some((key) => (tags[key] ?? "no") !== "no");
 
-/** Of some hits, those on open ground: not on the buildings that hide theirs (footprints). */
-export function openHits(hits, footprints) {
-  const { ground, away } = partHits(hits, wallDistance(footprints, AT_BUILDINGS.from_m));
-  return picked(hits, [...ground, ...away].sort((a, b) => a - b));
+/** Of further hits of the same survey, those on open ground: near a building (footprints), those whose nearest hit of correctSurvey()'s is (open), not one on the building (built). */
+export function openHits(more, { open, built }, footprints) {
+  const toWall = wallDistance(footprints, AT_BUILDINGS.from_m), least = open.length / 3, known = new Float32Array(open.length + built.length);
+  known.set(open); known.set(built, open.length);
+  const index = hitIndex(known, Array.from({ length: known.length / 3 }, (_, k) => k)), kept = [];
+  for (let k = 0; k < more.length / 3; k += 1) {
+    const [x, y, z] = [more[3 * k], more[3 * k + 1], more[3 * k + 2]], off = toWall(x, y);
+    let [is, away] = [off > 0, Infinity];
+    if (off !== FAR) index.near(x, y, HIT_M, (q, d) => { const by = Math.hypot(d, known[3 * q + 2] - z); if (by < away) [is, away] = [q < least, by]; });
+    if (is) kept.push(k);
+  }
+  return picked(more, kept);
 }
+const apart = (hits, open) => { const is = new Uint8Array(hits.length / 3); for (const k of open) is[k] = 1; return { open: hits.filter((_, n) => is[Math.floor(n / 3)]), built: hits.filter((_, n) => !is[Math.floor(n / 3)]) }; };
 const picked = (hits, list) => Float32Array.from(list.flatMap((k) => [hits[3 * k], hits[3 * k + 1], hits[3 * k + 2]]));
 
 /** Corrects a place's loaded survey (terrain-raster.mjs loadPlaceTerrain) in place; hits: where it hit
  * the ground round the buildings that hide theirs (ground-hits.mjs), or null: { written: each grid's corrected
  * pixels, [column, row, height, ...] (writeCorrections()), beside (their moves beside buildings: { moved, most_m }),
- * ground (the hits on the ground round buildings), open (those and the ones far from any), raised (groundBehindDoors()), atFoot (doorsAtFoot()),
+ * ground (the hits on the ground round buildings), open (those and the ones far from any), built (the others), raised (groundBehindDoors()), atFoot (doorsAtFoot()),
  * gone: the buildings gone since the survey, whose sites' ground is a guess ({ source_key, area, at, moved, most_m, left: pixels too far from any hit to draw }), goneTooLong: the keys of those too long to judge }. */
 export function correctSurvey({ raster, projection, mapFeatures: mapped, hits }) {
   const { toPlan, toLonLat } = projection, standing = mapped.filter(hidesGround).map((f) => f.area);
@@ -140,7 +149,7 @@ export function correctSurvey({ raster, projection, mapFeatures: mapped, hits })
   const built = (p) => index.near([p[0], p[1], p[0], p[1]]).some((area) => pointInMultiPolygon(p, area));
   const raised = grids.flatMap((grid) => groundBehindDoors({ raster: grid, toPlan, toLonLat, doors, roads, built }));
   return { written: written.map((pixels) => [...pixels.values()].flat()), beside, raised, atFoot, gone: sites.map(({ off: _, ...site }) => ({ ...site, at: centroid(site.area) })), goneTooLong: isGone.filter((f) => !whole(f)).map((f) => f.source_key),
-    ground: parted && picked(hits, parted.ground), open: parted && picked(hits, [...parted.ground, ...parted.away].sort((a, b) => a - b)) };
+    ground: parted && picked(hits, parted.ground), ...(parted && apart(hits, [...parted.ground, ...parted.away])) };
 }
 
 const FILE = "survey-corrected.json";

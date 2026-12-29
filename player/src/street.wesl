@@ -235,20 +235,17 @@ fn turned_by(share: vec3<f32>, along_x: vec2<f32>, along_y: vec2<f32>, along_z: 
 /// The cracks and grain of rock on a face of any slope, too fine for the ground's shape to hold.
 fn cracks(normal: vec3<f32>, at: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> vec3<f32> {
     let share = sides(normal);
-    // The relief as a whole leans one way, which would tilt the light on all the rock. Its smallest copy
-    // is one pixel, its mean: what counts is how a place differs from that.
-    let level = textureSampleLevel(relief_layers, ground_sampler, vec2<f32>(0.0), 5u, 99.0).xy;
     var leans = array<vec2<f32>, 3>();
     if share.x > 0.0 {
-        leans[0] = upright(relief_layers, 5u, ROCK_M, at.zy, dx.zy, dy.zy).xy - level;
+        leans[0] = upright(relief_layers, 5u, ROCK_M, at.zy, dx.zy, dy.zy).xy * 2.0 - 1.0;
     }
     if share.y > 0.0 {
-        leans[1] = upright(relief_layers, 5u, ROCK_M, at.xz, dx.xz, dy.xz).xy - level;
+        leans[1] = upright(relief_layers, 5u, ROCK_M, at.xz, dx.xz, dy.xz).xy * 2.0 - 1.0;
     }
     if share.z > 0.0 {
-        leans[2] = upright(relief_layers, 5u, ROCK_M, at.xy, dx.xy, dy.xy).xy - level;
+        leans[2] = upright(relief_layers, 5u, ROCK_M, at.xy, dx.xy, dy.xy).xy * 2.0 - 1.0;
     }
-    return 2.0 * ROCK_DEPTH * turned_by(share, leans[0], leans[1], leans[2]);
+    return ROCK_DEPTH * turned_by(share, leans[0], leans[1], leans[2]);
 }
 
 // Across the lane, along the lane, in metres. Same order as details.py.

@@ -1820,6 +1820,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn shop_posts_stand_clear_of_the_room_panelling_and_return_wall_caps() {
+        // The ends of perpendicular walls and the timber linings of a
+        // through room both reach the building line. Project far enough
+        // past both, but keep the display frame and its sill in front.
+        for depth in [0.26, 1.35] {
+            let mut f = single_business("shop", &["shop0", "shop1"]);
+            f.volumes[0].fronts[0].depth = depth;
+            f.validate().unwrap();
+            for level in [0, 1] {
+                let l = f.layout(level);
+                assert_eq!(!l.rooms.is_empty(), depth > 1.);
+                let posts: Vec<_> = l
+                    .parts
+                    .iter()
+                    .filter(|p| p.key == "trim" && p.at.scale.y > 2. && p.at.scale.x < 0.25)
+                    .collect();
+                assert!(posts.len() >= 3);
+                for p in posts {
+                    let face = p.at.translation.z;
+                    assert!((0.006..0.035).contains(&face), "post at {face} m");
+                    assert!((face - p.at.scale.z + 0.13).abs() < 0.001, "keep the back of the post");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_single_dessert_window_shows_the_product_with_the_till_next_to_it() {
         for (kind, goods, width) in [
             ("bakery", "bakery0", 3.85),

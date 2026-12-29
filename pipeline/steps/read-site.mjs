@@ -272,7 +272,7 @@ export async function readSite({ run: { args, given, gradeTolerance, recipe, out
   const basins = basinsOf(about);
   const standing = about.filter(hidesGround).map((f) => f.area);
   const { hits = null, fine, returns, reason } = await groundHits({ placePath, downloadId, origin: place.origin, footprints: [...standing, ...about.filter(goneBuilding).map((f) => f.area)], steep: steepSquares(steep ?? []), basins: steep ? basinSquares(basins) : [] });
-  const { open, ...corrected } = correctSurvey({ raster, projection, mapFeatures: about, hits });
+  const { open, built, ...corrected } = correctSurvey({ raster, projection, mapFeatures: about, hits });
   if (corrected.atFoot.size) mapFeatures = mapFeatures.map((f) => corrected.atFoot.get(f.source_key) ?? f);
   for (const [key, { line }] of corrected.atFoot) if (line) console.log(`the garage door at the end of ${key} (docs/GRADING.md): set at its ramp's foot, up to 2 m in front of its mapped place`);
   console.log(`the survey beside buildings (docs/GRADING.md): ${hits ? `${corrected.beside.moved} of its pixels moved over 0.1 m, the most ${round3(corrected.beside.most_m)} m, by ${hits.length / 3} ground hits` : `left as it is (${reason})`}`);
@@ -281,7 +281,7 @@ export async function readSite({ run: { args, given, gradeTolerance, recipe, out
   for (const { way, level_m, most_m, over } of corrected.raised) console.log(`the survey behind the garage door of ${way} (docs/GRADING.md): ${most_m ? `raised to ${round3(level_m)} m, by ${round3(most_m)} m at most${over.length ? `, under ${over.join(", ")} too` : ""}` : `stands at ${round3(level_m)} m, nothing raised`}`);
   const pieceSites = [...everyPiece.map(({ ground }) => ground.footprint), ...corrected.gone.map(({ area }) => area)];
   const unmapped = hits && steep ? findUnmappedWalls({ spots: steep, heightAt: surveyAt, hits: open, all: hits, toBuilding: wallDistance(standing, FACES.run_on_m), taken: takenByMap(about, decks, pieceSites) }) : { walls: [], left: {} };
-  const lined = hits && steep ? findSmoothFaces({ spots: steep, hits: openHits(joined([hits, fine]), standing), taken: rockOrMade(about, pieceSites) }) : { faces: [], left: {} };
+  const lined = hits && steep ? findSmoothFaces({ spots: steep, hits: joined([open, openHits(fine, { open, built }, standing)]), taken: rockOrMade(about, pieceSites) }) : { faces: [], left: {} };
   const pools = hits && steep ? findBasinWater({ basins, hits: open, returns }) : { waters: [], left: {} };
   mapFeatures.push(...unmapped.walls, ...lined.faces, ...pools.waters);
   console.log(`walls the map lacks (docs/MAPPED_WALLS.md; todo.json unmapped_walls): ${hits && steep ? `${unmapped.walls.length} lines, ${round3(unmapped.walls.reduce((sum, w) => sum + w.found.length_m, 0))} m, INVENTED on measured steps; steep spots left as they are: ${Object.entries(unmapped.left).map(([why, n]) => `${n} ${why}`).join(", ") || "none"}` : `not looked for (${reason ?? "not a graded build"})`}`);

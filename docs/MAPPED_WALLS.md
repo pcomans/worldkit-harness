@@ -162,7 +162,10 @@ Where the map does not say, the build asks the laser hits
 (`pipeline/lib/smooth-faces.mjs`). Rock and soil scatter them by 4 to 7 cm
 about a smooth surface, and concrete by about 2 cm, the laser's own noise.
 To see that, it reads the hits on steep ground one level finer than the rest
-of the build does, and leaves out those on a building.
+of the build does, and leaves out those on a building. Within 8 m of one, a hit
+of that level counts as the nearest of the hits read before it does, up to 1 m
+off. Where there is none, it is the building's inside the outline and the
+ground's outside.
 The face gets the material `area_concrete`. **No ground moves.**
 
 A square metre counts when all of this holds (`SMOOTH`):

@@ -526,6 +526,22 @@ impl<'a> Wall<'a, '_> {
         }
     }
 
+    // Window posts meet both the end caps of the side walls and the
+    // room's wainscot at the building line. Put the face of the joinery
+    // in front of those caps, behind the metal rails. Keep its rear fixed.
+    fn post(&mut self, color: &'static str, x: f32, width: f32, head: f32) {
+        const PROJECTION: f32 = 0.014;
+        self.block(
+            color,
+            x,
+            self.foot,
+            PROJECTION,
+            width,
+            head - self.foot,
+            0.13 + PROJECTION,
+        );
+    }
+
     fn front(&mut self, f: &'a Facade, edge: &'a Front, base: f32, rows: u8) {
         self.depth = edge.depth;
         let w = self.width;
@@ -922,7 +938,7 @@ impl<'a> Wall<'a, '_> {
         let door = start + pier + dw * 0.5;
         let grade = edge.ground(door, self.width);
         let top = (base - 0.15).min(grade + 3.17);
-        self.block(self.color, start, self.foot, 0., pier, base - self.foot, 0.13);
+        self.post(self.color, start, pier, base);
         self.block(self.color, start + pier, self.foot, 0., dw, grade - self.foot, 0.92);
         self.block(self.color, start + pier, top, 0., dw, base - top, 0.13);
         self.part("lightDoor", [door, grade, 0.], [dw / 1.65, (top - grade) / 3.13, 1.]);
@@ -938,14 +954,14 @@ impl<'a> Wall<'a, '_> {
             .map(|s| &s.tenant)
             .collect();
         let n = shared.len();
-        self.block(self.color, edge.end - pier, self.foot, 0., pier, base - self.foot, 0.13);
+        self.post(self.color, edge.end - pier, pier, base);
         for i in 0..passages {
             let x = left + i as f32 * step;
             let mid = x + pier + span * 0.5;
             let ground = edge.ground(mid, self.width);
             let sill = ground + 0.37;
             let head = (base - 0.54).min(ground + 2.87);
-            self.block(self.color, x, self.foot, 0., pier, base - self.foot, 0.13);
+            self.post(self.color, x, pier, base);
             self.block(self.color, x + pier, head, 0., span, base - head, 0.13);
             self.high_lights(f, x, step, head + 0.54, base);
             self.block(self.color, x + pier, self.foot, 0., span, sill - self.foot, 1.22);
@@ -1224,7 +1240,7 @@ impl<'a> Wall<'a, '_> {
         let featured = if door == 0 { 1 } else { door - 1 };
         let mut stock = if returning { edge.edge % t.stock.len() } else { 0 };
         for j in 0..=n {
-            self.block(color, x, self.foot, 0., pier, head - self.foot, 0.13);
+            self.post(color, x, pier, head);
             if (groups || f.stonework()) && j > 0 && j < n && j != door && j != door + 1 && j % period == 0 {
                 let mid = x + pier * 0.5;
                 let ground = edge.ground(mid, self.width);
