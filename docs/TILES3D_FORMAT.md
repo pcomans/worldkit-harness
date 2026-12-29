@@ -418,7 +418,8 @@ collision, material indices or tiles without lights.
 A GLB may carry `asset.extras.objects`: when present, a nonempty
 array of the street objects whose anchor is in the tile's quarter, at the
 levels their kind shows (docs/CHUNK_FORMAT.md, Street objects): T0 and T1,
-a [landmark](STRUCTURE_MODELS.md#landmarks) or runtime facade at every level. Each ordinary entry
+a [landmark](STRUCTURE_MODELS.md#landmarks) or full runtime facade at every level,
+and the ground floor of a described building at T0. Each ordinary entry
 has exactly `kind`, `variant` and `model` (whole numbers: the kind's index
 in the kind table, the variant's index and, for a tree, its model's index
 among the variant's in `library.json`; 0 for the harness's own models),
@@ -437,8 +438,12 @@ other keys, a number not whole, a heading over 65535 or a
 scale not positive, naming the tile and the entry.
 
 Only the `facade` kind requires one more key, `facade`. The quarter
-containing the building centre owns the entire building. Every level
-carries the same configuration. Its anchor is the midpoint of the longest
+containing the building centre owns the entire building. A full-building
+facade carries the same configuration at every level. When the kit fits
+only the shop floor below a described building, T0 contains the facade and
+the named upper pieces. The other levels retain the full painted boxes.
+A landmark replacement removes both the facade and any named pieces.
+The facade anchor is the midpoint of the longest
 usable street edge at the building base. Local +X follows that edge
 counterclockwise, +Y points up and -Z into the lot. The finest tile
 collides with each extruded volume. Courtyards and passages stay open.

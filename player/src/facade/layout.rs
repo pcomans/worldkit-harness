@@ -532,6 +532,14 @@ impl<'a> Wall<'a, '_> {
                 }
             }
         }
+        // On a shortened shop the head rail already caps the wall.
+        // A second cornice would hang over the letters or the door.
+        if rows == 0
+            && (!edge.shops.is_empty() || edge.display.is_some())
+            && edge.grade.iter().any(|grade| self.volume.top - grade < 2.86)
+        {
+            return;
+        }
         let [l, r] = self.volume.joints(edge.edge);
         if f.style == "timber" {
             let n = (w / 3.2).round().clamp(1., 64.) as usize;
@@ -1191,11 +1199,13 @@ impl<'a> Wall<'a, '_> {
                 continue;
             }
             let sill = room.map_or(grade + 0.03, |r| r.floor) + if food { 0.36 } else { 0.29 };
-            let bulkhead = if (seed / 5) % 3 == 0 || f.cuteness > 0.5 {
-                "tile"
-            } else {
-                color
-            };
+            // Glazed tile is a low accent under a few diner windows. On hills
+            // keep the full plinth in the block's paint, even on the uphill end.
+            let tiled = food
+                && high - self.foot <= 0.28
+                && sill - self.foot <= 0.68
+                && (seed / 5) % 12 < if f.cuteness > 0.77 { 2 } else { 1 };
+            let bulkhead = if tiled { "tile" } else { color };
             self.block(bulkhead, x, self.foot, 0., span, sill - self.foot, 1.15);
             let scale = [span / 2.54, (head - sill) / 2.59, 1.];
             let named = on_glass && j == featured;
@@ -1239,11 +1249,27 @@ impl<'a> Wall<'a, '_> {
                 if named {
                     self.glass_name(t, mount, centre, sill, head, span);
                 }
+            } else if t.family == "laundry" {
+                let collect = t.stock[0] == "clothing1";
+                let wall = if collect { "backAtelier" } else { "backSlats" };
+                self.part(wall, [centre, sill, 0.], scale);
+                // Angled or shallow shop windows cannot contain a row
+                // of appliances. Leave the working side behind film.
+                if collect && j == featured && self.depth >= 1.35 {
+                    let s = (span / 1.36).min((head - sill) / 1.86).min(1.);
+                    self.part("stock-clothing1", [centre, sill, -0.14], [s; 3]);
+                } else {
+                    self.part("privacy", [centre, sill, 0.], scale);
+                }
+                if named {
+                    self.glass_name(t, mount, centre, sill, head, span);
+                }
             } else if t.drinks_counter() {
                 let choice = seed / 7 + bay_index + edge.edge;
                 // A bar without room for a counter behind the seating
                 // shows the window seats. The taps belong farther inside.
-                self.part(t.display_wall(bay_index), [centre, sill, 0.], scale);
+                let back = if bay_index % 2 == 0 { "backGallery" } else { "backSlats" };
+                self.part(back, [centre, sill, 0.], scale);
                 self.pub_window(t, centre, sill, span, choice);
                 if named {
                     self.glass_name(t, mount, centre, sill, head, span);

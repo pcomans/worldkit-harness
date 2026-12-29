@@ -61,7 +61,15 @@ impl Sign<'_> {
 
 pub(super) fn band(f: &Facade, edge: &Front, width: f32, start: f32, end: f32, base: f32) -> (f32, f32, f32) {
     let at = |x| edge.ground(x, width);
-    let high = at(start).max(at((start + end) * 0.5)).max(at(end));
+    // A short rise between the endpoints and midpoint can be right under
+    // the door. Include all the sampled grades on this tenant's span.
+    let mut high = at(start).max(at(end));
+    for (index, &height) in edge.grade.iter().enumerate() {
+        let x = width * index as f32 / (edge.grade.len() - 1) as f32;
+        if (start..end).contains(&x) {
+            high = high.max(height);
+        }
+    }
     let clearance = if edge.gallery.is_some() {
         0.35
     } else if f.floors > 1 && matches!(f.style.as_str(), "victorian" | "edwardian") {
@@ -71,8 +79,13 @@ pub(super) fn band(f: &Facade, edge: &Front, width: f32, start: f32, end: f32, b
     } else {
         0.12
     };
-    let top = (high + 3.82).min(base - clearance);
-    let height = ((top - high) * 0.224).clamp(0.46, 0.86);
+    // Fit the doorway and the level room first. On a low lintel, give
+    // up the strip above the sign, then narrow the sign itself.
+    let spare = (base - high - 2.26).max(0.16);
+    let top = (high + 3.82).min(base - (spare - 0.42).clamp(0., clearance));
+    let height = ((top - high) * 0.224)
+        .clamp(0.46, 0.86)
+        .min((top - high - 2.26).max(0.16));
     (high, top, height)
 }
 
@@ -305,7 +318,10 @@ impl Mount {
                 _ => Self::Fascia,
             };
         }
-        if t.theatre() && w >= 3.7 && clearance - band >= 2.19 {
+        if band < 0.36 && span > 1.42 && !t.venue() && !t.repair_shop() {
+            return Self::Glass;
+        }
+        if t.theatre() && w >= 3.7 && band >= 0.46 && clearance - band >= 2.19 {
             return Self::Theatre;
         }
         if t.venue() || (t.repair_shop() && w >= 5.1) {

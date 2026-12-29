@@ -33,8 +33,10 @@ export async function addBuildings({
     const names = L === 18 ? [tileId(L, x, y)] : tilesUnder(L, x, y, 18).map((u) => tileId(18, u.x, u.y));
     const looks = at(names, quarterLookSolids);
     const owned = at(names, quarterRecords);
-    const runtime = owned.flatMap(r => runtimeOf.get(r.source_key) ?? []);
-    const records = owned.filter(r => !runtimeOf.has(r.source_key)), shelters = at(names, quarterShelters), heroes = at(names, quarterFileSolids);
+    // A described building is split only where its detailed walls are drawn.
+    // Its more distant boxes keep the full height and the measured colours.
+    const runtime = owned.flatMap(r => level && r.look ? [] : runtimeOf.get(r.source_key) ?? []);
+    const records = owned.filter(r => r.look || !runtimeOf.has(r.source_key)), shelters = at(names, quarterShelters), heroes = at(names, quarterFileSolids);
     // Walls start a tolerance below the ground, so they reach the mesh, and
     // the roof stays. A look's building is its solids (and the storeys kept
     // under a passage) at level 0, its record's boxes in its colours from afar.

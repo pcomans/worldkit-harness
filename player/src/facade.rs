@@ -1696,6 +1696,166 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_low_lintel_keeps_door_height_and_space_for_the_room_before_signage() {
+        let mut f = single_business("bar", &["pumps", "bar1", "bottles"]);
+        f.floors = 1;
+        f.style = "commercial".into();
+        f.volumes[0].top = 3.17;
+        let front = &mut f.volumes[0].fronts[0];
+        front.grade = vec![0., 0.36, 0.72];
+        front.shops[0].tenant.seed = 3;
+        f.validate().unwrap();
+        for level in [0, 1] {
+            let layout = f.layout(level);
+            assert_eq!(layout.rooms.len(), 1, "the high door should open onto a full room");
+            let door = layout.parts.iter().find(|p| p.key == "roomDoor").unwrap();
+            assert!(3.13 * door.at.scale.y >= 2.24);
+            assert!(layout.signs.iter().any(|s| s.text == "Test" && s.height > 0.06));
+            assert!(
+                layout
+                    .parts
+                    .iter()
+                    .filter(|p| p.key == "stock-pumps")
+                    .any(|p| p.at.translation.z < -2.)
+            );
+        }
+    }
+
+    #[test]
+    fn retail_racks_leave_a_clear_strip_in_front_and_a_checkout_at_the_back() {
+        for (family, stock) in [
+            ("shop", ["books", "paper"]),
+            ("bar", ["bottles", "bar1"]),
+            ("bakery", ["bakery0", "pastries"]),
+        ] {
+            let f = single_business(family, &stock);
+            for level in [0, 1] {
+                let layout = f.layout(level);
+                let (span, _) = &layout.rooms[0];
+                let contents = &layout.parts[span.clone()];
+                let primary = format!("stock-{}", stock[0]);
+                assert!(
+                    contents
+                        .iter()
+                        .any(|p| p.key == primary && p.at.translation.z <= -0.76 && p.at.translation.z > -1.2),
+                    "street rack {family}"
+                );
+                if family == "bar" {
+                    assert!(
+                        contents
+                            .iter()
+                            .any(|p| p.key == "stock-coldcase" && p.at.translation.z < -2.)
+                    );
+                    assert!(contents.iter().any(|p| p.key == "stock-checkout"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn glazed_tile_is_an_occasional_low_accent_even_on_a_slope() {
+        let mut f = single_business("bar", &["pumps", "bar1", "bottles"]);
+        f.cuteness = 0.8;
+        let mut tiled = 0;
+        for seed in 0..96 {
+            f.volumes[0].fronts[0].shops[0].tenant.seed = seed;
+            let has_tile = |f: &Facade| f.layout(0).parts.iter().any(|p| p.key == "tile");
+            f.volumes[0].fronts[0].grade = vec![0., 0., 0.];
+            if has_tile(&f) {
+                tiled += 1;
+            }
+            f.volumes[0].fronts[0].grade = vec![0., 0.5, 1.];
+            for level in [0, 1] {
+                let layout = f.layout(level);
+                for panel in layout.parts.iter().filter(|p| p.key == "tile") {
+                    assert!(panel.at.scale.y <= 0.68, "tall blue plinth at {seed}: {:?}", panel.at);
+                }
+            }
+        }
+        assert!((1..=24).contains(&tiled), "{tiled} of 96 pub fronts are tiled");
+    }
+
+    #[test]
+    fn shallow_pub_bays_keep_the_back_bar_off_the_glass() {
+        let mut f = single_business("bar", &["pumps", "bar1", "bottles"]);
+        f.volumes[0].outline[2].y = 2.1;
+        f.volumes[0].outline[3].y = 2.1;
+        f.validate().unwrap();
+        for level in [0, 1] {
+            let layout = f.layout(level);
+            assert!(layout.rooms.is_empty());
+            assert!(!layout.parts.iter().any(|p| p.key == "backCellar"));
+            assert!(layout.parts.iter().any(|p| p.key == "roomCurtain"));
+        }
+    }
+
+    #[test]
+    fn a_cleaners_collection_window_can_wrap_a_short_entry() {
+        let mut f = single_business("laundry", &["clothing1", "checkout"]);
+        let v = &mut f.volumes[0];
+        let door = &mut v.fronts[0];
+        door.end = 1.56;
+        door.depth = 0.48;
+        door.grade = vec![0., 0.];
+        door.shops[0].end = door.end;
+        v.windows = vec![0, 1];
+        v.fronts.push(
+            serde_json::from_value(serde_json::json!({
+                "edge":1,"start":0.5,"end":4.2,"depth":1.35,"grade":[0.,0.],"shops":[],"suites":[],"display":[0,0]
+            }))
+            .unwrap(),
+        );
+        f.validate().unwrap();
+        for level in [0, 1] {
+            let layout = f.layout(level);
+            assert_eq!(layout.parts.iter().filter(|p| p.key == "stock-clothing1").count(), 1);
+            assert_eq!(layout.signs.len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_cleaner_has_one_collection_counter_and_finished_orders_behind_it() {
+        let f = single_business("laundry", &["clothing1", "checkout"]);
+        for level in [0, 1] {
+            let layout = f.layout(level);
+            let locate = |name: &str| {
+                layout
+                    .parts
+                    .iter()
+                    .filter(|p| p.key == name)
+                    .map(|p| p.at.translation)
+                    .collect::<Vec<_>>()
+            };
+            let rails = locate("stock-clothing1");
+            let desks = locate("stock-checkout");
+            assert_eq!(desks.len(), 1);
+            assert!(!rails.is_empty() && rails.iter().all(|p| p.z < desks[0].z - 0.65));
+            assert!(desks[0].z < -1.1);
+            assert!(locate("roomChair").len() <= 2);
+            assert!(locate("stock-laundry0").is_empty());
+        }
+    }
+
+    #[test]
+    fn laundromats_keep_machines_inside_and_the_window_clear_on_a_shallow_lot() {
+        for level in [0, 1] {
+            let mut f = single_business("laundry", &["laundry0", "laundry1"]);
+            let layout = f.layout(level);
+            let machines = layout
+                .parts
+                .iter()
+                .filter(|p| p.key.starts_with("stock-laundry"))
+                .collect::<Vec<_>>();
+            assert!(machines.len() >= 2);
+            assert!(machines.iter().all(|p| p.at.translation.z < -2.));
+            f.volumes[0].fronts[0].depth = 0.48;
+            let shallow = f.layout(level);
+            assert!(!shallow.parts.iter().any(|p| p.key.starts_with("stock-laundry")));
+            assert!(shallow.parts.iter().any(|p| p.key == "privacy"));
+        }
+    }
+
+    #[test]
     fn a_high_entry_can_serve_a_level_room_on_a_grade() {
         let mut f = single_business("bar", &["pumps", "bar1", "bottles"]);
         let front = &mut f.volumes[0].fronts[0];
@@ -2155,7 +2315,7 @@ pub(crate) mod tests {
             ("office", "archive", "backStudy"),
             ("office", "consult", "backStudy"),
             ("office", "drafts", "backWorkshop"),
-            ("bar", "pumps", "backCellar"),
+            ("bar", "pumps", "backGallery"),
             ("shop", "camera", "backGallery"),
             ("shop", "postcards", "backShop"),
             ("restaurant", "banchan", "backDining"),
@@ -2184,6 +2344,7 @@ pub(crate) mod tests {
                 {
                     let displays = if stock == "pumps" {
                         assert_eq!(count("stock-pumps"), 0, "no taps in a window");
+                        assert_eq!(count("backCellar"), 0, "no back bar against the glass");
                         layout
                             .parts
                             .iter()
@@ -2200,7 +2361,7 @@ pub(crate) mod tests {
                     let alternate = match wall {
                         "backStage" => "backDrapes",
                         "backKitchen" => "backHearth",
-                        "backCellar" => "backDining",
+
                         "backShop" => "backShop",
                         _ => "backSlats",
                     };

@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -19,6 +19,7 @@ import { KIND_INDEX, OBJECT_KINDS } from "../pipeline/lib/object-kinds.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
 import { FLAT_SWATCH_MATERIALS, SWATCH_MAPS, SWATCH_TEXTURE_FORMAT } from "../pipeline/lib/swatch-library.mjs";
 import { refuseMovedLandmarks, updatedLibrary, updateWorld } from "../pipeline/lib/update-world.mjs";
+import { look } from "./fixtures/look-outlines.mjs";
 import { fitRecord } from "../pipeline/lib/look-facade.mjs";
 import { GltfWriter } from "../pipeline/lib/glb-writer.mjs";
 import { readTile } from "../pipeline/lib/glb-read.mjs";
@@ -103,8 +104,9 @@ function writeLandmarks(names, farPart = "roofL") {
 const ring = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const closed = (points) => [...points, points[0]];
 const HALL = ring(70, 14, 92, 40), TOWER = ring(-98, 12, -78, 26), KIOSK = ring(-60, 14, -50, 24), HUT = ring(-40, 14, -34, 20), DOME = ring(-72, 14, -64, 22);
-const SHOP = ring(4, 64, 10, 69);
+const SHOP = ring(4, 64, 10, 69), GLAZED = ring(20, 64, 29, 76);
 const BUILDINGS = [
+  { id: 29, points: closed(GLAZED), tags: { building: "retail", height: "12", "building:levels": "3", shop: "books", name: "Books" } },
   { id: 30, points: closed(HALL), tags: { building: "yes", height: "8" } },
   { id: 31, points: closed(ring(74, 18, 84, 30)), tags: { "building:part": "yes", height: "20" } },
   { id: 32, points: closed(ring(86, 32, 90, 36)), tags: { building: "shed", height: "5", layer: "1" } },
@@ -233,6 +235,13 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   writeBuilding(33, ring(92, 14, 99, 40), 8, "old-tower");
   writeBuilding(34, TOWER, 9);
   writeBuilding(37, DOME, 9, "old-tower");
+  // A mapped ground-floor business and a described upper storey must
+  // leave together when their building acquires a landmark model.
+  const glazed = folderOf(29, GLAZED);
+  mkdirSync(glazed, { recursive: true });
+  writeFileSync(join(glazed, "look.json"), JSON.stringify(look({
+    mapId: "w29", fit: fitRecord(GLAZED), overrides: { ground_frontage: { pick: ["large_glazing"] } },
+  })));
   const then = commit(PLACES);
   const pinned = git(ASSETS, "rev-parse", "HEAD");
   git(PLACES, "worktree", "add", "-q", "--detach", THEN);
@@ -246,6 +255,8 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   writeBuilding(36, HUT, 5, "made-up-hall");
   writeBuilding(37, DOME, 10, "made-up-tower", 8); // another model, higher up
   writeBuilding(38, SHOP, 8, "made-up-hall");
+  unlinkSync(join(glazed, "look.json"));
+  writeBuilding(29, GLAZED, 12, "made-up-hall");
   const now = commit(PLACES);
   await Promise.all([build(THEN, join(root, "then")), build(PLACES, join(root, "now"))]);
   const finishedThen = (name, places) => finished(name, join(root, "then"), places, pinned);
@@ -261,8 +272,8 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   assert.deepEqual(bookshop?.facade?.volumes.map(v => v.top), boxes.map(b => Number((b.base_elevation_m + b.height_m).toFixed(3))));
   assert.equal(bookshop.facade.volumes[1].bottom, bookshop.facade.volumes[0].top);
   assert.deepEqual(bookshop.facade.volumes.flatMap(v => v.fronts.flatMap(f => f.shops.map(s => s.tenant.name))), ["Books"]);
-  // One entry per owner at each of the five tile levels.
-  assert.deepEqual(facades(was), [...Array(5).fill("w38"), ...Array(5).fill("w39")]);
+  // Whole kits at all five levels. A shop under a description only at the nearest level.
+  assert.deepEqual(facades(was), ["w29", ...Array(5).fill("w38"), ...Array(5).fill("w39")]);
   const out = join(root, "updated");
   const said = updateWorld({ from: was, out, root: PLACES, world: now, assets: ASSETS, harness: "b".repeat(40) });
   assert.deepEqual(said.kinds.filter(([a, b]) => a !== b).sort(), [["unknown", "ginkgo", 1], ["unknown", "monterey_cypress", 1], ["unknown", "monterey_pine", 1]]);
@@ -281,7 +292,7 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   assert.equal(roof[0].position[1], 14);
   assert.equal(said.trees, 8 + planted.length);
   assert.deepEqual(said.left, []);
-  assert.deepEqual(said.landmarks.sort(), ["w30", "w34", "w35", "w36", "w37", "w38"]);
+  assert.deepEqual(said.landmarks.sort(), ["w29", "w30", "w34", "w35", "w36", "w37", "w38"]);
   assert.deepEqual(facades(out), Array(5).fill("w39"));
   assert.deepEqual(inventory(join(out, "assets")), inventory(join(root, "now/assets")));
   const [made, built] = [join(out, "tiles"), join(root, "now/tiles")].map((dir) => ({ dir, files: inventory(dir) }));

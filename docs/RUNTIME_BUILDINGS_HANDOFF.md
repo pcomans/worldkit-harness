@@ -86,7 +86,37 @@ building kit. Regenerate the source tiles when the layout changes.
 - [Tile contract](TILES3D_FORMAT.md) describes ownership, local axes and
   the updater. Compare a combined two-cell build against the same cells
   built separately, including a business across the boundary from its
-  building centre. The owner must contain one copy at each tile level.
+  building centre. A full-building facade has one copy at each tile level.
+
+## Mapped tenants below described buildings
+
+A photo description with large glazing and mapped tenants can use the
+same fitted storefronts as an undescribed building. First generate and
+check the whole description. Keep its distant colours. A single intact
+outline on the ground can then take a shop beneath the original second
+storey. Retain a lintel below the roof for a single-storey building.
+The existing walls above the seam keep their original storey grid.
+
+Both a source build and a refresh can fit an existing record with
+`facadeFitting` in [shape-buildings.mjs](../pipeline/steps/shape-buildings.mjs).
+Supply the building masses, neighbours and ground of the world being
+drawn. For an intact description, `groundShop` takes the parsed look,
+plain record and original `generated.groundTop`. It returns a shortened
+record, the base finish for fitting and the seam for the upper walls.
+Keep the full height for the original grid when drawing those walls.
+
+The fit must pass the usual grade, frontage, depth and access checks.
+A failed fit retains the complete description. Keep service and vehicle
+access, other kinds of ground frontage, raised buildings, passages,
+courtyards, cut footprints, gables, buildings in parts and authored
+models intact. The context around a build retains its full description.
+
+At T0 the same quarter carries the described upper pieces and the
+fitted ground object. T1 through T4 retain the whole original building.
+The entry in `todo.json` under `looks` records `inferred_ground`. These
+tenants count once in `establishments` and use the existing four shared
+libraries. Compare the far tiles byte for byte with the initial build
+and check that a landmark replacement leaves no upper wall behind.
 
 ## Rooms and street openings
 
@@ -113,8 +143,12 @@ and materials. Small table items appear only in the closest library.
   Tables, banquettes, chairs and place settings use individual pivots.
   A pub keeps the taps at the back. A shallow window can show a pair of
   chairs and a round table or just a low curtain and a plant.
-- Shops present their goods at the glass with shelves farther in. A
-  takeaway counter can use this arrangement too.
+- Shops present selected goods at the glass. In a deep room, leave
+  walking space in front of the merchandise and a route to the till.
+  A takeaway counter can use this arrangement too.
+- A self-service laundry leaves an open waiting area and lines machines
+  up at the back. A staffed cleaner has a clothing rail and a collection
+  counter. Explicit service tags take precedence over clues in a name.
 - Appointments and work spaces put equipment behind the waiting area.
   Screens cover the bottom of sensitive windows. A shared entrance has
   one check-in station even if the lobby spans many windows.
@@ -134,6 +168,11 @@ beside the first upper floor of a timber building can place a balcony.
 Normal, shaded and furnished bays share the same module. Tall sheds
 use a louvred panel over the paired windows. Low two-storey workshops
 keep their upper windows when the storeys are at least 2.3 m high.
+Give the entrance headroom before sizing the sign above it. On a slope
+use the highest point of each tenant’s frontage, including interior
+grade samples. The narrowest signs can move onto the glass. Glazed
+tile occasionally fills a low dining window base. Taller foundations
+keep the block’s trim colour.
 A repair shop can use glazed doors and raised or closed shutters. A
 cinema can project a stepped marquee. Adjacent displays can have
 different rear walls. Each name

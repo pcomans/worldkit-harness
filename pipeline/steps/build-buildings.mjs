@@ -97,6 +97,8 @@ export function buildBuildings({
       establishments.placed += placed;
       establishments.shared += shared;
       runtimeOf.set(key, object);
+      // A described building keeps its own entry with the inferred ground row.
+      if (record.look) continue;
       const middle = centroid(byKey.get(key).footprint);
       inferredEntries.push({
         key, from: null, at: worldAt(middle), owner, facade, triangles: 0,
@@ -108,7 +110,7 @@ export function buildBuildings({
   const inferredRefused = refusals.filter(r => !runtimeOf.has(r.key));
   const facesOf = (report) => report.faces.map((x) => ({ edge: x.edge, kind: x.kind, ...(x.streets ? { streets: x.streets } : {}), openings: report.openings.filter((o) => o.edge === x.edge).length }));
   for (const f of fileBuildings.values()) {
-    if (runtimeOf.has(f.key)) continue;
+    if (runtimeOf.has(f.key) && !f.groundFit?.object) continue;
     const { solids } = f;
     const base = f.building.fit.base.elevation_m;
     const steps = edgeSteps(f.key, f.fit.outline, base, groundHeight, nearGridM);
@@ -169,6 +171,7 @@ export function buildBuildings({
         triangles: solids.triangles, colours: { near: solids.colours.near, far: f.surfaces.map((x) => `#${x.colour.map((c) => c.toString(16).padStart(2, "0")).join("")}`) },
         // Faces: each edge's kind, the streets that make a street face, its openings (per piece in parts).
         ...(report.parts ? { pieces: report.parts.map((p) => ({ part: p.part, covers: p.covers, z: p.z, faces: facesOf(p.report) })) } : { faces: facesOf(report) }),
+        ...(f.groundFit?.object ? { inferred_ground: f.groundFit.object.facade } : {}),
         honoured: report.honoured, not_drawn: report.not_drawn, listed: lookListed, requests: report.requests,
         steps: { listed_over_m: STEP_LISTED_M, edges_checked: steps.length, edges: listed.map(({ listed: _, ...s }) => s) },
         replaces: { box: f.key, parts: f.members },

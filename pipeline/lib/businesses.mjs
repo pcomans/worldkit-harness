@@ -107,7 +107,8 @@ recipe(
 recipe("hairdresser", "hairdresser0 hairdresser1", "hairdresser barber");
 recipe("hairdresser", "nails hairdresser1", "nail_salon nails");
 recipe("hairdresser", "salon plants hairdresser1", "beauty");
-recipe("laundry", "laundry0 laundry1", "laundry dry_cleaning laundry_service");
+recipe("laundry", "laundry0 laundry1", "laundry");
+recipe("laundry", "clothing1 checkout", "dry_cleaning laundry_service");
 recipe("pharmacy", "pharmacy0 pharmacy1", "pharmacy chemist medical_supply drugstore");
 recipe("pharmacy", "tea pharmacy1", "herbalist herbs");
 recipe("pharmacy", "glasses reception", "optician hearing_aids optometrist");
@@ -429,6 +430,15 @@ function fittings(t, seed) {
     type = dining(t, hint);
   } else if (t.shop === "rental" && choose(t.rental) === "bicycle") {
     type = "bicycle_rental";
+  } else if (t.shop === "laundry") {
+    // A staffed cleaner has a rail of finished orders. In a laundromat
+    // the public uses the machines. Prefer mapped service to a name hint.
+    const machines = t.self_service === "yes" || t.dry_cleaning === "no";
+    const staffed =
+      t.dry_cleaning === "yes" ||
+      (!/\b(?:coin[ -]?(?:op|laundry)|laundromat|self[ -]?service)\b/u.test(name) &&
+        /\b(?:dry[ -]?clean(?:ing|ers?)?|cleaners|alterations)\b/u.test(name));
+    type = !machines && staffed ? "dry_cleaning" : "laundry";
   } else if (t.shop === "clothes") {
     const subtype = choose(t.clothes);
     type = subtype && recipes.get(subtype).family === "clothing" ? subtype : "clothes";

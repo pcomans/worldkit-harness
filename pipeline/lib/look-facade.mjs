@@ -2164,6 +2164,9 @@ function drawFacade(look, massing, { palette = PALETTE, frame = null, gable = nu
     massing,
     frame: { origin, u, v, toFrame },
     footprint: P,
+    // The unrounded seam for splitting off a mapped ground-floor shop.
+    // Using report.storeys here could leave a sliver of the ground row.
+    groundTop: grid[0].z[1],
     solids,
     report: {
       honoured,

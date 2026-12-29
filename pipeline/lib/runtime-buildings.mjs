@@ -555,6 +555,17 @@ function extendDisplays(fronts, ring, main) {
   }
 }
 
+// Map the described masonry or paint to the nearest finish in the shared kit.
+// Tenant paint and sign choices stay independent of the building.
+function describedFinish(wall) {
+  if (!wall) return null;
+  if (wall.material === "brick") return "brick";
+  if (["black", "charcoal", "dark_grey", "blue_grey"].includes(wall.colour)) return "slate";
+  if (["white", "light_grey", "cream"].includes(wall.colour)) return "chalk";
+  if (["beige", "tan", "taupe"].includes(wall.colour) || wall.material === "stone_terracotta") return "plaster";
+  return null;
+}
+
 // The solids come from the same massing used for the land and clearance
 // checks. Each mapped level change, passage ceiling and courtyard keeps
 // its own local loop. Fit the tenants once across all grounded solids.
@@ -662,7 +673,7 @@ export function facadeFor(m, solids, tags, stores, grade, streetNames = new Map(
     floors,
     seed,
     style,
-    finish,
+    finish: describedFinish(m.baseWall) ?? finish,
     cuteness: cuteness ?? Math.round(100 * (seed / 65535) ** 5) / 100,
   };
   checkFacade(facade);

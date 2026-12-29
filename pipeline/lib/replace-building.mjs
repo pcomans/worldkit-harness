@@ -101,8 +101,8 @@ function landmarkTile(tile, { near, object }, projection, materials) {
  * mapped buildings inside it that are drawn on their own: they stay), lamps
  * (where its lights stood: [east, height, south]), near (its solids to collide
  * with), object (its model's entry, at a plan position), stood ({ near, object }
- * of the landmark it was before, or null), facade (whether the player makes the
- * building: its tiles hold an entry for it, no walls) }. A small building is not drawn in
+ * of the landmark it was before, or null), facade ("whole" at all levels,
+ * "ground" below named upper storeys at the finest, or absent) }. A small building is not drawn in
  * the coarse tiles: the model is added there all the same.
  * Returns the bytes. Refused: a finest tile without the old building or one of
  * its lights, a tile that draws it as one with another, and one that does not
@@ -112,20 +112,23 @@ export function replaceBuilding(bytes, tile, { key, footprint, others, lamps, ne
   const where = `tile ${tileId(tile.L, tile.x, tile.y)}: ${key}`;
   const opened = reopen(bytes);
   if (stood) takeOutLandmark(opened.writer, bytes, landmarkTile(tile, stood, projection, materials), tile, where);
-  else if (facade) takeOutFacade(opened.writer, key, where);
-  else takeOutBuilding(opened, bytes, tile, { key, footprint, others, lamps }, projection, where);
+  else {
+    const upper = facade === "ground" && tile.L === T_LEVELS[0];
+    takeOutFacade(opened.writer, key, where, facade === "whole" || upper);
+    if (facade !== "whole") takeOutBuilding(opened, bytes, tile, { key, footprint, others, lamps, upper }, projection, where);
+  }
   graft(opened.writer, landmarkTile(tile, { near, object }, projection, materials));
   prune(opened.writer);
   return opened.writer.finish();
 }
 
-// The facade owns its whole body, including the collider the player makes.
+// Remove the kit and its runtime collider. A photo description may own the storeys above it.
 // Its street midpoint can be far from the centroid and outside the owner tile.
-function takeOutFacade(writer, key, where) {
+function takeOutFacade(writer, key, where, expected) {
   const { objects = [] } = writer.json.asset.extras;
   const fronts = objects.filter(o => o.kind === FACADE.index && o.facade?.key === key);
-  if (fronts.length !== 1) throw Error(`${where}: ${fronts.length} facades of it: that needs a build`);
-  objects.splice(objects.indexOf(fronts[0]), 1);
+  if (fronts.length !== Number(expected)) throw Error(`${where}: ${fronts.length} facades of it: that needs a build`);
+  if (expected) objects.splice(objects.indexOf(fronts[0]), 1);
 }
 
 /** Takes the landmark that the tile `landmark` holds alone out of the tile `bytes` being written. */
@@ -149,7 +152,7 @@ function takeOutLandmark(writer, bytes, landmark, tile, where) {
 }
 
 /** Takes a building that the tile draws itself, and its lights, out of the tile `bytes` being written. */
-function takeOutBuilding({ writer, raw }, bytes, tile, { key, footprint, others, lamps }, projection, where) {
+function takeOutBuilding({ writer, raw }, bytes, tile, { key, footprint, others, lamps, upper }, projection, where) {
   const J = writer.json, extras = J.asset.extras;
   const [west, south, east, north] = tileLinesMm(tile.L, tile.x, tile.y, projection);
   const rings = footprint.flat();
@@ -162,7 +165,9 @@ function takeOutBuilding({ writer, raw }, bytes, tile, { key, footprint, others,
   const planOf = ([x, , z]) => [(west + (x / W) * (east - west)) / 1000, (north - (z / H) * (north - south)) / 1000];
   let removed = 0;
   for (const m of read.meshes()) {
-    if (m.kind !== "buildings" && m.kind !== "pieces") continue;
+    // A kit replaces the ground box. Only explicitly keyed walls may remain
+    // above it. Never infer ownership of a neighbour's anonymous box here.
+    if (m.kind !== "pieces" && (m.kind !== "buildings" || upper)) continue;
     const corner = (p, v) => p.q.subarray(3 * v, 3 * v + 3).join();
     // The boxes carry no building's name. Those standing apart from each
     // other are told by where they stand.

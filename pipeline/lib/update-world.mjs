@@ -29,7 +29,7 @@ import { buildingFileSolids } from "./building-draw.mjs";
 import { treePoint } from "./derive-trees.mjs";
 import { digest, inventory, verify } from "./file-inventory.mjs";
 import { bounds, boundsOverlap, centroid, pointInMultiPolygon } from "./geometry.mjs";
-import { parseGlb } from "./glb-read.mjs";
+import { parseGlb, readTile } from "./glb-read.mjs";
 import { joinedKey } from "./join-blocks.mjs";
 import { PALETTE } from "./look-file.mjs";
 import { KIND_INDEX, objectKind } from "./object-kinds.mjs";
@@ -343,10 +343,15 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
     const [stands, facade] = [{ L: 18, ...lattice.at(18, middle) }, facades.get(building.key)];
     // The map may have been corrected since. What stands in the tile it names now is another building.
     if (facade && !isDeepStrictEqual(facade, stands)) throw new Error(`${building.key} is drawn in tile ${tileId(18, facade.x, facade.y)}, and the map of now puts it in ${tileId(18, stands.x, stands.y)}: that needs a build`);
+    // A kit with named walls above it shares only the finest tile with
+    // those walls. The other four tiles draw the original building boxes.
+    const upper = facade && readTile(readFileSync(join(from, "tiles", contentUri(18, stands.x, stands.y))), stands)
+      .features.some((f) => f.key === building.key);
+    const extent = !facade ? null : upper ? "ground" : "whole";
     for (const L of T_LEVELS) {
       const tile = { L, ...lattice.at(L, middle) }, name = contentUri(L, tile.x, tile.y);
       if (!tiles[name]) throw new Error(`${building.key} stands in tile ${name}, which the world does not have`);
-      write(name, replaceBuilding(readFileSync(join(out, "tiles", name)), tile, { ...building, facade: !!facade }, { projection, materials }));
+      write(name, replaceBuilding(readFileSync(join(out, "tiles", name)), tile, { ...building, facade: extent }, { projection, materials }));
       changed.add(name);
     }
   }

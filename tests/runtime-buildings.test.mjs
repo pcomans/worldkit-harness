@@ -361,6 +361,30 @@ test("a place can set cuteness independently of the mapped lot and every busines
   }
 });
 
+test("a cleaning counter returns clothes while a self-service laundry offers machines", () => {
+  const pick = (tags) => tenants(fit(tags, []))[0];
+  for (const tags of [
+    { shop: "dry_cleaning" },
+    { shop: "laundry", dry_cleaning: "yes" },
+    { shop: "laundry", name: "Pine Cleaners" },
+    { shop: "laundry", name: "My dry-cleaning" },
+    { shop: "laundry_service", name: "Laundry & Alterations" },
+  ]) {
+    const t = pick(tags);
+    assert.equal(t.family, "laundry");
+    assert.deepEqual(t.stock, ["clothing1", "checkout"]);
+  }
+  for (const tags of [
+    { shop: "laundry", name: "Spin" },
+    { shop: "laundry", dry_cleaning: "no", name: "Pine Cleaners" },
+    { shop: "laundry", self_service: "yes", name: "Pine Cleaners" },
+    { shop: "laundry", name: "Coin Laundry & Cleaners" },
+  ]) {
+    assert.deepEqual(pick(tags).stock, ["laundry0", "laundry1"]);
+  }
+  assert.equal(pick({ shop: "clothes", name: "Cleaners" }).family, "clothing");
+});
+
 test("a cuisine stays a food service, and subtypes and specialties beat the broad category", () => {
   const choose = (tags) => tenants(fit(tags, []))[0];
   const eat = (cuisine, name) => choose({ amenity: "restaurant", cuisine, name });
@@ -1243,8 +1267,8 @@ test("city wall surveys index the original context once and see pedestrian plaza
   }
 });
 
-async function fitLane(mapFeatures, pierDecks = []) {
-  const { rectangle } = await import("../pipeline/lib/geometry.mjs");
+async function fitLane(mapFeatures, pierDecks = [], descriptions = []) {
+  const { centroid, rectangle } = await import("../pipeline/lib/geometry.mjs");
   const { createProjection } = await import("../pipeline/lib/projection.mjs");
   const { readAsDrawn } = await import("../pipeline/lib/passages.mjs");
   const { deckSurface } = await import("../pipeline/lib/pier-decks.mjs");
@@ -1284,6 +1308,30 @@ async function fitLane(mapFeatures, pierDecks = []) {
   const files = { fileBuildings: new Map() },
     decks = { ownerAt: (x) => (x < 60 ? { name: "lane" } : null) },
     dressed = [];
+  for (const [key, overrides] of descriptions) {
+    const { fitRecord } = await import("../pipeline/lib/look-facade.mjs");
+    const { readLook } = await import("../pipeline/lib/look-file.mjs");
+    const { look } = await import("./fixtures/look-outlines.mjs");
+    const { feature, footprint, drawn } = ruled.find(({ feature }) => feature.source_key === key);
+    const fit = fitRecord(footprint[0][0].slice(0, -1));
+    const raw = look({ mapId: key, fit, overrides });
+    const seen = readLook(raw, key);
+    files.fileBuildings.set(key, {
+      key,
+      raw,
+      look: seen,
+      folder: key,
+      tags: feature.tags,
+      answers: seen.part.answers,
+      footprint,
+      drawn,
+      middle: centroid(footprint),
+      fit,
+      members: [],
+      ring: fit.ring,
+      stands_on: "ground",
+    });
+  }
   const shapes = shapeBuildings({
     runtime: true,
     site,
@@ -1297,8 +1345,218 @@ async function fitLane(mapFeatures, pierDecks = []) {
   });
   const records = recordBuildings({ site, layers, files, decks, shapes }).get("lane");
   const facades = records.map((record) => shapes.facadeForRecord(record));
-  return { facades, dressed, files, records };
+  return { facades, dressed, files, records, layers };
 }
+
+test("the mapped shop fits the visible glass below the described storeys, leaving protected entrances and context alone", async () => {
+  const { rectangle } = await import("../pipeline/lib/geometry.mjs");
+  const buildings = [0, 20, 40, 60].map((x, i) => ({
+    source_key: "w" + (10 + i),
+    area: rectangle(x, 0, x + 10, 12),
+    tags: {
+      building: "commercial",
+      "building:levels": i === 2 ? "1" : "3",
+      height: i === 2 ? "4.5" : "12",
+      shop: "books",
+      name: "Folio " + i,
+    },
+  }));
+  const street = {
+    source_key: "w1",
+    line: [
+      [-5, -7],
+      [79, -7],
+    ],
+    tags: { highway: "residential" },
+  };
+  const descriptions = buildings.map(({ source_key }, i) => [
+    source_key,
+    { ground_frontage: { pick: i === 1 ? ["large_glazing", "vehicle_entry"] : ["large_glazing"] } },
+  ]);
+  const { facades, dressed, files, records, layers } = await fitLane([...buildings, street], [], descriptions);
+  const file = (i) => files.fileBuildings.get(buildings[i].source_key);
+  assert.deepEqual(
+    dressed.sort(),
+    buildings.map((b) => b.source_key),
+  );
+  assert.equal(facades[0]?.object?.facade?.floors, 1);
+  const first = facades[0].object.facade.volumes[0];
+  assert.equal(first.fronts.flatMap((f) => f.shops)[0].tenant.name, "Folio 0");
+  // Refit from an existing mass and supplied ground, without the build's
+  // file cache. This is the same contract a finished city can provide.
+  const { facadeFitting, groundShop } = await import("../pipeline/steps/shape-buildings.mjs");
+  const { plainRecord } = await import("../pipeline/steps/record-buildings.mjs");
+  const fit = facadeFitting({
+    mapFeatures: [...buildings, street],
+    layers,
+    allBuildings: layers.allBuildings,
+    boxOf: () => ({}),
+    topOf: (key) => records.find((r) => r.source_key === key)?.height_m ?? 12,
+    fileOf: () => ({}),
+    groundHeight: () => 0,
+  });
+  const source = plainRecord("w10", file(0).drawn, records[0]);
+  const opening = groundShop(file(0).look, source, first.top);
+  const context = fit.surroundings(layers.allBuildings.find((b) => b.feature.source_key === "w10"));
+  assert.equal(fit.facadeForRecord(source, context).reason, "authored");
+  assert.deepEqual(fit.facadeForRecord(opening.record, { ...context, shopBase: opening.shopBase }), facades[0]);
+  assert.equal(groundShop(file(1).look, source, first.top), null);
+  for (const flag of ["raised", "pier", "roof", "canopy", "near", "bands"])
+    assert.equal(groundShop(file(0).look, { ...source, [flag]: true }, first.top), null, flag);
+  assert.throws(() => groundShop(file(0).look, source, NaN), /w10.*ground row/);
+  // The look's ceiling is on the millimetre grid. The survey height is continuous.
+  const low = { ...source, height_m: 4.1238 };
+  assert.equal(groundShop(file(0).look, low, 4.124).record.height_m, 3.574);
+  assert.throws(() => groundShop(file(0).look, low, 4.125), /w10.*ground row/);
+  const rows = file(0).generated.report.storeys;
+  assert.equal(rows.length, 2);
+  assert.equal(first.top, rows[0].z[0]);
+  assert.deepEqual(
+    rows.map((r) => r.z),
+    file(3)
+      .generated.report.storeys.slice(1)
+      .map((r) => r.z),
+  );
+  assert.ok(records[0].look && records[0].surfaces.length, "distant tiles retain the complete painted mass");
+  assert.equal(facades[1]?.reason, "authored");
+  assert.equal(file(1).generated.report.storeys[0].z[0], 0);
+  assert.equal(file(3).runtime, undefined);
+  assert.deepEqual(file(0).surfaces, file(3).surfaces, "fitting a shop preserves the original distance colours");
+  assert.ok(facades[2]?.object?.facade?.volumes[0].top < records[2].height_m, "a low shop retains its described roof");
+  assert.equal(file(2).generated.report.storeys[0].z[0], facades[2].object.facade.volumes[0].top);
+});
+
+test("a glazed ground floor can share the upper facade finish and needs real headroom", async () => {
+  const { rectangle } = await import("../pipeline/lib/geometry.mjs");
+  const { zoned } = await import("./fixtures/look-outlines.mjs");
+  const buildings = [0, 20, 40].map((x, i) => ({
+    source_key: "w" + (70 + i),
+    area: rectangle(x, 0, x + 10, 12),
+    tags: {
+      building: "retail",
+      "building:levels": i === 2 ? "1" : "3",
+      height: i === 2 ? "2.6" : "12",
+      shop: "shoes",
+      name: "March",
+    },
+  }));
+  const street = {
+    source_key: "w1",
+    line: [
+      [-5, -7],
+      [65, -7],
+    ],
+    tags: { highway: "residential" },
+  };
+  const descriptions = buildings.map(({ source_key }, i) => [
+    source_key,
+    {
+      ground_frontage: { pick: ["large_glazing"] },
+      ...(i === 0
+        ? {
+            base_height: { pick: ["no_distinct_base"] },
+            wall_colour: zoned("red_brick"),
+            wall_material: zoned("brick"),
+          }
+        : { wall_colour: zoned("black"), wall_material: zoned("smooth_panel") }),
+    },
+  ]);
+  const { facades, files } = await fitLane([...buildings, street], [], descriptions);
+  const [brick, dark, low] = facades;
+  assert.equal(brick?.object?.facade?.finish, "brick");
+  assert.equal(brick.object.facade.volumes[0].top, 4);
+  assert.equal(dark.object.facade.finish, "slate");
+  assert.equal(low.object, undefined);
+  assert.equal(low.reason, "no safe street entrance");
+  assert.equal(files.fileBuildings.get("w72").generated.report.storeys[0].z[0], 0);
+});
+
+test("a replacement takes both the storefront and its described upper walls, without removing the neighbour", async () => {
+  const { readSwatchLibrary, tileMaterials } = await import("../pipeline/lib/swatch-library.mjs");
+  const { PALETTE } = await import("../pipeline/lib/look-file.mjs");
+  const { MATERIALS, tileStage } = await import("../pipeline/lib/tile-meshes.mjs");
+  const { rectangle } = await import("../pipeline/lib/geometry.mjs");
+  const { readTile } = await import("../pipeline/lib/glb-read.mjs");
+  const { createProjection } = await import("../pipeline/lib/projection.mjs");
+  const { tileAt } = await import("../pipeline/lib/quad-grid.mjs");
+  const { replaceBuilding } = await import("../pipeline/lib/replace-building.mjs");
+  const { LANDMARK } = await import("../pipeline/lib/structure-models.mjs");
+  const { tileGlb, tileLinesMm } = await import("../pipeline/lib/tiles3d-write.mjs");
+  const projection = createProjection({ lat: 12.0005, lon: 20.0005 });
+  const materials = tileMaterials(MATERIALS, PALETTE, readSwatchLibrary(PALETTE));
+  const tile = { L: 18, ...tileAt(18, ...projection.toLonLat([0, 0])) };
+  const rectMm = tileLinesMm(tile.L, tile.x, tile.y, projection).map(Math.round);
+  const shop = (source_key, x) => ({
+    source_key,
+    area: rectangle(x, 0, x + 10, 12),
+    tags: { building: "commercial", "building:levels": "3", height: "12", shop: "books", name: "Quill" },
+  });
+  const street = {
+    source_key: "w1",
+    line: [
+      [-5, -7],
+      [45, -7],
+    ],
+    tags: { highway: "residential" },
+  };
+  const { files, facades, records } = await fitLane(
+    [shop("w40", 0), shop("w41", 14), street],
+    [],
+    ["w40", "w41"].map((k) => [k, { ground_frontage: { pick: ["large_glazing"] } }]),
+  );
+  const parts = ["w40", "w41"].map((key) => files.fileBuildings.get(key).solids.near);
+  const { withBuildings } = await import("../pipeline/lib/land-tiles.mjs");
+  const ground = tileStage(
+    { palette: [], vertices: [], triangles: [], barriers: [], decks: [], buildings: [], pieces: [], objects: [] },
+    { level: 0, rect: rectMm, skirt_m: 1, name: "two storefronts" },
+  );
+  const stage = withBuildings(ground, rectMm, {
+    pieces: parts,
+    buildings: [],
+    pads: [],
+    objects: facades.map((f) => f.object),
+  });
+  const bytes = tileGlb(stage, { ...tile, rectMm, projection, materials });
+  const keys = (read) =>
+    [
+      ...new Set(
+        read
+          .meshes()
+          .filter((m) => m.kind === "pieces")
+          .flatMap((m) => m.primitives.flatMap((p) => [...p.indices].map((i) => read.features[p.feature_ids[i]].key))),
+      ),
+    ].sort();
+  assert.deepEqual(keys(readTile(bytes, tile)), ["w40", "w41"]);
+  const replaced = replaceBuilding(
+    bytes,
+    tile,
+    {
+      key: "w40",
+      facade: "ground",
+      footprint: records[0].footprint,
+      others: [records[1].footprint],
+      lamps: [],
+      stood: null,
+      near: parts[0],
+      object: {
+        kind_index: LANDMARK.index,
+        variant_index: 0,
+        model_index: 0,
+        flags: 0,
+        heading: 0,
+        scale: 1,
+        position: [5, 0, -6],
+      },
+    },
+    { projection, materials },
+  );
+  const read = readTile(replaced, tile);
+  assert.deepEqual(keys(read), ["w41"]);
+  assert.deepEqual(
+    read.json.asset.extras.objects.map((x) => x.facade?.key ?? "landmark"),
+    ["w41", "landmark"],
+  );
+});
 
 test("a fitted runtime building never generates discarded look geometry, context keeps its look", async () => {
   const { rectangle } = await import("../pipeline/lib/geometry.mjs");

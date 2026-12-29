@@ -42,6 +42,9 @@ impl Tenant {
     }
 
     fn counter(&self, plan: Plan) -> (&'static str, String) {
+        if self.bottle_shop() {
+            return ("backCellar", "stock-coldcase".into());
+        }
         if plan == Plan::Retail {
             let stock = self.merchandise(usize::from(self.stock.len() > 1));
             return (self.backdrop(), format!("stock-{stock}"));
@@ -216,7 +219,10 @@ impl Wall<'_, '_> {
             );
         }
         let service_x = left + (behind as f32 + 0.5) * step;
-        if t.drinks_counter() {
+        let laundry = t.family == "laundry";
+        if laundry {
+            self.laundry(r, t, door_x);
+        } else if t.drinks_counter() {
             // A working strip behind the taps and chairs facing the
             // counter. Keep the frontage for small tables and the aisle.
             let offset = if depth >= 4.86 { 2.16 } else { 1.42 };
@@ -241,7 +247,11 @@ impl Wall<'_, '_> {
         if self.level == 0 && depth > 4.06 {
             self.wall_art(r, plan, seed);
         }
-        if width > 6.5 {
+        if t.bottle_shop() {
+            // Opposite the coolers with a sight line back to the entrance.
+            let x = if behind == 0 { left + width - 0.86 } else { left + 0.86 };
+            self.part("stock-checkout", [x, floor, 1.37 - depth], [1.; 3]);
+        } else if !laundry && width > 6.5 {
             let x = if behind == 0 { left + width - 0.79 } else { left + 0.79 };
             self.part(
                 if seed % 2 == 0 { "pottedFig" } else { "pottedPalm" },
@@ -252,7 +262,7 @@ impl Wall<'_, '_> {
         let gap = door_width * 0.5 + 0.12;
         if plan == Plan::Retail {
             self.merchandise(r, t, door_x, gap);
-        } else {
+        } else if !laundry {
             self.seating(r, t, door_x, gap, reception);
         }
         let half = Vec3::new(width * 0.5, height * 0.5 + 0.42, 0.46);
@@ -263,9 +273,46 @@ impl Wall<'_, '_> {
         self.out.rooms.push((start..self.out.parts.len(), portal));
     }
 
-    // Street displays sit close to the glass, with a walkable strip
-    // down the actual entrance. Smaller shops may only have space on one
-    // side. One or two stock groups per run leave the rear aisles visible.
+    // Leave a strip of floor between the display and the glass and
+    // keep the path from the entrance open. Vary the setback so the
+    // shelving reads as separate fixtures inside a single room.
+    /// The counter faces the door. Finished orders hang behind it. A
+    /// laundromat instead needs space to load the machines along a wall.
+    fn laundry(&mut self, r: Room, t: &Tenant, door: f32) {
+        let Room {
+            left,
+            width,
+            floor,
+            depth,
+            ..
+        } = r;
+        let right = left + width;
+        let side = if door > (left + right) * 0.5 { 1. } else { -1. };
+        let x = if side > 0. { left + 0.89 } else { right - 0.89 };
+        let back = 1.24 - depth;
+        if t.stock[0] == "clothing1" {
+            let rails = ((width - 1.3) / 1.33).floor().clamp(1., 4.) as usize;
+            for i in 0..rails {
+                self.part("stock-clothing1", [x + side * 1.33 * i as f32, floor, back], [1.; 3]);
+            }
+            self.part("stock-checkout", [x + side * 0.47, floor, back + 1.29], [1.; 3]);
+            self.loose("pottedSnake", [x - side * 0.41, floor, -0.69], 0.);
+        } else {
+            let bays = ((width - 0.55) / 1.30).floor().clamp(2., 10.) as usize;
+            for i in 0..bays {
+                let key = if i % 3 == 2 && t.stock.iter().any(|s| s == "laundry1") {
+                    "stock-laundry1"
+                } else {
+                    "stock-laundry0"
+                };
+                self.part(key, [x + side * 1.30 * i as f32, floor, back], [1.; 3]);
+            }
+            for i in [-1., 1.] {
+                self.loose("roomChair", [x + i * 0.31, floor, -0.85], std::f32::consts::PI);
+            }
+        }
+    }
+
     fn merchandise(&mut self, r: Room, t: &Tenant, door_x: f32, gap: f32) {
         let Room {
             left,
@@ -288,7 +335,7 @@ impl Wall<'_, '_> {
                 } else {
                     (index / 2 + 1) % t.stock.len()
                 });
-                let shift = if i % 2 == 0 { 0.17 } else { 0.44 };
+                let shift = if i % 2 == 0 { 0.81 } else { 1.08 };
                 let item = if key == "plants" {
                     "pottedSnake".into()
                 } else {

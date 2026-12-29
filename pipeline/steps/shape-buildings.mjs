@@ -96,6 +96,84 @@ export function facadeSurvey(buildings, features) {
   };
 }
 
+/** A described wall with a shop window can share its first row with a
+ * mapped business. Use the unrounded top from the original storey grid.
+ * Pass a plain, intact mass standing on land, with no passage or parts. */
+export function groundShop(look, record, groundTop) {
+  const { source_key, footprint } = record;
+  // Use the same height as the grid passed to prepareLook.
+  const height = round3(record.height_m);
+  const frontage = look.picks.ground_frontage;
+  if (record.raised || record.pier || record.roof || record.canopy || record.near || record.bands ||
+      footprint.length !== 1 || footprint[0].length !== 1 || !look.seen_faces.length ||
+      frontage.length !== 1 || frontage[0] !== "large_glazing" || look.picks.main_entrance.includes("none")) return null;
+  if (!(groundTop > 0 && groundTop <= height)) throw Error(source_key + ": invalid ground row " + groundTop);
+  // A single-storey shop still has a lintel under its roof.
+  const seam = groundTop < height ? groundTop : height - Math.min(0.55, height / 5);
+  const shopBase = look.walls[look.base_storeys === 0 ? "body" : "base"];
+  return { seam, shopBase, record: { ...record, height_m: round3(seam) } };
+}
+
+const levelsOf = (tags) => (Number.isInteger(Number(tags["building:levels"])) && Number(tags["building:levels"]) > 0 ? Number(tags["building:levels"]) : null);
+
+/** What fits a storefront to a building's record: { surroundings(building), facadeForRecord(record) }.
+ * A build gives it the masses it has just made, an update those that stand in the
+ * finished world. boxOf, topOf, fileOf: by map key. */
+export function facadeFitting({ mapFeatures, layers, allBuildings, boxOf, topOf, fileOf, groundHeight, cuteness, runtime = true }) {
+  const survey = facadeSurvey(allBuildings, mapFeatures);
+  const tenants = runtime && tenantsIn(mapFeatures, layers);
+  const byKey = new Map(allBuildings.map((b) => [b.feature.source_key, b]));
+  const blockAt = runtime && streetBlocks(survey.streets);
+  const streetNames = new Map([...survey.streets, ...survey.walks].map(s => [s.source_key, s.tags.name]));
+  const centreline = s => ({ id: s.source_key, line: s.line.map(([x, y]) => [round3(x), round3(y)]) });
+  const surroundings = (b) => {
+    const near = survey.near(b);
+    const neighbours = near.neighbours.flatMap((x) => {
+      const nb = boxOf(x.feature.source_key);
+      const top = topOf(x.feature.source_key);
+      return x.drawn.map((polygon, k) => ({ id: x.drawn.length > 1 ? `${x.feature.source_key}#${k}` : x.feature.source_key, outline: openRing(polygon[0]), courtyards: polygon.slice(1).map(openRing), top_m: round3(top), ...(nb.raised ? { bottom_m: round3(nb.base_elevation_m) } : {}) }));
+    });
+    const streets = near.streets.map(centreline);
+    return { neighbours, streets };
+  };
+  const facadeForRecord = (record, context = null) => {
+    const b = byKey.get(record.source_key);
+    const { source_key: key, tags, area: map } = b.feature;
+    const file = fileOf(key);
+    if (file?.runtime) return file.runtime;
+    if (file?.groundFit) return file.groundFit;
+    const original = map[0].map(openRing);
+    const stores = tenants(original[0], key, tags, original.slice(1));
+    if (!stores.length && tags.building !== "apartments") return null;
+    const omit = (reason) => ({ count: stores.length, reason });
+    if (file && !file.inferred && !context?.shopBase) return omit("authored");
+    if (context?.shopBase && !stores.length) return null;
+    if (!mayHaveFront(tags)) return omit("no facade");
+    const pier = record.pier;
+    if (record.raised || (pier && record.base_elevation_m !== pier.top)) return omit("raised");
+    if (record.roof || record.canopy) return omit("roof");
+    const base = { elevation_m: record.base_elevation_m };
+    const { neighbours, streets } = context ?? surroundings(b);
+    const block = blockAt(centroid(b.footprint));
+    const grade = pier ? () => 0 : (x, y) => groundHeight(x, y) - base.elevation_m;
+    const upperWalks = pier && survey.upperNear(b).flatMap(f => clipLine(f.line, pier.area));
+    const fit = (routes, walk) => {
+      // Decks can be a storey above land. A street seen across water
+      // or a hole in the deck gives no ground-floor access.
+      if (pier) routes = routes.flatMap(({ id, line }) => clipLine(line, pier.area).map(line => ({ id, line })));
+      if (!routes.length) return null;
+      const massing = { map_id: key, levels: context?.shopBase ? 1 : levelsOf(tags), block, base, neighbours, streets: routes, deck: pier?.area, upperWalks };
+      if (context?.shopBase) massing.baseWall = context.shopBase;
+      const solids = streetVolumes(record, massing, walk ? 12 : undefined);
+      return facadeFor(massing, solids, tags, stores, grade, streetNames, cuteness);
+    };
+    let object = fit(streets, false);
+    if (!object && stores.length) object = fit(survey.walksNear(b).map(centreline), true);
+    return object ? { count: stores.length, object } : omit("no safe street entrance");
+  };
+  return { surroundings, facadeForRecord };
+}
+
 /** Dress the masses (mass-buildings.mjs) in the building files: the heroes,
  * the family members, the looks and the looks inferred for the rest.
  * `onDressed(key, generated)` is given what the generator made of each look,
@@ -241,13 +319,11 @@ export function shapeBuildings({ runtime = false, decks, site, world, layers, fi
   const lookListedOf = new Map(); // map key -> what the build lists of a look's dressing
   const lookBandsOf = new Map(); // map key -> a look's building's bands (rule e), as bandsOf
   {
-    const tenants = runtime && tenantsIn(mapFeatures, layers);
     const lookBuildings = [...fileBuildings.values()].filter((f) => f.look);
     const failures = [];
     const byKey = new Map(allBuildings.map((b) => [b.feature.source_key, b]));
     const inLookParts = lookBuildings.length ? buildingsInParts({ decks: piers.decks, buildings: lookBuildings.map((f) => byKey.get(f.key)), partsOf: partsNotDrawn, partShapes, boxOf, footOf, highOf, takenOf, raisedOf, surfaceOf, clip, ribbonsUnder }) : null;
     for (const [key, banded] of inLookParts?.bandsOf ?? []) lookBandsOf.set(key, banded);
-    const levelsOf = (tags) => (Number.isInteger(Number(tags["building:levels"])) && Number(tags["building:levels"]) > 0 ? Number(tags["building:levels"]) : null);
     // A neighbour's top: its tallest drawn height (W1 review R1), not its
     // outline's box: a hero's highest solid, the highest band of a building
     // in parts (its own, or a look's, as rule e takes them), else its box.
@@ -266,56 +342,13 @@ export function shapeBuildings({ runtime = false, decks, site, world, layers, fi
       const box = boxOf.get(key);
       return box.base_elevation_m + box.height_m;
     };
-    const survey = facadeSurvey(allBuildings, runtime || lookBuildings.length ? mapFeatures : []);
-    const blockAt = runtime && streetBlocks(survey.streets);
-    const streetNames = new Map([...survey.streets, ...survey.walks].map(s => [s.source_key, s.tags.name]));
-    const centreline = s => ({ id: s.source_key, line: s.line.map(([x, y]) => [round3(x), round3(y)]) });
-    const surroundings = (b) => {
-      const near = survey.near(b);
-      const neighbours = near.neighbours.flatMap((x) => {
-        const nb = boxOf.get(x.feature.source_key);
-        const top = drawnTopOf(x.feature.source_key);
-        return x.drawn.map((polygon, k) => ({ id: x.drawn.length > 1 ? `${x.feature.source_key}#${k}` : x.feature.source_key, outline: openRing(polygon[0]), courtyards: polygon.slice(1).map(openRing), top_m: round3(top), ...(nb.raised ? { bottom_m: round3(nb.base_elevation_m) } : {}) }));
-      });
-      const streets = near.streets.map(centreline);
-      return { neighbours, streets };
-    };
+    const fitting = facadeFitting({ mapFeatures: runtime || lookBuildings.length ? mapFeatures : [], layers, allBuildings, boxOf: (key) => boxOf.get(key), topOf: drawnTopOf, fileOf: (key) => fileBuildings.get(key), groundHeight, cuteness: site.place.building_cuteness, runtime });
+    const { surroundings } = fitting;
+    if (runtime) ({ facadeForRecord } = fitting);
     // Only an owned record knows the final band plan, including openings,
     // clipped footprints and slabs. Simple boxes are final once the roof
     // choice has been made. Keep their fit for the later placement pass.
     const owned = runtime && new Set(layers.buildings.map(b => b.feature.source_key));
-    if (runtime) facadeForRecord = (record, context = null) => {
-      const b = byKey.get(record.source_key);
-      const { source_key: key, tags, area: map } = b.feature;
-      const file = fileBuildings.get(key);
-      if (file?.runtime) return file.runtime;
-      const original = map[0].map(openRing);
-      const stores = tenants(original[0], key, tags, original.slice(1));
-      if (!stores.length && tags.building !== "apartments") return null;
-      const omit = (reason) => ({ count: stores.length, reason });
-      if (file && !file.inferred) return omit("authored");
-      if (!mayHaveFront(tags)) return omit("no facade");
-      const pier = record.pier;
-      if (record.raised || (pier && record.base_elevation_m !== pier.top)) return omit("raised");
-      if (record.roof || record.canopy) return omit("roof");
-      const base = { elevation_m: record.base_elevation_m };
-      const { neighbours, streets } = context ?? surroundings(b);
-      const block = blockAt(centroid(b.footprint));
-      const grade = pier ? () => 0 : (x, y) => groundHeight(x, y) - base.elevation_m;
-      const upperWalks = pier && survey.upperNear(b).flatMap(f => clipLine(f.line, pier.area));
-      const fit = (routes, walk) => {
-        // Decks can be a storey above land. A street seen across water
-        // or a hole in the deck gives no ground-floor access.
-        if (pier) routes = routes.flatMap(({ id, line }) => clipLine(line, pier.area).map(line => ({ id, line })));
-        if (!routes.length) return null;
-        const massing = { map_id: key, levels: levelsOf(tags), block, base, neighbours, streets: routes, deck: pier?.area, upperWalks };
-        const solids = streetVolumes(record, massing, walk ? 12 : undefined);
-        return facadeFor(massing, solids, tags, stores, grade, streetNames, site.place.building_cuteness);
-      };
-      let object = fit(streets, false);
-      if (!object && stores.length) object = fit(survey.walksNear(b).map(centreline), true);
-      return object ? { count: stores.length, object } : omit("no safe street entrance");
-    };
     for (const f of lookBuildings) {
       let fittingRuntime = false;
       try {
@@ -387,8 +420,22 @@ export function shapeBuildings({ runtime = false, decks, site, world, layers, fi
         // Keep the shell on its low datum. Only street openings use local grade.
         const groundAt = f.stands_on === "ground" && !box.raised && !f.passageBase
           ? (east, north) => groundHeight(east, north) - base.elevation_m : null;
-        const prepared = prepareLook(f.look, massing, { gable, groundAt, mapMembers: f.members });
+        // Validate the whole description and retain its full colour mix at a
+        // distance, even when a street-level shop replaces the first row.
+        const options = { gable, groundAt, mapMembers: f.members };
+        let prepared = prepareLook(f.look, massing, options);
         const surfaces = farSurfaces(prepared.generated, lookBandsOf.get(f.key)?.bands ?? null);
+        const eligible = runtime && !f.inferred && groundAt && !gable && !inParts && !refused &&
+          b.drawn === b.footprint && owned.has(f.key) && decks.ownerAt(...f.middle);
+        const opening = eligible && groundShop(f.look, plainRecord(f.key, b.drawn, box), prepared.generated.groundTop);
+        if (opening) {
+          const { seam, shopBase, record } = opening;
+          f.groundFit = facadeForRecord(record, { neighbours, streets, shopBase });
+          if (f.groundFit?.object) {
+            prepared = prepareLook(f.look, { ...massing, bottom_m: seam, grid_from_m: 0 }, options);
+            listed.push({ what: "ground_frontage", reason: "mapped shops below " + round3(seam) + " m above base; the described walls continue above" });
+          }
+        }
         onDressed?.(f.key, prepared.generated);
         // Only what later steps read: the generated file and its other forms
         // take most of the memory, and a block holds thousands of looks.
