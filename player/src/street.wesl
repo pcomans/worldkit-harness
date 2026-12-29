@@ -3,8 +3,9 @@
 // It never moves an edge: what is road and what is sidewalk is the mesh's to say.
 
 import bevy_pbr::render::pbr_bindings;
+import bevy_pbr::render::mesh_view_bindings::view;
 @if(SCREEN_SPACE_AMBIENT_OCCLUSION)
-import bevy_pbr::render::mesh_view_bindings::{screen_space_ambient_occlusion_texture, view};
+import bevy_pbr::render::mesh_view_bindings::screen_space_ambient_occlusion_texture;
 @if(SCREEN_SPACE_AMBIENT_OCCLUSION)
 import bevy_pbr::ssao::utils::ssao_multibounce;
 import bevy_pbr::render::pbr_fragment::pbr_input_from_standard_material;
@@ -55,8 +56,9 @@ const ROCK_M = 4.5;
 // How deep its cracks and grain are drawn, against how deep the relief was made.
 const ROCK_DEPTH = 1.5;
 
-// The painted earth lies this high in its texture.
+// The painted earth lies this high in its texture, and from its deepest to its highest is this many metres.
 const EARTH_LEVEL: f32 = 0.65;
+const EARTH_RELIEF: f32 = 0.05;
 // The grass likewise, whose texture tells more of its height than the earth's does.
 const GRASS_LEVEL: f32 = 0.4;
 const GRASS_RELIEF: f32 = 0.35;
@@ -140,6 +142,21 @@ fn prevails(share: f32, height: f32, other: f32) -> f32 {
     let most = max(mine, theirs);
     let a = pow(mine / most, SHARP);
     return a / (a + pow(theirs / most, SHARP));
+}
+
+// How far off the place lies that is seen here on bare earth, in metres of the plan: a stone hides what is
+// behind it. One look at the height, from where the ray enters the relief, says how far down it goes
+// ("parallax with offset limiting"). `pixel` ends it where it is too small to see.
+fn seen(p: vec2<f32>, tile: f32, dx: vec2<f32>, dy: vec2<f32>, to_eye: vec3<f32>, normal: vec3<f32>, pixel: f32) -> vec2<f32> {
+    let near_enough = 1.0 - smoothstep(0.012, 0.024, pixel);
+    if near_enough == 0.0 {
+        return vec2<f32>(0.0);
+    }
+    let up = dot(to_eye, normal);
+    let slant = (to_eye - normal * up).xz / max(up, 0.3) * EARTH_RELIEF * near_enough;
+    let top = p + slant * (1.0 - EARTH_LEVEL);
+    let height = textureSampleGrad(colour_layers, ground_sampler, top / tile, 3u, dx / tile, dy / tile).a;
+    return slant * (1.0 - EARTH_LEVEL - 0.8 * (1.0 - height));
 }
 
 // How much of a line of this half-width covers the pixel, by distance from it.
@@ -260,10 +277,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     // The same texture twice, turned and at another size, so that no repeat lines up.
     let turned = mat2x2<f32>(0.809, 0.588, -0.588, 0.809);
     let tile = street.mean.w;
-    let near = textureSampleGrad(colour_layers, ground_sampler, plan / tile, street.layer, dx / tile, dy / tile);
-    let relief = textureSampleGrad(relief_layers, ground_sampler, plan / tile, street.layer, dx / tile, dy / tile);
+    var shown = plan;
+    // Rock has the earth's layer and paints over it.
+    if street.layer == 3u && street.kind != 5u {
+        shown += seen(plan, tile, dx, dy, normalize(view.world_position - in.world_position.xyz), normalize(in.world_normal), pixel);
+    }
+    let near = textureSampleGrad(colour_layers, ground_sampler, shown / tile, street.layer, dx / tile, dy / tile);
+    let relief = textureSampleGrad(relief_layers, ground_sampler, shown / tile, street.layer, dx / tile, dy / tile);
     let wide_tile = tile * 2.7;
-    let wide = textureSampleGrad(colour_layers, ground_sampler, turned * plan / wide_tile, street.layer, turned * dx / wide_tile, turned * dy / wide_tile);
+    let wide = textureSampleGrad(colour_layers, ground_sampler, turned * shown / wide_tile, street.layer, turned * dx / wide_tile, turned * dy / wide_tile);
     // Stains and fading over tens of metres.
     let broad = stains(plan / 9.0);
     let grime = smoothstep(0.35, 0.65, stains(plan / 2.3 + 40.0));
