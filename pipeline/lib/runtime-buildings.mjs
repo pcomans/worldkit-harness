@@ -572,6 +572,24 @@ export function describedFinish(wall) {
   return null;
 }
 
+const mappedMaterial = (tags) => (tags["building:facade:material"] ?? tags["building:material"])?.toLowerCase();
+
+/** The finish of a storefront: of its described ground row, else as mapped,
+ * else of the described walls above it. baseWall: shape-buildings.mjs shopBaseOf. */
+export function facadeFinish(tags, baseWall) {
+  const material = mappedMaterial(tags);
+  const mapped = ["brick", "bricks"].includes(material)
+    ? "brick"
+    : ["wood", "timber", "weatherboard"].includes(material)
+      ? "chalk"
+      : ["plaster", "stucco", "stone", "limestone", "granite", "sandstone", "concrete"].includes(material)
+        ? "plaster"
+        : ["metal", "steel", "glass"].includes(material)
+          ? "slate"
+          : null;
+  return describedFinish(baseWall) ?? mapped ?? describedFinish(baseWall?.above) ?? "auto";
+}
+
 // The solids come from the same massing used for the land and clearance
 // checks. Each mapped level change, passage ceiling and courtyard keeps
 // its own local loop. Fit the tenants once across all grounded solids.
@@ -658,17 +676,8 @@ export function facadeFor(m, solids, tags, stores, grade, streetNames = new Map(
   const height = Math.max(...volumes.map((v) => v.top));
   const floors = clamp(m.levels ?? Math.round((height - 0.5) / 3.2), 1, 128);
   const seed = seedOf(m.map_id);
-  const material = (tags["building:facade:material"] ?? tags["building:material"])?.toLowerCase();
+  const material = mappedMaterial(tags);
   const style = architecture(tags, floors, seed, axis.width, m.height?.m ?? height, material, m.deck);
-  const finish = ["brick", "bricks"].includes(material)
-    ? "brick"
-    : ["wood", "timber", "weatherboard"].includes(material)
-      ? "chalk"
-      : ["plaster", "stucco", "stone", "limestone", "granite", "sandstone", "concrete"].includes(material)
-        ? "plaster"
-        : ["metal", "steel", "glass"].includes(material)
-          ? "slate"
-          : "auto";
   const facade = {
     key: m.map_id,
     // On an open street or cut map edge, use the name of the road
@@ -679,7 +688,7 @@ export function facadeFor(m, solids, tags, stores, grade, streetNames = new Map(
     floors,
     seed,
     style,
-    finish: describedFinish(m.baseWall) ?? (finish === "auto" ? describedFinish(m.baseWall?.above) ?? "auto" : finish),
+    finish: facadeFinish(tags, m.baseWall),
     cuteness: cuteness ?? Math.round(100 * (seed / 65535) ** 5) / 100,
   };
   checkFacade(facade);

@@ -1,4 +1,4 @@
-// [Build the world] Gives a finished world the trees and landmark models of now, without building it again.
+// [Build the world] Gives a finished world the trees, landmark models and shop goods of now, without building it again.
 //
 //   WK_WORLD_ROOT=<places checkout> node pipeline/update-world.mjs <finished world> <output-dir>
 //
@@ -8,11 +8,13 @@
 // of WK_WORLD_ROOT. Both must be committed: complete.json names the commits.
 // The output is the same world with the trees a build would give it now, and
 // with every building that has got a landmark's model since drawn by it, and
-// every landmark whose building file changed as the file says now. No
-// ground is made or read: a building's design never changes the land. The
-// files are the same but for library.json, the trees' entries in the finest
-// two levels of tiles, the one tile of each level such a building is in
-// (lib/update-world.mjs), assets/trees/ and assets/models/structures/.
+// every landmark whose building file changed as the file says now. Storefronts
+// stay where they are, with the goods and finish this checkout's rules give
+// them now (lib/shops-of-now.mjs). No ground is made or read: a building's
+// design never changes the land. The files are the same but for library.json,
+// the trees' entries in the finest two levels of tiles, the storefronts' in
+// all, the one tile of each level such a building is in (lib/update-world.mjs),
+// assets/trees/ and assets/models/structures/.
 // tools/world-release.mjs publishes it as it does the first.
 // A building whose new model only a build can place, with a passage through it or
 // other surfaces, stays as it stands and is named: a later update or build brings it.

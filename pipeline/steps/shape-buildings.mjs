@@ -96,6 +96,13 @@ export function facadeSurvey(buildings, features) {
   };
 }
 
+/** The described wall a shop below it is faced with. A fully glazed row may
+ * have no wall finish to describe. Keep the upper storeys as evidence
+ * without replacing the mapped material. */
+export function shopBaseOf({ base_storeys, walls: { base, body } }) {
+  return base_storeys === 0 ? body : { ...base, above: body };
+}
+
 /** A described wall with a shop window can share its first row with a
  * mapped business. Use the unrounded top from the original storey grid.
  * Pass a plain, intact mass standing on land, with no passage or parts. */
@@ -110,11 +117,7 @@ export function groundShop(look, record, groundTop) {
   if (!(groundTop > 0 && groundTop <= height)) throw Error(source_key + ": invalid ground row " + groundTop);
   // A single-storey shop still has a lintel under its roof.
   const seam = groundTop < height ? groundTop : height - Math.min(0.55, height / 5);
-  // A fully glazed row may have no wall finish to describe. Keep
-  // the upper storeys as evidence without replacing the mapped material.
-  const { base, body } = look.walls;
-  const shopBase = look.base_storeys === 0 ? body : { ...base, above: body };
-  return { seam, shopBase, record: { ...record, height_m: round3(seam) } };
+  return { seam, shopBase: shopBaseOf(look), record: { ...record, height_m: round3(seam) } };
 }
 
 const levelsOf = (tags) => (Number.isInteger(Number(tags["building:levels"])) && Number(tags["building:levels"]) > 0 ? Number(tags["building:levels"]) : null);

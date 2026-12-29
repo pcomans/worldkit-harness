@@ -18,7 +18,7 @@ import { joinedKey } from "../pipeline/lib/join-blocks.mjs";
 import { KIND_INDEX, OBJECT_KINDS } from "../pipeline/lib/object-kinds.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
 import { FLAT_SWATCH_MATERIALS, SWATCH_MAPS, SWATCH_TEXTURE_FORMAT } from "../pipeline/lib/swatch-library.mjs";
-import { refuseMovedLandmarks, updatedLibrary, updateWorld } from "../pipeline/lib/update-world.mjs";
+import { refuseMovedLandmarks, updatedLibrary, updateTile, updateWorld } from "../pipeline/lib/update-world.mjs";
 import { look } from "./fixtures/look-outlines.mjs";
 import { fitRecord } from "../pipeline/lib/look-facade.mjs";
 import { GltfWriter } from "../pipeline/lib/glb-writer.mjs";
@@ -259,8 +259,25 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   writeBuilding(29, GLAZED, 12, "made-up-hall");
   const now = commit(PLACES);
   await Promise.all([build(THEN, join(root, "then")), build(PLACES, join(root, "now"))]);
+  // The shops of then sold other things behind another wall, by the rules of then.
+  let dated = 0;
+  const asBuilt = inventory(join(root, "then/tiles"));
+  for (const name of Object.keys(asBuilt).filter((path) => path.endsWith(".glb"))) {
+    const path = join(root, "then/tiles", name), [, side, L, x, y] = /^([we])\/t\/(\d+)\/(\d+)\/(\d+)\.glb$/u.exec(name);
+    writeFileSync(path, updateTile(readFileSync(path), { L: +L, x: gridX(side, +L, +x), y: +y }, (_, tree) => tree, (facade) => {
+      dated += 1;
+      const old = JSON.parse(JSON.stringify(facade));
+      for (const { tenant } of old.volumes.flatMap((v) => v.fronts.flatMap((f) => [...f.shops, ...f.suites]))) tenant.stock = ["bakery0"];
+      return { ...old, finish: facade.finish === "slate" ? "brick" : "slate" };
+    }));
+  }
+  assert.equal(dated, 11);
   const finishedThen = (name, places) => finished(name, join(root, "then"), places, pinned);
   const was = finishedThen("was", then);
+  // With nothing else new it is the world built then, a shop below described walls included.
+  const refitted = updateWorld({ from: was, out: join(root, "refitted"), root: THEN, world: then, assets: ASSETS, harness: HARNESS });
+  assert.deepEqual([refitted.landmarks, refitted.left], [[], []]);
+  assert.deepEqual(inventory(join(root, "refitted/tiles")), asBuilt);
 
   const facades = (dir) => Object.keys(inventory(join(dir, "tiles"))).filter((path) => path.endsWith(".glb"))
     .flatMap((name) => shown(join(dir, "tiles"), name).objects.map((o) => JSON.parse(o)))
