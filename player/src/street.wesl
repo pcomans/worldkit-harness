@@ -34,7 +34,7 @@ struct Street {
     // 1: this surface takes paint and wear. 2: it is cut into slabs. 3: it is grass. 4: other open ground.
     // 5: a rock face. 6: the floor of a wood. 7: earth with bushes or reeds in patches. 8: turf, short and even.
     // 9: ground the map says nothing about. 10: the same, with what is inferred of it in orange.
-    // 11: the broken face of a bank on it. 12: land laid open, as for building.
+    // 11: the broken face of a bank on it. 12: land laid open, as for building. 13: a slope lined with concrete.
     kind: u32,
     mapped: u32,
 }
@@ -196,6 +196,32 @@ fn face(layer: u32, tile: f32, normal: vec3<f32>, at: vec3<f32>, dx: vec3<f32>, 
 fn rock(normal: vec3<f32>, at: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, grime: f32) -> vec3<f32> {
     let stone = face(5u, ROCK_M, normal, at, dx, dy);
     return stone.rgb * vec3<f32>(0.46, 0.39, 0.30) * mix(0.8, 1.15, grime) * mix(0.55, 1.2, stone.a);
+}
+
+/// Old concrete on a slope: patchy, and stained in thin streaks where rain has run down it for years.
+fn lining(normal: vec3<f32>, at: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, pixel: f32) -> vec3<f32> {
+    // Which way the face looks, of four ways and their opposites: the streaks run down it, whichever it is.
+    let looks = normal.xz / max(length(normal.xz), 1e-3);
+    let ways = array<vec2<f32>, 4>(vec2(1.0, 0.0), vec2(0.7071, 0.7071), vec2(0.0, 1.0), vec2(-0.7071, 0.7071));
+    var streak = 0.0;
+    var patchy = 0.0;
+    var all = 0.0;
+    for (var i = 0u; i < 4u; i++) {
+        let share = max(abs(dot(looks, ways[i])) - 0.85, 0.0);
+        if share > 0.0 {
+            let across = dot(at.xz, vec2(-ways[i].y, ways[i].x)) + 31.0 * f32(i);
+            // A streak starts somewhere on the face and thins out below.
+            streak += share * smoothstep(0.48, 0.78, stains(vec2<f32>(across / 0.55, at.y / 7.0)));
+            patchy += share * stains(vec2<f32>(across / 3.7, at.y / 2.9) + 90.0);
+            all += share;
+        }
+    }
+    all = max(all, 1e-3);
+    // From afar no streak can be told from the next.
+    let stained = mix(streak / all, 0.3, smoothstep(0.12, 0.6, pixel));
+    let grain = face(street.layer, street.mean.w, normal, at, dx, dy).rgb / street.mean.rgb;
+    let colour = street.tint.rgb * grain * grain * mix(0.62, 1.25, smoothstep(0.3, 0.7, patchy / all));
+    return mix(colour, colour * vec3<f32>(0.42, 0.43, 0.44), 0.8 * stained);
 }
 
 /// Which way the relief on a face turns it, in the world. Each lean is across and up the picture
@@ -417,6 +443,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         roughness = 0.93;
         bumpy = 0.0;
         lean = cracks(flat, on_face, face_dx, face_dy);
+    } else if street.kind == 13u {
+        colour = lining(normalize(in.world_normal), on_face, face_dx, face_dy, pixel);
+        bumpy = 0.0;
     } else if street.kind == 10u {
         colour = mix(colour, vec3<f32>(1.0, 0.21586, 0.0), max(bank, garden));
     } else if (street.kind == 3u || street.kind == 9u || street.kind == 11u) && bank > 0.0 {

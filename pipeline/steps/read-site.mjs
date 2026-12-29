@@ -9,14 +9,16 @@ import { indexOf as cellIndex } from "../lib/quad-grid.mjs";
 import { keepOffMm, tileLinesMm } from "../lib/tiles3d-write.mjs";
 import { createProjection } from "../lib/projection.mjs";
 import { round3 } from "../lib/util.mjs";
-import { correctSurvey, goneBuilding, hidesGround, lowestAlong, wallDistance } from "../lib/ground-at-buildings.mjs";
-import { groundHits } from "../lib/ground-hits.mjs";
+import { correctSurvey, goneBuilding, hidesGround, lowestAlong, openHits, wallDistance } from "../lib/ground-at-buildings.mjs";
+import { groundHits, joined } from "../lib/ground-hits.mjs";
 import { createTerrainSurface } from "../lib/terrain-surface.mjs";
 import { deckWays, raisedWays } from "../lib/decks.mjs";
 import { aboutBlock } from "../lib/reach.mjs";
 import { retainForLand } from "../lib/structure-models.mjs";
 import { findStructures } from "../lib/structures.mjs";
 import { loadPlaceTerrain } from "../lib/terrain-raster.mjs";
+import { basinSquares, basinsOf, findBasinWater } from "../lib/basin-water.mjs";
+import { findSmoothFaces, rockOrMade } from "../lib/smooth-faces.mjs";
 import { FACES, findUnmappedWalls, steepSpots, steepSquares, takenByMap } from "../lib/unmapped-walls.mjs";
 import { compareSourceKeys } from "../lib/util.mjs";
 import { readPlaceInventory } from "../lib/deck-inventory.mjs";
@@ -267,8 +269,9 @@ export async function readSite({ run: { args, given, gradeTolerance, recipe, out
   // Walls the map lacks are looked for where they are fitted: in a graded build.
   const surveyAt = (x, y) => raster.sampleLonLat(...projection.toLonLat([x, y]));
   const steep = gradeTolerance == null ? null : steepSpots(gridCells.filter((cell) => !isSea.has(cell.id)).map((cell) => cell.rect.map((v) => v / 1000)), surveyAt);
+  const basins = basinsOf(about);
   const standing = about.filter(hidesGround).map((f) => f.area);
-  const { hits = null, reason } = await groundHits({ placePath, downloadId, origin: place.origin, footprints: [...standing, ...about.filter(goneBuilding).map((f) => f.area)], steep: steepSquares(steep ?? []) });
+  const { hits = null, fine, returns, reason } = await groundHits({ placePath, downloadId, origin: place.origin, footprints: [...standing, ...about.filter(goneBuilding).map((f) => f.area)], steep: steepSquares(steep ?? []), basins: steep ? basinSquares(basins) : [] });
   const { open, ...corrected } = correctSurvey({ raster, projection, mapFeatures: about, hits });
   if (corrected.atFoot.size) mapFeatures = mapFeatures.map((f) => corrected.atFoot.get(f.source_key) ?? f);
   for (const [key, { line }] of corrected.atFoot) if (line) console.log(`the garage door at the end of ${key} (docs/GRADING.md): set at its ramp's foot, up to 2 m in front of its mapped place`);
@@ -276,9 +279,14 @@ export async function readSite({ run: { args, given, gradeTolerance, recipe, out
   for (const { source_key, moved, most_m, left } of corrected.gone) console.log(`the survey where ${source_key} stood (docs/GRADING.md; todo.json gone_buildings): the map says it is gone; ${moved} pixels INVENTED from the ground round it, by ${round3(most_m)} m at most${left ? `; ${left} left as surveyed, too far from any ground hit` : ""}`);
   if (corrected.goneTooLong.length) console.log(`buildings the map says are gone, longer than two blocks both see, their ground LEFT as surveyed (docs/GRADING.md): ${corrected.goneTooLong.join(", ")}`);
   for (const { way, level_m, most_m, over } of corrected.raised) console.log(`the survey behind the garage door of ${way} (docs/GRADING.md): ${most_m ? `raised to ${round3(level_m)} m, by ${round3(most_m)} m at most${over.length ? `, under ${over.join(", ")} too` : ""}` : `stands at ${round3(level_m)} m, nothing raised`}`);
-  const unmapped = hits && steep ? findUnmappedWalls({ spots: steep, heightAt: surveyAt, hits: open, all: hits, toBuilding: wallDistance(standing, FACES.run_on_m), taken: takenByMap(about, decks, [...everyPiece.map(({ ground }) => ground.footprint), ...corrected.gone.map(({ area }) => area)]) }) : { walls: [], left: {} };
-  mapFeatures.push(...unmapped.walls);
+  const pieceSites = [...everyPiece.map(({ ground }) => ground.footprint), ...corrected.gone.map(({ area }) => area)];
+  const unmapped = hits && steep ? findUnmappedWalls({ spots: steep, heightAt: surveyAt, hits: open, all: hits, toBuilding: wallDistance(standing, FACES.run_on_m), taken: takenByMap(about, decks, pieceSites) }) : { walls: [], left: {} };
+  const lined = hits && steep ? findSmoothFaces({ spots: steep, hits: openHits(joined([hits, fine]), standing), taken: rockOrMade(about, pieceSites) }) : { faces: [], left: {} };
+  const pools = hits && steep ? findBasinWater({ basins, hits: open, returns }) : { waters: [], left: {} };
+  mapFeatures.push(...unmapped.walls, ...lined.faces, ...pools.waters);
   console.log(`walls the map lacks (docs/MAPPED_WALLS.md; todo.json unmapped_walls): ${hits && steep ? `${unmapped.walls.length} lines, ${round3(unmapped.walls.reduce((sum, w) => sum + w.found.length_m, 0))} m, INVENTED on measured steps; steep spots left as they are: ${Object.entries(unmapped.left).map(([why, n]) => `${n} ${why}`).join(", ") || "none"}` : `not looked for (${reason ?? "not a graded build"})`}`);
+  console.log(`lined slopes (docs/MAPPED_WALLS.md; todo.json lined_slopes): ${hits && steep ? `${lined.faces.length} faces, ${round3(lined.faces.reduce((sum, f) => sum + f.found.area_m2, 0))} m2 in plan, as smooth as concrete by the survey, their concrete INFERRED; steep ground left as it is, m2: ${Object.entries(lined.left).map(([why, n]) => `${n} ${why}`).join(", ") || "none"}` : `not looked for (${reason ?? "not a graded build"})`}`);
+  console.log(`water in basins (docs/GRADING.md, Inland water; todo.json basin_water): ${hits && steep ? `${new Set(pools.waters.map((w) => w.found.basin)).size} of ${basins.length} mapped basins hold water, in ${pools.waters.length} pools, by the survey; the others: ${Object.entries(pools.left).map(([why, n]) => `${n} ${why}`).join(", ") || "none"}` : `not looked for (${reason ?? "not a graded build"})`}`);
   if (observe) terrainHashes.push(createHash("sha256").update(JSON.stringify([corrected.written, [...corrected.atFoot]])).digest("hex"));
   const { inPlace, elsewhere } = siteQueries({ clip, wholeLand });
   // A plan point (metres) in a grid cell built: by the lattice's lines.
@@ -294,7 +302,7 @@ export async function readSite({ run: { args, given, gradeTolerance, recipe, out
   const startable = codes;
 
   return {
-    assets, structureFeatures, downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, surveyBases, garageEnds: corrected.raised.map((r) => r.end), garages: corrected.raised.filter((r) => r.most_m), surveyCorrected: corrected, groundSeen: corrected.ground, unmappedWalls: unmapped.walls, goneBuildings: corrected.gone, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
+    assets, structureFeatures, downloadId, args, gradeTolerance, option, out, started, placePath, builtLand, place, water, projection, inventory, raster, surface, surveyBases, garageEnds: corrected.raised.map((r) => r.end), garages: corrected.raised.filter((r) => r.most_m), surveyCorrected: corrected, groundSeen: corrected.ground, unmappedWalls: unmapped.walls, linedSlopes: lined.faces, basinWater: pools.waters, goneBuildings: corrected.gone, terrainHashes, cellRect, cellIndex, mapFeatures, clip,
     elsewhere, wholeLand, outline, terrainClip, piers, placeCodes, lattice, seaArea, seaCodes, seaRects, gridIdAt, deckInPlace, isSea, keepOffOf, rectM, gridCells, builtIds,
     inBuilt, inPlace, codes, startable, tree, everyPiece,
   };

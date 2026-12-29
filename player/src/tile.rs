@@ -23,7 +23,7 @@ use rapier3d::geometry::{SharedShape, TriMeshFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::street::{INFERRED_CLIFF, SHORE};
+use crate::street::{INFERRED_CLIFF, LINED, SHORE};
 use crate::{
     geo::{FINEST, TileId},
     release::Error,
@@ -419,7 +419,8 @@ fn inferred(parts: &mut HashMap<Surface, Part>, ground: &[Triangle]) {
 
 /// Gives what was inferred its orange back, under a name that no material claims. Of a wood only its
 /// outline is known, and all that lies and grows on its floor is inferred. Of yards and land laid
-/// open only the use is known, and what they are made of is inferred.
+/// open only the use is known, and what they are made of is inferred. Of a lined slope only how smooth
+/// it is is known.
 pub fn mark(surface: &mut Surface) {
     let inferred = [
         INFERRED_WALK,
@@ -428,6 +429,7 @@ pub fn mark(surface: &mut Surface) {
         "area_wood",
         "area_yard",
         "area_bare",
+        "area_concrete",
     ];
     if inferred.contains(&surface.name.as_str()) {
         let [r, g, b] = INFERRED;
@@ -460,10 +462,11 @@ fn cliffs(parts: &mut Vec<(Surface, Part)>, id: TileId) {
             )
         )
     };
-    // Whatever was built: roads and paving, and also decks, walls and buildings. To two metres.
+    // Whatever was built: roads and paving, and also decks, walls and buildings. To two metres. A lining
+    // stands on its own face alone, and the bank beside it stays what it is.
     let built: HashSet<[i32; 4]> = parts
         .iter()
-        .filter(|(s, _)| !open(s) && !crate::street::is_water(&s.name))
+        .filter(|(s, _)| !open(s) && !crate::street::is_water(&s.name) && s.name != LINED)
         .flat_map(|(_, p)| {
             let corners = p.indices.as_chunks::<3>().0.iter();
             corners.map(|t| {
@@ -1060,12 +1063,21 @@ mod tests {
             }
             part
         };
-        let rock = |name: &str| {
-            let surface = Surface {
+        // Along the foot of the bank, a strip of something else.
+        let strip = || {
+            let mut part = Part::default();
+            part.positions = [[0.0, 22.0], [0.0, 24.0], [56.0, 22.0]]
+                .map(|[x, z]| Vec3::new(x, 0.0, z))
+                .to_vec();
+            part.indices = vec![0, 1, 2];
+            part
+        };
+        let rock_beside = |name: &str, foot: &str| {
+            let surface = |name: &str| Surface {
                 name: name.into(),
                 values: [9000; 5],
             };
-            let mut parts = vec![(surface, bank())];
+            let mut parts = vec![(surface(name), bank()), (surface(foot), strip())];
             let id = TileId {
                 level: FINEST,
                 x: 0,
@@ -1074,9 +1086,12 @@ mod tests {
             cliffs(&mut parts, id);
             parts.iter().any(|(s, _)| s.name == INFERRED_CLIFF)
         };
+        let rock = |name: &str| rock_beside(name, name);
         assert!(rock("terrain"));
         assert!(rock("area_park"));
-        for name in ["area_wood", "area_scrub", "area_rock", "area_court"] {
+        assert!(!rock_beside("terrain", "area_paved"), "cut for what was built");
+        assert!(rock_beside("terrain", "area_concrete"), "a lining changes only its own face");
+        for name in ["area_wood", "area_scrub", "area_rock", "area_court", "area_concrete"] {
             assert!(!rock(name), "{name}");
         }
     }
@@ -1133,6 +1148,7 @@ mod tests {
             "area_wood",
             "area_yard",
             "area_bare",
+            "area_concrete",
         ] {
             let mut surface = named(name);
             mark(&mut surface);

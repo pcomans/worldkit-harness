@@ -66,6 +66,10 @@ export const STRUCTURE_WIDTHS_M = Object.freeze({
 // Exclusive upper bound on mapped and lane-derived road widths.
 export const MAX_ROAD_WIDTH_M = 50;
 export const SURVEY_WIDTH = "measured width, m";
+// What the survey says a steep face is like (smooth-faces.mjs).
+export const SURVEY_FACE = "measured face";
+// And that water stands in a basin (basin-water.mjs).
+export const SURVEY_WATER = "measured water";
 // The room between the sidewalks mapped on both sides (street-room.mjs), and
 // how far before a sidewalk's line the curb lies. Tried on the curb lines
 // two cities publish, one with planting between curb and sidewalk.
@@ -328,6 +332,8 @@ const standingWater = ({ covered }) => (covered === "yes" ? "area_yard" : "area_
 // (area_yard, area_bare) is inferred, and so is what grows on area_scrub:
 // the player marks them (docs/CHUNK_FORMAT.md, Ground materials).
 const AREA_RULES = Object.freeze([
+  [SURVEY_FACE, ["smooth"], "area_concrete"],
+  [SURVEY_WATER, ["still"], "area_water"],
   ["man_made", ["reservoir_covered"], "area_yard"],
   ["water", ["basin"], "area_basin"],
   ["landuse", ["basin"], "area_basin"],

@@ -153,6 +153,47 @@ of fixed squares of 30 m, inside which its bends are chosen. All of it, the fit
 included, looks less than the 150 m a block sees past what it draws
 ([building in blocks](WORLD.md)).
 
+## A lined slope
+
+People also line slopes: the sides of a reservoir, a cutting, the bank at a
+tunnel mouth. Such a face leans, so it is no wall to the fit above, and its
+shape is already right in the survey. Only what it is made of is missing.
+Where the map does not say, the build asks the laser hits
+(`pipeline/lib/smooth-faces.mjs`). Rock and soil scatter them by 4 to 7 cm
+about a smooth surface, and concrete by about 2 cm, the laser's own noise.
+To see that, it reads the hits on steep ground one level finer than the rest
+of the build does, and leaves out those on a building.
+The face gets the material `area_concrete`. **No ground moves.**
+
+A square metre counts when all of this holds (`SMOOTH`):
+
+- it is steeper than 0.8, and the slopes round it are 1.2 (50°) or more in the
+  middle: earth that a machine dressed is as smooth, but does not stand so
+  steep;
+- the hits within 1.25 m stray less than 2.3 cm from the curved surface that
+  fits them best, in at least 35 of 100 of the square metres within 3 m.
+
+A face starts from a square metre that has 20 such within 5 m, over which the
+ground rises by 2 m or more, and 10 within 5 m that pass this too. From there it
+runs on, up to 4 m, over what is as steep and strays less than 3 cm: a worn or
+patched part. So a smooth patch of some 12 m² in a bank that is nearly as smooth
+makes the bank round it concrete too. Rock starts at 3.6 cm. The outline is
+evened over 3 m.
+Rock and water the map names stay as they are, and so do the sites of [hand-made pieces](PIECES.md) and
+of [buildings that are gone](GRADING.md). Over any other mapped area the
+smaller one shows, as everywhere: a face in a wood or a park is concrete, and
+no tree is planted on it.
+
+**The smoothness is measured, the concrete is inferred.** Each face is listed
+in `todo.json` (`lined_slopes`: where, its height, slope, stray and area,
+`inferred`), and the player's marked view shows it in orange. Smooth bare rock
+or packed earth steeper than 50° would be taken for concrete. A lined slope
+under shrubs, a rough one of stone or gabions, and one gentler than 50° are missed.
+The 2.3 cm hold for the survey they were set on, whose laser errs by some 2 cm. Before
+the build reads another survey, measure its stray on known concrete and rock.
+From afar, where [small areas are dropped](SHAPES.md), a face shows what lies under it.
+Blocks agree as they do on a wall the map lacks.
+
 ## Reusing a wall solution
 
 The [build cache](REFINING.md#repeating-a-graded-build) stores verified

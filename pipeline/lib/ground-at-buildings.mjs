@@ -90,6 +90,13 @@ export const hidesGround = ({ area, tags }) => area != null && tags.building != 
 /** A building the map says is gone, with none in its place on the same outline. An older survey can still have it. */
 export const goneBuilding = ({ area, tags }) => area != null && (tags.building ?? "no") === "no" && GONE.some((key) => (tags[key] ?? "no") !== "no");
 
+/** Of some hits, those on open ground: not on the buildings that hide theirs (footprints). */
+export function openHits(hits, footprints) {
+  const { ground, away } = partHits(hits, wallDistance(footprints, AT_BUILDINGS.from_m));
+  return picked(hits, [...ground, ...away].sort((a, b) => a - b));
+}
+const picked = (hits, list) => Float32Array.from(list.flatMap((k) => [hits[3 * k], hits[3 * k + 1], hits[3 * k + 2]]));
+
 /** Corrects a place's loaded survey (terrain-raster.mjs loadPlaceTerrain) in place; hits: where it hit
  * the ground round the buildings that hide theirs (ground-hits.mjs), or null: { written: each grid's corrected
  * pixels, [column, row, height, ...] (writeCorrections()), beside (their moves beside buildings: { moved, most_m }),
@@ -132,9 +139,8 @@ export function correctSurvey({ raster, projection, mapFeatures: mapped, hits })
   if (doors.length) for (const area of [...standing, ...wet]) index.add(boxOf(area.flat(2)), area);
   const built = (p) => index.near([p[0], p[1], p[0], p[1]]).some((area) => pointInMultiPolygon(p, area));
   const raised = grids.flatMap((grid) => groundBehindDoors({ raster: grid, toPlan, toLonLat, doors, roads, built }));
-  const only = (list) => Float32Array.from(list.flatMap((k) => [hits[3 * k], hits[3 * k + 1], hits[3 * k + 2]]));
   return { written: written.map((pixels) => [...pixels.values()].flat()), beside, raised, atFoot, gone: sites.map(({ off: _, ...site }) => ({ ...site, at: centroid(site.area) })), goneTooLong: isGone.filter((f) => !whole(f)).map((f) => f.source_key),
-    ground: parted && only(parted.ground), open: parted && only([...parted.ground, ...parted.away].sort((a, b) => a - b)) };
+    ground: parted && picked(hits, parted.ground), open: parted && picked(hits, [...parted.ground, ...parted.away].sort((a, b) => a - b)) };
 }
 
 const FILE = "survey-corrected.json";

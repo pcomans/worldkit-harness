@@ -658,7 +658,9 @@ surveyed keeps its ground. A building gone since that the map does not mention
 stays in the ground. So does one more than 150 m long, which two blocks could
 judge differently: the build names it.
 
-The levels of an EPT are read until its points lie 0.6 m apart. A
+The levels of an EPT are read until its points lie 0.6 m apart, and on steep
+ground and in basins one further, which only [the lined slopes](MAPPED_WALLS.md#a-lined-slope)
+and the water in basins use. A
 cloud that lies over 0.2 m off the terrain is another survey's, and stops the build. A place without a
 fetched point cloud keeps its survey as it is, and the build says so. The build
 prints how many pixels moved and the most, and keeps each in
@@ -1847,6 +1849,19 @@ than 10 m between its lowest and highest edge). Now:
   one height at a point, so the water's surface is the ground there.
 - **Stormwater basins** (`water=basin`, `landuse=basin`) are ground, mostly
   dry: their own class, `area_basin`, drawn like any area on the ground.
+- **Water standing in a basin** is found in the survey
+  (`pipeline/lib/basin-water.mjs`), since the map gives a full reservoir the
+  same tag. Still water swallows the laser: a pool is a hole of 40 m² or more
+  from which nothing came back, no ground, no roof and no shrub, at least
+  half of it in the basin's outline, with ground round it whose lower half
+  lies within 0.3 m. Each pool gets its
+  hole's outline, since the mapped one can lie metres off, and is then
+  flattened as above. It shows the day the survey flew: `todo.json`
+  (`basin_water`) lists each. Where the laser missed more than one in ten of
+  the square metres off the holes, the survey is too thin to tell, and no
+  water is added. A hole in a dense survey with level ground all round it, on
+  a dry floor, would be taken for water. Basins longer than 90 m are left, since two
+  blocks might not see one alike.
 - **A check, not a guess.** An outline whose ground varies by more than
   `WATER_EDGE_M` = 1 m along it is flattened only when the survey shows
   still water there: more than half of the survey inside lies within 0.3 m
@@ -1857,7 +1872,7 @@ than 10 m between its lowest and highest edge). Now:
   keeps the ground and is named (`fit.json` `waters`: way, level, how much
   its edge varies, where, whether flattened), informational.
 
-A water area tagged a basin that is something else (an open pit with
+A basin without water by that rule that is something else (an open pit with
 concrete walls, say) is drawn as basin ground on the surveyed ground, not
 as water, and listed as `odd_water` (Unsolved spots): whether to retag it,
 model it or flatten its floor is a decision for the place. Where a place

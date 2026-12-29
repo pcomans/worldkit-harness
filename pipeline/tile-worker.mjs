@@ -37,7 +37,7 @@ function ask(question) {
 
 const tasks = {
   // The ground hits of one node of the survey's point cloud.
-  readGround: ({ cloud, path }) => nodeHits(sharedValue(cloud, openCloud), path),
+  readGround: ({ cloud, path, finer }) => nodeHits(sharedValue(cloud, openCloud), path, finer),
   // A band of the ground partition's rows.
   cutBand: ({ job, place }) => savedBand(place, job),
   // The borders of some quarters.

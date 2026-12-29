@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
 
-import { correctAsBuilt, correctSurvey, goneBuilding, groundAtBuildings, partHits, wallDistance, writeCorrections } from "../pipeline/lib/ground-at-buildings.mjs";
+import { correctAsBuilt, correctSurvey, goneBuilding, groundAtBuildings, openHits, partHits, wallDistance, writeCorrections } from "../pipeline/lib/ground-at-buildings.mjs";
 import { groundHits } from "../pipeline/lib/ground-hits.mjs";
 import { rectangle } from "../pipeline/lib/geometry.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
@@ -261,6 +261,20 @@ test("the build keeps the pixels it corrected, and a tool's survey is corrected 
   assert.throws(() => correctAsBuilt({ grids: [read] }, join(dir, "elsewhere")), /survey-corrected\.json is missing/u);
 });
 
+test("in a basin every return is read but the water's and noise", async () => {
+  const dir = temporaryDir(), placePath = join(dir, "place.json"), origin = { lon: -30, lat: 40 }, projection = createProjection(origin), points = [];
+  writeFileSync(placePath, "{}");
+  // Every class at its own metre east; the square asked for is the one from (0, 0) to (4, 4), and nothing past it. The last is far off, so that the second level is needed.
+  for (let n = 0; n < 20; n += 1) for (const [east, cls] of [[0.5, 2], [1.5, 5], [2.5, 9], [3.5, 7], [4.5, 5], [45, 5]]) points.push({ east, north: 0.1 + n * 0.19, z: 5, cls, gps: 0 });
+  writeEpt(join(dir, "cloud"), toSource(points, projection, WEB_MERCATOR));
+  writeFileSync(join(dir, "sources.json"), JSON.stringify({ point_cloud: { folder: "cloud", datum: { horizontal: "WGS 84", vertical: "NAVD88" }, nodes: 2 } }));
+  const { hits, returns } = await groundHits({ placePath, origin, footprints: [], basins: [0, 0] });
+  const east = (list, by) => [...new Set(Array.from({ length: list.length / by }, (_, k) => Math.round(list[k * by] * 10) / 10))].sort();
+  assert.deepEqual([east(hits, 3), east(returns, 2)], [[0.5], [0.5, 1.5]]);
+  // Of both levels: a gap in the first alone is no water.
+  assert.equal(returns.length / 2, 40);
+});
+
 test("the ground hits are read from the place's point cloud, round its buildings alone", async () => {
   const dir = temporaryDir(), placePath = join(dir, "place.json"), origin = { lon: -30, lat: 40 }, projection = createProjection(origin);
   writeFileSync(placePath, "{}");
@@ -276,9 +290,23 @@ test("the ground hits are read from the place's point cloud, round its buildings
   assert.equal(hits.length / 3, near.length);
   await assert.rejects(groundHits({ placePath, origin, footprints: [rectangle(4000, 4000, 4010, 4010)] }), /no part of the point cloud covers/u);
   for (let k = 0; k < hits.length; k += 3) assert.ok(Math.abs(hits[k + 2] - 5) < 0.01 && near.some((p) => Math.hypot(p.east - hits[k], p.north - hits[k + 1]) < 0.02));
+  // On steep ground the next level is read too, and told apart. The first square lies in the house, the next where the first level has points, the last where the second has.
+  const steep = [5, 5, 0, 0, 9, 0], further = await groundHits({ placePath, origin, footprints: [HOUSE], steep });
+  const next = points.slice(points.length / 2).filter((p) => p.cls === 2 && !p.withheld && ((p.east > 36 && p.north < 4) || (p.east > 20 && p.east < 24 && p.north > 20 && p.north < 24)));
+  assert.ok(next.length > 0);
+  assert.equal(further.fine.length / 3, next.length);
+  for (let k = 0; k < further.fine.length; k += 3) assert.ok(next.some((p) => Math.hypot(p.east - further.fine[k], p.north - further.fine[k + 1]) < 0.02));
+  assert.equal(further.hits.length / 3, points.slice(0, points.length / 2).filter((p) => p.cls === 2 && !p.withheld && ((p.east < 4 && p.north < 4) || wallDistance([HOUSE], 8)(p.east, p.north) !== Infinity)).length);
   writeFileSync(join(dir, "sources.json"), JSON.stringify({ point_cloud: { ...point_cloud, datum: undefined } }));
   await assert.rejects(read(), /datum/u);
   assert.ok(readFileSync(placePath));
+});
+
+test("hits on a building are told from those on the ground beside it", () => {
+  const hits = hitsOf((x, y) => (off(x, y) < 1 ? 9 : 5)), open = openHits(hits, [HOUSE]), low = [...hits].filter((z, k) => k % 3 === 2 && z === 5).length;
+  assert.ok(![...open].some((z, k) => k % 3 === 2 && z > 5));
+  assert.equal(open.length / 3, low);
+  assert.deepEqual(openHits(hits, []), Float32Array.from(hits));
 });
 
 test("a garage door in a building's face stays there; one on the step in open ground moves, and the map with it", () => {

@@ -11,7 +11,7 @@ import { buildIdentity } from "../lib/suspects.mjs";
 
 /** Write the build inventory and mark earlier suspect lists stale. */
 export function writeTodo({
-  site: { option, out, water, projection, clip, seaArea, inPlace, codes, unmappedWalls, goneBuildings },
+  site: { option, out, water, projection, clip, seaArea, inPlace, codes, unmappedWalls, linedSlopes, basinWater, goneBuildings },
   world: { tree, heights, roofShapes, decksMeasured, decksSurveyDiffers, pieces, noDataOutside },
   layers: { all, belowGround, roadTypes, buildingsOverWater, allBuildings, piersListed },
   files: { fileBuildings },
@@ -121,6 +121,10 @@ export function writeTodo({
       const [a, b] = line.slice((line.length >> 1) - 1), middle = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
       return { way: source_key, invented: true, at: [round3(middle[0]), round3(-middle[1])], location: locationOfPlan(projection, middle), ...found };
     }) } : {}),
+    // Steep faces people lined (docs/MAPPED_WALLS.md): how smooth they are is measured, their concrete is inferred.
+    ...(linedSlopes.length ? { lined_slopes: linedSlopes.map((f) => ({ f, at: centroid(f.area) })).filter(({ at }) => inPlace(at)).map(({ f, at }) => ({ area: f.source_key, inferred: true, at: [round3(at[0]), round3(-at[1])], location: locationOfPlan(projection, at), ...f.found })) } : {}),
+    // Basins the survey found water in (docs/GRADING.md, Inland water): measured on the day it flew.
+    ...(basinWater.length ? { basin_water: basinWater.map((f) => ({ f, at: centroid(f.area) })).filter(({ at }) => inPlace(at)).map(({ f, at }) => ({ area: f.source_key, at: [round3(at[0]), round3(-at[1])], location: locationOfPlan(projection, at), ...f.found })) } : {}),
     // The ground where a building stood that is gone (docs/GRADING.md, The survey beside a building): a guess from the ground round it.
     ...(goneBuildings.length ? { gone_buildings: goneBuildings.map(({ source_key, at, moved, most_m, left }) => ({ source_key, invented: true, at: [round3(at[0]), round3(-at[1])], location: locationOfPlan(projection, at), pixels: moved, most_m: round3(most_m), ...(left ? { pixels_left: left } : {}) })) } : {}),
     ...(bankWalls.length ? { bank_walls: bankWalls.map((wall) => wall.report) } : {}),

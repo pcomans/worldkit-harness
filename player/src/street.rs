@@ -136,6 +136,7 @@ fn made_of(name: &str) -> Option<(u32, [f32; 4], u32)> {
         "area_court" => (0, [0.046, 0.063, 0.040, 0.88], 0),
         "area_rubber" => (0, [0.112, 0.037, 0.026, 0.94], 0),
         "area_yard" => (0, [0.088, 0.086, 0.081, 0.90], 0),
+        LINED => (1, [0.150, 0.136, 0.115, 0.92], 13),
         "area_bare" => (3, [0.165, 0.128, 0.088, 0.95], 12),
         // Raked or rolled: no clods or stones.
         "area_earth" => (1, [0.118, 0.096, 0.070, 0.95], 4),
@@ -146,6 +147,8 @@ fn made_of(name: &str) -> Option<(u32, [f32; 4], u32)> {
 
 /// The wall that the build hangs from the edge of the surveyed land down into the sea.
 pub const SHORE: &str = "skirt";
+/// A slope lined with concrete.
+pub const LINED: &str = "area_concrete";
 /// The broken faces of tall steep banks.
 pub const INFERRED_CLIFF: &str = "inferred_cliff";
 
@@ -163,7 +166,7 @@ pub fn cover(name: &str) -> Option<Cover> {
         "area_scrub" => Cover::Scrub,
         "area_wetland" => Cover::Marsh,
         "area_grassland" => Cover::Meadow,
-        "area_turf" | "area_court" | "area_rubber" => Cover::Kept,
+        "area_turf" | "area_court" | "area_rubber" | LINED => Cover::Kept,
         "area_sand" | "area_earth" | "area_rock" => Cover::Soil,
         "area_bare" => Cover::Bare,
         "terrain" | MARKED_TERRAIN | SHORE | INFERRED_CLIFF => Cover::Unknown,
