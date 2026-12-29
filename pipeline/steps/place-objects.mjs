@@ -63,8 +63,8 @@ export async function placeObjects({
   const isHydrant = (f) => objectKind(f.tags)?.kind === "fire_hydrant";
   const hydrants = hydrantPoints(features.filter((f) => f.point && isHydrant(f)), tree ? readHydrants(tree, place.id) : null, projection, (p) => objectWorld.quarterAt(p) != null && pointInMultiPolygon(p, clip));
   const judged = judgeObjects([...features.filter((f) => f.point && f.tags.natural !== "tree" && !isHydrant(f)).map((f) => ({ id: f.source_key, at: f.point, tags: f.tags })), ...trees.points, ...hydrants.points], objectWorld);
-  // The woods' trees, which no source places (docs/CHUNK_FORMAT.md, Planted trees).
-  const planted = judgeObjects(plantWoods({
+  // The woods' trees, which no source places (docs/CHUNK_FORMAT.md, Planted trees): none in a block of open sea.
+  const planted = judgeObjects(!clip.length ? [] : plantWoods({
     areas, within: bounds(clip), inBuild: (p) => objectWorld.quarterAt(p) != null && pointInMultiPolygon(p, clip),
     buildings: objectWorld.buildings,
     taken: [...objectWorld.pieces, ...objectWorld.openings, ...objectWorld.decks, ...stairs.map((s) => ({ shape: [s.footprint] })), ...drawnRoads.flatMap((r) => r.parts.map((shape) => ({ shape })))],
