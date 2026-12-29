@@ -2,13 +2,17 @@
 //! Ordinary structures release unused levels. The four shared facade files
 //! stay resident once requested, including when a tile leaves the view.
 use crate::{
-    facade::{Draw, Facade, Kit, Portal, Prepared},
+    facade::{Draw, Facade, Kit, Portal, Prepared, occlusion::Walls},
     stream::RETRY_S,
 };
 use bevy::{
     asset::RenderAssetUsages,
-    camera::primitives::Frustum,
+    camera::{
+        primitives::{Aabb, Frustum},
+        visibility::{NoFrustumCulling, VisibleEntities},
+    },
     gltf::{Gltf, GltfLoaderSettings, GltfMesh},
+    mesh::skinning::SkinnedMesh,
     prelude::*,
 };
 use serde::Deserialize;
@@ -329,9 +333,106 @@ pub fn select(
     Ok(())
 }
 
+/// Cull only the camera list, after the normal frustum checks. Preserve
+/// the visibility and residency of the meshes and all light views.
+pub fn occlude(
+    mut views: Query<(&mut VisibleEntities, &GlobalTransform, &Projection, &Camera), With<Camera3d>>,
+    owners: Query<(&Instance, &GlobalTransform, &InheritedVisibility)>,
+    meshes: Query<(&Aabb, &GlobalTransform), (Without<NoFrustumCulling>, Without<SkinnedMesh>)>,
+) {
+    for (mut view, camera, projection, lens) in &mut views {
+        let Projection::Perspective(projection) = projection else {
+            continue;
+        };
+        if !lens.is_active {
+            continue;
+        }
+        let Some(list) = view.entities.get_mut(&std::any::TypeId::of::<Mesh3d>()) else {
+            continue;
+        };
+        if list.is_empty() {
+            continue;
+        }
+        let mut walls = Walls::new(camera, projection.near);
+        for (inst, at, visibility) in &owners {
+            if visibility.get()
+                && let (Some((level, _)), Some(f)) = (inst.shown, inst.facade.as_ref())
+                && inst.distance(at, camera.translation()) < 145.
+            {
+                walls.add(f, level, at);
+            }
+        }
+        if !walls.index() {
+            continue;
+        }
+        list.retain(|&id| !meshes.get(id).is_ok_and(|(bounds, at)| walls.hidden(bounds, at)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_solid_wall_hides_only_whole_meshes_from_the_camera_behind_it() {
+        use bevy::ecs::system::RunSystemOnce;
+        use std::any::TypeId;
+        let mut world = World::new();
+        let f: Facade = serde_json::from_value(crate::facade::tests::sample()).unwrap();
+        let mut inst = Instance::new(&[(35., "near".into())], f.bounds(), 1.).with_facade(Some(f));
+        let kit = world.spawn(InheritedVisibility::VISIBLE).id();
+        inst.shown = Some((0, kit));
+        let building = world
+            .spawn((inst, GlobalTransform::IDENTITY, InheritedVisibility::VISIBLE))
+            .id();
+        let part = |w: &mut World, x, y, z, half: f32| {
+            w.spawn((
+                GlobalTransform::from_xyz(x, y, z),
+                Aabb::from_min_max(Vec3::splat(-half), Vec3::splat(half)),
+            ))
+            .id()
+        };
+        let room = part(&mut world, 0., 2., -3., 0.8);
+        let behind = part(&mut world, 0., 2., -20., 0.9);
+        let across = part(&mut world, 0., 2., -12., 0.2);
+        let roof = part(&mut world, 0., 16., -20., 1.);
+        let edge = part(&mut world, 7.3, 2., -20., 1.);
+        let forced = part(&mut world, 0., 2., -18., 0.5);
+        world.entity_mut(forced).insert(NoFrustumCulling);
+        let kind = TypeId::of::<Mesh3d>();
+        let list = vec![room, behind, across, roof, edge, forced];
+        let from = |world: &mut World, z| {
+            let mut draws = VisibleEntities::default();
+            draws.entities.insert(kind, list.clone());
+            world
+                .spawn((
+                    Camera3d::default(),
+                    Projection::default(),
+                    GlobalTransform::from_xyz(0., 2., z),
+                    draws,
+                ))
+                .id()
+        };
+        let street = from(&mut world, 5.);
+        let other = from(&mut world, -14.);
+        world.run_system_once(occlude).unwrap();
+        let names = |w: &World, id| w.get::<VisibleEntities>(id).unwrap().get(kind).to_vec();
+        assert_eq!(names(&world, other), list);
+        assert_eq!(names(&world, street), vec![room, across, roof, edge, forced]);
+        // A hidden tile, or one whose kit hasn't arrived, must not
+        // obscure the replacement. Do not change the scene's visibility.
+        for pending in [true, false] {
+            *world.get_mut::<InheritedVisibility>(building).unwrap() = if pending {
+                InheritedVisibility::VISIBLE
+            } else {
+                InheritedVisibility::HIDDEN
+            };
+            world.get_mut::<Instance>(building).unwrap().shown = (!pending).then_some((0, kit));
+            let eye = from(&mut world, 5.);
+            world.run_system_once(occlude).unwrap();
+            assert_eq!(names(&world, eye), list);
+        }
+    }
 
     #[test]
     fn a_wall_waits_for_its_scaled_mesh_on_touch() {

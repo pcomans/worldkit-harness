@@ -184,6 +184,7 @@ fn main() -> AppExit {
             .after(VisibilitySystems::UpdateFrusta)
             .before(VisibilitySystems::VisibilityPropagate),
     )
+    .add_systems(PostUpdate, structures::occlude.after(VisibilitySystems::CheckVisibility))
     .add_systems(PostUpdate, props::bound.before(VisibilitySystems::CalculateBounds));
     if options.film.is_some() {
         #[cfg(not(target_arch = "wasm32"))]

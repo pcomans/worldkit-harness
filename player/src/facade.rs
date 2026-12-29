@@ -2,6 +2,7 @@
 //! stores a footprint in local (X, depth), starting along a street wall.
 //! Depth is -Z in Bevy. Distances along each wall follow the perimeter.
 mod layout;
+pub(crate) mod occlusion;
 mod shell;
 
 use bevy::{
