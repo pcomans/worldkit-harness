@@ -1,16 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
-async function pool(name) {
+async function pool(name, from = new URL("./workers.js", import.meta.url)) {
   const hands = [], sent = [];
-  globalThis.document = { baseURI: "https://example.invalid/" };
   globalThis.Worker = class {
-    constructor() { hands.push(this); }
+    constructor(address) { this.address = address; hands.push(this); }
     postMessage(data) { if (data.job) sent.push(this); }
     terminate() { clearTimeout(this.rest); }
     answer(data = {}) { this.onmessage({ data }); }
   };
-  const { away, release } = await import("./workers.js?" + name);
+  const { away, release } = await import(from + "?" + name);
   function tile(mib, job = "tile", first = false) {
     const key = {};
     const result = away({}, job, new Uint8Array(mib * (1 << 20)), true, key, first);
@@ -102,4 +105,17 @@ test("two mid-sized tiles can exceed the budget together", async () => {
   await b.result;
   b.drop();
   hands.forEach(h => h.terminate());
+});
+
+test("a worker is of the same build as the program that hires it", async () => {
+  const build = realpathSync(mkdtempSync(join(tmpdir(), "program-")));
+  const web = join(build, "snippets/player-1/web");
+  mkdirSync(web, { recursive: true });
+  writeFileSync(join(build, "package.json"), '{"type":"module"}');
+  copyFileSync(new URL("./workers.js", import.meta.url), join(web, "workers.js"));
+  const { hands, tile } = await pool("build", pathToFileURL(join(web, "workers.js")));
+  tile(1).drop();
+  assert.equal(hands[0].address.href, pathToFileURL(join(build, "worker.js")).href);
+  hands.forEach(h => h.terminate());
+  rmSync(build, { recursive: true });
 });

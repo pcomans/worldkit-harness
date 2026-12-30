@@ -485,5 +485,5 @@ beside the new one.
   it was nearly tested as the new one. Check the time of the file, or its hash.
 - **The published files are another build.** Crates taken from Git put this
   machine's paths into the program until [build.sh](../player/web/build.sh)
-  renamed those too. Before publishing: `strings player_bg.wasm | grep -c
+  renamed those too. Before publishing: `strings program-*/player_bg.wasm | grep -c
   /Users/` must say 0.

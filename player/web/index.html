@@ -4,9 +4,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>WorldKit</title>
 <script>
-  // The page's files lie beside it, also when its address is a folder's without the last slash.
+  // The folders lie beside the page, also when its address is a folder's without the last slash. Each is
+  // named by what is in it (build.sh), so a browser may keep its files without asking again.
+  const here = location.origin + location.pathname.replace(/\/[^/.]+$/, "$&/");
+  const program = new URL("@PROGRAM@/", here);
+  // Bevy looks for assets/ from the base.
   const base = document.createElement("base");
-  base.href = location.origin + location.pathname.replace(/\/[^/.]+$/, "$&/");
+  base.href = new URL("@FILES@/", here);
   document.head.append(base);
 </script>
 <style>
@@ -58,11 +62,11 @@
   const cover = document.getElementById("opening");
   const said = cover.querySelector("p"), hint = cover.querySelector(".keys"), bar = cover.querySelector(".bar");
   // The preload scanner sees src before the base above can take effect on a slashless page.
-  cover.querySelector(".wordmark").src = new URL("wordmark.png", document.baseURI);
+  cover.querySelector(".wordmark").src = new URL("wordmark.png", program);
   const picture = cover.querySelector(".picture");
   // The picture shows the world the player was built for. A different world gets just the wordmark.
   if (new URLSearchParams(location.search).has("world")) picture.remove();
-  else picture.src = new URL("opening.jpg", document.baseURI);
+  else picture.src = new URL("opening.jpg", program);
   // A click on the link leaves the keys with the world.
   document.getElementById("site").addEventListener("mousedown", (e) => e.preventDefault());
   // The game takes no keys it cannot be seen to obey, nor opens its menu out of sight.
@@ -216,8 +220,7 @@
     stop("This device's graphics cannot show the world's textures. A current computer can.");
   } else {
     try {
-      // By its full address: Safari looks for "./player.js" beside the page's own address, not the base.
-      const { default: start } = await import(new URL("player.js", document.baseURI));
+      const { default: start } = await import(new URL("player.js", program));
       await start();
     } catch (e) {
       // winit leaves its entry point by throwing this; it is not a failure.

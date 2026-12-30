@@ -1,4 +1,4 @@
-// New tree kinds, landmark models and shop goods in a finished world (pipeline/update-world.mjs).
+// New tree kinds, landmark models, shop goods and street paint in a finished world (pipeline/update-world.mjs).
 //
 // Where a tree stands and how it is turned come from the place's list and its
 // id, not from its kind: so a tree in a tile is found again in the list by its
@@ -15,6 +15,9 @@
 // can stand higher or have another model. Nothing else in a tile is touched.
 // One that only a build can place waits for it: it stays as it stands, and the
 // record says of which commits that is (updated.waiting), for the next update.
+//
+// The streets' paint and the objects along them are a layer the player lays on
+// the ground, in no tile: they are those of the pin now.
 
 import { execFileSync } from "node:child_process";
 import { constants, cpSync, existsSync, globSync, mkdirSync, mkdtempDisposableSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -52,7 +55,7 @@ import { round3 } from "./util.mjs";
 import { readTrees, scanTree } from "./world-tree.mjs";
 
 const TREE = KIND_INDEX.get("tree");
-const MODELS = ["trees", "models/structures"]; // the folders of the pin that are taken over whole
+const TAKEN = ["trees", "models/structures", "streets"]; // the folders of the pin that are taken over whole
 const NEAR_M = 50; // what of the map is read around a building
 const stacked = (t) => t.flags.includes("stacked");
 const modelOf = (buildingFile) => JSON.parse(buildingFile).model;
@@ -285,15 +288,15 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
 
   mkdirSync(out, { recursive: true });
   const pin = json(join(root, "assets.lock.json"));
-  const isModel = (name) => MODELS.some((folder) => name.startsWith(`${folder}/`));
-  for (const [name, sha] of Object.entries(shipped(pin))) if (!isModel(name) && release.files.assets[name] !== sha) left.add(`assets/${name}`);
-  for (const name of ["tiles", "assets", "world.json"]) cpSync(join(from, name), join(out, name), { recursive: true, mode: constants.COPYFILE_FICLONE, filter: (path) => !MODELS.some((folder) => path === join(from, "assets", folder)) });
+  const isTaken = (name) => TAKEN.some((folder) => name.startsWith(`${folder}/`));
+  for (const [name, sha] of Object.entries(shipped(pin))) if (!isTaken(name) && release.files.assets[name] !== sha) left.add(`assets/${name}`);
+  for (const name of ["tiles", "assets", "world.json"]) cpSync(join(from, name), join(out, name), { recursive: true, mode: constants.COPYFILE_FICLONE, filter: (path) => !TAKEN.some((folder) => path === join(from, "assets", folder)) });
   let solids; // the street objects' shapes of now: only to say which differ
   {
     using work = mkdtempDisposableSync(join(out, ".assets-"));
-    stageAssets(repo, join(work.path, "pinned"), pin, (name) => isModel(name) || name.startsWith("models/street-objects/"));
+    stageAssets(repo, join(work.path, "pinned"), pin, (name) => isTaken(name) || name.startsWith("models/street-objects/"));
     solids = readSolids(join(work.path, "pinned"));
-    for (const folder of MODELS.filter((name) => existsSync(join(work.path, "pinned", name)))) {
+    for (const folder of TAKEN.filter((name) => existsSync(join(work.path, "pinned", name)))) {
       mkdirSync(dirname(join(out, "assets", folder)), { recursive: true });
       renameSync(join(work.path, "pinned", folder), join(out, "assets", folder));
     }
@@ -376,7 +379,7 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
       changed.add(name);
     }
   }
-  const assets = { ...Object.fromEntries(Object.entries(release.files.assets).filter(([name]) => !isModel(name))), ...Object.fromEntries(MODELS.filter((folder) => existsSync(join(out, "assets", folder))).flatMap((folder) => Object.entries(inventory(join(out, "assets", folder))).map(([name, sha]) => [`${folder}/${name}`, sha]))) };
+  const assets = { ...Object.fromEntries(Object.entries(release.files.assets).filter(([name]) => !isTaken(name))), ...Object.fromEntries(TAKEN.filter((folder) => existsSync(join(out, "assets", folder))).flatMap((folder) => Object.entries(inventory(join(out, "assets", folder))).map(([name, sha]) => [`${folder}/${name}`, sha]))) };
   const updated = { ...record, updated: { harness, world, assets: pin.commit, ...(waiting.length && { waiting: Object.fromEntries(waiting.map(({ folder }) => [folder, drawnAt(folder)])) }) }, release: { ...release, files: { assets, tiles } } };
   writeFileSync(join(out, "complete.json"), JSON.stringify({ key: joinedKey(updated), ...updated }, null, 1));
   const kinds = [...counts].map(([step, n]) => [...JSON.parse(step), n]).sort((a, b) => b[2] - a[2]);

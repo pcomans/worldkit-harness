@@ -9,7 +9,8 @@ Street files live in
 - **What is drawn from one place's map:** the painted tiles, `index.json`,
   `objects.json` and `rocks.json`. The world that pins them stages them in its
   build's `assets/streets`, publishes them and streams them, so painting
-  another area is a world update and not a new app.
+  another area is a world update and not a new app. A finished world gets new
+  paint from [update-world.mjs](../../pipeline/update-world.mjs), without a build.
 
 To change a file, commit it there and write the pin again, in the world's
 repository for a place's streets.

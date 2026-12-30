@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -229,8 +229,17 @@ writeObjectsPlace(STREET, { ways: [...WAYS, { id: 14, points: [[-60, 12], [88, 1
 }
 writeFileSync(join(SELECTION, "frame.json"), JSON.stringify({ format: "world-harness/world-frame", version: 1, place: "objects-test", origin: ORIGIN, note: "made up" }));
 
-test("a finished world is given new tree kinds, sizes and models: file for file the world built with them", { timeout: 900_000 }, async () => {
+/** The streets painted from the place's map: `tiles` of them, all of paint `coat`. */
+function paintStreets(tiles, coat) {
+  const dir = join(ASSETS, "streets");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir);
+  for (const name of [...tiles.map((tile) => `${tile}.webp`), "index.json", "objects.json"]) writeFileSync(join(dir, name), JSON.stringify([coat, tiles]));
+}
+
+test("a finished world is given new tree kinds, sizes, models and street paint: file for file the world built with them", { timeout: 900_000 }, async () => {
   writeModels(2);
+  paintStreets(["18_1_1", "18_1_2"], "white");
   writeLandmarks(["old-tower"]);
   writeList(BEFORE);
   writeBuilding(33, ring(92, 14, 99, 40), 8, "old-tower");
@@ -247,6 +256,7 @@ test("a finished world is given new tree kinds, sizes and models: file for file 
   const pinned = git(ASSETS, "rev-parse", "HEAD");
   git(PLACES, "worktree", "add", "-q", "--detach", THEN);
   writeModels(3);
+  paintStreets(["18_1_2", "18_1_3"], "yellow");
   const models = ["old-tower", "made-up-hall", "made-up-tower"];
   writeLandmarks(models);
   writeList(NOW);

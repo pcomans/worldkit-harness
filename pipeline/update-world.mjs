@@ -1,4 +1,4 @@
-// [Build the world] Gives a finished world the trees, landmark models and shop goods of now, without building it again.
+// [Build the world] Gives a finished world the trees, landmark models, shop goods and street paint of now, without building it again.
 //
 //   WK_WORLD_ROOT=<places checkout> node pipeline/update-world.mjs <finished world> <output-dir>
 //
@@ -10,18 +10,19 @@
 // with every building that has got a landmark's model since drawn by it, and
 // every landmark whose building file changed as the file says now. Storefronts
 // stay where they are, with the goods and finish this checkout's rules give
-// them now (lib/shops-of-now.mjs). No ground is made or read: a building's
+// them now (lib/shops-of-now.mjs). The painted streets and the signs, signals and
+// cars along them are the pin's (assets/streets/). No ground is made or read: a building's
 // design never changes the land. The files are the same but for library.json,
 // the trees' entries in the finest two levels of tiles, the storefronts' in
 // all, the one tile of each level such a building is in (lib/update-world.mjs),
-// assets/trees/ and assets/models/structures/.
+// assets/trees/, assets/models/structures/ and assets/streets/.
 // tools/world-release.mjs publishes it as it does the first.
 // A building whose new model only a build can place, with a passage through it or
 // other surfaces, stays as it stands and is named: a later update or build brings it.
 // What else only a build can answer is refused: a tree that came, went or moved,
 // a landmark that is a plain building again. New structures (assets/models/structures/)
-// may be in the library before a build places them. Benches, hydrants and the other street
-// objects stay as the world has them, whatever their models are now.
+// may be in the library before a build places them. Benches, hydrants and the other objects
+// the build places stay as the world has them, whatever their models are now.
 // Whatever else changed in WK_WORLD_ROOT since the world was built, another
 // building's look say, is not in the output: it is named at the end.
 

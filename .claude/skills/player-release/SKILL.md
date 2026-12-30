@@ -64,6 +64,12 @@ Phone profiling is optional. If a permission is missing, say which box stays ope
   file of the one that is live at that moment and change only the player's.
 - `/play` needs the header `Cross-Origin-Opener-Policy: same-origin`. Without it
   an iPhone can count two pages' memory as one.
+- The browser player's folders are named by what is in them, and the site's settings let
+  browsers keep them for a year: `/play/(program|files)-(.*)` needs the header
+  `Cache-Control: public, max-age=31536000, immutable`, and the settings' rule for
+  everything else must leave them out. Never change a file inside
+  such a folder. Leave the folders of the release before in place, for pages that are
+  still open, and remove older ones.
 - Check a preview deployment first. Uploading a file through a raw API call has
   corrupted the program before; a preview deployment of the same files did not.
 - Going back is an older deployment of the site. Check that it opens the world

@@ -105,6 +105,10 @@ process of the page before it. If that was the player too, its memory may still 
 together can pass the limit. What else is different there, and how to find faults on a phone, is in
 [SAFARI.md](../docs/SAFARI.md).
 
+The build is a page and two folders, `program-<digest>` and `files-<digest>`, each named by what is in it.
+Serve the folders with `Cache-Control: public, max-age=31536000, immutable`: a second visit then asks only
+for the page, and a new worker for nothing. The page itself must be asked for anew every time.
+
 ## Debug
 
 Esc, then Debug, shows what helps to find faults in the world. In the browser,

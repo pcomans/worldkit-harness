@@ -52,7 +52,8 @@ function finish(task, data) {
 }
 
 function hire(program) {
-  const hand = new Worker(new URL("worker.js", document.baseURI), { type: "module" });
+  // This file lies in snippets/<crate>/web/ of the program's folder. The worker must be of the same build.
+  const hand = new Worker(new URL("../../../worker.js", import.meta.url), { type: "module" });
   hired++;
   hand.onmessage = ({ data }) => {
     if (hand.task) finish(hand.task, data);
