@@ -59,7 +59,7 @@ export function planStructures({ site, world, layers, terrain }) {
   } = layers;
   const { nearSurface, graded } = terrain;
   const viewOf = viewIn(projection);
-  const materialOf = (key) => (key === "terrain" ? "terrain" : key.startsWith("sea") ? "water" : key === "skirt" ? "skirt" : key === "earth" ? "area_bare" : key.startsWith("road:") ? `road_${key.slice(5)}` : areas.find((entry) => `area:${entry.feature.source_key}` === key).material);
+  const materialOf = (key) => (key === "terrain" ? "terrain" : key.startsWith("sea") ? "water" : key === "skirt" ? "skirt" : key.startsWith("road:") ? `road_${key.slice(5)}` : areas.find((entry) => `area:${entry.feature.source_key}` === key).material);
   const nearGridM = nearSurface.gridM ?? place.terrain_grid_m;
   const groundHeight = surveyHeightOf(nearSurface, nearGridM);
   // The decks (docs/DECKS.md): each structure way drawn as its own plain

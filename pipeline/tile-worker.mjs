@@ -5,7 +5,7 @@
 import { format } from "node:util";
 import { parentPort, receiveMessageOnPort } from "node:worker_threads";
 import { brotliCompressSync } from "node:zlib";
-import { nodeEchoes, nodeHits, openBoxes, openCloud } from "./lib/ground-hits.mjs";
+import { nodeHits, openCloud } from "./lib/ground-hits.mjs";
 import { openGate, readStretch } from "./lib/grade-gate-areas.mjs";
 import { meshPlanned, traceBorders } from "./lib/slice.mjs";
 import { cachedMesher, savedBand } from "./lib/mesh-window.mjs";
@@ -38,8 +38,6 @@ function ask(question) {
 const tasks = {
   // The ground hits of one node of the survey's point cloud.
   readGround: ({ cloud, path, finer }) => nodeHits(sharedValue(cloud, openCloud), path, finer),
-  // Every echo of one node over mapped rock.
-  readEchoes: ({ cloud, path }) => nodeEchoes(sharedValue(cloud, openBoxes), path),
   // A band of the ground partition's rows.
   cutBand: ({ job, place }) => savedBand(place, job),
   // The borders of some quarters.

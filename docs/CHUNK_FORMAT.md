@@ -72,7 +72,7 @@ A closed list; the consumer maps each to a material.
 | 18 | `area_rock` | `natural=bare_rock\|scree`, `man_made=breakwater\|groyne`. |
 | 19 | `area_wetland` | Other `natural=wetland`: mud, with rough grass in patches. |
 | 20 | `area_yard` | Land in use, taken to be paved: `landuse=industrial\|retail\|commercial\|garages\|depot\|port`, `amenity=school`, `man_made=reservoir_covered`, and water with `covered=yes`: what is seen is its cover. The paving is inferred. |
-| 21 | `area_bare` | Land laid open, taken to be earth and gravel: `landuse=construction\|brownfield\|landfill\|railway\|quarry`, and the flats between knobs of mapped rock (docs/GRADING.md, Mapped rock). The earth is inferred. |
+| 21 | `area_bare` | Land laid open, taken to be earth and gravel: `landuse=construction\|brownfield\|landfill\|railway\|quarry`. The earth is inferred. |
 | 22 | `area_earth` | Play surfaces of earth, clay, gravel or bark, and `wetland=tidalflat`. |
 | 23 | `area_concrete` | A steep face that the survey measured as smooth as concrete ([A lined slope](MAPPED_WALLS.md#a-lined-slope)). The concrete is inferred. |
 

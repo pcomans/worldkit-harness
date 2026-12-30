@@ -2,7 +2,6 @@ import { buildTerrain } from "../lib/mesh-window.mjs";
 import { blendAprons } from "./plan-entrances.mjs";
 import { seatCrossings } from "./road-edges.mjs";
 import { acceptGround } from "../walls/ground.mjs";
-import { meshRock } from "../lib/rock-mesh.mjs";
 import { farBarrier } from "../lib/far-levels.mjs";
 import { tileId, tilesUnder } from "../lib/quad-grid.mjs";
 import { LEVELS, levelTolerances, quarterBarriers } from "../lib/slice.mjs";
@@ -76,7 +75,6 @@ export async function meshNear({
   starts,
   layers: { areas },
   terrain: { sea, nearSurface, tolerances, graded },
-  rock,
   plans: { tubeOpenings, entrances, footUnderpasses: { underpasses } },
   walls: { barrierLines },
   decks: { quarterDecks, drawnRoads, cornerParts },
@@ -131,7 +129,6 @@ export async function meshNear({
       // A wall fit changes the partition and the shipped triangles. In
       // that case check them once, after the last terrain edit.
       blendAprons(mesh, aprons);
-      if (rock) meshRock(mesh, rock, { level: 0, keepOff: unit.keepOff });
       if (!fitting) acceptGround(checks[0], mesh, graded);
       openGround(mesh);
       // The basic massing, for the wall fit (a roof over a deck); the land
@@ -157,7 +154,6 @@ export async function meshNear({
       worst[level] = Math.max(worst[level], built.worst);
       judgeBound(built);
       blendAprons(mesh, aprons);
-      if (rock) meshRock(mesh, rock, { level, keepOff: keepOffOf(t.L, t.x, t.y) });
       if (!fitting) checks[level].add({ ...mesh, name: `${id} l${level}` });
       openGround(mesh);
       mesh.buildings = [];

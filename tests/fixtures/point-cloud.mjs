@@ -136,21 +136,19 @@ export function writeEpt(dir, points, { wkt = WEB_MERCATOR } = {}) {
     { name: "Classification", type: "unsigned", size: 1 },
     { name: "ClassFlags", type: "unsigned", size: 1 },
     { name: "GpsTime", type: "float", size: 8 },
-    { name: "NumberOfReturns", type: "unsigned", size: 1 },
   ];
   writeFileSync(join(dir, "ept.json"), JSON.stringify({ bounds, boundsConforming: bounds, dataType: "binary", hierarchyType: "json", points: points.length, schema, span: 128, srs: { authority: "EPSG", horizontal: "3857", wkt }, version: "1.0.0" }, null, 1));
   const half = Math.ceil(points.length / 2);
   for (const [key, part] of [["0-0-0-0", points.slice(0, half)], ["1-0-0-0", points.slice(half)]]) {
-    const b = Buffer.alloc(part.length * 25);
+    const b = Buffer.alloc(part.length * 24);
     part.forEach((p, k) => {
-      const at = k * 25;
+      const at = k * 24;
       b.writeInt32LE(Math.round((p.x - centre[0]) / 0.01), at);
       b.writeInt32LE(Math.round((p.y - centre[1]) / 0.01), at + 4);
       b.writeInt32LE(Math.round((p.z - centre[2]) / 0.01), at + 8);
       b.writeUInt8(p.cls, at + 14);
       b.writeUInt8(p.withheld ? 4 : 0, at + 15);
       b.writeDoubleLE(p.gps, at + 16);
-      b.writeUInt8(p.returns ?? 1, at + 24);
     });
     writeFileSync(join(dir, "ept-data", `${key}.bin`), b);
   }

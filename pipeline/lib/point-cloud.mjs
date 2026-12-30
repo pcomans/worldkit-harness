@@ -113,8 +113,8 @@ export function lasHeader(buffer, label = "a LAS file") {
 const GPS_AT = [null, 20, null, 20, 20, 20, 22, 22, 22, 22, 22];
 
 /**
- * The fields of one point record: { x, y, z (scaled), cls, withheld, returns
- * (how many echoes its pulse gave), gps (or null) }, into `out` (reused).
+ * The fields of one point record: { x, y, z (scaled), cls, withheld, gps
+ * (or null) }, into `out` (reused).
  */
 function readRecord(dv, at, h, out) {
   out.x = dv.getInt32(at, true) * h.scale[0] + h.offset[0];
@@ -123,12 +123,10 @@ function readRecord(dv, at, h, out) {
   if (h.format >= 6) {
     out.withheld = (dv.getUint8(at + 15) & 4) !== 0;
     out.cls = dv.getUint8(at + 16);
-    out.returns = dv.getUint8(at + 14) >> 4;
   } else {
     const c = dv.getUint8(at + 15);
     out.withheld = (c & 128) !== 0;
     out.cls = c & 31;
-    out.returns = (dv.getUint8(at + 14) >> 3) & 7;
   }
   out.gps = GPS_AT[h.format] == null ? null : dv.getFloat64(at + GPS_AT[h.format], true);
   return out;
@@ -136,7 +134,7 @@ function readRecord(dv, at, h, out) {
 
 /**
  * Every point of a LAS or LAZ file, to visit(point) ({ x, y, z, cls,
- * withheld, returns, gps }, in the file's own coordinates; the object is reused),
+ * withheld, gps }, in the file's own coordinates; the object is reused),
  * visit made by visitorOf(header) once the header is read. Returns the
  * header.
  */
@@ -221,7 +219,6 @@ export function readEptBinary(path, ept, visit) {
     point.z = scaled(dims.Z, at);
     point.cls = get(dims.Classification, at);
     point.withheld = dims.Withheld ? get(dims.Withheld, at) !== 0 : dims.ClassFlags ? (get(dims.ClassFlags, at) & 4) !== 0 : false;
-    point.returns = dims.NumberOfReturns ? get(dims.NumberOfReturns, at) : null;
     point.gps = dims.GpsTime ? get(dims.GpsTime, at) : null;
     visit(point);
   }
