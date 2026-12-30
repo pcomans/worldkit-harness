@@ -17,6 +17,9 @@
 //   enclosed by data; with { seaSurvey: "cell" } no data at all under E:
 //   every pixel centred inside it, so every survey vertex of E (on its
 //   lines too) reads none and every vertex outside it reads data.
+// - "reach": as "beside", the outline reaching over open water the survey
+//   does not cover (see the layout). { hole: [x, y, r] } makes one more,
+//   { rock: [x, y, r] } ground 2 m above the water.
 // - "cliff": as "beside", but the land stands 4 m high (5 m above the
 //   water) up to the line between SW and E, the outline 0.8 m short of it.
 // - "wharf": as "cliff", the outline on the line itself, and a pier across
@@ -164,6 +167,17 @@ const LAYOUTS = {
     rasterOrigin: ORIGIN,
     street: [[40, 120], [140, 120]],
   },
+  // Land as "beside", the outline reaching over the water to x 700, past E
+  // and across the next cell; the survey ends at x 280, 67 m off the coast.
+  reach: {
+    outline: [[15, 15], [700, 15], [700, 260], [15, 260]],
+    area: [[-1, -1], [860, -1], [860, 310], [-1, 310]],
+    coast: [COAST_SW],
+    ground: (e) => (e < LINE_X ? shore(e) : e < 280 ? -2 : NO_DATA),
+    extent: { halfEastM: 900, halfNorthM: 300, pixelM: 2 },
+    rasterOrigin: ORIGIN,
+    street: [[40, 120], [140, 120]],
+  },
   cliff: {
     outline: [[15, 15], [LINE_X - 0.8, 15], [LINE_X - 0.8, 260], [15, 260]],
     area: [[205, -1], [475, -1], [475, 310], [205, 310]],
@@ -271,7 +285,7 @@ const json = (value) => `${JSON.stringify(value, null, 1)}\n`;
 // relations ({ id, members: [[type, ref, role]], tags }) for the map, the
 // coastline ways (plan lines; the layout's when not given), and the
 // extract's record. `extent`: the raster's extent (the layout's when not given).
-export function writeSeaPlace(dir, { layout = "beside", fields = {}, ways = [], nodes = [], relations = [], coast = null, seaSurvey = "hill", record = "fetch", extent = null } = {}) {
+export function writeSeaPlace(dir, { layout = "beside", fields = {}, ways = [], nodes = [], relations = [], coast = null, seaSurvey = "hill", record = "fetch", extent = null, hole = null, rock = null } = {}) {
   const l = LAYOUTS[layout];
   mkdirSync(dir, { recursive: true });
   const place = {
@@ -296,7 +310,7 @@ export function writeSeaPlace(dir, { layout = "beside", fields = {}, ways = [], 
     none: (e, n) => e > 216 && e < 424 && n > 1 && n < 277,
     cell: (e, n) => e > LINE_X && e < CELL_E[2] && n > CELL_E[1] && n < CELL_E[3],
   };
-  const ground = (e, n) => (holes[seaSurvey](e, n) ? NO_DATA : l.ground(e, n));
+  const ground = (e, n) => (holes[seaSurvey](e, n) || (hole && Math.hypot(e - hole[0], n - hole[1]) < hole[2]) ? NO_DATA : rock && Math.hypot(e - rock[0], n - rock[1]) < rock[2] ? WATER + 2 : l.ground(e, n));
   writeTerrain(join(dir, "terrain.tif"), ground, { origin: l.rasterOrigin, extent: extent ?? l.extent });
   return join(dir, "place.json");
 }

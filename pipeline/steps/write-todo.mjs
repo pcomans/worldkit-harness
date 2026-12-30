@@ -11,7 +11,7 @@ import { buildIdentity } from "../lib/suspects.mjs";
 
 /** Write the build inventory and mark earlier suspect lists stale. */
 export function writeTodo({
-  site: { option, out, water, projection, clip, seaArea, inPlace, codes, unmappedWalls, linedSlopes, basinWater, goneBuildings },
+  site: { option, out, water, projection, clip, openWater, seaArea, inPlace, codes, unmappedWalls, linedSlopes, basinWater, goneBuildings },
   world: { tree, heights, roofShapes, decksMeasured, decksSurveyDiffers, pieces, noDataOutside },
   layers: { all, belowGround, roadTypes, buildingsOverWater, allBuildings, piersListed },
   files: { fileBuildings },
@@ -64,6 +64,10 @@ export function writeTodo({
     // With a water level: the survey vertices with no data outside the
     // outline, drawn as sea, per cell (survey-gaps.mjs). None listed, none.
     ...(noDataOutside.vertices ? { no_data_outside_outline: noDataOutside } : {}),
+    // Open water inside the outline the survey does not cover, drawn as sea
+    // (uncovered-water.mjs), what is mapped as standing in it, and the
+    // squares by it that stay land, with why.
+    ...(openWater.squares || openWater.kept.length ? { open_water_without_survey: { squares: openWater.squares, area_m2: Math.round(openWater.area_m2), standing: openWater.standing, kept: openWater.kept } } : {}),
     // With a sea area (docs/PLACE.md, sea_area): its cells off the outline,
     // sorted by what the map says each is; the refused water cells with what
     // is mapped in them, and their count by kind.

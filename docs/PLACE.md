@@ -80,7 +80,8 @@ builds it from `tests/fixtures/slice-synthetic.mjs`).
   with a skirt down to the water, where the sea cell's tiles have only the
   water at the same points: the border the two cells' tiles share would not
   match (the build's own same-level side check would refuse it,
-  docs/TILES3D_DECISIONS.md D25). Keep the outline at
+  docs/TILES3D_DECISIONS.md D25). `pipeline/check-outline.mjs` names such
+  cells before a build. Keep the outline at
   least a millimetre off the line. The build rounds the outline's vertices
   to whole millimetres in plan, as it does the cell lines, so a vertex is
   on a line or at least 1 mm off it; a

@@ -13,7 +13,9 @@
 // block's own drive, <base drive>-14-<x>-<y>: finished walls, roads and ground
 // (WK_CACHE_ROOT) and the finished steps of the build itself (the store of
 // main-build.mjs, which this runs there). Each block's drive begins as a copy
-// of the base drive, which --base fills with the tools and the pinned data.
+// of the base drive, which --base fills with the tools and the pinned data. It
+// then checks the place's outline against its survey (pipeline/check-outline.mjs):
+// give it again after an edit to the outline, before the blocks.
 //
 // --fetch runs tools/fetch_place.mjs, with the arguments after --, on a machine
 // with the base drive, for the place as it is committed in <checkout>: the data
@@ -22,7 +24,8 @@
 // <checkout>. Blocks are built with it once it is on the places' main. Copies
 // of the base drive made before lack it.
 //
-// --measure works the same way, on the data --fetch left there: it measures the
+// --measure works the same way, on the data --fetch left there: it checks the
+// outline as --base does, measures the
 // place's roofs, roof shapes and bridge decks from its point cloud, as
 // survey.json in its folder describes it, and lists its trees with the
 // arguments after -- (docs/REFINING.md, Terrain and structures). An inventory
@@ -190,10 +193,13 @@ const PROGRESS = /^(step|checkpoint): |^(BUILT|REUSED|NOT COMPLETE|GOING ON|OVER
 
 const quoted = (word) => `'${word.replaceAll("'", "'\\''")}'`;
 
+/** Asks of the whole place, in minutes, what would refuse a block long after its machine started. */
+const CHECK = (place) => `node pipeline/check-outline.mjs ${place}/place.json`;
 /** What --fetch and --measure run on the machine, in the harness's folder. */
 const FETCH = (place, given) => `node tools/fetch_place.mjs ${place}/place.json ${given}`;
 /** The three read the same points and nothing of one another's. Each links the pinned data first, and two may not at the same moment. */
 const MEASURE = (place, given) => [
+  `${CHECK(place)} || exit 1`,
   `for what in decks heights roof-shapes; do node tools/machine-lock.mjs run --name=$what --budget-min=60 -- node pipeline/derive-$what.mjs ${place}/place.json ${place}/data/point-cloud --survey=${place}/survey.json & runs="$runs $!"; sleep 1; done`,
   "for run in $runs; do wait $run || exit 1; done",
   `node pipeline/derive-trees.mjs ${place}/place.json ${given}`,
@@ -367,6 +373,12 @@ async function main() {
       if (left) box.stop(left);
       const machine = await box.machine(o.drive, 60, (name) => prepare(box, name, mains(o), o.place));
       if (!machine) throw new Error("the machine was lost: give the same command again, and it goes on");
+      try {
+        box.run(machine, "the check of the outline", `${ENV}; cd /tmp/harness; ${CHECK(`/tmp/places/${o.place}`)}`);
+      } catch (e) {
+        box.stop(machine);
+        throw e;
+      }
       // Stopping the machine is what saves the drive for the copies to come.
       box.stop(machine);
       say(`base drive ${o.drive} is ready`);

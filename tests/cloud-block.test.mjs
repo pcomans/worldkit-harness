@@ -143,6 +143,9 @@ test("measuring runs every measurement, sends the inventory and brings back file
   const bad = onMachine(ran[0], `${tool}; [ "$1" = pipeline/derive-roof-shapes.mjs ] && exit 1; sleep 3`);
   assert.equal(bad.said.at(-1), "exit 1");
   assert.ok(!existsSync(join(bad.dir, "changed.patch")));
+  // An outline the survey does not cover is refused before anything is measured.
+  const outline = onMachine(ran[0], `[ "$1" = pipeline/check-outline.mjs ] && echo "REFUSED: $2" && exit 1; ${tool}`);
+  assert.deepEqual(outline.said, [`REFUSED: ${outline.dir}/made-up/place.json`, "exit 1"]);
 });
 
 test("a fetch goes on when the command ends, and the same command follows it", async () => {

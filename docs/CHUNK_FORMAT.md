@@ -618,6 +618,17 @@ water level's fill of no-data that runs off the raster's edge (above) is
 no height either. Any no-data there refuses the build, naming every cell
 with its count of vertices and the first spot (plan metres and lon/lat).
 
+An outline may reach over open water where the survey ends. Inside the sea
+area, water by such a hole is taken out of the land first, in squares of some
+20 m, where the map's coastline says it is water and nothing else is mapped
+there (`pipeline/lib/uncovered-water.mjs`): it is then sea like the rest, and
+listed in `todo.json` `open_water_without_survey` with what stands in it. A
+square in which the survey shows ground above the water stays land. A hole on
+land, by the coast (in a square the coastline runs through, or within the margin of one)
+or where the map cannot decide is refused as above.
+`pipeline/check-outline.mjs` asks this of a whole place at once, before any
+block is built.
+
 With a water level, the ground outside the outline is drawn as sea (the
 one definition of sea: the outline's outside, and the survey under the
 water level inside it, docs/SHAPES.md). No-data there is no fault: the

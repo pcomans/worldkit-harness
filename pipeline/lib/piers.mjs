@@ -10,7 +10,8 @@ import { area, bounds, boundsOverlap, canonicalMultiPolygon, clipLine, distanceT
 import { placeClip, placeWater, surveyWater } from "./place.mjs";
 import { metresPerDegree } from "./projection.mjs";
 import { LEVELS } from "./slice.mjs";
-import { levelsOutlineShiftM, surveyGaps } from "./survey-gaps.mjs";
+import { NO_OPEN_WATER, withoutOpenWater } from "./uncovered-water.mjs";
+import { levelsOutlineShiftM, surveyGaps, surveyMarginM } from "./survey-gaps.mjs";
 import { loadPlaceTerrain } from "./terrain-raster.mjs";
 import { createTerrainSurface } from "./terrain-surface.mjs";
 import { compareSourceKeys, invariant, round3 } from "./util.mjs";
@@ -297,9 +298,11 @@ export function landOf(outline, piers) {
 
 // All derive steps use land for feature ownership. The bake uses terrainClip
 // for the survey mesh and piers.decks for the independent surfaces above it.
-export function placeLand(place, projection, features, placePath) {
-  const outline = placeClip(place, projection, { round: true, validate: true });
-  if (placeWater(place) == null) return { outline, terrainClip: outline, land: outline, piers: { decks: [], land: [], refused: [], inside_outline: [] } };
+// apart: what of the map the caller keeps out of `features`; it still says
+// where water is not open, so that all find the same land.
+export function placeLand(place, projection, features, placePath, apart = []) {
+  const drawn = placeClip(place, projection, { round: true, validate: true });
+  if (placeWater(place) == null) return { outline: drawn, terrainClip: drawn, land: drawn, piers: { decks: [], land: [], refused: [], inside_outline: [] }, openWater: NO_OPEN_WATER };
   const raster = loadPlaceTerrain(place);
   const surface = createTerrainSurface({ raster, projection, gridM: place.terrain_grid_m });
 
@@ -307,11 +310,18 @@ export function placeLand(place, projection, features, placePath) {
   invariant(typeof placePath === "string", "placeLand: the place file's path is required (the map extract's record lies beside it)");
   const read = readExtractRecord(placePath, place.osm);
   const extract = read.missing ? { missing: read.path } : read.error ? { error: read.error } : { polygons: read.polygons.map((polygon) => polygon.map((ring) => ring.map((p) => projection.toPlan(p)))) };
+  // Water the outline takes in and the survey does not cover is no land.
+  const gridM = place.terrain_grid_m;
+  const { outline, ...openWater } = seaArea && extract.polygons ? withoutOpenWater({
+    outline: drawn, seaArea, surface, gridM, reach: extract.polygons, projection, water: surveyWater(place),
+    features: [...new Set([...features, ...apart])],
+    marginM: surveyMarginM({ gridM, outlineShiftM: levelsOutlineShiftM(place.far_levels) }),
+  }) : { outline: drawn, ...NO_OPEN_WATER };
   const survey = { surface, pixelsIn: (shape) => rasterPixelsIn(raster.gridAt(...projection.toLonLat(shape[0][0][0])), projection, shape), pixelM: raster.pixelSize[1] * metresPerDegree(projection.origin.lat)[1] };
   const piers = placePiers({ features, outline, seaArea, survey, gridM: place.terrain_grid_m, water: placeWater(place), surveyWater: surveyWater(place), bandM: pierBandM(place.far_levels), projection, outlineShiftM: levelsOutlineShiftM(place.far_levels), extract });
   const land = landOf(outline, piers.land);
   const terrainClip = piers.decks.length ? difference(land, piers.decks.flatMap((deck) => deck.area)) : land;
-  return { outline, land, terrainClip, piers };
+  return { outline, land, terrainClip, piers, openWater };
 }
 
 /** The heights (null: no data) of a raster's pixels (readTerrainGrid) whose middle lies in a plan multipolygon. */
