@@ -30,8 +30,8 @@ import { completed } from "../../tools/world-release.mjs";
 import { resolveBuildingFiles } from "../steps/resolve-building-files.mjs";
 import { buildingFileSolids } from "./building-draw.mjs";
 import { treePoint } from "./derive-trees.mjs";
-import { digest, inventory, verify } from "./file-inventory.mjs";
-import { bounds, boundsOverlap, centroid, pointInMultiPolygon } from "./geometry.mjs";
+import { digest, fileDigest, inventory, verify } from "./file-inventory.mjs";
+import { bounds, boundsOverlap, centroid, orient, pointInMultiPolygon } from "./geometry.mjs";
 import { parseGlb, readTile } from "./glb-read.mjs";
 import { joinedKey } from "./join-blocks.mjs";
 import { PALETTE, readLook } from "./look-file.mjs";
@@ -39,18 +39,20 @@ import { KIND_INDEX, objectKind } from "./object-kinds.mjs";
 import { OBJECT_LIBRARY_FILE, objectLibrary, readSolids } from "./object-models.mjs";
 import { readOsmFeatures } from "./osm.mjs";
 import { openingPlan, readAsDrawn } from "./passages.mjs";
-import { loadPlace } from "./place.mjs";
+import { classify } from "./classify.mjs";
+import { groundUnder, keysInDisc } from "./slice.mjs";
+import { loadPlace, placeClip } from "./place.mjs";
 import { squareTree } from "./planted-trees.mjs";
 import { createProjection } from "./projection.mjs";
 import { shopsOfNow } from "./shops-of-now.mjs";
-import { T_LEVELS, contentUri, createPlanLattice, gridX, tileId } from "./quad-grid.mjs";
+import { T_LEVELS, contentUri, createPlanLattice, gridX, tileSizeM, tileId } from "./quad-grid.mjs";
 import { replaceBuilding } from "./replace-building.mjs";
 import { FLAGS, drawnAs, headingUnits, objectLooks } from "./street-objects.mjs";
 import { facadeInventory } from "./facade-inventory.mjs";
-import { FACADE, LANDMARK, STRUCTURE, isLandmark, landmarkObject, readStructures, retainForLand } from "./structure-models.mjs";
+import { FACADE, LANDMARK, STRUCTURE, isLandmark, landmarkObject, placeStructures, readStructures, retainForLand } from "./structure-models.mjs";
 import { readSwatchLibrary, tileMaterials } from "./swatch-library.mjs";
 import { MATERIALS } from "./tile-meshes.mjs";
-import { FORMAT_VERSION, tileLinesMm } from "./tiles3d-write.mjs";
+import { FORMAT_VERSION, sideFractions, tileLinesMm } from "./tiles3d-write.mjs";
 import { round3 } from "./util.mjs";
 import { readTrees, scanTree } from "./world-tree.mjs";
 
@@ -103,13 +105,18 @@ export function treeFinder(entries, projection, looks, worn) {
 }
 
 /** A tile's GLB with its trees as `find` (treeFinder) gives them and its
- * storefronts as `refit` does: the same bytes but for those entries. */
-export function updateTile(bytes, tile, find, refit) {
+ * storefronts as `refit` does, plus any newly seated structures. */
+export function updateTile(bytes, tile, find, refit, additions = []) {
   const { json } = parseGlb(bytes);
-  if (!json.asset.extras.objects?.some((o) => o.kind === TREE || o.kind === FACADE.index)) return bytes;
+  if (!additions.length && !json.asset.extras.objects?.some((o) => o.kind === TREE || o.kind === FACADE.index)) return bytes;
   const end = 20 + bytes.readUInt32LE(12);
   if (JSON.stringify(json) !== bytes.toString("utf8", 20, end).trimEnd()) throw new Error(`tile ${tileId(tile.L, tile.x, tile.y)}: its JSON is not as the build writes it`);
-  json.asset.extras.objects = json.asset.extras.objects.map((o) => (o.kind === TREE ? find(tile, o) : o.kind === FACADE.index ? { ...o, facade: refit(o.facade) } : o));
+  json.asset.extras.objects = (json.asset.extras.objects ?? []).map((o) => (o.kind === TREE ? find(tile, o) : o.kind === FACADE.index ? { ...o, facade: refit(o.facade) } : o));
+  for (const object of additions) {
+    const existing = json.asset.extras.objects.find(o => o.kind === object.kind && o.at[0] === object.at[0] && o.at[2] === object.at[2]);
+    if (!existing) json.asset.extras.objects.push(object);
+    else if (!isDeepStrictEqual(existing, object)) throw Error("another structure at " + object.at + ": that needs a build");
+  }
   let text = JSON.stringify(json);
   text += " ".repeat(-Buffer.byteLength(text) & 3);
   const out = Buffer.concat([bytes.subarray(0, 20), Buffer.from(text), bytes.subarray(end)]);
@@ -140,8 +147,16 @@ export function updatedLibrary(before, after) {
   };
   if (!isDeepStrictEqual(facade(before), facade(after))) throw Error("the facade layout or its distance levels changed: that needs a build");
   const structures = named(before, STRUCTURE.kind)?.variants.length;
+  // The kind's reach is the maximum of its models. An appended model
+  // can extend it without changing the range of any previous model.
+  const prefix = (k) => {
+    const variants = k.variants.slice(0, structures);
+    if (k.draw_m === undefined) return { ...k, variants };
+    if (k.draw_m !== Math.max(...k.variants.map(v => v.lods.at(-1).until_m))) throw Error("invalid structure draw distance");
+    return { ...k, variants, draw_m: Math.max(...variants.map(v => v.lods.at(-1).until_m)) };
+  };
   const but = (library) => ({ ...library, kinds: library.kinds.filter((k) => !own(k) && k.kind !== LANDMARK.kind && k.kind !== FACADE.kind)
-    .map((k) => (k.index === TREE ? { ...k, variants: null } : k.kind === STRUCTURE.kind ? { ...k, variants: k.variants.slice(0, structures) } : k)) });
+    .map((k) => (k.index === TREE ? { ...k, variants: null } : k.kind === STRUCTURE.kind ? prefix(k) : k)) });
   if (!isDeepStrictEqual(but(before), but(after))) throw new Error("this checkout's library differs from the world's in more than its trees, landmarks, street objects and new structures: that needs a build");
   const kinds = [...before.kinds.filter(own), ...after.kinds.filter((k) => !own(k))].sort((a, b) => a.index - b.index);
   const differ = [...new Set([...before.kinds, ...after.kinds].filter(own).map((k) => k.kind))].filter((name) => !isDeepStrictEqual(named(before, name), named(after, name)));
@@ -153,6 +168,92 @@ export function refuseMovedLandmarks(before, after) {
   const names = ({ kinds }) => (kinds.find((k) => k.index === LANDMARK.index)?.variants ?? []).map((v) => v.name ?? v);
   const now = names(after), moved = names(before).filter((name, i) => now[i] !== name);
   if (moved.length) throw new Error(`the landmark${moved.length > 1 ? "s" : ""} ${moved.join(", ")} of the world went or moved in the asset library: that needs a build`);
+}
+
+// A standalone sculpture changes no surface. Sample the actual triangles
+// in each finished tile, whose heights differ after simplification.
+function standSculptures(bytes, tile, members, projection) {
+  const { L, x, y } = tile, read = readTile(bytes, tile);
+  const { W, H } = tileSizeM(L, y);
+  const lines = tileLinesMm(L, x, y, projection);
+  const { uOf, vOf } = sideFractions(lines.map(Math.round), lines);
+  const vertices = [], triangles = [];
+  for (const { kind, primitives } of read.meshes()) {
+    if (kind !== "ground" && kind !== "water") continue;
+    for (const { p, indices, feature_ids } of primitives) {
+      const base = vertices.length;
+      for (let i = 0; i < p.length; i += 3)
+        vertices.push({ point: [1000 * p[i], -1000 * p[i + 2]], height: p[i + 1] });
+      for (let i = 0; i < indices.length; i += 3) {
+        const key = kind === "water" ? "sea" : read.features[feature_ids[indices[i]]].key;
+        const corners = [0, 1, 2].map(k => base + indices[i + k]);
+        const [a, b, c] = corners.map(k => vertices[k].point);
+        if (orient(a, b, c) > 0) triangles.push({ key, corners });
+      }
+    }
+  }
+  return members.map(o => {
+    const u = uOf(o.at[0]), v = vOf(-o.at[1]), point = [u * W, -v * H];
+    const mesh = { vertices, triangles };
+    if (keysInDisc(mesh, point, STRUCTURE.radius_m).some(key => key.startsWith("sea")))
+      throw Error(o.id + ": sculpture on water");
+    const height = groundUnder(mesh, point)?.height;
+    if (!Number.isFinite(height) || u < 0 || u > 1 || v < 0 || v > 1) throw Error(o.id + ": no ground for sculpture");
+    return { kind: o.kind_index, variant: o.variant_index, model: o.model_index, flags: o.flags,
+      heading: headingUnits(o.heading_deg), scale: o.scale, at: [u, Math.round(height * 10000) / 10000, v] };
+  });
+}
+
+// Only additions that leave every other place input intact can be applied
+// here. Other edits stay in the updater's list of inputs awaiting a build.
+function newSculptures(root, path, built, previous, world, place, projection, structures, left) {
+  const pending = new Map();
+  if (!left.has(path) && !previous) return pending;
+  const art = new Set(structures.filter(v => v.config.family === "sculpture").map(v => v.name));
+  if (!art.size) return pending;
+  const current = JSON.parse(textAt(root, world, path));
+  // Tiles store anchors, not map IDs. Refuse to orphan a previously placed
+  // sculpture even when the new recipe reverted to the original block input.
+  if (previous) {
+    const prior = JSON.parse(textAt(root, previous, path));
+    for (const m of prior.structures ?? []) if (art.has(m.variant) &&
+        !current.structures?.some(n => isDeepStrictEqual(n, m)))
+      throw Error(m.id + ": removing or changing a sculpture needs a build");
+  }
+  if (!left.has(path)) return pending;
+  const first = JSON.parse(textAt(root, built[0], path));
+  const known = new Set(first.structures?.map(m => m.id));
+  const fresh = (current.structures ?? []).filter(m => !known.has(m.id) && art.has(m.variant));
+  if (!fresh.length) return pending;
+  const ids = new Set(fresh.map(m => m.id));
+  const { structures: members, ...rest } = current;
+  const retained = members.filter(m => !ids.has(m.id));
+  for (const commit of built) {
+    const { structures: old = [], ...original } = JSON.parse(textAt(root, commit, path));
+    if (!isDeepStrictEqual(rest, original) || !isDeepStrictEqual(retained, old)) return pending;
+  }
+  if (ids.size !== fresh.length) throw Error("duplicate sculpture in " + path);
+  const mapHash = fileDigest(place.osm);
+  for (const commit of built) {
+    const expected = current.osm.startsWith("data/")
+      ? JSON.parse(textAt(root, commit, join(dirname(path), "downloads.lock.json"))).files[current.osm.slice(5)]
+      : digest(execFileSync("git", ["-C", root, "show", commit + ":" + join(dirname(path), current.osm)], { maxBuffer: 256 << 20 }));
+    if (expected !== mapHash) throw Error(path + ": sculpture map changed since the build");
+  }
+  const features = readOsmFeatures(place.osm, projection, place.road_surveys).filter(f => ids.has(f.source_key));
+  for (const f of features) if (classify(f)) throw Error(f.source_key + ": replacing existing map geometry needs a build");
+  const { placements } = placeStructures(features, fresh, structures);
+  const lattice = createPlanLattice(projection), clip = placeClip(place, projection);
+  for (const o of placements) {
+    if (!pointInMultiPolygon(o.at, clip)) throw Error(o.id + ": outside the place");
+    for (const level of STRUCTURE.levels) {
+      const L = T_LEVELS[level], { x, y } = lattice.at(L, o.at), name = contentUri(L, x, y);
+      if (!pending.has(name)) pending.set(name, []);
+      pending.get(name).push(o);
+    }
+  }
+  left.delete(path);
+  return pending;
 }
 
 /** The place's map as a build reads it. */
@@ -309,6 +410,8 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
   for (const kind of kept) left.add(`tiles/${OBJECT_LIBRARY_FILE}: ${kind}`);
   refuseMovedLandmarks(before, after);
 
+  const additions = newSculptures(root, join(record.place, "place.json"), built, record.updated?.world, world, place, projection, structures, left);
+  for (const name of additions.keys()) if (!release.files.tiles[name]) throw Error("missing sculpture tile " + name);
   const tiles = { ...release.files.tiles }, counts = new Map();
   const write = (name, bytes) => {
     writeFileSync(join(out, "tiles", name), bytes);
@@ -350,7 +453,8 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
     }, (facade) => {
       if (L === "18") refit(facade, bytes, at);
       return facades.get(facade.key).now;
-    });
+    }, additions.has(name) ? standSculptures(bytes, at, additions.get(name), projection) : []);
+
     if (updated.equals(bytes)) continue;
     write(name, updated);
     changed.add(name);

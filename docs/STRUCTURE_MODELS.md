@@ -38,6 +38,13 @@ Measure the projecting parts separately and check clearance over nearby
 paths. Export the four levels and collision boxes from the individual
 Blender source with `structure_export.export`.
 
+For a finished joined world, the [world updater](#a-landmark-in-a-finished-world)
+also places newly listed sculptures when the recipe change consists only of
+those additions. The map must match the built one and the artwork must have
+no other drawn use. It fits the reviewed outline as a build does and samples
+each of the two finished ground meshes under the anchor. Moving or removing
+a standing sculpture needs a build.
+
 A `dock` fits a mapped bicycle rental docking station. Set `count` from
 capacity where known. `pitch` is the spacing between adjacent docks in
 metres. The extra width leaves room for the kiosk and end markers.

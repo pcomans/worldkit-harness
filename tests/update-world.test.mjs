@@ -68,8 +68,11 @@ function writeModels(height, crown_radius_m = 2) {
 function writeLandmarks(names, farPart = "roofL") {
   const dir = join(ASSETS, "models/structures");
   mkdirSync(dir, { recursive: true });
-  const variants = names.map((name) => ({
-    name, config: { family: "landmark" }, collision: [], bounds_m: [[0, 0, -20], [20, 12, 0]],
+  const variants = [...names, "coil"].map((name) => ({
+    name, ...(name === "coil" ? {
+      config: { family: "sculpture", width: 4, depth: 2 },
+      collision: [{ shape: "box", centre_m: [0, 1, 0], size_m: [4, 2, 2] }],
+    } : { config: { family: "landmark" }, collision: [], bounds_m: [[0, 0, -20], [20, 12, 0]] }),
     lods: [40, 200, 700, 20000].map((until_m, i) => {
       const file = `${name}-${i}.glb`;
       writeFileSync(join(dir, file), file);
@@ -119,6 +122,7 @@ const BUILDINGS = [
   { id: 38, points: closed(SHOP), tags: { building: "retail", height: "8", "building:levels": "2", shop: "bakery", name: "Buns" } },
   { id: 39, points: closed(ring(11, 64, 17, 69)), tags: { building: "retail", height: "8", "building:levels": "2", shop: "books", name: "Books" } },
   { id: 40, points: closed(ring(12, 65, 16, 68)), tags: { "building:part": "yes", height: "14" } },
+  { id: 41, points: closed(ring(-90, 27, -86, 29)), tags: { tourism: "artwork", artwork_type: "sculpture", area: "yes" } },
 ];
 /** A building's own file, a box `height` tall on `base` with a light before its door, drawn by the library's `model` if it names one. */
 const folderOf = (id, outline) => join(STREET, "world", squareOfPoints(projection, outline), "buildings", `w${id}`);
@@ -359,6 +363,22 @@ test("a finished world is given new tree kinds, sizes, models and street paint: 
 
   // A landmark that stands is drawn as its file is now, and back again.
   const update = (from, name = `refused-${Math.random()}`) => updateWorld({ from, out: join(root, name), root: PLACES, world: git(PLACES, "rev-parse", "HEAD"), assets: ASSETS, harness: HARNESS });
+  // A reviewed sculpture joins the standing world at both levels, only once.
+  const recipe = join(STREET, "place.json"), original = readJson(recipe);
+  const coil = { id: "w41", variant: "coil", heading_deg: 0, evidence: "made up" };
+  writeFileSync(recipe, JSON.stringify({ ...original, structures: [coil] }));
+  commit(PLACES);
+  assert.equal(update(out, "art").tiles, 2);
+  const art = join(root, "art/tiles");
+  const standing = Object.keys(inventory(art)).filter((path) => path.endsWith(".glb"))
+    .flatMap((name) => shown(art, name).objects.map(JSON.parse).filter(o => o.kind === STRUCTURE.index)
+      .map(o => [name.split("/")[2], o.at[1]]));
+  assert.deepEqual(standing.map(([level]) => level).sort(), ["17", "18"]);
+  assert.ok(standing.every(([, height]) => height > 15 && height < 35));
+  assert.equal(update(join(root, "art"), "still-art").tiles, 0);
+  writeFileSync(recipe, JSON.stringify(original));
+  commit(PLACES);
+  assert.throws(() => update(join(root, "art")), /w41.*needs a build/);
   // The layout and file names still agree, but a distant roof was renamed.
   writeLandmarks(models, "otherRoof");
   commit(PLACES);
@@ -435,8 +455,8 @@ test("a finished world is given new tree kinds, sizes, models and street paint: 
   writeBuilding(34, TOWER, 11, "made-up-tower");
   // A path through a new landmark: only a build knows the room it has.
   const map = join(STREET, "place.osm"), mapped = readFileSync(map), drawn = temporaryDir();
-  const passages = [...WAYS, ...BUILDINGS, { id: 41, points: [[-55, 10], [-55, 28]], tags: { highway: "footway", tunnel: "building_passage" } },
-    { id: 42, points: [[-68, 10], [-68, 28]], tags: { highway: "footway", tunnel: "building_passage" } }];
+  const passages = [...WAYS, ...BUILDINGS, { id: 42, points: [[-55, 10], [-55, 28]], tags: { highway: "footway", tunnel: "building_passage" } },
+    { id: 43, points: [[-68, 10], [-68, 28]], tags: { highway: "footway", tunnel: "building_passage" } }];
   writeObjectsPlace(drawn, { ways: passages });
   cpSync(join(drawn, "place.osm"), map);
   commit(PLACES);
@@ -497,6 +517,9 @@ test("an updated world has the trees and landmarks of now, and its street object
   const planted = having("tree", { variants: ["c", "d"] }), landmark = { kind: LANDMARK.kind, index: LANDMARK.index, variants: ["dome"] };
   const now = { ...having("bench", { radius_m: 2, variants: solid("stone") }), kinds: [{ kind: "hydrant", index: tree - 2, variants: solid("short") }, { ...library.kinds[0], variants: solid("stone") }, planted.kinds[1], library.kinds[2], landmark] };
   assert.deepEqual(updatedLibrary(library, now), { library: { ...planted, kinds: [...planted.kinds, landmark] }, kept: ["bench", "hydrant"] });
+  const ranged = (...ends) => having("structure", { draw_m: Math.max(...ends), variants: ends.map(until_m => ({ lods: [{ until_m }] })) });
+  assert.deepEqual(updatedLibrary(ranged(100), ranged(100, 300)).library, ranged(100, 300));
+  assert.throws(() => updatedLibrary(ranged(100), ranged(101, 300)), /needs a build/);
   const more = having("structure", { variants: ["pier", "quay"] });
   assert.deepEqual(updatedLibrary(library, more), { library: more, kept: [] });
   for (const other of [having("tree", { radius_m: 2 }), having("structure", { variants: ["quay"] }), having("structure", { variants: ["quay", "pier"] }), having("structure", { variants: [] }), having("structure", { index: 99 }), { ...library, version: 3 }]) assert.throws(() => updatedLibrary(library, other), /needs a build/);

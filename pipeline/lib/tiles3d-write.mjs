@@ -216,7 +216,7 @@ export function tileLinesMm(L, x, y, projection) {
  * (64-bit, tile-meshes.mjs: east / 1000, (0 - north) / 1000), compared
  * exactly. One definition of a side (D25): this, and keepOffMm from it.
  */
-function sideFractions([w0, s0, e0, n0], lines) {
+export function sideFractions([w0, s0, e0, n0], lines) {
   const [west, east, north, south] = [w0 / 1000, e0 / 1000, (0 - n0) / 1000, (0 - s0) / 1000];
   return {
     uOf: (px) => (px === west ? 0 : px === east ? 1 : (px * 1000 - lines[0]) / (lines[2] - lines[0])),
