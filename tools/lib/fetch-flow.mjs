@@ -582,6 +582,9 @@ export function checkTerrainImage(path, terrain) {
 
 // Data nodes downloaded at once.
 const NODE_DOWNLOADS = 8;
+// Sizes asked at once: answers without a body, whose time is the way there and
+// back. 100,000 take 45 min with 8 at once and 6 with 64 (measured 2026-12-30).
+const NODE_SIZES = 64;
 
 // Who publishes an EPT copy, by its host, for the record and the credit.
 // A host not listed is recorded as given and its credit flagged as unknown.
@@ -636,7 +639,7 @@ export async function fetchPointCloud({ place, dir, stagedDir, fromPlace, terrai
   });
   invariant(plan.nodes.length > 0, `the EPT at ${eptUrl} has no node over the place's area: another survey's copy?`);
   const nodes = plan.nodes.map((node) => ({ ...node, file: nodeFile(ept, node.key) }));
-  const sized = await pool(nodes, NODE_DOWNLOADS, async (node) => ({ ...node, ...(await io.head(`${base}ept-data/${node.file}`)) }));
+  const sized = await pool(nodes, NODE_SIZES, async (node) => ({ ...node, ...(await io.head(`${base}ept-data/${node.file}`)) }));
   const points = sized.reduce((n, node) => n + node.points, 0);
   const unknown = sized.filter((node) => !Number.isSafeInteger(node.bytes));
   if (!io.dryRun) invariant(unknown.length === 0, `${unknown.length} EPT nodes have no size (no Content-Length on HEAD), e.g. ${unknown[0]?.file}: their download cannot be held to the byte limit; stopped before downloading any`);
