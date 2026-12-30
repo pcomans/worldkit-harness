@@ -92,8 +92,8 @@ function hire(program) {
 
 function share() {
   while (waiting.length) {
-    // The opening waits for the shared facade files and its own trees. Serve those in order,
-    // then the ground, then the remaining models. Keep the same memory limit for all.
+    // The opening waits for the shared facade files and its own trees. After it come the simplest
+    // buildings, a few milliseconds each. Serve those in order, then the ground, then the remaining models. Keep the same memory limit for all.
     const first = waiting.findIndex(task => task.first);
     const index = first >= 0 ? first : Math.max(0, waiting.findIndex(({ job }) => job !== "model"));
     const task = waiting[index];

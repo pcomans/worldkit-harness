@@ -25,7 +25,7 @@ use bevy::{
 use bevy_rapier3d::prelude::Collider;
 use std::sync::{
     Arc,
-    atomic::{AtomicU32, Ordering::Relaxed},
+    atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
 };
 
 use crate::{
@@ -357,16 +357,41 @@ fn material(surface: &Surface, release: &Release, server: &AssetServer, commands
 pub struct Programs {
     drawn: Arc<AtomicU32>,
     steady: Arc<AtomicU32>,
+    /// Whether one that was asked for is not built yet. What needs it is left out until then.
+    pub missing: Arc<AtomicBool>,
 }
 
 impl Programs {
     pub fn steady(&self) -> u32 {
         self.steady.load(Relaxed)
     }
+
+    pub fn missing(&self) -> bool {
+        // In a browser Bevy takes each for built at once: the page builds them and knows better.
+        #[cfg(target_arch = "wasm32")]
+        if page::unbuilt() > 0 {
+            return true;
+        }
+        self.missing.load(Relaxed)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod page {
+    use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen]
+    extern "C" {
+        /// How many drawing programs the page still builds (web/index.html).
+        #[wasm_bindgen(js_namespace = globalThis)]
+        pub fn unbuilt() -> u32;
+    }
 }
 
 fn count_ready(programs: Res<PipelineCache>, drawn: Res<Programs>) {
-    if programs.waiting_pipelines().next().is_none() {
+    let missing = programs.waiting_pipelines().next().is_some();
+    drawn.missing.store(missing, Relaxed);
+    if !missing {
         drawn.drawn.fetch_add(1, Relaxed);
         drawn.steady.fetch_add(1, Relaxed);
     } else {

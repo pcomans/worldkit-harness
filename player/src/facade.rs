@@ -867,6 +867,7 @@ pub(crate) mod tests {
             .init_asset::<GltfMesh>()
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
+            .init_resource::<crate::look::Programs>()
             .add_systems(Update, select);
         app.world_mut().spawn((Camera3d::default(), Transform::default()));
         let facade: Facade = serde_json::from_value(sample()).unwrap();

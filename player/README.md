@@ -31,7 +31,8 @@ kill %1
 | Esc | Menu: teleport, graphics, controls, credits | The same |
 
 While buildings close by are still loading, a small sign in the top right corner says so and blinks
-softly: "Loading buildings", beside three of them. A plain or missing building is then still on its way. Loads of less than a second do not show it, nor do pictures and films. For what could not be loaded
+softly: "Loading buildings", beside three of them. A plain or missing building is then still on its way.
+A landmark stands in its simplest version until the one for this distance is ready. Loads of less than a second do not show it, nor do pictures and films. For what could not be loaded
 there is a message at the top instead.
 
 ## Run it

@@ -21,7 +21,7 @@ use serde::Deserialize;
 use crate::{
     geo::FINEST,
     look::SHADOW_ONLY,
-    release::{Error, Release, ahead, object},
+    release::{Error, Release, ahead, object, simplest},
     stream::RETRY_S,
     street::within,
     tile::{Tile, pack},
@@ -496,6 +496,11 @@ impl Variant {
                 }
             }
         }
+        if self.config.family != "facade"
+            && let [_, .., (_, file)] = &mut levels[..]
+        {
+            *file = simplest(file);
+        }
         // As for trees, the hosted index omits unplaced variants.
         if published == 0 {
             return Ok(None);
@@ -931,7 +936,9 @@ mod tests {
         let dir = Dir::default();
         dir.insert_asset("assets/models/bay.glb".as_ref(), tree_file());
         let reader = crate::mips::Prepared::world(Box::new(MemoryAssetReader { root: dir }));
-        bevy::tasks::block_on(reader.read(path.as_ref())).unwrap();
+        for path in [path, "simplest/assets/models/bay.glb", "assets/models/bay.glb"] {
+            bevy::tasks::block_on(reader.read(path.as_ref())).unwrap();
+        }
     }
 
     #[test]
@@ -958,7 +965,10 @@ mod tests {
         let levels = tower.structure_levels(2000., &hashes).unwrap().unwrap();
         assert_eq!(
             levels,
-            [(200., object("middle", "glb")), (2000., object("horizon", "glb"))]
+            [
+                (200., object("middle", "glb")),
+                (2000., "world://simplest/horizon.glb".to_owned())
+            ]
         );
         hashes.remove("models/structures/near.glb");
         assert!(tower.structure_levels(2000., &hashes).is_err());
@@ -1120,6 +1130,10 @@ mod tests {
     fn model_app(path: &str, bytes: Vec<u8>) -> App {
         let dir = Dir::default();
         dir.insert_asset(path.as_ref(), bytes);
+        app_with(dir)
+    }
+
+    fn app_with(dir: Dir) -> App {
         let mut app = App::new();
         app.register_asset_source(
             AssetSourceId::Default,
@@ -1149,20 +1163,95 @@ mod tests {
         app
     }
 
-    #[test]
-    fn a_structure_waits_for_every_mesh_in_the_upload_queue() {
-        // Use the same two surfaces in one structure mesh, one primitive per material.
+    /// The two surfaces of the tree in one structure mesh, one primitive per material, or just the first.
+    fn structure_file(surfaces: usize) -> Vec<u8> {
         let bytes = tree_file();
         let crate::tile::Glb { mut json, bin } = crate::tile::Glb::open(&bytes).unwrap();
         let mut second = json["meshes"].as_array_mut().unwrap().pop().unwrap();
-        json["meshes"][0]["primitives"]
-            .as_array_mut()
-            .unwrap()
-            .push(second["primitives"][0].take());
+        let parts = json["meshes"][0]["primitives"].as_array_mut().unwrap();
+        parts.push(second["primitives"][0].take());
+        parts.truncate(surfaces);
+        json["materials"].as_array_mut().unwrap().truncate(surfaces);
         json["nodes"].as_array_mut().unwrap().pop();
         json["scenes"][0]["nodes"] = json!([0]);
-        let mut app = model_app("arch.glb", crate::mips::glb(json, bin.to_vec()).unwrap());
+        crate::mips::glb(json, bin.to_vec()).unwrap()
+    }
+
+    #[test]
+    fn the_simplest_version_stands_until_the_closer_one_comes() {
+        let dir = Dir::default();
+        dir.insert_asset("far.glb".as_ref(), structure_file(1));
+        // The store has the closer one only later: until then every try for it fails.
+        let mut app = app_with(dir.clone());
+        app.init_resource::<crate::look::Programs>()
+            .add_systems(Update, crate::structures::select);
+        app.world_mut()
+            .resource_mut::<Time<Virtual>>()
+            .set_max_delta(std::time::Duration::MAX);
+        app.world_mut().spawn((Camera3d::default(), Transform::default()));
+        let levels = [(40., "near.glb"), (200., "middle.glb"), (2000., "far.glb")].map(|(m, f)| (m, f.to_owned()));
+        let level = crate::structures::Instance::new(&levels, default(), 1.);
+        let tower = app.world_mut().spawn((level, Transform::default())).id();
+        // How many parts each version seen now has.
+        let children = |app: &App, id| -> Vec<Entity> {
+            let all = app.world().get::<Children>(id);
+            all.into_iter().flatten().copied().collect()
+        };
+        let drawn = |app: &App| -> Vec<usize> {
+            let mut versions = children(app, tower);
+            versions.retain(|id| app.world().get::<Transform>(*id).unwrap().scale == Vec3::ONE);
+            versions.into_iter().map(|version| children(app, version).len()).collect()
+        };
+        let until = |app: &mut App, parts, before: &[usize]| {
+            for _ in 0..1000 {
+                app.update();
+                if drawn(app) == [parts] {
+                    return;
+                }
+                assert_eq!(drawn(app), before, "one version at a time, and never none in between");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("the version of {parts} parts never stood");
+        };
+        until(&mut app, 1, &[]);
+        let building = |app: &App| app.world().get::<crate::structures::Instance>(tower).unwrap().loading();
+        assert!(building(&app), "the closer one is still wanted");
+        dir.insert_asset("near.glb".as_ref(), structure_file(2));
+        let later = std::time::Duration::from_secs_f32(crate::stream::RETRY_S + 1.0);
+        app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(later));
+        // It is there, but a program that draws it is not built yet.
+        let missing = app.world().resource::<crate::look::Programs>().missing.clone();
+        missing.store(true, std::sync::atomic::Ordering::Relaxed);
+        for _ in 0..1000 {
+            app.update();
+            assert_eq!(drawn(&app), [1], "what cannot be drawn yet replaces nothing");
+            if children(&app, tower).len() == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        for _ in 0..50 {
+            app.update();
+            assert_eq!((drawn(&app), children(&app, tower).len()), (vec![1], 2));
+        }
+        missing.store(false, std::sync::atomic::Ordering::Relaxed);
+        until(&mut app, 2, &[1]);
+        assert!(!building(&app));
+        for _ in 0..5 {
+            app.update();
+        }
+        assert_eq!(drawn(&app), [2]);
+        let mut always = app.world_mut().query::<&bevy::camera::visibility::NoFrustumCulling>();
+        assert_eq!(always.iter(app.world()).count(), 0, "out of view it is not drawn");
+        let files = app.world().resource::<Assets<Gltf>>();
+        assert_eq!(files.len(), 1, "what nobody sees any more is let go");
+    }
+
+    #[test]
+    fn a_structure_waits_for_every_mesh_in_the_upload_queue() {
+        let mut app = model_app("arch.glb", structure_file(2));
         app.init_resource::<crate::upload::Submitted>()
+            .init_resource::<crate::look::Programs>()
             .add_systems(Update, crate::structures::select);
         app.world_mut().spawn((Camera3d::default(), Transform::default()));
         let level = crate::structures::Instance::new(&[(100., "arch.glb".to_owned())], default(), 1.);

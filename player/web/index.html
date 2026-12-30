@@ -116,6 +116,9 @@
   // background, and leave out what needs one until it is there. Not the programs that compute: Bevy
   // runs some of those once only, and what they would have copied is then missing for good.
   let building = Promise.resolve();
+  // The player keeps what stands until the programs of what replaces it are built (player/src/structures.rs).
+  let unbuilt = 0;
+  globalThis.unbuilt = () => unbuilt;
   if (navigator.gpu) {
     const pass = GPURenderPassEncoder.prototype;
     const { setPipeline } = pass;
@@ -123,11 +126,12 @@
     // there, with a frame between, or what is to be drawn piles up. Chrome builds several at a time.
     GPUDevice.prototype.createRenderPipeline = function (asked) {
       const standIn = { made: null };
+      unbuilt++;
       const made = safari ? building.then(() => this.createRenderPipelineAsync(asked)) : this.createRenderPipelineAsync(asked);
       const done = made.then(
         (made) => { standIn.made = made; },
         (e) => { error(e); stop(`This browser refused to draw: ${e.message}`); },
-      ).then(() => new Promise(requestAnimationFrame));
+      ).then(() => { unbuilt--; return new Promise(requestAnimationFrame); });
       building = Promise.all([building, done]);
       return standIn;
     };

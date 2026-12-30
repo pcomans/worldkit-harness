@@ -587,6 +587,12 @@ pub fn ahead(object: &str) -> String {
     object.replacen("://", "://ahead/", 1)
 }
 
+/// The same object, for the simplest version of a building: in a browser it comes right after the opening
+/// street, so that something stands while the closer version waits its turn (mips.rs).
+pub fn simplest(object: &str) -> String {
+    object.replacen("://", "://simplest/", 1)
+}
+
 fn addressed<T>(by_uri: HashMap<String, T>) -> Result<HashMap<TileId, T>, Error> {
     by_uri
         .into_iter()

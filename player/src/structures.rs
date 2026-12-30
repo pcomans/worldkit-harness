@@ -1,8 +1,10 @@
 //! Each authored level is a separate flat GLB. A tile owns its instances.
-//! Ordinary structures release unused levels. The four shared facade files
+//! Ordinary structures release unused levels. While a closer level is on its
+//! way and nothing stands yet, the simplest one does. The four shared facade files
 //! stay resident once requested, including when a tile leaves the view.
 use crate::{
     facade::{Draw, Facade, Kit, Portal, Prepared, occlusion::Walls},
+    look::Programs,
     stream::{RETRY_S, VICINITY},
 };
 use bevy::{
@@ -31,6 +33,21 @@ struct DisplayedLevel {
     _file: Handle<Gltf>,
 }
 
+/// So small nobody sees it, and yet drawn.
+const UNSEEN: Vec3 = Vec3::splat(1e-5);
+/// A program is asked for only once something needs it, up to three frames after that is there. Every program
+/// has to be built for this many frames.
+const DRAWABLE: u32 = 5;
+
+/// What takes the place of the level that stands. It is there already, too small to see, so that the
+/// programs that draw it get built. Changed at once, there was a gap until they were.
+struct Next {
+    level: usize,
+    child: Entity,
+    /// Frames since then, or since a program was last missing.
+    frames: u32,
+}
+
 #[derive(Component)]
 pub struct Instance {
     facade: Option<Facade>,
@@ -40,6 +57,10 @@ pub struct Instance {
     shown: Option<(usize, Entity)>,
     prepared: Option<Prepared>,
     pending: Option<(usize, Handle<Gltf>, Option<f32>)>,
+    /// The simplest level, on its way too while nothing stands here: it is small and comes long before
+    /// what is pending. One that fails is not asked for again, what is pending is.
+    stand_in: Option<Handle<Gltf>>,
+    next: Option<Next>,
     /// What is pending failed to load before, though it may be on its way again.
     lost: bool,
 }
@@ -52,6 +73,8 @@ impl Instance {
             facade: None,
             shown: None,
             pending: None,
+            stand_in: None,
+            next: None,
             prepared: None,
             lost: false,
         }
@@ -174,13 +197,14 @@ pub fn select(
     mut geometry: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     submitted: Option<Res<crate::upload::Submitted>>,
-    time: Res<Time>,
+    (time, programs): (Res<Time>, Res<Programs>),
     mut kits: Local<std::collections::HashMap<String, Kit>>,
 ) -> Result {
     // The first skyline file can unlock thousands of buildings together.
     // Spread that initial assembly across frames on a touch browser. An
     // existing building changing level never waits for one of these slots.
     let mut skyline_slots = 40usize;
+    let missing = programs.missing();
     for (parent, at, mut instance, tile) in &mut placed {
         // Its place in the world is worked out at the end of the frame it was made in.
         if instance.is_added() {
@@ -200,12 +224,17 @@ pub fn select(
                 .fold(f32::INFINITY, f32::min);
             instance.wanted(distance)
         };
+        // Another level is wanted by now.
+        if let Some(next) = instance.next.take_if(|next| wanted != Some(next.level)) {
+            commands.entity(next.child).despawn();
+        }
         let Some(i) = wanted else {
             if instance.shown.is_none() && instance.pending.is_none() {
                 continue;
             }
             instance.prepared = None;
             instance.pending = None;
+            instance.stand_in = None;
             if let Some((_, old)) = instance.shown.take() {
                 commands.entity(old).despawn();
             }
@@ -218,10 +247,25 @@ pub fn select(
             }
             continue;
         }
-        let path = instance.levels[i].1.clone();
-        if instance.pending.as_ref().is_none_or(|(asking, _, _)| *asking != i) {
-            let kit = instance.facade.is_some();
-            let file = server
+        if let Some(next) = &mut instance.next {
+            next.frames = if missing { 0 } else { next.frames + 1 };
+            if next.frames == DRAWABLE {
+                let child = next.child;
+                commands
+                    .entity(child)
+                    .insert(Transform::IDENTITY)
+                    .remove_recursive::<Children, NoFrustumCulling>();
+                if let Some((_, old)) = instance.shown.replace((i, child)) {
+                    commands.entity(old).despawn();
+                }
+                instance.next = None;
+                instance.pending = None;
+            }
+            continue;
+        }
+        let kit = instance.facade.is_some();
+        let load = |path: &str| {
+            server
                 .load_builder()
                 .with_settings(move |s: &mut GltfLoaderSettings| {
                     // A kit includes many parts a street may never draw, including
@@ -233,15 +277,28 @@ pub fn select(
                     };
                     s.load_materials = RenderAssetUsages::RENDER_WORLD;
                 })
-                .load(path.clone());
+                .load(path.to_owned())
+        };
+        let mut path = instance.levels[i].1.clone();
+        if instance.pending.as_ref().is_none_or(|(asking, _, _)| *asking != i) {
             instance.prepared = None;
-            instance.pending = Some((i, file, None));
+            instance.pending = Some((i, load(&path), None));
             instance.lost = false;
         }
-        let Instance { pending, lost, .. } = &mut *instance;
+        let Instance {
+            pending,
+            lost,
+            stand_in,
+            shown,
+            levels,
+            ..
+        } = &mut *instance;
         let (_, handle, failed) = pending.as_mut().unwrap();
-        if !server.is_loaded_with_dependencies(&*handle) {
-            if server.load_state(&*handle).is_failed() {
+        let mut handle = handle.clone();
+        // Which level comes now: the one that fits, or the simplest until then.
+        let mut level = i;
+        if !server.is_loaded_with_dependencies(&handle) {
+            if server.load_state(&handle).is_failed() {
                 *lost = true;
                 let now = time.elapsed_secs();
                 let since = failed.get_or_insert_with(|| {
@@ -253,9 +310,17 @@ pub fn select(
                     *failed = None;
                 }
             }
-            continue;
+            // A street's few kit files are shared and hold the opening. They need nothing before them.
+            level = levels.len() - 1;
+            if kit || shown.is_some() || i == level {
+                continue;
+            }
+            path = levels[level].1.clone();
+            handle = stand_in.get_or_insert_with(|| load(&path)).clone();
+            if !server.is_loaded_with_dependencies(&handle) {
+                continue;
+            }
         }
-        let handle = handle.clone();
         let file = files.get(&handle).ok_or("missing structure file")?;
         let [mesh] = file.meshes.as_slice() else {
             return Err(format!("{path}: expected one structure mesh").into());
@@ -303,10 +368,11 @@ pub fn select(
             continue;
         }
         // Keep the old level visible until its replacement and textures are ready.
+        let replaces = !kit && instance.shown.is_some();
         let child = commands
             .spawn((
                 DisplayedLevel { _file: handle.clone() },
-                Transform::default(),
+                Transform::from_scale(if replaces { UNSEEN } else { Vec3::ONE }),
                 Visibility::default(),
                 ChildOf(parent),
             ))
@@ -336,13 +402,28 @@ pub fn select(
                 let material: Handle<StandardMaterial> = server
                     .get_handle(format!("{path}#Material{j}/std"))
                     .ok_or_else(|| format!("{path}: missing material {j}"))?;
-                commands.spawn((Mesh3d(part.mesh.clone()), MeshMaterial3d(material), ChildOf(child)));
+                let mut part = commands.spawn((Mesh3d(part.mesh.clone()), MeshMaterial3d(material), ChildOf(child)));
+                if replaces {
+                    // Its programs are asked for wherever the camera looks.
+                    part.insert(NoFrustumCulling);
+                }
             }
         }
-        if let Some((_, old)) = instance.shown.replace((i, child)) {
+        if replaces {
+            instance.next = Some(Next {
+                level,
+                child,
+                frames: 0,
+            });
+            continue;
+        }
+        if let Some((_, old)) = instance.shown.replace((level, child)) {
             commands.entity(old).despawn();
         }
-        instance.pending = None;
+        instance.stand_in = None;
+        if level == i {
+            instance.pending = None;
+        }
     }
     Ok(())
 }
@@ -566,6 +647,7 @@ mod tests {
             .init_asset::<GltfMesh>()
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
+            .init_resource::<Programs>()
             .add_systems(Update, select);
         app.world_mut().spawn((Camera3d::default(), Transform::default()));
         let levels = [(40.0, "none/a.glb".to_owned())];
@@ -612,6 +694,7 @@ mod tests {
             .init_asset::<GltfMesh>()
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
+            .init_resource::<Programs>()
             .add_systems(Update, select);
         app.world_mut().spawn((Camera3d::default(), Transform::default()));
         app.update();

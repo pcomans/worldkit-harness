@@ -66,11 +66,11 @@ impl AssetReader for Prepared {
         if kind != Some("glb") && !(self.source == Source::Streets && kind == Some("webp")) {
             return self.from.read(path).await;
         }
-        // "ahead" selects a queue position, never a different object in the store.
-        let (path, ahead) = match (self.source == Source::World, path.strip_prefix("ahead")) {
-            (true, Ok(file)) => (file, true),
-            _ => (path, false),
-        };
+        // These folders select a queue position, never a different object in the store.
+        let under = |folder| path.strip_prefix(folder).ok().filter(|_| self.source == Source::World);
+        let (ahead, simplest) = (under("ahead"), under("simplest"));
+        let path = ahead.or(simplest).unwrap_or(path);
+        let (ahead, simplest) = (ahead.is_some(), simplest.is_some());
         #[cfg(target_arch = "wasm32")]
         if self.source == Source::World && !ahead {
             // What stands farther off can wait for the opening street. Don't reserve model slots while waiting.
@@ -80,9 +80,12 @@ impl AssetReader for Prepared {
         // The tree species around the start become eligible together, and all others when
         // the cover lifts. Bound the fetch-to-prepare interval, before hundreds of MB of
         // input can accumulate behind the workers. Phones have a separate limit for the
-        // pictures needed by the ground.
+        // pictures needed by the ground. The simplest buildings wait for none of these: those of a
+        // whole city come to a dozen megabytes, unpacked.
         #[cfg(target_arch = "wasm32")]
-        let _slot = if fingers() || self.source == Source::World {
+        let _slot = if simplest {
+            None
+        } else if fingers() || self.source == Source::World {
             Some(if kind == Some("glb") {
                 static MODELS: async_lock::Semaphore = async_lock::Semaphore::new(3);
                 static ORDINARY: async_lock::Mutex<()> = async_lock::Mutex::new(());
@@ -106,7 +109,7 @@ impl AssetReader for Prepared {
         } else if kind == Some("webp") {
             crate::work::run::<Picture>(bytes).await
         } else {
-            crate::work::submit::<Prepare>(bytes, ahead).await
+            crate::work::submit::<Prepare>(bytes, ahead || simplest).await
         };
         let made = made.map_err(|e| failed(format!("{}: {e}", path.display())))?;
         Ok(Box::new(VecReader::new(made.0)))
