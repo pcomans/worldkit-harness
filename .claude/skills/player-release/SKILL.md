@@ -70,6 +70,11 @@ Phone profiling is optional. If a permission is missing, say which box stays ope
   everything else must leave them out. Never change a file inside
   such a folder. Leave the folders of the release before in place, for pages that are
   still open, and remove older ones.
+- Publish the new folders first, with the page unchanged. Put the new `index.html`
+  live in a second deployment, once every file of the new folders answers 200 on the
+  live address. For some seconds after a deployment a server can give the new page and
+  not yet its files, and the header above applies to that 404 as well: a browser that
+  gets one keeps it for a year, and the player cannot start there until the next release.
 - Check a preview deployment first. Uploading a file through a raw API call has
   corrupted the program before; a preview deployment of the same files did not.
 - Going back is an older deployment of the site. Check that it opens the world
