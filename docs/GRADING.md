@@ -881,8 +881,10 @@ seam is checked across it, so grade and change of grade hold there as
 anywhere else.
 
 Where a run is cut depends on its own line near the cut and on the roads it
-gives way to there, never on a road it hosts: a side street added to it
-moves no cut. A section is named by where it starts on the map, and what it
+gives way to there: a side street added to it moves no cut. Of two roads of
+one class that cross, the one whose ways at the crossing have the higher key
+gives way for this. How far either road goes on does not count: a block does
+not see it. A section is named by where it starts on the map, and what it
 lists is measured from there, so an edit further back along the road does
 not show in it. Each piece (a **section**) is fitted from its own drawing, the survey under it,
 and the fitted ground of its hosts near it (way-fit.mjs, `inputsOf` lists

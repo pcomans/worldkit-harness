@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { FAR_LEVELS, levelSea } from "../pipeline/lib/far-levels.mjs";
 import { area, bounds, rectangle } from "../pipeline/lib/geometry.mjs";
-import { openSea } from "../pipeline/lib/open-sea.mjs";
+import { dryPit, openSea } from "../pipeline/lib/open-sea.mjs";
 
 // A level town at 5 m, the sea along its west side, and holes dug to -2 m:
 // the water stands at 0. A hole is a dry pit unless it reaches the sea or
@@ -51,4 +51,9 @@ test("a harbour behind a narrow channel, just below the water, is water at every
   const alone = FAR_LEVELS.map((level) => openSea(wet(level), place, []).pits.length);
   assert.ok(alone.some((n) => n > 0), "a coarse level alone calls the harbour a pit");
   for (const level of FAR_LEVELS) assert.deepEqual(openSea(wet(level), place, near.sea.map((p) => [p])).pits, []);
+});
+
+test("a dry pit that is a mere line is named by a corner of it", () => {
+  assert.match(dryPit([[[7, 3], [9, 3], [8, 3]]]), /joined to no water: 0 m² at plan 7, 3 m$/);
+  assert.match(dryPit(rectangle(...ramp)[0]), /4200 m² at plan /);
 });

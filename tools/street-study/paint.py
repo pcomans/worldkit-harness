@@ -1,6 +1,8 @@
 """[Street study] Paints the plan of the streets into one small image per tile.
 
-    python tools/street-study/paint.py <roads.json> <out folder> <west> <south> <east> <north>
+    python tools/street-study/paint.py <roads.json> <out folder> <west> <south> <east> <north> <latitude>
+
+The latitude sets the scale, one for the whole place, so that two areas measure a street alike.
 
 For each tile of levels 18, 17 and 16 of the world grid, <level>_<x>_<y>.webp:
   R  distance to white paint
@@ -152,10 +154,10 @@ def arrows(kinds):
 
 
 class Plan:
-    def __init__(self, data, bounds):
+    def __init__(self, data, bounds, lat):
         w, s, e, n = bounds
         self.w, self.n0 = w, n
-        self.mx, self.my = per_degree((s + n) / 2)
+        self.mx, self.my = per_degree(lat)
         flat = self.flat = lambda p: ((p[0] - w) * self.mx, (p[1] - n) * self.my)
         area = box(*flat((w, s)), *flat((e, n))).buffer(60)
         # Every tile that touches the area is painted whole, so its roads must be whole too.
@@ -327,9 +329,10 @@ class Plan:
         self.controls(pts, area, near)
         for f in pts:
             p, t = Point(self.flat(f["at"])), f["tags"]
-            if not area.contains(p): continue
+            if not self.wide.contains(p): continue
             if t.get("emergency") == "fire_hydrant" or t.get("highway") == "bus_stop":
                 self.keep.append(p.buffer(16 if t.get("highway") == "bus_stop" else 5))
+            if not area.contains(p): continue
             kind = next((v for k, v in kinds.items() if t.get(k[0]) == k[1]), None)
             if not kind or self.built.contains(p) or t.get("indoor") == "yes" or t.get("level", "0") != "0": continue
             e = self.edge(p, 12)
@@ -425,25 +428,23 @@ class Plan:
         return None
 
     def park(self, i, r):
-        """Cars stand where the map says parking is allowed. Which bays are taken is invented."""
+        """Cars stand where the map says parking is allowed. Which bays are taken is invented, for each bay by
+        its own place: two areas see a different length of a street, and stand the same cars where they meet."""
         if not r.main: return
-        g = r.rng
         clear = r.clear.buffer(3.5).union(unary_union(self.keep)) if self.keep else r.clear.buffer(3.5)
         drive = unary_union([o.line.buffer(3.2) for o in self.roads if not o.main and o.line.distance(r.line) < 1])
         for depth, how, x, right in ((r.pl, r.ol, 1 + r.pl / 2, False), (r.pr, r.or_, r.width - 1 - r.pr / 2, True)):
             if not depth: continue
             pitch, turn = {"parallel": (6.1, 0), "diagonal": (3.6, .8), "perpendicular": (2.8, math.pi / 2)}[how]
-            meters = 0
             for part in lines_of(r.at(x).difference(clear.union(drive))):
-                s = pitch / 2
-                while s < part.length - pitch / 2:
-                    p = part.interpolate(s); s += pitch; h = r.heading(p)
+                for bay in range(max(0, math.ceil(part.length / pitch - 1))):
+                    p = part.interpolate((bay + .5) * pitch); h = r.heading(p)
+                    g = random.Random(zlib.crc32(f"{r.id} {right} {self.w + p.x / self.mx:.6f} {self.n0 + p.y / self.my:.6f}".encode()))
                     a = h if right or r.one else h + math.pi
                     side = -1 if right else 1
-                    if how == "parallel" and meters % 2 == 0:
+                    if how == "parallel" and bay % 2 == 0:
                         k = depth / 2 + 1.0 + .35
                         self.put("parking-meter", Point(p.x - math.sin(h) * side * k, p.y + math.cos(h) * side * k), h - side * math.pi / 2, "inferred")
-                    meters += 1
                     if g.random() < .78:
                         kind = g.choices(*zip(*CARS.items()))[0]
                         j = (g.uniform(-.35, .35), g.uniform(-.12, .08) - .25 * side * 0)
@@ -542,9 +543,9 @@ def ready(plan):
 
 
 def main():
-    data, out, bounds = json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2]), tuple(map(float, sys.argv[3:7]))
+    data, out, *bounds, lat = json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2]), *map(float, sys.argv[3:8])
     out.mkdir(parents=True, exist_ok=True)
-    plan = Plan(data, bounds); ready(plan)
+    plan = Plan(data, bounds, lat); ready(plan)
     print(f"{len(plan.roads)} roads, {len(plan.white)} white, {len(plan.yellow)} yellow marks, {len(plan.objects)} objects; no place for: {plan.unplaced}")
     w, s, e, n = bounds
     jobs = []

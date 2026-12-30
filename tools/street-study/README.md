@@ -29,7 +29,7 @@ node tools/machine-lock.mjs run --name=streets --budget-min=<minutes> -- \
   node tools/paint-streets.mjs "$PLACE/place.json" "$OUT"
 ```
 
-It runs `roads.mjs` and `paint.py` over the place bounds, checks the paint,
+It runs `roads.mjs` and `paint.py` over the place, a block at a time, checks the paint,
 direction and detail maps at levels 16–18 and that the player has a model for every
 object, and puts them in `$OUT/assets/streets`. The
 [player](../../player/README.md) draws them when it opens that build. A street
@@ -63,7 +63,7 @@ Needs `osmium`, `cwebp`, Node, and Python with numpy, scipy, pillow and shapely.
 osmium extract -b <west>,<south>,<east>,<north> -s smart <region>.osm.pbf -o area.osm.pbf
 osmium export area.osm.pbf -f geojsonseq -u type_id -o area.geojsonl
 node tools/street-study/roads.mjs area.geojsonl roads.json place.json
-python tools/street-study/paint.py roads.json "$OUT" <west> <south> <east> <north>
+python tools/street-study/paint.py roads.json "$OUT" <west> <south> <east> <north> <latitude of the place's origin>
 python tools/street-study/rocks.py area.geojsonl "$OUT"
 node tools/street-study/waves.mjs waves.png
 cwebp -exact -sharp_yuv -q 80 -alpha_q 80 waves.png -o "$OUT/waves.webp"

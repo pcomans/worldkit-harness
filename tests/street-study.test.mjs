@@ -1,9 +1,41 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { checkPaint } from "../tools/paint-streets.mjs";
+import { checkPaint, gatherPaint, paintAreas } from "../tools/paint-streets.mjs";
 import { temporaryDir } from "./helpers.mjs";
+
+test("a place is painted block by block, with no gap between them and nothing twice", () => {
+  const k = 2 ** 14 / 180, at = (x, y) => [x / k - 180, y / k - 90];
+  const box = (x0, y0, x1, y1) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+  const inBlocks = (outlines) => paintAreas(outlines).map(([w, s, e, n]) => [(w + 180) * k, (s + 90) * k, (e + 180) * k, (n + 90) * k].map((v) => Math.round(v * 1e4) / 1e4));
+  // Two and a half blocks wide, one and a half high; a second outline inside it, a third beside it.
+  const town = box(100, 200, 102.5, 201.5);
+  assert.deepEqual(inBlocks([town, box(100.25, 200.25, 100.5, 200.5), box(103.25, 200, 103.5, 200.5)]), [
+    [100, 200, 101, 201], [101, 200, 102, 201], [102, 200, 102.5, 201],
+    [100, 201, 101, 201.5], [101, 201, 102, 201.5], [102, 201, 102.5, 201.5],
+    [103.25, 200, 103.5, 200.5],
+  ]);
+  assert.equal(paintAreas([town, town]).length, 6);
+  // No tile lies in two areas: an area ends short of the next one's first tile.
+  const [first, second] = paintAreas([town]);
+  assert.ok(first[2] < second[0] && second[0] - first[2] < 2e-9);
+});
+
+test("areas painted apart are one paint: where two overlap, a thing stands once", () => {
+  const out = temporaryDir();
+  const painted = [[[0, 0, 2, 1], ["16_1_1", "16_2_1"], [1.5]], [[1, 0, 3, 1], ["16_2_1", "16_3_1"], [1.5, 2.5]]].map(([area, tiles, at]) => {
+    const dir = temporaryDir();
+    for (const tile of tiles) writeFileSync(join(dir, tile + ".webp"), tile);
+    writeFileSync(join(dir, "index.json"), JSON.stringify(tiles));
+    writeFileSync(join(dir, "objects.json"), JSON.stringify(at.map((lon) => ({ kind: "sign", lon, lat: 0.5 }))));
+    return { area, dir };
+  });
+  gatherPaint(painted, out);
+  assert.deepEqual(JSON.parse(readFileSync(join(out, "index.json"))), ["16_1_1", "16_2_1", "16_3_1"]);
+  assert.deepEqual(JSON.parse(readFileSync(join(out, "objects.json"))).map((o) => o.lon), [1.5, 2.5]);
+  assert.equal(readdirSync(out).filter((name) => name.endsWith(".webp")).length, 3);
+});
 
 test("each painted level needs its three maps and the player needs every part of a parked car", () => {
   const out = temporaryDir(), kit = temporaryDir();

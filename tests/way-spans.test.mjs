@@ -296,3 +296,16 @@ test("the key of a road through a building passage holds the survey beside the p
   }
   assert.ok(moved >= 7, `${moved} nodes move the road`);
 });
+
+// A block holds a road only as far as its ring: what the road is called past there must not move a cut inside.
+test("which of two crossing roads gives way at a cut hangs on their ways at the crossing, not on how far each is followed", () => {
+  const [street, far] = [way("w20", "residential", [[-300, 0], [270, 0], [600, 0]]), way("w10", "residential", [[270, -900], [270, -400]])];
+  const across = way("w30", "residential", [[270, -400], [270, 0], [270, 400]]);
+  const middles = (input) => {
+    const ways = [...input].sort((a, b) => Number(a.source_key.slice(1)) - Number(b.source_key.slice(1)));
+    const cut = cutRuns(ways, joinRuns(ways));
+    return cut.joints.filter((joint) => cut.ways[joint.way].source_key === "w20").map(({ middle }) => middle);
+  };
+  assert.ok(middles([street, across]).length > 0);
+  assert.deepEqual(middles([street, across, far]), middles([street, across]));
+});

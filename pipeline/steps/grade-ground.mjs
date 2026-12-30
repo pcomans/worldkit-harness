@@ -2,8 +2,8 @@ import { openBeneath } from "../lib/building-parts.mjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { farLevelSettings, levelSea } from "../lib/far-levels.mjs";
-import { area, bounds, boundsOverlap, centroid, clipLine, pointInMultiPolygon, ribbonParts } from "../lib/geometry.mjs";
-import { mappedWater, openSea } from "../lib/open-sea.mjs";
+import { bounds, boundsOverlap, clipLine, pointInMultiPolygon, ribbonParts } from "../lib/geometry.mjs";
+import { dryPit, mappedWater, openSea } from "../lib/open-sea.mjs";
 import { round3, stableJson } from "../lib/util.mjs";
 import { DEFAULT_LIMITS, pavementWays } from "../lib/pavement-ways.mjs";
 import { fitWays } from "../lib/way-fit.mjs";
@@ -132,7 +132,7 @@ export function gradeGround({
   },
 }) {
   const { sea: allSea, pits } = seaOf({ place, water, surface, terrainClip: clip, outline }, whole, all.areas);
-  for (const pit of pits) console.log(`dry pit below the water level, joined to no water: ${round3(area([pit]))} m² at plan ${centroid([pit]).map(round3).join(", ")} m`);
+  for (const pit of pits) console.log(dryPit(pit));
   const sea = allSea.filter((polygon) => boundsOverlap(bounds([polygon]), near));
   const sourcesRead = performance.now();
 

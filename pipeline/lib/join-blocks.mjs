@@ -82,18 +82,24 @@ function refuseDifferingCopies(blocks, sea, built, near_m, bare) {
  * failing: [[block, verdict]] of those that fail their own checks, record: what
  * joinedRecord() keeps of them }. Refused: tiles changed since the block was built. Each must have been built from the same code, place, data and tools, and from the
  * same files of every building and tree that both hold (tools/lib/place-files.mjs): one
- * edited since asks for the blocks that hold it to be built again, no others. */
+ * edited since asks for the blocks that hold it to be built again, no others.
+ * Code changed since, to build a block that stopped, say, does too, unless it is
+ * shown to change nothing: a block given twice, built by the older code and by the
+ * newer, with the same tiles file for file and the same verdict. Its first is joined.
+ * More such blocks show more. The record names them, with both builds (`alike`). */
 export function builtBlocks(dirs) {
   const blocks = new Map();
   const given = new Map();
   const failing = [];
   const joined = [];
+  const alike = []; // the blocks two commits built alike
   let first;
   for (const dir of dirs) {
     const { key, places, flags, harness, place, shared, look, onLand, data, toolchain, verdict, release, previewInputs } = JSON.parse(readFileSync(join(dir, "complete.json"), "utf8"));
     const block = flags.find((flag) => flag.startsWith("--block="))?.slice(8);
     if (!block) throw new Error(`${dir} is not the build of a block (main-build.mjs --block)`);
-    if (blocks.has(block)) throw new Error(`block ${block} is given twice`);
+    const twin = given.get(block);
+    if (twin?.harness === harness) throw new Error(`block ${block} is given twice`);
     const shipped = release ?? previewInputs;
     if (!shipped) throw new Error(`block ${block}: its build names no assets, so what it draws with is not known (main-build.mjs)`);
     verify(join(dir, "out", "tiles"), shipped.files.tiles);
@@ -101,18 +107,29 @@ export function builtBlocks(dirs) {
     const from = { harness, place, shared, look, data, toolchain, assets, flags: flags.filter((flag) => !flag.startsWith("--block=")) };
     first ??= { block, from };
     for (const [what, value] of Object.entries(from)) {
+      if (what === "harness") continue; // below, once all are read
       if (JSON.stringify(value) !== JSON.stringify(first.from[what])) throw new Error(`blocks ${first.block} and ${block} were built with a different ${what}: ${JSON.stringify(first.from[what]).slice(0, 300)} and ${JSON.stringify(value).slice(0, 300)}`);
+    }
+    if (twin) {
+      const [a, b] = [twin.tiles, shipped.files.tiles];
+      const other = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((path) => JSON.stringify(a[path]) !== JSON.stringify(b[path])).sort();
+      if (other.length || JSON.stringify([twin.onLand, twin.verdict]) !== JSON.stringify([onLand, verdict])) throw new Error(`block ${block} is given twice, and the code of ${twin.harness} and of ${harness} does not build it alike: ${other.length ? `${other.length} tile files differ (${other.slice(0, 3).join(", ")})` : "the building files it was given or its verdict differ"}`);
+      alike.push({ block, builds: [twin, { harness, key }].map(({ harness: by, key: as }) => ({ harness: by, key: as })) });
+      continue;
     }
     joined.push({ block, key, places, verdict });
     blocks.set(block, join(dir, "out"));
-    given.set(block, { onLand, holds: new Set(JSON.parse(readFileSync(join(dir, "out", "world.json"), "utf8")).grid_cells) });
+    given.set(block, { harness, key, verdict, tiles: shipped.files.tiles, onLand, holds: new Set(JSON.parse(readFileSync(join(dir, "out", "world.json"), "utf8")).grid_cells) });
     if (verdict) failing.push([block, verdict]);
   }
+  const commits = new Set([first.from.harness]);
+  for (const _ of alike) for (const { builds } of alike) if (builds.some((b) => commits.has(b.harness))) for (const b of builds) commits.add(b.harness);
+  for (const [block, { harness }] of given) if (!commits.has(harness)) throw new Error(`blocks ${first.block} and ${block} were built with a different harness: "${first.from.harness}" and "${harness}", and no block is given built by both`);
   for (const [block, { onLand }] of given) for (const [other, there] of given) for (const [path, { cells, sha256 }] of Object.entries(onLand)) {
     if (there.onLand[path]?.sha256 !== sha256 && cells.some((cell) => there.holds.has(cell))) throw new Error(`blocks ${block} and ${other} were built with different files in ${path}: build the older one again`);
   }
   const { shared, look, assets, ...from } = first.from;
-  return { builds: blocks, failing, record: { joined, ...from, assets } };
+  return { builds: blocks, failing, record: { joined, ...from, ...(alike.length ? { alike } : {}), assets } };
 }
 
 /** A joined world's complete.json: the blocks it was made of and every file it

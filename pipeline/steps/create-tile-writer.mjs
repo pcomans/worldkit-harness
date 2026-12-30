@@ -3,7 +3,7 @@ import { openWater } from "../lib/open-water.mjs";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { farLevelSettings } from "../lib/far-levels.mjs";
-import { tileId } from "../lib/quad-grid.mjs";
+import { containsSquare, tileId } from "../lib/quad-grid.mjs";
 import { tileStage } from "../lib/tile-meshes.mjs";
 import { writeLand } from "../lib/land-tiles.mjs";
 import { offSides } from "../lib/tile-sides.mjs";
@@ -14,7 +14,7 @@ import { groundCheck } from "../lib/ground-check.mjs";
 
 /** Prepare the levels, the shared-side policy and the land's tile writer. */
 export function createTileWriter({
-  site: { out, place, water, lattice, keepOffOf },
+  site: { option, out, place, water, lattice, keepOffOf },
   plans: { materialOf },
   fit, land, observer,
 }) {
@@ -84,8 +84,10 @@ export function createTileWriter({
     mesh.palette = [...new Set(mesh.triangles.map((t) => t.key))].sort().map((key) => ({ key, material: materialOf(key) }));
     // A point nearer a side than the writer's keep-off, not on it, kept off
     // it, so both neighbours store the same points on the side they share
-    // (docs/TILES3D_DECISIONS.md D25).
-    const kept = offSides(mesh, { rect, keepOff: keepOffOf(tile.L, tile.x, tile.y), verticalM: settings.vertical_tolerance_m, name: id });
+    // (docs/TILES3D_DECISIONS.md D25). A neighbour's far tile, which a block's
+    // build holds only in part and the join leaves out, is judged in its own.
+    const left = settings.level >= 3 && option("block") != null && !containsSquare(option("block"), id);
+    const kept = offSides(mesh, { rect, keepOff: keepOffOf(tile.L, tile.x, tile.y), verticalM: left ? Infinity : settings.vertical_tolerance_m, name: id });
     keptOffSides[settings.level] += kept.moved;
     const stage = tileStage(kept.mesh, { level: settings.level, rect, skirt_m: settings.skirt_m, name: id });
     // A hand-made piece can span materials, and a material can span pieces.

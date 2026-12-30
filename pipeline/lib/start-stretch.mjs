@@ -29,15 +29,25 @@ export function refuseRoadless({ option, cellRect, cellIndex, codes }, roads, gi
   if (!given && option("block") == null && !codes.some(enters)) throw nowhere();
 }
 
-/** site: read-site.mjs's; roads: the roads on the ground. Returns the stretch [from, to] (plan metres) in a cell, by its code; undefined where it has none. */
+/** site: read-site.mjs's; roads: the roads on the ground. Returns the stretches [from, to] (plan metres) in a cell, by its code, the longest first. */
 function stretches({ cellRect, cellIndex, clip, inBuilt }, roads) {
   const lines = carRoads(roads).flatMap((road) => road.feature.line.slice(1).map((b, k) => [road.feature.line[k], b]));
   return (code) => {
     const rect = cellRect(...cellIndex(code)).map((v) => v / 1000);
     // In the cell, 5 m off its sides, on the place's land, in a grid cell built.
     const inside = ([x, y]) => x > rect[0] + 5 && x < rect[2] - 5 && y > rect[1] + 5 && y < rect[3] - 5 && pointInMultiPolygon([x, y], clip) && inBuilt([x, y]);
-    return lines.filter(([a, b]) => inside(a) && inside(b)).sort(([a, b], [c, d]) => Math.hypot(d[0] - c[0], d[1] - c[1]) - Math.hypot(b[0] - a[0], b[1] - a[1]))[0];
+    return lines.filter(([a, b]) => inside(a) && inside(b)).sort(([a, b], [c, d]) => Math.hypot(d[0] - c[0], d[1] - c[1]) - Math.hypot(b[0] - a[0], b[1] - a[1]));
   };
+}
+
+/** Of a cell's stretches the first with drawn ground under its middle, and that ground: { from, to, at }, or undefined (a road on a pier has none). groundAt: a line -> its points on the ground, or null where there is none. */
+export function firstOnGround(stretches, groundAt) {
+  for (const [from, to] of stretches) {
+    const middle = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
+    const [at] = groundAt([middle, [middle[0] + (to[0] - from[0]) * 1e-3, middle[1] + (to[1] - from[1]) * 1e-3]]);
+    if (at) return { from, to, at };
+  }
+  return undefined;
 }
 
 /** Cells, sorted by code, from the middle one outward: the order a start is looked for in. */
@@ -46,20 +56,20 @@ export function outward(codes) {
   return codes.map((code, k) => ({ code, off: Math.abs(k - middle) })).sort((a, b) => a.off - b.off).map(({ code }) => code);
 }
 
-/** Where cars start: Map cell -> its stretch, the default first. given: the cells named with --start, or null. Empty only for a block without a road to start on. */
+/** Where cars may start: Map cell -> its stretches, the longest first; the default cell first. given: the cells named with --start, or null. Empty only for a block without a road to start on. */
 export function chooseStarts(site, roads, given) {
   const { option, codes } = site;
-  const stretchIn = stretches(site, roads);
+  const stretchesIn = stretches(site, roads);
   if (given) return new Map(given.map((code) => {
-    const stretch = stretchIn(code);
-    if (!stretch) throw none(code, option);
-    return [code, stretch];
+    const found = stretchesIn(code);
+    if (!found.length) throw none(code, option);
+    return [code, found];
   }));
   const block = option("block");
   for (const code of outward(codes)) {
     if (block != null && !containsSquare(block, code)) continue;
-    const stretch = stretchIn(code);
-    if (stretch) return new Map([[code, stretch]]);
+    const found = stretchesIn(code);
+    if (found.length) return new Map([[code, found]]);
   }
   if (block == null) throw nowhere();
   return new Map();

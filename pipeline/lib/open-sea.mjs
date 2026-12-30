@@ -1,5 +1,6 @@
 import { ClipType, combine, intersect } from "./booleans.mjs";
 import { area, bounds, boundsOverlap } from "./geometry.mjs";
+import { round3 } from "./util.mjs";
 
 // How far beyond a piece of water its touch is looked for: the partition's
 // millimetre rounding, and room for it.
@@ -16,6 +17,9 @@ function meets(polygon, edges) {
   };
   return edges.some((edge) => polygon.some((ring) => ring.some((p, k) => near(p, edge) || edge.some((end) => near(end, [p, ring[(k + 1) % ring.length]])))));
 }
+
+/** What the build says of a dry pit: its size and a corner of it (one that is a mere line has no middle). */
+export const dryPit = (pit) => `dry pit below the water level, joined to no water: ${round3(area([pit]))} m² at plan ${pit[0][0].map(round3).join(", ")} m`;
 
 /** The shapes of the mapped water among a build's areas (map-layers.mjs). */
 export const mappedWater = (areas) => areas.filter((entry) => entry.material === "area_water").map((entry) => entry.shape);

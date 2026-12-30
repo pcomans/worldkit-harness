@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { writeWorld } from "../lib/tiles3d-write.mjs";
 import { refuseDifferingSides } from "../lib/tile-sides.mjs";
 import { drapeOnMesh, mergedMesh } from "../lib/slice.mjs";
+import { firstOnGround } from "../lib/start-stretch.mjs";
 import { round3, stableJson } from "../lib/util.mjs";
 
 /** Set starts, check shared sides and publish the complete local tree. */
@@ -20,14 +21,20 @@ export function writeWorldTree({
   const { option, out, water, projection, gridCells, codes } = site;
   const meshed = performance.now();
 
-  // Where a car can start: the middle of each start cell's stretch of road
-  // (start-stretch.mjs), facing along it.
-  const carStarts = [...startStretches].map(([code, [from, to]]) => {
-    const middle = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
-    const [start] = drapeOnMesh([middle, [middle[0] + (to[0] - from[0]) * 1e-3, middle[1] + (to[1] - from[1]) * 1e-3]], mergedMesh(startQuarters.get(code)));
-    if (!start) throw new Error(`the start cell ${code}: no drawn ground under the middle of its longest stretch of vehicle road (plan ${round3(middle[0])}, ${round3(middle[1])})`);
+  // Where a car can start: the middle of each start cell's longest stretch of
+  // road on the ground (start-stretch.mjs), facing along it. A block may do without.
+  const carStarts = [...startStretches].flatMap(([code, stretches]) => {
+    const ground = mergedMesh(startQuarters.get(code));
+    const start = firstOnGround(stretches, (line) => drapeOnMesh(line, ground));
+    if (!start) {
+      const why = `the start cell ${code}: no drawn ground under the middle of any stretch of vehicle road`;
+      if (option("block") == null) throw new Error(why);
+      console.log(`${why}: no car starts in this block`);
+      return [];
+    }
+    const { from, to, at } = start;
     const length = Math.hypot(to[0] - from[0], to[1] - from[1]);
-    return { cell: code, position: [start[0], round3(start[1]), start[2]], forward: [round3((to[0] - from[0]) / length), 0, round3(-(to[1] - from[1]) / length)] };
+    return [{ cell: code, position: [at[0], round3(at[1]), at[2]], forward: [round3((to[0] - from[0]) / length), 0, round3(-(to[1] - from[1]) / length)] }];
   });
 
   writeFileSync(join(out, "world.json"), stableJson({

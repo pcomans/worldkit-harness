@@ -21,7 +21,7 @@ CROSSING = [road("w1", (-100, 0), (0, 0)), road("w2", (0, 0), (100, 0)), road("w
 def planned(roads, *points, buildings=()):
     data = {"roads": roads, "crossings": [], "buildings": [[(x / MX, y / MY) for x, y in b] for b in buildings],
             "points": [{"id": f"n{i}", "tags": tags, "at": (x / MX, y / MY)} for i, (x, y, tags) in enumerate(points)]}
-    return Plan(data, BOUNDS)
+    return Plan(data, BOUNDS, 0)
 
 
 def controls(*args, **kwargs):
@@ -38,6 +38,20 @@ def controls(*args, **kwargs):
 
 SIGNAL = {"highway": "traffic_signals"}
 STOP = {"highway": "stop"}
+
+
+class Sides(unittest.TestCase):
+    def test_a_street_is_furnished_alike_on_both_sides_of_the_line_between_two_areas(self):
+        # The gaps and the bus stop near one end lie out of the other area's reach.
+        street = road("w1", (-900, 0), (900, 0), **{"parking:both": "lane"})
+        data = {"roads": [street, road("w2", (-700, -50), (-700, 50)), road("w3", (0, -50), (0, 50))], "crossings": [], "buildings": [],
+                "points": [{"id": "n1", "tags": {"highway": "bus_stop"}, "at": (-250 / MX, 7 / MY)}]}
+        def near_the_line(west, east):
+            plan = Plan(data, (west / MX, -150 / MY, east / MX, 150 / MY), 0)
+            things = [(o["kind"], o["x"] + west, o["y"] + 150, o["heading"]) for o in plan.objects]
+            return sorted((k, *(round(v, 3) for v in rest)) for k, *rest in things if abs(rest[0]) < 50)
+        self.assertGreater(len(near_the_line(0, 300)), 10)
+        self.assertEqual(near_the_line(-300, 0), near_the_line(0, 300))
 
 
 class Controls(unittest.TestCase):

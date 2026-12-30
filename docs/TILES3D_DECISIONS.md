@@ -160,7 +160,9 @@ measured in November 2026 on one place of 193 tiles, levels 0 to 4.
   where it lands, and new ground anywhere more than that tolerance off the
   old: **the strip between the side and the moved point is ground like any
   other** (the lead, 2026-12-03, deciding the strip this entry first left
-  out). Both grounds are flat on each piece where an old and a new triangle
+  out). In a block's build, a neighbour's far tile, of which it holds only
+  the cells round the block, is not judged: the join leaves it out, and the
+  neighbour's own build judges the whole tile (2026-12-29). Both grounds are flat on each piece where an old and a new triangle
   overlap, so they are compared exactly at each piece's corners (a corner
   of either inside the other, and where their edges cross). Snapping the
   point onto the side in both tiles instead was not chosen: every tile of a

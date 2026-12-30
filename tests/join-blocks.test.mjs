@@ -179,6 +179,21 @@ test("a join refuses builds of other code or data, a build of no block, and a bl
   assert.throws(() => builtBlocks([first, first]), new RegExp(`block ${WEST} is given twice`));
 });
 
+test("a join takes blocks of two commits where a block built by both has the same tiles", () => {
+  const [older, newer] = [COMMIT, "d".repeat(40)];
+  const first = stored("older-west", WEST, west), last = stored("newer-east", EAST, east, { harness: newer });
+  const { builds, record } = builtBlocks([first, stored("newer-west", WEST, west, { harness: newer }), last]);
+  assert.deepEqual([...builds], [[WEST, join(first, "out")], [EAST, join(last, "out")]]);
+  assert.deepEqual([record.harness, record.alike, record.joined.length], [older, [{ block: WEST, builds: [{ harness: older, key: "older-west" }, { harness: newer, key: "newer-west" }] }], 2]);
+  assert.throws(() => builtBlocks([first, stored("failing-west", WEST, west, { harness: newer, verdict: "made up" }), last]), /does not build it alike: .*its verdict differ/);
+  assert.equal(builtBlocks([first]).record.alike, undefined);
+  const other = build(join(root, "other-west"), WEST, { inside: 1 });
+  const release = { ...JSON.parse(readFileSync(join(first, "complete.json"), "utf8")).release, files: { assets: {}, tiles: inventory(join(other, "tiles")) } };
+  const { assets } = JSON.parse(readFileSync(join(first, "complete.json"), "utf8")).release.files;
+  const changed = stored("changed-west", WEST, other, { harness: newer, release: { ...release, files: { ...release.files, assets } } });
+  assert.throws(() => builtBlocks([first, changed, last]), new RegExp(`block ${WEST} is given twice, and the code of ${older} and of ${newer} does not build it alike: [1-9][0-9]* tile files differ`));
+});
+
 test("a join takes blocks built before and after an edit to a building only one of them holds, and refuses it when both do", () => {
   const building = (cell, sha256) => ({ onLand: { "made-up/buildings/w1": { cells: [cell], sha256 } } });
   const [inner, border] = [tileId(16, 4 * X + 1, 4 * Y), tileId(16, 4 * X + 3, 4 * Y)];

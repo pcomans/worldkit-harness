@@ -144,22 +144,28 @@ function cutsOf(line, givesWay, widths, half) {
  */
 export function cutRuns(ways, joined, base = DEFAULT_LIMITS.grade_change_base_m) {
   const half = halfOf(base);
-  // Each node's runs, and whether each passes through it or ends there.
+  // Each node's runs: whether each passes through it or ends there, and the
+  // lowest key of its ways there. A run's lowest anywhere hangs on how far
+  // it is followed, and a block follows it no farther than its ring.
   const at = new Map();
-  const key = joined.runs.map((run) => Math.min(...run.parts.map(({ way }) => way)));
   const level = joined.runs.map((run) => classRank(ways[run.parts[0].way]));
   joined.runs.forEach((run, r) => {
-    const { points } = measured(run, joined.lines);
+    const { points, segPart } = measured(run, joined.lines);
     points.forEach((p, i) => {
       const node = `${p[0]},${p[1]}`;
       if (!at.has(node)) at.set(node, []);
-      at.get(node).push({ r, passes: run.cyclic || (i > 0 && i + 1 < points.length) });
+      const key = Math.min(...[segPart[i - 1], segPart[i]].filter((k) => k !== undefined).map((k) => run.parts[k].way));
+      at.get(node).push({ r, key, passes: run.cyclic || (i > 0 && i + 1 < points.length) });
     });
   });
   // Whether run r, passing through a node, gives way there: to a higher
   // class, or to a road of its class that passes too and has the lower key
-  // (orderRuns). A road it hosts never moves its cuts.
-  const givesWay = (r) => (p) => at.get(`${p[0]},${p[1]}`).some((other) => other.r !== r && (level[other.r] < level[r] || (level[other.r] === level[r] && other.passes && key[other.r] < key[r])));
+  // there. A road it hosts never moves its cuts.
+  const givesWay = (r) => (p) => {
+    const here = at.get(`${p[0]},${p[1]}`);
+    const own = Math.min(...here.filter((entry) => entry.r === r).map(({ key }) => key));
+    return here.some((other) => other.r !== r && (level[other.r] < level[r] || (level[other.r] === level[r] && other.passes && other.key < own)));
+  };
   const inserted = new Set();
   const drawn = [];
   const contexts = [];

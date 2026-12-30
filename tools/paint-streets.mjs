@@ -1,9 +1,10 @@
 // [Build the world] Paint one place's streets into its build, where the player opens them with the world.
 //   node tools/machine-lock.mjs run --name=streets --budget-min=<minutes> -- node tools/paint-streets.mjs <place.json> <build-folder>
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, renameSync, statSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { member } from "../pipeline/lib/file-inventory.mjs";
+import { promisify } from "node:util";
 import { bounds } from "../pipeline/lib/geometry.mjs";
 import { placeOutlines, validatePlace } from "../pipeline/lib/place.mjs";
 import { buildInputs } from "../pipeline/lib/shared-cache.mjs";
@@ -33,6 +34,40 @@ export function checkPaint(out, kit) {
   }
 }
 
+const LEVEL = 14; // a block's
+
+/** What paint.py paints at a time, [west, south, east, north]: the box round each
+ * outline, block by block, and nothing twice. It keeps every shape of its area at
+ * once: 20 km² of a city took 49 GB. It reads past an area, so a street is painted
+ * across a side as within. */
+export function paintAreas(outlines) {
+  const k = 2 ** LEVEL / 180, areas = [];
+  for (const ring of outlines) {
+    const { min_x, min_y, max_x, max_y } = bounds([[ring]]);
+    for (let y = Math.floor((min_y + 90) * k); y / k - 90 < max_y; y++)
+      for (let x = Math.floor((min_x + 180) * k); x / k - 180 < max_x; x++)
+        // A tenth of a millimetre short of the next block: paint.py paints every tile its area touches.
+        areas.push([Math.max(min_x, x / k - 180), Math.max(min_y, y / k - 90), Math.min(max_x, (x + 1) / k - 180 - 1e-9), Math.min(max_y, (y + 1) / k - 90 - 1e-9)]);
+  }
+  const holds = (a, b) => a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3];
+  return areas.filter((a, i) => !areas.some((b, j) => j !== i && holds(b, a) && (j < i || !holds(a, b))));
+}
+
+/** Puts what was painted of each area, in a folder of its own, into `out`. Where two
+ * overlap, their tiles are the same and the first one's things stand. */
+export function gatherPaint(painted, out) {
+  const tiles = new Set(), objects = [], before = [];
+  for (const { dir, area } of painted) {
+    const read = (name) => JSON.parse(readFileSync(join(dir, name)));
+    for (const tile of read("index.json")) tiles.add(tile);
+    objects.push(...read("objects.json").filter(({ lon, lat }) => !before.some(([w, s, e, n]) => w <= lon && lon <= e && s <= lat && lat <= n)));
+    before.push(area);
+    for (const name of readdirSync(dir)) if (!name.endsWith(".json")) renameSync(join(dir, name), join(out, name));
+  }
+  writeFileSync(join(out, "index.json"), JSON.stringify([...tiles].sort()));
+  writeFileSync(join(out, "objects.json"), JSON.stringify(objects));
+}
+
 if (import.meta.main) {
   const [recipe, build] = process.argv.slice(2);
   if (!build) throw Error("usage: node tools/paint-streets.mjs <place.json> <build-folder>");
@@ -51,10 +86,16 @@ if (import.meta.main) {
   mkdirSync(dir);
   execFileSync("osmium", ["export", place.osm, "-f", "geojsonseq", "-u", "type_id", "-o", map], { stdio: "inherit" });
   execFileSync(process.execPath, [join(study, "roads.mjs"), map, roads, placePath], { stdio: "inherit" });
-  for (const ring of placeOutlines(place)) {
-    const { min_x, min_y, max_x, max_y } = bounds([[ring]]);
-    execFileSync("python3", [join(study, "paint.py"), roads, dir, min_x, min_y, max_x, max_y].map(String), { stdio: "inherit" });
-  }
+  const painted = paintAreas(placeOutlines(place)).map((area, i) => ({ area, dir: join(work.path, `area-${i}`) }));
+  const waiting = [...painted.entries()];
+  await Promise.all([1, 2, 3].map(async () => { // at once: each keeps up to 2 GB
+    for (let next; (next = waiting.shift()); ) {
+      const [i, { area, dir: own }] = next;
+      const { stdout } = await promisify(execFile)("python3", [join(study, "paint.py"), roads, own, ...area, place.origin.lat].map(String));
+      console.log(`area ${i + 1} of ${painted.length}: ${stdout.trim().replaceAll("\n", "; ")}`);
+    }
+  }));
+  gatherPaint(painted, dir);
   checkPaint(dir, join(root, "player/streets"));
   renameSync(dir, out);
   console.log(`painted ${out}`);

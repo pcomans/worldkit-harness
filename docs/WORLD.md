@@ -354,8 +354,14 @@ building folders of the cells it holds and no others
 farther off. Give the cloud command for every block with their `--to` folder
 and `--harness=<the commit they were built from>`: it says `REUSED` for a block
 that would come out the same, without starting a machine. Then join. Any other
-file of the place, such as a bridge's or the assets pin, is every block's, and so is
-the code.
+file of the place, such as a bridge's or the assets pin, is every block's.
+
+**After a change of the code**, every block is built again, unless the change is
+shown to leave the others as they are: a fix for a block that stopped, say. Build
+that block with the new commit, and with it a few of the finished ones, unlike each
+other. Give the join both builds of each: it takes blocks of both commits where every
+block given twice has the same tiles, file for file, and the same verdict, and
+refuses them otherwise.
 
 [The
 join](../pipeline/lib/join-blocks.mjs) refuses builds of different code,

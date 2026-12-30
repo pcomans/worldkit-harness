@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { tileId } from "../pipeline/lib/quad-grid.mjs";
-import { chooseStarts, refuseRoadless } from "../pipeline/lib/start-stretch.mjs";
+import { chooseStarts, firstOnGround, refuseRoadless } from "../pipeline/lib/start-stretch.mjs";
 
 // A row of eight cells 100 m wide, two blocks of four, all of it land and built.
 const row = Array.from({ length: 8 }, (_, x) => tileId(16, x, 0));
@@ -38,5 +38,14 @@ test("a start cell given is used, and refused before the long steps where no roa
 test("a start cell is not refused early for a road that a bridge later cuts to a stretch inside it", () => {
   assert.doesNotThrow(() => refuseRoadless(site(), [road([[-20, 50], [60, 50]])], [row[0]]));
   const cut = [road([[20, 50], [60, 50]])]; // the bridge carries its first 40 m
-  assert.deepEqual(chooseStarts(site(), cut, [row[0]]).get(row[0]), [[20, 50], [60, 50]]);
+  assert.deepEqual(chooseStarts(site(), cut, [row[0]]).get(row[0]), [[[20, 50], [60, 50]]]);
+});
+
+test("the car starts on the longest stretch with ground under its middle: a road out on a pier has none", () => {
+  const pier = road([[10, 80], [90, 80]]), quay = road([[20, 50], [60, 50]]), lane = road([[20, 20], [40, 20]]);
+  const found = chooseStarts(site(), [lane, pier, quay], [row[0]]).get(row[0]);
+  assert.deepEqual(found, [pier, quay, lane].map(({ feature }) => feature.line));
+  const land = (line) => line.map(([x, y]) => (y < 70 ? [x, 3, -y] : null));
+  assert.deepEqual(firstOnGround(found, land), { from: [20, 50], to: [60, 50], at: [40, 3, -50] });
+  assert.equal(firstOnGround([pier.feature.line], land), undefined);
 });
