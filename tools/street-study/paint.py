@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage
-from shapely import STRtree, affinity, box
+from shapely import STRtree, affinity, box, contains_xy, dwithin, points, prepare
 from shapely.geometry import LineString, MultiLineString, Point, Polygon
 from shapely.ops import substring, unary_union
 
@@ -32,6 +32,8 @@ LANE = dict(motorway=3.6, motorway_link=3.6)
 SILENT = ("residential", "unclassified", "tertiary", "secondary", "living_street")
 CARS = {"car-crossover": 26, "car-sedan": 22, "car-suv": 14, "car-hatchback": 13, "car-fastback": 9, "car-pickup": 6, "car-wagon": 5, "car-van": 4, "car-utility": 1}
 PARK = dict(parallel=2.2, diagonal=4.5, perpendicular=5.0, marked=2.2)
+CONTROLS = {"traffic_signals": "traffic-signal", "stop": "stop-sign"}
+REACH = 40  # how far from its junction a signal or stop is mapped
 A, E2 = 6378137.0, 0.0066943799901413165
 
 
@@ -105,6 +107,16 @@ class Road:
         return math.atan2(b.y - a.y, b.x - a.x)
 
 
+def along(p, q, a):
+    """The angle between the way from p to q and the heading a."""
+    return turned(math.atan2(q.y - p.y, q.x - p.x), a)
+
+
+def turned(a, b):
+    """The angle between two headings."""
+    return abs(math.remainder(a - b, math.tau))
+
+
 def lines_of(g):
     if g.is_empty: return []
     if g.geom_type == "LineString": return [g]
@@ -160,14 +172,17 @@ class Plan:
                 q = c[j + 1] if j + 1 < len(c) else c[j - 1]
                 arms.setdefault((round(p[0], 2), round(p[1], 2)), []).append((i, math.atan2(q[1] - p[1], q[0] - p[0]) % math.pi))
         self.cross = {}
-        meets = []
+        meets, every = [], []
         for p, a in arms.items():
             for i, x in a:
                 for j, y in a:
                     d = abs(x - y) % math.pi
-                    if i != j and min(d, math.pi - d) > .5 and self.roads[i].main and self.roads[j].main:
+                    if i == j or min(d, math.pi - d) <= .5: continue
+                    every.append(Point(p))
+                    if self.roads[i].main and self.roads[j].main:
                         self.cross.setdefault(i, set()).add(j)
                         meets.append(Point(p))
+        self.junctions, self.every = STRtree(meets), STRtree(every)  # of streets, and of driveways too
         self.meets = unary_union([p.buffer(.1) for p in meets]) if meets else Point(1e9, 1e9)
         road = unary_union([r.line.buffer(r.width / 2, cap_style=2, join_style=1) for r in self.roads])
         corners = unary_union([p.buffer(26) for p in meets])
@@ -308,14 +323,13 @@ class Plan:
     def points(self, pts, area, near):
         self.keep = []  # where nobody parks
         kinds = {("amenity", "waste_basket"): "trash-can", ("barrier", "bollard"): "bollard",
-                 ("amenity", "bicycle_parking"): "bike-rack", ("highway", "stop"): "stop-sign", ("man_made", "street_cabinet"): "utility-cabinet"}
+                 ("amenity", "bicycle_parking"): "bike-rack", ("man_made", "street_cabinet"): "utility-cabinet"}
+        self.controls(pts, area, near)
         for f in pts:
             p, t = Point(self.flat(f["at"])), f["tags"]
             if not area.contains(p): continue
             if t.get("emergency") == "fire_hydrant" or t.get("highway") == "bus_stop":
                 self.keep.append(p.buffer(16 if t.get("highway") == "bus_stop" else 5))
-            if t.get("highway") == "traffic_signals":
-                self.signal(p, near); continue
             kind = next((v for k, v in kinds.items() if t.get(k[0]) == k[1]), None)
             if not kind or self.built.contains(p) or t.get("indoor") == "yes" or t.get("level", "0") != "0": continue
             e = self.edge(p, 12)
@@ -325,23 +339,90 @@ class Plan:
             facing = e[1] + math.pi if e else 0
             self.put(kind, p, facing, "mapped", id=f["id"])
 
-    def signal(self, p, near):
-        """A mapped signal lies on the carriageway: its pole stands at the kerb on the right of the traffic it stops."""
-        i = min(near.query(p.buffer(3)), key=lambda i: self.roads[i].line.distance(p), default=None)
-        if i is None or not self.roads[i].main: return
-        r = self.roads[i]; h = r.heading(p)
-        ways = [True] if r.one else [True, False]
-        # A signal on a two-way street serves the direction that has the junction ahead.
-        s = r.line.project(p)
-        if not r.one: ways = [s > r.line.length / 2]
-        for forward in ways:
-            a = h if forward else h + math.pi
-            q = None
-            for d in np.arange(2, 16, .25):
-                c = Point(p.x + math.sin(a) * d, p.y - math.cos(a) * d)
-                if not self.road.contains(c): q = Point(c.x + math.sin(a) * .7, c.y - math.cos(a) * .7); break
-            if q is not None and not self.built.contains(q):
-                self.put("traffic-signal", q, a + math.pi / 2, "mapped", id=r.id)
+    def controls(self, pts, area, near):
+        """Traffic lights and stop signs, at the kerb on the right of the traffic they stop and facing it."""
+        prepare(self.road); prepare(self.built)
+        self.unplaced = dict.fromkeys(CONTROLS.values(), 0)  # ways into a junction, or points of the map, left without one
+        for tag, kind in CONTROLS.items():
+            before, on, stood = [], [], []
+            for f in pts:
+                if f["tags"].get("highway") != tag: continue
+                p = Point(self.flat(f["at"]))
+                roads = [self.roads[i] for i in near.query(p, "dwithin", .3)]
+                (on if roads and len(self.every.query(p, "dwithin", .2)) else before).append((f["id"], p, f["tags"], roads))
+            wanted = [(id, p, a, r, 0, math.pi, "mapped") for id, p, t, roads in before for a, r in self.stopped(p, t, roads, kind, near) or [(None, None)]]
+            # A signal is read across the junction, a stop sign before it.
+            side = 1 if kind == "traffic-signal" else -1
+            for id, p, _, roads in on:
+                arms = list(self.arms(p, roads))
+                for back, r, comes in arms:
+                    a = back + math.pi
+                    if not comes or self.served(p, a, roads, on, wanted): continue
+                    # The corner reaches from this street to the next one on the right: past the junction clockwise, before it the other way.
+                    corner = min((x for b, *_ in arms if (x := (a - b if side > 0 else b - back) % math.tau) > .5 and x < math.tau - .5), default=math.pi)
+                    wanted.append((id, p, a, r, side, corner, "inferred"))
+            for id, p, a, r, side, corner, evidence in wanted:
+                if not area.contains(p): continue
+                q = None if a is None else self.kerb(p, a, r, side, corner)
+                if q is None: self.unplaced[kind] += 1; continue
+                # Two halves of a street that merge at the junction share one.
+                if any(q.distance(o) < 8 and turned(a, b) < .5 for o, b in stood): continue
+                stood.append((q, a))
+                # The signal's arm reaches over the road, to the left of its traffic.
+                self.put(kind, q, a + (math.pi / 2 if kind == "traffic-signal" else math.pi), evidence, id=id)
+
+    def arms(self, p, roads):
+        """The ways these streets lead away from p, each with its street and whether traffic comes along it to p."""
+        for r in roads:
+            s, end = r.line.project(p), r.line.length
+            for q, there, comes in ((r.line.interpolate(max(0, s - 8)), s > .5, True), (r.line.interpolate(min(end, s + 8)), s < end - .5, not r.one)):
+                if there: yield math.atan2(q.y - p.y, q.x - p.x), r, comes
+
+    def served(self, p, a, roads, on, wanted):
+        """Is the traffic that comes to the junction p along a stopped by one it meets earlier?"""
+        behind = lambda q: 1 < q.distance(p) < REACH and along(q, p, a) < .35
+        across = lambda streets: [r.heading(p) for r in streets if r.one and abs(math.sin(r.heading(p) - a)) > .5]
+        earlier = [(q, streets) for _, q, _, streets in on if behind(q)]
+        # Points this close are one junction. Further apart they are if the street across is divided: one way here, the other way there.
+        if any(q.distance(p) < 15 or any(turned(h, b) > 2.6 for h in across(roads) for b in across(streets)) for q, streets in earlier): return True
+        # One mapped on the street before p, unless it is for a junction in between.
+        return any(side == 0 and b is not None and behind(q) and turned(a, b) < .5 and not any(m.distance(p) < q.distance(p) for m, _ in earlier) for _, q, b, _, side, *_ in wanted)
+
+    def stopped(self, p, t, roads, kind, near):
+        """The ways of the traffic stopped at p, a point before its junction, each with its street."""
+        if not roads:
+            # A stop sign mapped beside its street. One with a direction, and any signal, is of a path that is not painted.
+            i = min(near.query(p, "dwithin", 12), key=lambda i: self.roads[i].line.distance(p), default=None)
+            if kind == "traffic-signal" or i is None or "direction" in t: return []
+            r = self.roads[i]; h = r.heading(p); q = r.line.interpolate(r.line.project(p))
+            return [(h if r.one or (p.x - q.x) * math.sin(h) > (p.y - q.y) * math.cos(h) else h + math.pi, r)]
+        r = max(roads, key=lambda r: r.width); h = r.heading(p)  # not the slip lane that leaves it there
+        if r.one: return [(h, r)]
+        told = t.get("traffic_signals:direction", t.get("direction"))
+        if told in ("forward", "backward"): return [(h if told == "forward" else h + math.pi, r)]
+        # Untold, it is for those with the nearest junction ahead. With none near, or for "both", it stops both.
+        for tree in (self.junctions, self.every) if r.main and told != "both" else (self.every,) if told != "both" else ():
+            around = tree.geometries[tree.query(p, "dwithin", REACH)]
+            ahead = [(p.distance(m), a) for m in around for a in (h, h + math.pi) if along(p, m, a) < .5]
+            if ahead: return [(min(ahead)[1], r)]
+        return [(h, r), (h + math.pi, r)]
+
+    def kerb(self, p, a, r, side, corner):
+        """The free spot by the right edge of the street r, driven along a, nearest to p: beyond the junction
+        there (side 1), before it (-1), or level with p (0). It lies less than the angle `corner` off the street. None if there is none."""
+        if side == 0 and r.line.distance(p) > r.width / 2 and not self.road.contains(p): return None if self.built.contains(p) else p
+        # Closer where a wall leaves no more room, further out where the street widens.
+        off, on = np.meshgrid(np.concatenate(([-.35], np.arange(0, 12, .5))), np.arange(0, 40 if side else 5, .5))
+        off, on = off.ravel(), on.ravel() * (side or -1)
+        out = r.width / 2 + .7 + off
+        o = p if r.line.distance(p) < .3 else r.line.interpolate(r.line.project(p))
+        x, y = o.x + math.cos(a) * on + math.sin(a) * out, o.y + math.sin(a) * on - math.cos(a) * out
+        near = np.argsort(np.abs(on) + 3 * np.abs(off), kind="stable")
+        near = near[np.arctan2(out, np.abs(on))[near] < corner]
+        for k in np.array_split(near, 40):
+            free = k[~dwithin(self.road, points(x[k], y[k]), .3) & ~contains_xy(self.built, x[k], y[k])]
+            if len(free): return Point(x[free[0]], y[free[0]])
+        return None
 
     def park(self, i, r):
         """Cars stand where the map says parking is allowed. Which bays are taken is invented."""
@@ -464,7 +545,7 @@ def main():
     data, out, bounds = json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2]), tuple(map(float, sys.argv[3:7]))
     out.mkdir(parents=True, exist_ok=True)
     plan = Plan(data, bounds); ready(plan)
-    print(f"{len(plan.roads)} roads, {len(plan.white)} white, {len(plan.yellow)} yellow marks, {len(plan.objects)} objects")
+    print(f"{len(plan.roads)} roads, {len(plan.white)} white, {len(plan.yellow)} yellow marks, {len(plan.objects)} objects; no place for: {plan.unplaced}")
     w, s, e, n = bounds
     jobs = []
     for level in LEVELS:

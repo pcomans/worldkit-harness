@@ -105,6 +105,28 @@ and its plants in orange. Each tile decides from its own ground and its place in
 and asks no neighbour. The patches come from one sum, written twice:
 `overgrown` in `verge.rs` and in `street.wesl`.
 
+## Traffic lights and stop signs
+
+Each stands on the right of the traffic it stops and faces it. The arm of a
+signal reaches left over the road.
+
+- **On the junction's own point**, where most are mapped: one for every way
+  traffic comes in, by the right edge of its own street. A signal stands
+  beyond the junction, a stop sign before it. The map says the junction has
+  them. Which corner is a rule, so they are listed as inferred.
+- **On a street before the junction:** at that spot, for the direction the map
+  gives, or else for the traffic with the nearest junction ahead.
+- **Beside a street:** a stop sign stays where it is mapped.
+
+Traffic between the two halves of a divided street was stopped on its way in
+and gets no second one. Two separate junctions each have all of theirs.
+
+One that finds no free spot by its street, clear of road and buildings, is
+left out, and `paint.py` prints how many. So is a signal on a path beside the
+street: the only model has an arm for a whole street. A stop mapped on the
+junction's own point stops every way in, whatever its `stop` tag says.
+Every signal is that one model, also where the real one is a plain post.
+
 ## Street details
 
 `details.py` records oriented artwork separately from the distance fields.
