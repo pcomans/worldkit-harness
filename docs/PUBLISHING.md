@@ -1,4 +1,4 @@
-# Publishing WorldKit
+# Publishing Worldkit
 
 **Avoid new app downloads and Apple notarization for world updates.**
 

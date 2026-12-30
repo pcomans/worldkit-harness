@@ -1,6 +1,6 @@
 # The world tree
 
-WorldKit uses **WorldCRS84Quad** for authored records, build selection,
+Worldkit uses **WorldCRS84Quad** for authored records, build selection,
 car starts, review lists and streamed tiles. [Grid arithmetic](../pipeline/lib/quad-grid.mjs)
 and [the player's](../player/src/geo.rs) implement
 the same south-origin convention. See [the tile format](TILES3D_FORMAT.md#the-grid)

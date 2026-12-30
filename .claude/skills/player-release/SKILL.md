@@ -1,6 +1,6 @@
 ---
 name: player-release
-description: Release a new version of the WorldKit player, in the browser or as the Mac app, for the world that is already live. Use when asked to ship, publish or deploy the player, the web build or the app.
+description: Release a new version of the Worldkit player, in the browser or as the Mac app, for the world that is already live. Use when asked to ship, publish or deploy the player, the web build or the app.
 ---
 
 # Player release

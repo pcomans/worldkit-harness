@@ -3,7 +3,7 @@
 [Decision log](STORAGE_DECISIONS.md) · [Current addressing](WORLD.md) ·
 [Tile contract](TILES3D_FORMAT.md)
 
-WorldKit implements asset staging, a shared cache and local release
+Worldkit implements asset staging, a shared cache and local release
 verification. Verify B2 against the pinned snapshot and solver keys for each build.
 The global tree uses one frame per selection.
 
@@ -262,7 +262,7 @@ digest, acquisition ID, toolchain, flags and file hashes. The packer checks the
 asset files, library, reachable subtrees, GLBs and model references. A packed
 release is a folder with `assets/` and `tiles/`, so the player opens it as it
 opens a build. Keep every release still in use: going back is opening an
-earlier one. Use [Publishing WorldKit](PUBLISHING.md) to publish the verified
+earlier one. Use [Publishing Worldkit](PUBLISHING.md) to publish the verified
 runtime graph and to roll back the public channel, which is independent of
 these folders.
 

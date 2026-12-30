@@ -2,11 +2,11 @@
 # Builds "WorldKit.app" in the folder given, for this Mac: signed only for running here
 # (.github/mac signs the one people download).
 # WK_WORLD_CHANNEL names the world the app opens; WK_PLACES lists where its Teleport menu goes,
-# a place on each line: `name: lat,lon[,height|ground[,heading[,pitch]]]`; WK_PICTURE is the full path of
-# a JPEG of that world, which it opens with.
+# a place on each line: `name: lat,lon[,height|ground[,heading[,pitch]]]`; WK_PICTURES is the full path of
+# a folder of JPEGs of that world, which it opens with, in turn.
 set -euo pipefail
-: "${WK_WORLD_CHANNEL:?}" "${WK_PLACES:?list where the Teleport menu goes}" "${WK_PICTURE:?name the JPEG of this world that the player opens with}" "${1:?where to put the app}"
-case $WK_PICTURE in /*) ;; *) echo "WK_PICTURE must be a full path" >&2; exit 1 ;; esac
+: "${WK_WORLD_CHANNEL:?}" "${WK_PLACES:?list where the Teleport menu goes}" "${WK_PICTURES:?name the folder of JPEGs of this world that the player opens with}" "${1:?where to put the app}"
+pictures=$("$(dirname "$0")/opening-pictures.sh")
 out=$(cd "$1" && pwd)/"WorldKit.app"
 cd "$(dirname "$0")"
 node -e 'import("../tools/world-assets.mjs").then(a => { const p = a.installProblem(".."); if (p) { console.error(p + ": run node tools/world-assets.mjs install"); process.exit(1); } })'
@@ -20,7 +20,8 @@ rm -rf "$out"
 mkdir -p "$out/Contents/MacOS" "$out/Contents/Resources/player"
 cp "$target/release/worldkit-player" "$out/Contents/MacOS/"
 cp assets/avatar.glb "$out/Contents/Resources/player/"
-cp "$WK_PICTURE" "$out/Contents/Resources/player/opening.jpg"
+mkdir "$out/Contents/Resources/player/opening"
+for name in $pictures; do cp "$WK_PICTURES/$name" "$out/Contents/Resources/player/opening/"; done
 cp -R streets "$out/Contents/Resources/streets"
 cp icon/WorldKit.icns "$out/Contents/Resources/"
 cp ../LICENSE ../LICENSE-ASSETS.md "$out/Contents/Resources/"

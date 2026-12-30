@@ -1,4 +1,4 @@
-# Landing research in WorldKit
+# Landing research in Worldkit
 
 Can someone build the place in the ordinary way and get the improvement
 we saw in the experiment?

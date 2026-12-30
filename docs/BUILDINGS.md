@@ -1,6 +1,6 @@
 # Building files
 
-**Hand-authored WorldKit geometry is deprecated. Do not use it for new
+**Hand-authored Worldkit geometry is deprecated. Do not use it for new
 content.** [Author models in Blender](../AGENTS.md#model-in-blender).
 This document describes the supported building file for existing content.
 The build reads its geometry in place of the map-derived box and the map

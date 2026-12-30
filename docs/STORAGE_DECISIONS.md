@@ -16,7 +16,7 @@ and [migration checks](WORLD_STORAGE.md) describe different stages of work.
 
 ## Publishing direction
 
-[Publishing WorldKit](PUBLISHING.md) describes the publisher and the
+[Publishing Worldkit](PUBLISHING.md) describes the publisher and the
 release checks.
 
 | Decision | Reason and tradeoff | Recovery |

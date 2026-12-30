@@ -24,8 +24,10 @@ wrong.
 
 ## What is easy to miss
 
-- They play in WorldKit's own [Bevy player](../player/README.md), a native
+- They play in Worldkit's own [Bevy player](../player/README.md), a native
   window. It needs a GPU, for screenshots too. Check before the downloads.
+- Playing a place of one's own has only been tried on Macs with Apple
+  silicon. On anything else, tell them so before you start.
 - [Setup](PRACTICES.md#setup) includes `WK_ASSETS`,
   `WK_MACHINE_LOCK` and `node tools/world-assets.mjs install`.
 - The fetcher works only where 3DEP has elevation, so the United States.

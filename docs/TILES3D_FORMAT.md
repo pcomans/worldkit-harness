@@ -37,7 +37,7 @@ distinct material in the existing fence node. Version 8 worlds are refused.
 **Changes from version 7** (2026-12-22). The world tree can mark a built
 address as open water. Version 7 worlds are refused. The GLB contract is
 unchanged. A general 3D Tiles viewer can traverse the tree but sees no
-geometry at these addresses unless it implements the WorldKit water rule.
+geometry at these addresses unless it implements the Worldkit water rule.
 
 **Changes from version 6** (2026-12-20, so that a tree is drawn at its
 size): each street object's entry holds `scale`, its model's uniform size

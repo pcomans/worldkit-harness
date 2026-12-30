@@ -1,6 +1,6 @@
 ---
 name: family-discovery
-description: Survey an area for building recognizability, propose which buildings to model together from dated photos, or match a building to an existing WorldKit family.
+description: Survey an area for building recognizability, propose which buildings to model together from dated photos, or match a building to an existing Worldkit family.
 ---
 
 # Building family discovery

@@ -1,6 +1,6 @@
 ---
 name: fonts-in-hero-models
-description: Use when matching, building or reviewing lettering on WorldKit hero models.
+description: Use when matching, building or reviewing lettering on Worldkit hero models.
 ---
 
 # Fonts in hero models
@@ -15,9 +15,9 @@ Use [Blender lettering](../../../docs/STRUCTURE_MODELS.md#raised-lettering)
 for raised signs. Avoid building an alphabet from strokes. Check the lettering
 as a closed solid and inspect the spaces inside letters at each visible level.
 
-## Maintaining existing WorldKit signs
+## Maintaining existing Worldkit signs
 
-[WorldKit’s lettering functions](../../../pipeline/lib/hero-lettering.mjs)
+[Worldkit’s lettering functions](../../../pipeline/lib/hero-lettering.mjs)
 baked signs into ordinary solids. The [raised letter and printed sign examples](../../../docs/BUILDINGS.md#raised-letters-and-printed-signs)
 explain placement, materials and tile rounding for those models.
 

@@ -1,9 +1,9 @@
-# WorldKit
+# Worldkit
 
-WorldKit is an open set of tools and conventions for building real places
+Worldkit is an open set of tools and conventions for building real places
 in 3D. It helps your coding agent turn map and survey data into a playable
 world, and keeps track of what was measured, seen or guessed. You can walk,
-drive and fly through it in the [WorldKit player](player/README.md), made
+drive and fly through it in the [Worldkit player](player/README.md), made
 with Bevy. [Try it in Chrome](https://worldkit.build/play).
 
 The terrain, roads and walls are worked out by rule. Your agent can spend
@@ -28,7 +28,7 @@ Elevation: USGS 3D Elevation Program.*
 
 ## What goes in, what comes out
 
-| You bring | WorldKit makes |
+| You bring | Worldkit makes |
 | --- | --- |
 | A place you know | Ground, roads, water and building shapes from OpenStreetMap and survey elevation |
 | Lidar, where it exists | Better roof, bridge and wall heights |
@@ -50,7 +50,7 @@ npm ci
 
 Then open the folder in your coding agent and ask:
 
-> Read [docs/HOMETOWN.md](docs/HOMETOWN.md). Build [neighborhood] in [town] with WorldKit.
+> Read [docs/HOMETOWN.md](docs/HOMETOWN.md). Build [neighborhood] in [town] with Worldkit.
 > The landmarks that matter most are [two or three places]. Keep the work
 > local and give me a command to reopen it.
 
@@ -67,7 +67,7 @@ live source. Set `WK_PUBLIC_BUILD_CACHE=off` to keep public reads off.
 
 ## The conventions
 
-You can use these in your own project without running WorldKit.
+You can use these in your own project without running Worldkit.
 
 - **Say how you know.** Record whether a value was
   [measured, seen or guessed](docs/TERMINOLOGY.md).
@@ -79,7 +79,7 @@ You can use these in your own project without running WorldKit.
 
 ## What to expect today
 
-WorldKit is pre-alpha, and its file formats still change.
+Worldkit is pre-alpha, and its file formats still change.
 
 - **Survey data:** the fetcher gets elevation for places covered by
   [USGS 3DEP](docs/FETCH.md) in the United States. Elsewhere you need to
@@ -103,7 +103,7 @@ finish the build.
 | [worldkit-places](https://github.com/pcomans/worldkit-places) | The data behind the shared world, starting with the San Francisco Bay Area |
 | [worldkit-assets](https://github.com/pcomans/worldkit-assets) | Tree models and building materials. The harness [installs them from a clone](docs/WORLD_STORAGE.md#assets), and you can reuse them |
 
-## Working on WorldKit itself
+## Working on Worldkit itself
 
 Read the [working agreement](AGENTS.md), then
 [setup and tests](docs/PRACTICES.md). `npm run tools` lists every command.

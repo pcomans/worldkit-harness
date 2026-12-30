@@ -23,8 +23,11 @@
   /* What stands before the world until there is ground to stand on. player/src/opening.rs says when. */
   #opening { position: fixed; z-index: 2; inset: 0; overflow: hidden; background: #0b1016; cursor: progress; transition: opacity 0.6s; }
   #opening.over { opacity: 0; pointer-events: none; }
-  #opening .picture { position: absolute; width: 100%; height: 100%; object-fit: cover; }
-  #opening .wordmark { position: absolute; top: 12%; left: 50%; translate: -50%; width: min(72%, 720px); }
+  #opening .picture { position: absolute; width: 100%; height: 100%; object-fit: cover; animation: appear 0.6s; }
+  @keyframes appear { from { opacity: 0; } }
+  /* The wordmark is white, and so is many a skyline. */
+  #opening::before { content: ""; position: absolute; z-index: 1; inset: 0 0 60%; background: linear-gradient(#0b1016b8, #0b101600); }
+  #opening .wordmark { position: absolute; z-index: 1; top: 12%; left: 50%; translate: -50%; width: min(72%, 720px); }
   #opening div { position: absolute; inset: auto 0 0; display: grid; gap: 10px; background: #0b1016b8; font-size: 18px;
     padding: 18px max(28px, env(safe-area-inset-right)) max(22px, env(safe-area-inset-bottom)) max(28px, env(safe-area-inset-left)); }
   #opening p { margin: 0; }
@@ -48,7 +51,6 @@
 <div id="clear"></div>
 <a id="site" href="https://worldkit.build" target="_blank">Built with <b>WorldKit</b> ↗</a>
 <section id="opening" aria-label="Loading WorldKit">
-  <img class="picture" alt="">
   <img class="wordmark" alt="worldkit">
   <div>
     <p role="status">Loading the world</p>
@@ -63,10 +65,22 @@
   const said = cover.querySelector("p"), hint = cover.querySelector(".keys"), bar = cover.querySelector(".bar");
   // The preload scanner sees src before the base above can take effect on a slashless page.
   cover.querySelector(".wordmark").src = new URL("wordmark.png", program);
-  const picture = cover.querySelector(".picture");
-  // The picture shows the world the player was built for. A different world gets just the wordmark.
-  if (new URLSearchParams(location.search).has("world")) picture.remove();
-  else picture.src = new URL("opening.jpg", program);
+  // The pictures show the world the player was built for. A different world gets just the wordmark.
+  // Each is seen for as long as in player/src/opening.rs, and no more than two are held: a phone is short of memory.
+  async function showPictures(names) {
+    // A short wait shows only one or two: begin with any of them.
+    for (let seen, at = Math.floor(Math.random() * names.length); ; at = (at + 1) % names.length) {
+      const next = Object.assign(new Image(), { className: "picture", alt: "", src: new URL(`opening/${names[at]}`, program) });
+      const longEnough = seen && new Promise((done) => setTimeout(done, 5000));
+      await next.decode();
+      await longEnough;
+      if (!cover.isConnected || cover.classList.contains("over")) return;
+      cover.querySelector(".wordmark").before(next);
+      await new Promise((done) => next.addEventListener("animationend", done));
+      seen?.remove();
+      seen = next;
+    }
+  }
   // A click on the link leaves the keys with the world.
   document.getElementById("site").addEventListener("mousedown", (e) => e.preventDefault());
   // The game takes no keys it cannot be seen to obey, nor opens its menu out of sight.
@@ -89,6 +103,7 @@
     const said = String(what[0]).match(/panicked at [^\n]*\n([^\n]*)/);
     if (said) stop(`The player stopped: ${said[1]}`);
   };
+  if (!new URLSearchParams(location.search).has("world")) showPictures("@PICTURES@".split(" ")).catch(error);
   // Safari cannot name a texture with `let`, which Bevy's materials do: write the texture itself where
   // the name is used. Goes once the Bevy we use has https://github.com/bevyengine/bevy/pull/26780.
   const safari = navigator.gpu && !navigator.gpu.wgslLanguageFeatures?.has("texture_and_sampler_let");

@@ -2,7 +2,7 @@
 
 Local mesh reuse and offline transfer measurements
 
-The [contributor cache guide](CONTRIBUTOR_CACHE_PLAN.md) covers automatic read-only access to WorldKit results, opt-out and the evidence required before enabling reuse.
+The [contributor cache guide](CONTRIBUTOR_CACHE_PLAN.md) covers automatic read-only access to Worldkit results, opt-out and the evidence required before enabling reuse.
 
 The [grading benchmark](GRADING_LOCALITY_PROPOSAL.md#grading-gate-0-results) measured a survey edit on two synthetic cells. All three grading computations together used 8.05% of elapsed time. The regional solver is unchanged.
 
@@ -889,7 +889,7 @@ Test four complementary techniques in the isolated fixture before narrowing any 
 
 1. **Change detection.** Compare old and new source geometry and attributes. Seed both former and current footprints, including removals and newly occupied cells. Use the changed survey samples for raster edits. Geometry difference alone misses a change of height or material. [osm2pgsql tile expiry](https://osm2pgsql.org/news/2026/06/10/release-2.3.0.html) motivates the spatial comparison.
 2. **Overlapping reads.** Give bounded operations a larger read area than their output area. Include interpolation and stencil dependencies. Trim to the owning cell on output. The grading brush's 20 m cap only bounds one influence. For road edits follow old and new host dependencies through dependent runs. Keep coupled or unproven solves regional.
-3. **Shared edges.** As in [Unreal Landscape](https://dev.epicgames.com/documentation/unreal-engine/landscape-technical-guide-in-unreal-engine), both owners must agree on shared samples. Compare canonical shared samples before quantization, including endpoints, using WorldKit's existing shared-side rules. Retain final seam, collision and wall checks. Skirts never justify a cache hit.
+3. **Shared edges.** As in [Unreal Landscape](https://dev.epicgames.com/documentation/unreal-engine/landscape-technical-guide-in-unreal-engine), both owners must agree on shared samples. Compare canonical shared samples before quantization, including endpoints, using Worldkit's existing shared-side rules. Retain final seam, collision and wall checks. Skirts never justify a cache hit.
 4. **Change pruning.** Following [Bazel Skyframe](https://cr.bazel.build/designs/skyframe.html), stop invalidation at an unchanged value only for consumers whose complete inputs are unchanged. A matching edge cannot certify a tile's interior or a road network. Include producer, settings, frame, materials, topology, ordering and toolchain.
 
 **Initial experiment.** Predict affected cells from changed samples in the west-side edit before running the builder. Record direct and overlapping reads separately. Recompute the complete regional grade and partitions. Check shared edges in the resolved terrain. Try pruning tile assembly and GLB encoding using their complete resolved arguments plus invariant producer and projection context. Treat the forecast as diagnostic only. Compare inventories, reports, selection lists and checks against empty-cache builds. Exercise movement, deletion, boundary and corner contact, a long dependency chain, malformed evidence and a stale seam. No live builds, network cache, public schema or runtime change.

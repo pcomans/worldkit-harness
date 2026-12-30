@@ -9,7 +9,7 @@ public demo runs an earlier build.
 ## World Authoring → World Build → Runtime
 
 The acceptance target for a base build is continuous, traversable terrain
-from public data with **zero agent calls**. WorldKit must expose gaps it
+from public data with **zero agent calls**. Worldkit must expose gaps it
 cannot resolve. A region that still fails its checks has work left.
 Lower-cost agents can refine ordinary streets across a region. Reserve
 higher-cost agents for the landmarks and close views that define a place.

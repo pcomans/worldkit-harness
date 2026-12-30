@@ -1,6 +1,6 @@
 ---
 name: detailed-content
-description: Author or review detailed WorldKit content from dated evidence, including Blender models, family members, individual heroes, window grids, rule-placed objects, textures and materials.
+description: Author or review detailed Worldkit content from dated evidence, including Blender models, family members, individual heroes, window grids, rule-placed objects, textures and materials.
 ---
 
 # Detailed content
@@ -28,7 +28,7 @@ asset references](../../../docs/STRUCTURE_MODELS.md#terraces-and-roof-gardens)
 for planting and movable furniture. Keep structural planters, parapets and
 integrated seats in Blender. Check the walk and the street underneath in play.
 
-**Hand-authored WorldKit geometry is deprecated. Do not use it for new
+**Hand-authored Worldkit geometry is deprecated. Do not use it for new
 content.** The existing [building files](../../../docs/BUILDINGS.md) and
 [JavaScript generators](../../../docs/FAMILIES.md) document how to maintain
 and rebuild existing models. If the target cannot carry a Blender asset,

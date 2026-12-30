@@ -1,6 +1,6 @@
 # Monterey cypress
 
-The seeded Blender study from WorldKit's [asset library](https://github.com/pcomans/worldkit-assets/tree/4f95aa5a50355dccfab4597db7b3eb6635063b88/studies/monterey-cypress)
+The seeded Blender study from Worldkit's [asset library](https://github.com/pcomans/worldkit-assets/tree/4f95aa5a50355dccfab4597db7b3eb6635063b88/studies/monterey-cypress)
 grows young leaders and spreading mature crowns with wind-shaped tiers, bare inner limbs,
 cones and clawed bark. The source there includes the original references and review sheets.
 Seeds 1–3 are the existing game models, with modelled trunk diameters of 17.8, 69.4 and 122.9 cm.

@@ -1,6 +1,6 @@
-# The WorldKit player
+# The Worldkit player
 
-The game you walk, drive and fly through a WorldKit world in. It is written
+The game you walk, drive and fly through a Worldkit world in. It is written
 in Rust with [Bevy](https://bevy.org) and [Rapier](https://rapier.rs), and
 the same code runs natively on macOS and in a browser with WebGPU.
 [Try it in Chrome](https://worldkit.build/play) on a computer with a
@@ -79,16 +79,18 @@ street dressing and uses the simple driveable car.
 `name: lat,lon[,height|ground[,heading[,pitch]]]` on each line. The shared
 world's list is kept in worldkit-places, so that every build of the player gets
 the same one; the Mac app and the browser version are not built without a list. They also
-need `WK_PICTURE`, the picture the player opens with until there is ground to stand on:
+need `WK_PICTURES`, a folder of JPEGs that the player shows in turn until there is ground to stand on:
 
 ```sh
 export WK_PLACES="$(cat path/to/worldkit-places/teleports.txt)"
-export WK_PICTURE=/full/path/to/worldkit-assets/opening.jpg
+export WK_PICTURES=/full/path/to/worldkit-assets/opening
 ```
 
-Choose a view from above or afar. One that looks like play makes people try the keys too soon. The
-window's shape decides what is cut off, so keep what matters near the middle, below the wordmark.
-A run from this folder opens without a picture.
+Each is seen for 5 seconds, and which one comes first is left to chance. Name them like `city-hall.jpg`, 1920 by
+1080: a phone holds two at a time. Choose views from above or afar. One that looks like play makes people
+try the keys too soon. The window's shape decides what is cut off, so keep what matters near the middle,
+below the wordmark. The player draws that itself, over a dark shade: leave it out of the pictures.
+A run from this folder opens without pictures.
 
 Run the tests with `cargo test`. [`mac-app.sh`](mac-app.sh) builds a Mac app
 for this computer only, and [`web/build.sh`](web/build.sh) the browser

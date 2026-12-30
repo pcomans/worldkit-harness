@@ -13,9 +13,9 @@ world at global scale. Challenge a local rule when it gets in the way.
 
 - **We decide what needs repair.** Use the supplied map, simulated survey
   and products derived from those observations. A mapped wall with evidence
-  of a step is ours to investigate even if WorldKit never lists it in
+  of a step is ours to investigate even if Worldkit never lists it in
   `todo.json`. Treat connected structures as a whole.
-- **Ignore WorldKit flags and validation when choosing, fitting, scoring
+- **Ignore Worldkit flags and validation when choosing, fitting, scoring
   and ranking experimental repairs.** A missing flag, an overlap warning
   or a failed join check cannot veto a trial or cause a silent return to
   the baseline. If the builder cannot emit geometry, isolate the obstacle
@@ -86,10 +86,10 @@ Blender is the only authoring path for new 3D models, from street furniture
 and trees to buildings and landmarks. Keep repeated designs configurable
 and preserve what makes them recognizable at play distance.
 
-**Hand-authored WorldKit geometry is deprecated. Do not use it for new
+**Hand-authored Worldkit geometry is deprecated. Do not use it for new
 content.** Keep existing building files and geometry generators working
 for maintenance and rebuilds. Never copy them as a starting point for a
-new model. Site measurements, membership and placement remain WorldKit
+new model. Site measurements, membership and placement remain Worldkit
 inputs. See [detailed content](.claude/skills/detailed-content/SKILL.md).
 
 **A building's levels of detail are to be modeled in Blender: four meshes
