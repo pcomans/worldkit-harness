@@ -39,6 +39,9 @@ const IN_FLIGHT: usize = 96;
 /// what has arrived, and what the program once took it keeps. At the start little has arrived yet.
 const IN_FLIGHT_PHONE: usize = 8;
 const FIRST_IN_FLIGHT_PHONE: usize = 16;
+/// The same while a building close by is on its way, for ground beyond about `SOLID_REACH`. All files share
+/// the line alike, so beside so many tiles the largest file, that of the landmark one stands at, came last.
+const IN_FLIGHT_BESIDE_BUILDINGS: usize = 16;
 /// At the start nothing farther off is asked for before what is this near stands. Side by side on a phone's
 /// connection, the files of the whole city kept those of the street ahead waiting for half a minute.
 /// Beyond it, coarser tiles do until the finer ones come.
@@ -403,6 +406,17 @@ impl Cut<'_> {
     }
 }
 
+/// So many tiles may be on their way when one more is asked for. `after` a building: that is close by and on
+/// its way too, and this tile is not.
+fn at_once(phone: bool, around: bool, after: bool) -> usize {
+    match (phone, around) {
+        (true, true) => IN_FLIGHT_PHONE,
+        (true, false) => FIRST_IN_FLIGHT_PHONE,
+        (false, _) if after => IN_FLIGHT_BESIDE_BUILDINGS,
+        (false, _) => IN_FLIGHT,
+    }
+}
+
 fn stream(
     mut commands: Commands,
     world: Res<World_>,
@@ -543,16 +557,8 @@ fn stream(
         .values()
         .filter(|n| (phone || n.used == now) && matches!(n.state, State::Loading(_)))
         .count();
-    let (most, keep_s) = if crate::touch::fingers() {
-        let most = if streaming.around {
-            IN_FLIGHT_PHONE
-        } else {
-            FIRST_IN_FLIGHT_PHONE
-        };
-        (most, KEEP_S_PHONE)
-    } else {
-        (IN_FLIGHT, KEEP_S)
-    };
+    let keep_s = if phone { KEEP_S_PHONE } else { KEEP_S };
+    let building = !phone && buildings.arriving(viewer.position);
     let batch = if options.film.is_some() {
         SPAWNS_PER_FRAME_FILM
     } else {
@@ -560,19 +566,14 @@ fn stream(
     };
     let mut spawned = 0;
     for (_, id, content) in wanted {
-        let required = || {
-            if id.level == COARSEST || streaming.nodes[&id].refined {
-                return true;
-            }
-            let parent = id.ancestor(id.level - 1);
-            distance(
-                parent,
-                &frame,
-                &viewer,
-                streaming.nodes.get(&parent).and_then(Node::top),
-            ) < SOLID_REACH * HYSTERESIS
+        let close = || {
+            let parent = id.ancestor((id.level - 1).max(COARSEST));
+            let top = streaming.nodes.get(&parent).and_then(Node::top);
+            distance(parent, &frame, &viewer, top) < SOLID_REACH * HYSTERESIS
         };
+        let required = || id.level == COARSEST || streaming.nodes[&id].refined || close();
         let allow = !phone || viewer.budget.admit(in_flight + 1) || required();
+        let most = at_once(phone, streaming.around, building && !close());
         let node = streaming.nodes.get_mut(&id).unwrap();
         let next = match (&node.state, &content) {
             (State::Wanted, Content::OpenWater) if streets.ready() => {
@@ -895,6 +896,23 @@ fn the_vicinity_is_arriving_while_a_coarser_tile_stands_in_for_it() {
         ..default()
     };
     assert!(!arriving(100.0, still, again), "one that failed may never come");
+}
+
+#[test]
+fn ground_farther_off_leaves_the_line_to_a_building_close_by() {
+    assert!(at_once(false, true, true) < IN_FLIGHT / 4);
+    assert_eq!(
+        at_once(false, true, false),
+        IN_FLIGHT,
+        "ground close by waits for no building"
+    );
+    for around in [false, true] {
+        let phone = [false, true].map(|after| at_once(true, around, after));
+        assert!(
+            phone[0] == phone[1] && phone[0] <= IN_FLIGHT_BESIDE_BUILDINGS,
+            "a phone has few on their way anyway"
+        );
+    }
 }
 
 #[test]

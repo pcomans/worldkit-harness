@@ -119,6 +119,16 @@ impl Instance {
 pub struct TileChange<'w, 's> {
     children: Query<'w, 's, &'static Children>,
     placed: Query<'w, 's, &'static mut Instance>,
+    places: Query<'w, 's, (Entity, &'static GlobalTransform, &'static InheritedVisibility), With<Instance>>,
+}
+
+impl TileChange<'_, '_> {
+    /// Whether a building close by is still missing, or plainer than it will be. One in a hidden tile can wait.
+    pub fn arriving(&self, viewer: Vec3) -> bool {
+        self.places
+            .iter()
+            .any(|(id, at, seen)| seen.get() && self.placed.get(id).is_ok_and(|b| b.arriving(at, viewer)))
+    }
 }
 
 impl TileChange<'_, '_> {
