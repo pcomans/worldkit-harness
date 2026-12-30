@@ -377,6 +377,10 @@ in the half of the tile next to the block. A road is graded a little
 differently at the ring's outer side, and that fades on the way in.) It names neighbouring blocks that
 were not given: the world ends there.
 
+The [flat roof pass](../pipeline/roofs/README.md) runs automatically after
+tile ownership is resolved. A standalone build runs it directly. Both use
+the shared Blender kit and the finished building surfaces.
+
 A joined world is whole: its tiles, the assets the world pins (staged from
 `WK_ASSETS`, and refused if the blocks were built with others) and a
 `complete.json` that names every block and file. [Publish](PUBLISHING.md) it

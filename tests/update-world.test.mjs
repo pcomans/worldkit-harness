@@ -68,6 +68,9 @@ function writeModels(height, crown_radius_m = 2) {
 function writeLandmarks(names, farPart = "roofL") {
   const dir = join(ASSETS, "models/structures");
   mkdirSync(dir, { recursive: true });
+  for (const model of Object.values(readJson(fileURLToPath(new URL("../pipeline/roofs/kit.json",import.meta.url))))) {
+    for (const {file} of model.lods) cpSync(fileURLToPath(new URL("../assets/models/structures/"+file,import.meta.url)),join(dir,file));
+  }
   const variants = [...names, "coil"].map((name) => ({
     name, ...(name === "coil" ? {
       config: { family: "sculpture", width: 4, depth: 2 },
@@ -217,6 +220,7 @@ for (const { id, material, roughness } of [...SWATCHES.swatches, ...(SWATCHES.fi
   const dir = join(ASSETS, "textures/swatches", id);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "texture.json"), JSON.stringify({ format: SWATCH_TEXTURE_FORMAT, version: 1, swatch: id, tile_m: 1, roughness_mean: roughness }));
+  if(id.startsWith("roof_flat")) writeFileSync(join(dir,"dial.json"), JSON.stringify({target_colour:"#888888"}));
   for (const map of SWATCH_MAPS) writeFileSync(join(dir, `${map}.png`), "made up");
 }
 cpSync(fileURLToPath(new URL("../assets/models/street-objects", import.meta.url)), join(ASSETS, "models/street-objects"), { recursive: true });

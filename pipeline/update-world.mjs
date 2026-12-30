@@ -1,4 +1,4 @@
-// [Build the world] Gives a finished world the trees, landmark models, shop goods and street paint of now, without building it again.
+// [Build the world] Gives a finished world the flat roofs, trees, landmark models, shop goods and street paint of now, without building it again.
 //
 //   WK_WORLD_ROOT=<places checkout> node pipeline/update-world.mjs <finished world> <output-dir>
 //
@@ -13,7 +13,8 @@
 // them now (lib/shops-of-now.mjs). The painted streets and the signs, signals and
 // cars along them are the pin's (assets/streets/). New standalone sculptures use the finished ground
 // in each of the two nearest levels. A building's
-// design never changes the land. The files are the same but for library.json,
+// design never changes the land. Flat roof finishes and shared fixtures follow the
+// resulting geometry. Changed files include library.json, roof tiles and swatches,
 // the trees' entries in the finest two levels of tiles, the storefronts' in
 // all, the one tile of each level such a building is in (lib/update-world.mjs),
 // assets/trees/, assets/models/structures/ and assets/streets/.

@@ -3,7 +3,6 @@ import hashlib
 import json
 import math
 import random
-import sys
 from itertools import chain, pairwise
 from pathlib import Path
 
@@ -343,6 +342,7 @@ def qualify(parts, use):
         return "invalid"
     if p.buffer(-0.4, join_style=2).is_empty:
         return "thin"
+    p = p.normalize()
     x, y = p.centroid.coords[0]
     p = translate(p, -x, -y)
     return {
@@ -359,7 +359,7 @@ def qualify(parts, use):
     }
 
 
-def main(snapshot):
+def main():
     parts = collections.defaultdict(list)
     # Detailed facade fragments can outweigh the placements by orders of magnitude.
     # Index their byte offsets and hold one complete building at a time.
@@ -370,19 +370,7 @@ def main(snapshot):
             if key:
                 parts[key].append(offset)
             offset += len(line)
-    uses = {}
-    with open(snapshot) as features:
-        for line in features:
-            if '"building"' not in line and '"building:part"' not in line:
-                continue
-            feature = json.loads(line.lstrip(chr(30)))
-            props = feature["properties"]
-            if feature["id"] in parts and (
-                "building" in props or "building:part" in props
-            ):
-                uses[feature["id"]] = props.get("building:use") or props.get(
-                    "building", "yes"
-                )
+    uses = json.loads(Path("uses.json").read_text())
     decisions = {}
     layouts = []
     with open("planes.jsonl", "rb") as planes:
@@ -403,4 +391,4 @@ def main(snapshot):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main()

@@ -1,27 +1,16 @@
-import { readTile } from "../../pipeline/lib/glb-read.mjs";
-import { tileLinesMm } from "../../pipeline/lib/tiles3d-write.mjs";
-import { gridX, tileSizeM } from "../../pipeline/lib/quad-grid.mjs";
-import { createProjection } from "../../pipeline/lib/projection.mjs";
+import { readTile } from "../lib/glb-read.mjs";
+import { tileLinesMm } from "../lib/tiles3d-write.mjs";
+import { tileSizeM } from "../lib/quad-grid.mjs";
 import fs from "node:fs";
-export function projection(city) {
-  const { origin_lat: lat, origin_lon: lon } = JSON.parse(fs.readFileSync(city + "/world.json")).coordinate_system;
-  return createProjection({ lat, lon });
-}
 
-export function scan(city) {
-  const proj = projection(city),
-    fd = fs.openSync("planes.jsonl", "wx"),
+export function scan(tiles, proj, file, mapped) {
+  const fd = fs.openSync(file, "wx"),
     round = (v) => Math.round(v * 1000) / 1000;
-  let count = 0;
-  for (const side of ["w", "e"]) {
-    const root = city + "/tiles/" + side + "/t/18/";
-    if (!fs.existsSync(root)) continue;
-    for (const f of fs.readdirSync(root, { recursive: true }).sort()) {
-      if (!f.endsWith(".glb")) continue;
-      const [ix, y] = f.slice(0, -4).split("/").map(Number),
-        x = gridX(side, 18, ix),
-        b = fs.readFileSync(root + f),
-        t = readTile(b, { x, y, L: 18 }),
+  let candidates = 0;
+  try {
+    for (const { L, x, y, glb: b } of tiles) {
+      if (L !== 18 || !b) continue;
+      const t = readTile(b, { x, y, L: 18 }),
         [w, s, e, n] = tileLinesMm(18, x, y, proj),
         { W, H } = tileSizeM(18, y);
       const obj = JSON.parse(b.toString("utf8", 20, 20 + b.readUInt32LE(12))).asset.extras.objects || [],
@@ -68,12 +57,16 @@ export function scan(city) {
               if (area < 0.00001) continue;
               if (!roof) {
                 if (area > 0.04) r.upper = Math.max(r.upper ?? -Infinity, hi);
-                r.caps.push([
-                  hi,
-                  lo,
-                  [u, v, l].map((k) => [(w + (p[k] / W) * (e - w)) / 1000, (n - (p[k + 2] / H) * (n - s)) / 1000]),
-                  area,
-                ]);
+                if (mapped(key))
+                  r.caps.push([
+                    hi,
+                    lo,
+                    [u, v, l].map((k) => [
+                      round((w + (p[k] / W) * (e - w)) / 1000),
+                      round((n - (p[k + 2] / H) * (n - s)) / 1000),
+                    ]),
+                    area,
+                  ]);
                 continue;
               }
               if (hi - lo > 0.012) {
@@ -90,10 +83,16 @@ export function scan(city) {
             }
           }
       // Include even fragments that only establish ground or an obstruction.
-      for (const r of by.values()) fs.writeSync(fd, JSON.stringify(r) + "\n");
-      count++;
+      for (const r of by.values()) {
+        if (r.tri.length || r.slope || mapped(r.key)) candidates++;
+        // When a feature has an explicit roof, its other faces only establish
+        // ground and obstructions. Keep full cap geometry for untagged buildings.
+        if (r.tri.length || r.slope || !mapped(r.key)) r.caps = [];
+        fs.writeSync(fd, JSON.stringify(r) + "\n");
+      }
     }
+  } finally {
+    fs.closeSync(fd);
   }
-  fs.closeSync(fd);
-  if (!count) throw Error("No level 18 tiles in " + city);
+  return candidates;
 }

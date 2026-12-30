@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
+import { finishRoofs, detachRoofs } from "../roofs/assemble.mjs";
 import { shipped, stageAssets } from "../../tools/world-assets.mjs";
 import { completed } from "../../tools/world-release.mjs";
 import { resolveBuildingFiles } from "../steps/resolve-building-files.mjs";
@@ -57,7 +58,7 @@ import { round3 } from "./util.mjs";
 import { readTrees, scanTree } from "./world-tree.mjs";
 
 const TREE = KIND_INDEX.get("tree");
-const TAKEN = ["trees", "models/structures", "streets"]; // the folders of the pin that are taken over whole
+const TAKEN = ["trees", "models/structures", "streets", ...PALETTE.finishes.filter(s => s.id.startsWith("roof_flat")).map(s => "textures/swatches/" + s.id)]; // the folders of the pin that are taken over whole
 const NEAR_M = 50; // what of the map is read around a building
 const stacked = (t) => t.flags.includes("stacked");
 const modelOf = (buildingFile) => JSON.parse(buildingFile).model;
@@ -106,17 +107,20 @@ export function treeFinder(entries, projection, looks, worn) {
 
 /** A tile's GLB with its trees as `find` (treeFinder) gives them and its
  * storefronts as `refit` does, plus any newly seated structures. */
-export function updateTile(bytes, tile, find, refit, additions = []) {
+export function updateTile(bytes, tile, find, refit, additions = [], roofVariants = new Set()) {
   const { json } = parseGlb(bytes);
-  if (!additions.length && !json.asset.extras.objects?.some((o) => o.kind === TREE || o.kind === FACADE.index)) return bytes;
+  const previous = json.asset.extras.objects;
+  const fixture = o => o.kind === LANDMARK.index && roofVariants.has(o.variant);
+  if (!additions.length && !previous?.some(o => o.kind === TREE || o.kind === FACADE.index || fixture(o))) return bytes;
   const end = 20 + bytes.readUInt32LE(12);
   if (JSON.stringify(json) !== bytes.toString("utf8", 20, end).trimEnd()) throw new Error(`tile ${tileId(tile.L, tile.x, tile.y)}: its JSON is not as the build writes it`);
-  json.asset.extras.objects = (json.asset.extras.objects ?? []).map((o) => (o.kind === TREE ? find(tile, o) : o.kind === FACADE.index ? { ...o, facade: refit(o.facade) } : o));
+  json.asset.extras.objects = (previous ?? []).filter(o => !fixture(o)).map((o) => (o.kind === TREE ? find(tile, o) : o.kind === FACADE.index ? { ...o, facade: refit(o.facade) } : o));
   for (const object of additions) {
     const existing = json.asset.extras.objects.find(o => o.kind === object.kind && o.at[0] === object.at[0] && o.at[2] === object.at[2]);
     if (!existing) json.asset.extras.objects.push(object);
     else if (!isDeepStrictEqual(existing, object)) throw Error("another structure at " + object.at + ": that needs a build");
   }
+  if (!json.asset.extras.objects.length) delete json.asset.extras.objects;
   let text = JSON.stringify(json);
   text += " ".repeat(-Buffer.byteLength(text) & 3);
   const out = Buffer.concat([bytes.subarray(0, 20), Buffer.from(text), bytes.subarray(end)]);
@@ -406,6 +410,7 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
   const kit = facadeInventory((file) => readFileSync(join(from, "assets/models/structures", file)));
   const structures = readStructures(join(out, "assets"), kit);
   const before = json(join(from, "tiles", OBJECT_LIBRARY_FILE));
+  const roofVariants = detachRoofs(before);
   const { library: after, kept } = updatedLibrary(before, JSON.parse(JSON.stringify(objectLibrary(looks.treeModels, structures, solids))));
   for (const kind of kept) left.add(`tiles/${OBJECT_LIBRARY_FILE}: ${kind}`);
   refuseMovedLandmarks(before, after);
@@ -417,7 +422,7 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
     writeFileSync(join(out, "tiles", name), bytes);
     tiles[name] = digest(bytes);
   };
-  write(OBJECT_LIBRARY_FILE, `${JSON.stringify(after)}\n`);
+  const roofTiles = [];
   const variantIn = ({ kinds }, { kind, variant }) => kinds.find((k) => k.index === kind).variants[variant];
   const nameIn = (library, tree) => variantIn(library, tree).name;
   const find = treeFinder(lists.entries.values(), projection, looks, (tree) => variantIn(before, tree));
@@ -453,7 +458,8 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
     }, (facade) => {
       if (L === "18") refit(facade, bytes, at);
       return facades.get(facade.key).now;
-    }, additions.has(name) ? standSculptures(bytes, at, additions.get(name), projection) : []);
+    }, additions.has(name) ? standSculptures(bytes, at, additions.get(name), projection) : [], roofVariants);
+    roofTiles.push({...at, name, glb: updated});
 
     if (updated.equals(bytes)) continue;
     write(name, updated);
@@ -482,6 +488,17 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
       write(name, replaceBuilding(readFileSync(join(out, "tiles", name)), tile, { ...building, facade: extent }, { projection, materials }));
       changed.add(name);
     }
+  }
+  // Replacement landmarks can remove the surface under a fixture. Resolve
+  // placement against the finished geometry and the new landmark numbering.
+  for (const tile of roofTiles) if (changed.has(tile.name)) tile.glb = readFileSync(join(out,"tiles",tile.name));
+  finishRoofs({tiles:roofTiles,projection,library:after,assets:join(out,"assets"),features:()=>mapOf(place,projection),out});
+  write(OBJECT_LIBRARY_FILE, `${JSON.stringify(after)}\n`);
+  for (const {name, glb} of roofTiles) {
+    const hash = digest(glb);
+    if (hash !== tiles[name]) write(name, glb);
+    if (hash === release.files.tiles[name]) changed.delete(name);
+    else changed.add(name);
   }
   const assets = { ...Object.fromEntries(Object.entries(release.files.assets).filter(([name]) => !isTaken(name))), ...Object.fromEntries(TAKEN.filter((folder) => existsSync(join(out, "assets", folder))).flatMap((folder) => Object.entries(inventory(join(out, "assets", folder))).map(([name, sha]) => [`${folder}/${name}`, sha]))) };
   const updated = { ...record, updated: { harness, world, assets: pin.commit, ...(waiting.length && { waiting: Object.fromEntries(waiting.map(({ folder }) => [folder, drawnAt(folder)])) }) }, release: { ...release, files: { assets, tiles } } };

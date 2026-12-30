@@ -15,6 +15,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { finishRoofs } from "./roofs/assemble.mjs";
+import { createProjection } from "./lib/projection.mjs";
+import { loadPlace } from "./lib/place.mjs";
+import { readOsmFeatures } from "./lib/osm.mjs";
 import { worldAssets } from "../tools/world-assets.mjs";
 import { verify } from "./lib/file-inventory.mjs";
 import { builtBlocks, joinBlocks, joinedRecord } from "./lib/join-blocks.mjs";
@@ -35,11 +39,18 @@ if (pinned !== record.assets.commit) throw new Error(`${root} pins the assets of
 if (existsSync(out)) throw new Error(`${out} exists: name a new folder`);
 const { tiles, metadata, world, library, beyond, bare } = joinBlocks(builds);
 mkdirSync(out, { recursive: true });
-const written = writeWorld({ out: join(out, "tiles"), tiles, metadata });
-writeFileSync(join(out, "tiles", OBJECT_LIBRARY_FILE), library);
-writeFileSync(join(out, "world.json"), stableJson(world));
 worldAssets(root, process.env.WK_ASSETS, join(out, "assets"));
 verify(join(out, "assets"), record.assets.files);
+const {origin_lon:lon,origin_lat:lat}=world.coordinate_system;
+const projection=createProjection({lon,lat});
+const models=JSON.parse(library);
+finishRoofs({tiles,projection,library:models,assets:join(out,"assets"),out,features:()=>{
+  const place=loadPlace(join(root,record.place,"place.json"));
+  return readOsmFeatures(place.osm,projection,place.road_surveys);
+}});
+const written = writeWorld({ out: join(out, "tiles"), tiles, metadata });
+writeFileSync(join(out, "tiles", OBJECT_LIBRARY_FILE), JSON.stringify(models)+"\n");
+writeFileSync(join(out, "world.json"), stableJson(world));
 writeFileSync(join(out, "complete.json"), JSON.stringify(joinedRecord(out, record), null, 1));
 console.log(`joined ${builds.size} blocks: ${world.grid_cells.length} cells, ${written.tiles} tiles, no step to be seen where they meet`);
 for (const [block, verdict] of failing) console.log(`block ${block} FAILS ITS OWN CHECKS: ${verdict}`);

@@ -11,6 +11,8 @@ import { buildBuildings } from "./steps/build-buildings.mjs";
 import { listBuildings } from "./steps/list-buildings.mjs";
 import { tileBuildings } from "./steps/tile-buildings.mjs";
 import { placeObjects } from "./steps/place-objects.mjs";
+import { finishRoofs } from "./roofs/assemble.mjs";
+import { objectLibrary } from "./lib/object-models.mjs";
 import { addBuildings } from "./steps/add-buildings.mjs";
 import { measureTiles } from "./steps/measure-tiles.mjs";
 import { writeWorldTree } from "./steps/write-world-tree.mjs";
@@ -67,9 +69,15 @@ export async function buildWorld(args, observer, command) {
   took("street objects placed");
   const materials = await addBuildings({ workers, site, files, land: folder, writer, observer, quarterRecords, buildings, boxes, objects, landscape });
   took("buildings and street objects put on the land");
+  const library = objectLibrary(objects.treeModels, objects.structures, objects.solids);
+  // Blocks overlap. Only the join knows which copy of each triangle survives.
+  if (site.option("block") == null) {
+    finishRoofs({ ...site, tiles: writer.worldTiles, statsRows: writer.statsRows, library, features: () => site.mapFeatures });
+    took("flat roofs finished");
+  }
   await measureTiles({ workers, writer });
   took("the tiles measured");
-  const treeOutput = writeWorldTree({ site, starts, layers, writer, nearTiles, objects });
+  const treeOutput = writeWorldTree({ site, starts, layers, writer, nearTiles, library });
   took("the world tree written");
   const { blockedItems } = checkStairs({ site, layers, plans });
   const review = reviewIssues({ site, world, layers, terrain, plans, decks, buildings, buildingLists, objects, issues, blockedItems });
