@@ -647,7 +647,9 @@ fn stream(
                         for fixture in &tile.fixtures {
                             crate::look::fixture(&mut commands, visual, fixture, id.size_m().as_vec2());
                         }
-                        props.spawn(&mut commands, root, visual, tile, &server, graphics.farther());
+                        // Until all around the start stands, no other tile is asked for.
+                        let opening = !streaming.around;
+                        props.spawn(&mut commands, root, visual, tile, &server, graphics.farther(), opening);
                         streets.furnish(&mut commands, visual, tile, &props, graphics.farther());
                         State::Ready {
                             root,

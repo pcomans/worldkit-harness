@@ -21,7 +21,7 @@ use serde::Deserialize;
 use crate::{
     geo::FINEST,
     look::SHADOW_ONLY,
-    release::{Error, Release, object},
+    release::{Error, Release, ahead, object},
     stream::RETRY_S,
     street::within,
     tile::{Tile, pack},
@@ -177,9 +177,8 @@ pub struct Props(
     HashMap<(usize, usize, usize), Source>,
     /// The same low-poly profile, fitted once per model when its crown arrives.
     bevy::mesh::CylinderMeshBuilder,
-    /// Tree files on their way, and when the last try failed. Those that arrive stay: most are in use
-    /// within minutes.
-    Vec<((usize, usize, usize), Handle<Gltf>, Option<f32>)>,
+    /// Those that arrive stay: most are in use within minutes.
+    Vec<Coming>,
     /// The trees shown for those of unknown kind; none to show the plain stand-in.
     Vec<(usize, usize, usize)>,
     /// In false colours: with the plain stand-ins, and with what was inferred in the build's orange.
@@ -191,6 +190,16 @@ pub struct Props(
     /// In false colours: the orange of a tree that stands where a rule planted it.
     Option<Handle<StandardMaterial>>,
 );
+
+/// A tree file on its way.
+struct Coming {
+    key: (usize, usize, usize),
+    file: Handle<Gltf>,
+    /// When the last try failed.
+    failed: Option<f32>,
+    /// It stands around the start, which is not shown without it.
+    opening: bool,
+}
 
 /// Fills in a tree when its file arrives. The parts are taken out of the file, and the file let go:
 /// asking Bevy for them one by one would load it again for each.
@@ -206,7 +215,8 @@ pub fn arrive(
 ) -> Result {
     let Props(sources, profile, coming, ..) = &mut *props;
     let mut result = Ok(());
-    coming.retain_mut(|(key, handle, failed)| {
+    coming.retain_mut(|tree| {
+        let (key, handle, failed) = (&tree.key, &mut tree.file, &mut tree.failed);
         let Some(Source::Tree {
             file: Some(file),
             bark,
@@ -478,11 +488,10 @@ impl Variant {
                 published += 1;
                 // Remove only this range boundary. The next affordable level now reaches closer.
                 if affordable(&level.file, level.bytes) {
-                    let file = if self.config.family == "facade" {
-                        object(&format!("facades/{hash}"), "glb")
-                    } else {
-                        object(hash, "glb")
-                    };
+                    let mut file = object(hash, "glb");
+                    if self.config.family == "facade" {
+                        file = ahead(&file);
+                    }
                     levels.push((level.until_m, file));
                 }
             }
@@ -680,7 +689,13 @@ impl Props {
         self.2.len()
     }
 
-    /// `farther`: how many times the usual distance things are drawn to.
+    /// Whether a tree around the start is on its way. One that failed is not waited for.
+    pub fn holds_opening(&self) -> bool {
+        self.2.iter().any(|c| c.opening && c.failed.is_none())
+    }
+
+    /// `farther`: how many times the usual distance things are drawn to. `opening`: the tile is one the
+    /// start is not shown without.
     pub fn spawn(
         &mut self,
         commands: &mut Commands,
@@ -689,6 +704,7 @@ impl Props {
         tile: &Tile,
         server: &AssetServer,
         farther: f32,
+        opening: bool,
     ) {
         let within = |near: f32, far: f32| within(near * farther, far * farther);
         let size = tile.id.size_m().as_vec2();
@@ -798,7 +814,15 @@ impl Props {
                     let [brown, leaves, trunk] = colours.each_ref().map(|own| guessed.unwrap_or(own));
                     if !*asked {
                         *asked = true;
-                        self.2.push((key, server.load(file.clone()), None));
+                        if opening {
+                            *file = ahead(file);
+                        }
+                        self.2.push(Coming {
+                            key,
+                            file: server.load(file.clone()),
+                            failed: None,
+                            opening,
+                        });
                     }
                     part(commands, bark, brown, within(0.0, BARK_REACH), place, *shadow);
                     // The far crown's shadow is as good, for a quarter of the leaves.
@@ -903,7 +927,7 @@ mod tests {
         let hashes = HashMap::from([("models/structures/bay.glb".to_owned(), "assets/models/bay".to_owned())]);
         let levels = kit.structure_levels(2000., &hashes).unwrap().unwrap();
         let path = levels[0].1.strip_prefix("world://").unwrap();
-        assert_eq!(path, "facades/assets/models/bay.glb");
+        assert_eq!(path, "ahead/assets/models/bay.glb");
         let dir = Dir::default();
         dir.insert_asset("assets/models/bay.glb".as_ref(), tree_file());
         let reader = crate::mips::Prepared::world(Box::new(MemoryAssetReader { root: dir }));
@@ -1204,7 +1228,13 @@ mod tests {
         let mut props = app.world_mut().resource_mut::<Props>();
         props.1 = trunk_profile();
         props.0.insert((0, 0, 0), tree);
-        props.2.push(((0, 0, 0), handle, None));
+        props.2.push(Coming {
+            key: (0, 0, 0),
+            file: handle,
+            failed: None,
+            opening: true,
+        });
+        assert!(props.holds_opening());
 
         let small_copies = |app: &App| {
             let leaves = app.world().resource::<Assets<StandardMaterial>>().get(&colours[1])?;
@@ -1261,5 +1291,74 @@ mod tests {
             );
         }
         assert_eq!(app.world().resource::<Props>().coming(), 0);
+        assert!(!app.world().resource::<Props>().holds_opening());
+    }
+
+    #[test]
+    fn a_tree_around_the_start_goes_ahead_and_holds_the_cover_unless_it_fails() {
+        for opening in [true, false] {
+            let mut app = model_app("tree.glb", tree_file());
+            let world = app.world_mut();
+            let (root, visual) = (world.spawn_empty().id(), world.spawn_empty().id());
+            let server = world.resource::<AssetServer>().clone();
+            let mut props = Props::default();
+            let tree = Source::Tree {
+                // The store does not have it.
+                file: Some(object("missing", "glb")),
+                asked: false,
+                bark: default(),
+                stem: default(),
+                crowns: default(),
+                colours: default(),
+                known: true,
+                height_m: 8.0,
+                draw_m: 100.0,
+                shadow: true,
+                collision: None,
+            };
+            props.0.insert((0, 0, 0), tree);
+            let tree = crate::tile::StreetObject {
+                facade: None,
+                kind: 0,
+                variant: 0,
+                model: 0,
+                flags: 0,
+                heading: 0,
+                scale: 1.0,
+                at: [0.5, 0.0, 0.5],
+            };
+            let tile = Tile {
+                id: crate::geo::TileId {
+                    level: FINEST,
+                    x: 0,
+                    y: 0,
+                },
+                inspection: None,
+                parts: vec![],
+                colliders: vec![],
+                fixtures: vec![],
+                objects: vec![tree],
+                ground: default(),
+                shore: default(),
+                wells: vec![None],
+                grass: vec![],
+                floor: 0.0,
+                top: 0.0,
+            };
+            props.spawn(&mut world.commands(), root, visual, &tile, &server, 1.0, opening);
+            let asked = props.2[0].file.path().unwrap().to_string();
+            assert_eq!(asked.contains("ahead/"), opening, "{asked}");
+            assert_eq!(props.holds_opening(), opening);
+            world.insert_resource(props);
+            for _ in 0..500 {
+                app.update();
+                if app.world().resource::<Props>().2[0].failed.is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let props = app.world().resource::<Props>();
+            assert_eq!((props.coming(), props.holds_opening()), (1, false));
+        }
     }
 }

@@ -48,7 +48,7 @@ pub fn is_shown() -> bool {
     SHOWN.lock().unwrap().0
 }
 
-/// Wait for the first street, including its nearby buildings, before requesting the scenery.
+/// Wait for the first street, including its buildings and trees, before requesting what stands farther off.
 pub async fn shown() {
     poll_fn(|cx| {
         let mut shown = SHOWN.lock().unwrap();

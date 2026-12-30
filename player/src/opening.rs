@@ -9,6 +9,7 @@ use bevy::{input::InputSystems, prelude::*};
 use crate::{
     look::Programs,
     options::Options,
+    props::Props,
     stream::{Ground, Streaming},
     structures,
     walker::Walker,
@@ -62,15 +63,17 @@ fn advance(
     walker: Single<&Walker>,
     programs: Res<Programs>,
     buildings: Query<&structures::Instance>,
+    props: Res<Props>,
     mut street: Local<u32>,
     time: Res<Time<Real>>,
     mut waited: Local<f32>,
 ) {
     *waited = longer(*waited, time.delta_secs());
     let stands = !matches!(walker.held, Some(Ground::Coming | Ground::Solid));
+    let waits = buildings.iter().any(structures::Instance::holds_opening) || props.holds_opening();
     // The first tile can stand a frame before selection requests its
     // buildings. Give their draws time to reach the renderer, too.
-    *street = if streaming.around() && stands && !buildings.iter().any(structures::Instance::holds_opening) {
+    *street = if streaming.around() && stands && !waits {
         *street + 1
     } else {
         0

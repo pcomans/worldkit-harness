@@ -291,12 +291,17 @@ local server through a tunnel (2026-12-24):
   asked for at once, and HTTP/2 gave each a little: the street map under the
   player's feet came after 42 s, between surfaces for the other end of the
   city. Now, at the start, the player asks for nothing beyond 100 m until what is
-  nearer stands, and for no tree until the cover lifts ([stream.rs](../player/src/stream.rs)).
+  nearer stands ([stream.rs](../player/src/stream.rs)).
 - **The cover waits for the near only.** It used to wait for every tile to the
   horizon. Since 2026-12-24 [opening.rs](../player/src/opening.rs) says when it
   lifts, on every platform: it also waits for ground under the player's feet.
   The table is from before that.
-- **The ground goes before the trees** in the workers' queue too. A few large
+- **The trees around the start come with the street.** They used to be asked for
+  only once the cover lifted, and stood in the workers' queue behind the ground of
+  the whole view: with every file in the browser's cache, a square full of trees
+  still stood empty for 5 to 7 s on a Mac. Since 2026-12-29 they go ahead and the
+  cover waits for them.
+- **The ground goes before all other trees** in the workers' queue too. A few large
   trees held it up for 3 s.
 - **Ask the page what it waits for.** Several plausible causes were not it:
   faster workers (vector instructions and `opt-level = 3` in the picture and

@@ -582,6 +582,11 @@ pub fn object(hash: &str, kind: &str) -> String {
     format!("world://{hash}.{kind}")
 }
 
+/// The same object, for the opening street: in a browser it goes ahead of all that can wait (mips.rs).
+pub fn ahead(object: &str) -> String {
+    object.replacen("://", "://ahead/", 1)
+}
+
 fn addressed<T>(by_uri: HashMap<String, T>) -> Result<HashMap<TileId, T>, Error> {
     by_uri
         .into_iter()

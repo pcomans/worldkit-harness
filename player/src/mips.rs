@@ -66,29 +66,29 @@ impl AssetReader for Prepared {
         if kind != Some("glb") && !(self.source == Source::Streets && kind == Some("webp")) {
             return self.from.read(path).await;
         }
-        // "facades" selects a queue position, never a different object in the store.
-        let (path, facade) = match (self.source == Source::World, path.strip_prefix("facades")) {
+        // "ahead" selects a queue position, never a different object in the store.
+        let (path, ahead) = match (self.source == Source::World, path.strip_prefix("ahead")) {
             (true, Ok(file)) => (file, true),
             _ => (path, false),
         };
         #[cfg(target_arch = "wasm32")]
-        if self.source == Source::World && !facade {
-            // Trees can wait for the opening street. Don't reserve model slots while waiting.
+        if self.source == Source::World && !ahead {
+            // What stands farther off can wait for the opening street. Don't reserve model slots while waiting.
             crate::pace::shown().await;
         }
 
-        // When the cover lifts all tree species become eligible together. Bound the
-        // fetch-to-prepare interval on desktop too, before hundreds of MB of input can
-        // accumulate behind the workers. Phones share those slots with the opening
-        // models and have a separate limit for the pictures needed by the ground.
+        // The tree species around the start become eligible together, and all others when
+        // the cover lifts. Bound the fetch-to-prepare interval, before hundreds of MB of
+        // input can accumulate behind the workers. Phones have a separate limit for the
+        // pictures needed by the ground.
         #[cfg(target_arch = "wasm32")]
-        let _slot = if fingers() || (self.source == Source::World && !facade) {
+        let _slot = if fingers() || self.source == Source::World {
             Some(if kind == Some("glb") {
                 static MODELS: async_lock::Semaphore = async_lock::Semaphore::new(3);
                 static ORDINARY: async_lock::Mutex<()> = async_lock::Mutex::new(());
-                // Let just one ordinary request queue for a slot ahead of a facade.
+                // Let just one ordinary request queue for a slot before one that goes ahead.
                 // Drop the turn as soon as we have the slot so all three run in parallel.
-                let _turn = if facade { None } else { Some(ORDINARY.lock().await) };
+                let _turn = if ahead { None } else { Some(ORDINARY.lock().await) };
                 MODELS.acquire().await
             } else {
                 static PICTURES: async_lock::Semaphore = async_lock::Semaphore::new(4);
@@ -106,7 +106,7 @@ impl AssetReader for Prepared {
         } else if kind == Some("webp") {
             crate::work::run::<Picture>(bytes).await
         } else {
-            crate::work::submit::<Prepare>(bytes, facade).await
+            crate::work::submit::<Prepare>(bytes, ahead).await
         };
         let made = made.map_err(|e| failed(format!("{}: {e}", path.display())))?;
         Ok(Box::new(VecReader::new(made.0)))
