@@ -479,6 +479,7 @@ fn casts(size: Vec3) -> bool {
 // boundaries. Mesh and material handles stay identical for Bevy batching.
 pub struct Kit {
     _file: Handle<Gltf>,
+    cap: Option<Handle<StandardMaterial>>,
     level: u8,
     pieces: HashMap<String, Vec<Piece>>,
     paints: paint::Paints,
@@ -520,6 +521,10 @@ impl<'a> Finishes<'a> {
     }
 }
 
+fn upper_cap(transform: &Transform, top: f32) -> bool {
+    (transform.translation.y - top).abs() < 0.001 && (transform.rotation * Vec3::Y).y > 0.99
+}
+
 impl Kit {
     pub fn skyline(&self) -> bool {
         self.level == 3
@@ -533,9 +538,23 @@ impl Kit {
         path: &str,
         meshes: &Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
+        cap: Option<&crate::release::Swatch>,
     ) -> Result<Self> {
+        let cap = cap.map(|s| {
+            let map = |hash: &str| Some(server.load(crate::release::object(hash, crate::texture::MAP)));
+            materials.add(StandardMaterial {
+                base_color_texture: map(&s.maps.basecolor),
+                normal_map_texture: map(&s.maps.normal),
+                metallic_roughness_texture: map(&s.maps.roughness),
+                metallic: 0.0,
+                perceptual_roughness: 1.0,
+                uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(1.0 / s.tile_m)),
+                ..default()
+            })
+        });
         let mut kit = Self {
             _file: handle,
+            cap,
             level: 255,
             pieces: default(),
             paints: default(),
@@ -718,6 +737,7 @@ impl Kit {
                 glyph.paint = Some(ink);
             }
         }
+        let top = f.volumes.iter().map(|v| v.top).fold(f32::NEG_INFINITY, f32::max);
         let mut draws = Vec::with_capacity(layout.len());
         let mut shadows = Vec::with_capacity(layout.len());
         // The layout can return to an exterior material after every room.
@@ -760,7 +780,10 @@ impl Kit {
                 let inside = rooms.get(current).is_some_and(|(s, _)| s.start <= index);
                 let shadow = !inside && (roof || casts(part.size * transform.scale));
                 // Across the street a part is too small to be drawn on its own.
-                if self.level == 1 {
+                // A soffit and a cap can share a triangle. Keep both on the CPU
+                // path so queuing the soffit never consumes the cap's source.
+                let project = roof && self.level < 2 && self.cap.is_some();
+                if self.level == 1 || project {
                     let source = meshes
                         .get(mesh)
                         .ok_or_else(|| format!("missing mesh for {key} at level {}", self.level))?;
@@ -770,7 +793,24 @@ impl Kit {
                         source.clone()
                     };
                     let joined = if inside { &mut room } else { &mut outside };
-                    joined.add(shape.try_transformed_by(transform)?, material, shadow)?;
+                    let mut shape = shape.try_transformed_by(transform)?;
+                    let material = if project
+                        && upper_cap(&transform, top)
+                        && let Some(cap) = &self.cap
+                    {
+                        // Project after placement so neighboring pieces share building metres.
+                        let Some(VertexAttributeValues::Float32x3(pos)) = shape.attribute(Mesh::ATTRIBUTE_POSITION)
+                        else {
+                            return Err("roof needs positions".into());
+                        };
+                        let uv: Vec<[f32; 2]> = pos.iter().map(|p| [p[0], p[2]]).collect();
+                        shape.insert_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[1.0f32, 0.0, 0.0, -1.0]; uv.len()]);
+                        shape.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+                        cap
+                    } else {
+                        material
+                    };
+                    joined.add(shape, material, shadow)?;
                     continue;
                 }
                 let mesh = if let Some(source) = self.walls.get(&mesh.id()) {
@@ -817,6 +857,17 @@ impl Kit {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn roof_finish_excludes_soffits_and_lower_volumes() {
+        let top = Transform::from_xyz(0., 8., 0.);
+        assert!(upper_cap(&top, 8.));
+        assert!(!upper_cap(&top, 10.));
+        assert!(!upper_cap(
+            &top.with_rotation(Quat::from_rotation_z(std::f32::consts::PI)),
+            8.
+        ));
+    }
 
     #[test]
     fn wall_repeat_tracks_all_three_dimensions_and_shares_similar_spans() {
@@ -961,6 +1012,7 @@ pub(crate) mod tests {
         source.asset_usage = RenderAssetUsages::MAIN_WORLD;
         let mut kit = Kit {
             _file: default(),
+            cap: None,
             level: 0,
             pieces: default(),
             paints: default(),
@@ -1015,6 +1067,7 @@ pub(crate) mod tests {
         source.asset_usage = RenderAssetUsages::MAIN_WORLD;
         let mut kit = Kit {
             _file: default(),
+            cap: None,
             level: 1,
             pieces: default(),
             paints: default(),
@@ -1059,13 +1112,19 @@ pub(crate) mod tests {
         let check = |mut want: Vec<Vec3>, mut have: Vec<Vec3>| {
             assert_eq!(want.len(), have.len());
             while let Some(v) = want.pop() {
-                let i = have.iter().position(|h| h.distance(v) < 0.01).expect("a corner is missing");
+                let i = have
+                    .iter()
+                    .position(|h| h.distance(v) < 0.01)
+                    .expect("a corner is missing");
                 have.swap_remove(i);
             }
         };
         check(corners(&layout.parts), placed(&made.draws));
         for ((parts, _), (draws, _)) in layout.rooms.iter().zip(&made.rooms) {
-            check(corners(&layout.parts[parts.clone()]), placed(&made.draws[draws.clone()]));
+            check(
+                corners(&layout.parts[parts.clone()]),
+                placed(&made.draws[draws.clone()]),
+            );
         }
     }
 
@@ -1077,6 +1136,7 @@ pub(crate) mod tests {
         for level in [2, 3] {
             let mut kit = Kit {
                 _file: default(),
+                cap: None,
                 level,
                 pieces: default(),
                 paints: default(),
@@ -1477,6 +1537,7 @@ pub(crate) mod tests {
         f.validate().unwrap();
         let kit = Kit {
             _file: default(),
+            cap: None,
             level: 0,
             pieces: default(),
             paints: default(),
@@ -1504,6 +1565,7 @@ pub(crate) mod tests {
         let f: Facade = serde_json::from_value(sample()).unwrap();
         let mut kit = Kit {
             _file: default(),
+            cap: None,
             level: 0,
             pieces: default(),
             paints: default(),
@@ -1525,6 +1587,7 @@ pub(crate) mod tests {
         let f: Facade = serde_json::from_value(value).unwrap();
         let kit = Kit {
             _file: default(),
+            cap: None,
             level: 0,
             pieces: default(),
             paints: default(),
@@ -1564,6 +1627,7 @@ pub(crate) mod tests {
         let f: Facade = serde_json::from_value(value.clone()).unwrap();
         let kit = Kit {
             _file: default(),
+            cap: None,
             level: 0,
             pieces: default(),
             paints: default(),
@@ -2726,7 +2790,10 @@ pub(crate) mod tests {
                 assert!((rack.x - door.translation.x).abs() >= 0.825 * door.scale.x + 0.48);
                 assert!((-2.1..-0.6).contains(&rack.z));
                 assert!(shelf.z < -1.46);
-                assert_eq!(plan.parts.iter().filter(|p| p.key == "roomNotice").count(), usize::from(level == 0));
+                assert_eq!(
+                    plan.parts.iter().filter(|p| p.key == "roomNotice").count(),
+                    usize::from(level == 0)
+                );
                 assert!(!plan.parts.iter().any(|p| p.key == "roomCurtain"));
             }
         }
@@ -2741,7 +2808,11 @@ pub(crate) mod tests {
             assert_eq!(plan.rooms.len(), 1);
             assert!(!plan.parts.iter().any(|p| p.key == "roomShell"));
             assert_eq!(plan.parts.iter().filter(|p| p.key == "stock-orders").count(), 1);
-            assert!(plan.parts.iter().all(|p| p.key != "stock-pickup" && p.key != "stock-burgers"));
+            assert!(
+                plan.parts
+                    .iter()
+                    .all(|p| p.key != "stock-pickup" && p.key != "stock-burgers")
+            );
         }
     }
 

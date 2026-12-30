@@ -86,6 +86,9 @@ Blender is the only authoring path for new 3D models, from street furniture
 and trees to buildings and landmarks. Keep repeated designs configurable
 and preserve what makes them recognizable at play distance.
 
+**We use Blender to create models. We use procedural, deterministic rules
+based on location data to place them.**
+
 **Hand-authored Worldkit geometry is deprecated. Do not use it for new
 content.** Keep existing building files and geometry generators working
 for maintenance and rebuilds. Never copy them as a starting point for a

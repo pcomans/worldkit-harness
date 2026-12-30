@@ -872,26 +872,97 @@ impl<'a> Glb<'a> {
             }
             return fence::draw(finish, &positions, &indices, surface, parts);
         }
+        // For horizontal swatches use one basis per mapped feature. Cancel
+        // internal diagonals so the tessellation cannot set the grain.
+        let mut basis = HashMap::<usize, Vec2>::default();
+        let mut remap = Vec::new();
+        if surface.name.starts_with("swatch_roof_flat") {
+            // Material groups share the original accessors. Upload only referenced vertices.
+            remap.resize(positions.len(), u32::MAX);
+            for &index in &indices {
+                *remap.get_mut(index as usize).ok_or("roof index outside mesh")? = 0;
+            }
+            let mut edges = HashSet::<(usize, usize)>::default();
+            for t in indices.chunks_exact(3) {
+                for j in 0..3 {
+                    let a = t[j] as usize;
+                    let b = t[(j + 1) % 3] as usize;
+                    let edge = (a.min(b), a.max(b));
+                    if !edges.insert(edge) {
+                        edges.remove(&edge);
+                    }
+                }
+            }
+            let attr = &primitive["attributes"]["_FEATURE_ID_0"];
+            let feature: Vec<_> = match self.item("accessors", attr)?["componentType"].as_u64() {
+                Some(5121) => self.read::<_, 1>(attr, 5121, |b| b[0] as usize)?,
+                Some(5123) => self.read::<_, 1>(attr, 5123, |b| u16_of(b) as usize)?,
+                _ => return Err("unexpected roof feature width".into()),
+            };
+            if feature.len() != positions.len() {
+                return Err("roof feature count differs from positions".into());
+            }
+            let mut longest = HashMap::<usize, (f32, Vec2)>::default();
+            let mut boundary: Vec<_> = edges.into_iter().collect();
+            boundary.sort_unstable();
+            for (a, b) in boundary {
+                let d = (positions[b] - positions[a]).xz();
+                let m = longest.entry(feature[a][0]).or_insert((0.0, Vec2::X));
+                if d.length_squared() > m.0 {
+                    let axis = d.normalize();
+                    *m = (d.length_squared(), if axis.x < 0.0 { -axis } else { axis });
+                }
+            }
+            for (i, [f]) in feature.into_iter().enumerate() {
+                if let Some((_, axis)) = longest.get(&f) {
+                    basis.insert(i, *axis);
+                }
+            }
+        }
         let part = parts.entry(surface).or_default();
         let first = part.positions.len() as u32;
         let scale = vec3(&node["scale"])?;
-        for (p, n) in positions
+        for (i, (p, n)) in positions
             .iter()
             .zip(self.read::<_, 3>(&primitive["attributes"]["NORMAL"], 5120, |b| b[0] as i8 as f32)?)
+            .enumerate()
         {
+            if !remap.is_empty() {
+                if remap[i] == u32::MAX {
+                    continue;
+                }
+                remap[i] = part.positions.len() as u32 - first;
+            }
             let normal = (Vec3::from(n) / scale).normalize_or(Vec3::Y);
-            let (uv, tangent) = mapping(*p, normal);
+            let (uv, tangent) = if let Some(axis) = basis.get(&i)
+                && normal.y > 0.99
+            {
+                (
+                    Vec2::new(axis.dot(p.xz()), axis.perp_dot(p.xz())),
+                    Vec4::new(axis.x, 0., axis.y, -1.),
+                )
+            } else {
+                mapping(*p, normal)
+            };
+            part.positions.push(*p);
             part.normals.push(normal);
             part.uvs.push(uv);
             part.tangents.push(tangent);
         }
-        part.positions.extend(positions);
+
         let colours = &primitive["attributes"]["COLOR_0"];
         if !colours.is_null() {
+            let colors = self.read::<_, 4>(colours, 5123, |b| u16_of(b) as f32 / 65535.0)?;
             part.colours
-                .extend(self.read::<_, 4>(colours, 5123, |b| u16_of(b) as f32 / 65535.0)?);
+                .extend(colors.into_iter().enumerate().filter_map(|(i, color)| {
+                    (remap.is_empty() || remap.get(i).is_some_and(|&v| v != u32::MAX)).then_some(color)
+                }));
         }
-        part.indices.extend(indices.into_iter().map(|i| first + i));
+        part.indices.extend(
+            indices
+                .into_iter()
+                .map(|i| first + if remap.is_empty() { i } else { remap[i as usize] }),
+        );
         Ok(())
     }
 
@@ -1103,7 +1174,10 @@ mod tests {
         assert!(rock("terrain"));
         assert!(rock("area_park"));
         assert!(!rock_beside("terrain", "area_paved"), "cut for what was built");
-        assert!(rock_beside("terrain", "area_concrete"), "a lining changes only its own face");
+        assert!(
+            rock_beside("terrain", "area_concrete"),
+            "a lining changes only its own face"
+        );
         for name in ["area_wood", "area_scrub", "area_rock", "area_court", "area_concrete"] {
             assert!(!rock(name), "{name}");
         }

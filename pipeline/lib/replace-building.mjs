@@ -24,7 +24,7 @@ await MeshoptDecoder.ready;
 /** A GLB opened to be written again: a GltfWriter holding its JSON and its
  * views, each view with the bytes it is stored as. raw(i): a view's bytes
  * before compression, as GltfWriter.view takes them. */
-function reopen(bytes) {
+export function reopen(bytes) {
   const { json, bin } = parseGlb(bytes), writer = new GltfWriter({ meshopt: true });
   for (const v of json.bufferViews ?? []) {
     const packed = v.extensions?.EXT_meshopt_compression;

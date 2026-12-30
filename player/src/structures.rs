@@ -197,6 +197,8 @@ pub fn admit_rooms(
 }
 
 pub fn select(
+    world: Option<Res<crate::stream::World_>>,
+    releases: Option<Res<Assets<crate::release::Release>>>,
     mut commands: Commands,
     cameras: Query<&GlobalTransform, With<Camera3d>>,
     mut placed: Query<(Entity, &GlobalTransform, &mut Instance, Option<&ChildOf>)>,
@@ -360,7 +362,29 @@ pub fn select(
             if !resident {
                 kits.insert(
                     path.clone(),
-                    Kit::read(handle.clone(), file, parts, &server, &path, &geometry, &mut materials)?,
+                    Kit::read(
+                        handle.clone(),
+                        file,
+                        parts,
+                        &server,
+                        &path,
+                        &geometry,
+                        &mut materials,
+                        world
+                            .as_ref()
+                            .and_then(|w| releases.as_ref()?.get(&w.0))
+                            .filter(|r| {
+                                r.library["kinds"].as_array().is_some_and(|kinds| {
+                                    kinds.iter().any(|k| {
+                                        k["kind"] == "landmark"
+                                            && k["variants"].as_array().is_some_and(|models| {
+                                                models.iter().any(|m| m["name"] == "flatkit-vent")
+                                            })
+                                    })
+                                })
+                            })
+                            .and_then(|r| r.swatches.get("roof_flat3.0")),
+                    )?,
                 );
             }
             let kit = kits.get_mut(&path).unwrap();
