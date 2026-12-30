@@ -149,10 +149,12 @@ export function exportUrl(box, w, h) {
 }
 
 // A request's pieces (terrainPieces, with its limits) on the request's own
-// pixel grid: each with its bbox, those pixels' edges, and its URL.
+// pixel grid: each with its bbox, those pixels' edges, and its URL. Finer
+// than the 9 decimals of the whole (0.2 thousandths of a pixel): see
+// terrain-pieces.mjs SEAM_LIMIT_M.
 export function requestPieces({ bbox, width, height, pixel_deg: pixelDeg }, limits) {
   return terrainPieces(width, height, limits).map(({ row, col, width: w, height: h }) => {
-    const box = [bbox[0] + col * pixelDeg, bbox[3] - (row + h) * pixelDeg, bbox[0] + (col + w) * pixelDeg, bbox[3] - row * pixelDeg].map((value) => Number(value.toFixed(9)));
+    const box = [bbox[0] + col * pixelDeg, bbox[3] - (row + h) * pixelDeg, bbox[0] + (col + w) * pixelDeg, bbox[3] - row * pixelDeg].map((value) => Number(value.toFixed(12)));
     return { row, col, width: w, height: h, bbox: box, url: exportUrl(box, w, h) };
   });
 }

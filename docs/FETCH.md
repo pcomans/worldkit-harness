@@ -217,11 +217,10 @@ Paths in commands and in `sources.json` are relative to the repository root.
      every shared pixel, the same pixel exported twice, and stops where
      they differ by more than 1 mm or one is missing where the other is
      not; `sources.json` lists the pieces and what each one's shared pixels
-     compared. The 1 mm is not a guess at equality: the service resamples
-     each export on its own, and the same pixel exported twice came back
-     up to 0.2 mm apart (a city place, 3 pieces) and 0.7 mm apart (100
-     cells, 36 pieces, 75,515 shared pixels), measured 2026-11-26; a real
-     fault (a piece off its grid, another raster) moves pixels far more.
+     compared. The 1 mm is not a guess at equality: two
+     pieces differ by how far their boxes are off the pixel grid (What the
+     first real fetch found, below), and a real fault (a piece off its grid,
+     another raster) moves pixels far more.
      The fetch says how far the place's cells and buildings take the area
      past its chunks (metres each side, and the chunks' area alone in
      pixels and pieces), and `sources.json` records it (`terrain.area`)
@@ -680,9 +679,10 @@ of T2 cells, a survey locked by name, with its EPT point cloud):
 - **Transient failures:** a 3DEP export answered HTTP 502 once, and DNS
   lookups for the EPT bucket failed now and then under 8 parallel requests
   (`ENOTFOUND`); both are asked again (Busy replies, above).
-- **Two shared rows** of the banded export differed by at most 0.2 mm:
-  the same pixel exported twice is not bit-identical, so the seam check
-  allows 1 mm.
+- **Two pieces' shared pixels** differ by how far their boxes are off the
+  pixel grid: up to 1.2 mm on a cliff with boxes rounded to 9 decimals,
+  0.004 mm with 12. The same request twice gives the same bytes. The seam
+  check allows 1 mm.
 
 ## Not yet
 

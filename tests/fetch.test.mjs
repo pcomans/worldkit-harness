@@ -31,6 +31,7 @@ import {
   surveyQuery,
   surveyRasters,
   terrainAreaText,
+  requestPieces,
   terrainPieces,
   terrainRequest,
 } from "../tools/lib/fetch-plan.mjs";
@@ -856,6 +857,13 @@ test("a terrain export too large for one request comes in pieces of rows and col
   // Limits that cannot give a full-side piece two rows: refused, naming both.
   assert.throws(() => terrainPieces(100, 100, { side: 40, pixels: 79 }), /limits of 40 px a side and 79 px in all cannot be kept: a piece 40 px wide needs at least two rows, 80 px/u);
   assert.equal(terrainPieces(100, 100, { side: 40, pixels: 80 }).every((p) => p.width * p.height <= 80 && p.width <= 40 && p.height <= 40), true);
+  // Each piece's box is its pixels' to a hundred-thousandth of one: the service lays its
+  // pixels in the box, and on a cliff a thousandth of a pixel to the side is a millimetre.
+  const large = { bbox: [10.123456789, 45.123456789, 10.231513014, 45.202065248], width: 23987, height: 17450, pixel_deg: 4.5047827810764665e-6 };
+  for (const { row, col, width, height, bbox: [west, south, east, north] } of requestPieces(large)) {
+    const off = [west - (large.bbox[0] + col * large.pixel_deg), north - (large.bbox[3] - row * large.pixel_deg), east - west - width * large.pixel_deg, north - south - height * large.pixel_deg];
+    assert.ok(off.every((v) => Math.abs(v) < 1e-5 * large.pixel_deg), `row ${row}, column ${col}: ${off.map((v) => (v / large.pixel_deg).toExponential(1))} px off`);
+  }
   // Pieces cut from a real raster and joined give it back; a shared pixel that disagrees stops the join.
   const dir = temporaryDir();
   const source = readTerrainGrid(syntheticPlace(dir).terrain);

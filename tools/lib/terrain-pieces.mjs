@@ -22,14 +22,13 @@ import { invariant } from "../../pipeline/lib/util.mjs";
 // -999999, read from a tile 2026-11-26) and lies outside any elevation on
 // Earth, so no real value is ever taken for it.
 export const NO_DATA = -999999;
-// Two exports of the same pixel must agree to within this (metres). They
-// are not always bit for bit equal: the service resamples each export on
-// its own, and the same pixel exported twice has come back up to 0.2 mm
-// apart (a city place, 3 pieces, 2026-11-21 and 2026-11-26) and 0.7 mm
-// apart (a place of 100 cells, 36 pieces, 75,515 shared pixels,
-// 2026-11-26); small cuts round one seam agreed to 6e-7 m. A real fault
-// (a piece off its grid, another survey's raster) moves a pixel by far
-// more; this lets the service's own sub-millimetre resampling through.
+// Two exports of the same pixel must agree to within this (metres). The
+// service gives the same request the same bytes, and lays its pixels in the
+// box it is asked for: a box a thousandth of a pixel off moves a cliff by a
+// millimetre. Boxes rounded to 9 decimals did (1.2 mm where the ground rises
+// 1.5 m a pixel, 2026-12-30); to 12 (fetch-plan.mjs requestPieces) the same
+// two pieces agree to 0.004 mm. A real fault (a piece off its grid, another
+// survey's raster) moves a pixel by far more.
 export const SEAM_LIMIT_M = 0.001;
 const ROWS_PER_STRIP = 16;
 
