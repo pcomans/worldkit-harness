@@ -34,6 +34,7 @@ const isParkingDeck = (tags) => tags.building === "parking" && tags.parking === 
 export const retainForLand = (tags) => isBoardingPlatform(tags) || isWired(tags) || isParkingDeck(tags);
 
 const outline = {
+  sculpture: (tags) => tags.tourism === "artwork" && tags.artwork_type === "sculpture",
   island: isBoardingPlatform,
   trolley: isWired,
   garage: isParkingDeck,

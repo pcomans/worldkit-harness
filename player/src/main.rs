@@ -25,6 +25,7 @@ mod pace;
 mod props;
 mod release;
 mod rocks;
+mod shadow_bounds;
 mod shot;
 mod stream;
 mod street;

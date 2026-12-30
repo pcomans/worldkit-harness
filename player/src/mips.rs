@@ -155,6 +155,11 @@ impl Job for Prepare {
         } else {
             bin.to_vec()
         };
+        // Avoid the extra vertex transfer on memory-constrained touch devices.
+        #[cfg(target_arch = "wasm32")]
+        if !fingers() {
+            prepare_tangents(&mut json, &mut bin)?;
+        }
         let index = |v: &Value| v.as_u64().map(|i| i as usize);
         // Colours are stored bent to the eye; what else a texture holds is not.
         let colours: Vec<usize> = json["materials"]
@@ -204,6 +209,88 @@ impl Job for Prepare {
         }
         Ok(Bytes(glb(json, bin)?))
     }
+}
+
+/// Bevy otherwise computes these synchronously as each glTF arrives on the
+/// browser's drawing thread. Use its own attribute conversion and MikkTSpace
+/// in the model worker, before the texture copies enlarge the buffer.
+#[cfg(target_arch = "wasm32")]
+fn prepare_tangents(json: &mut Value, bin: &mut Vec<u8>) -> Result<(), Error> {
+    use bevy::{
+        gltf::{
+            gltf::{Document, Semantic, mesh::Mode},
+            vertex_attributes::convert_attribute,
+        },
+        mesh::{Indices, Mesh, PrimitiveTopology, VertexAttributeValues},
+    };
+    // A material in the library need not be used by any primitive. Do
+    // not decode a geometry document unless a mesh can actually use it.
+    let needed = json["meshes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|m| m["primitives"].as_array().into_iter().flatten())
+        .any(|part| {
+            let Some(material) = part["material"].as_u64() else {
+                return false;
+            };
+            let attrs = &part["attributes"];
+            json["materials"][material as usize].get("normalTexture").is_some()
+                && attrs.get("TANGENT").is_none()
+                && ["POSITION", "NORMAL", "TEXCOORD_0"]
+                    .iter()
+                    .all(|a| attrs.get(*a).is_some())
+        });
+    if !needed {
+        return Ok(());
+    }
+    json["buffers"] = json!([{ "byteLength": bin.len() }]);
+    let doc = Document::from_json(serde_json::from_value(json.clone())?)?;
+    let mut buffers = vec![std::mem::take(bin)];
+    let custom = default();
+    for model in doc.meshes() {
+        for part in model.primitives() {
+            // Leave non-triangles and missing attributes to the loader. It
+            // may need to duplicate vertices before computing flat normals.
+            let inputs = [Semantic::Positions, Semantic::Normals, Semantic::TexCoords(0)];
+            if part.material().normal_texture().is_none()
+                || part.get(&Semantic::Tangents).is_some()
+                || part.mode() != Mode::Triangles
+                || inputs.iter().any(|a| part.get(a).is_none())
+            {
+                continue;
+            }
+            let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, default());
+            for semantic in inputs {
+                let accessor = part.get(&semantic).unwrap();
+                let (attr, values) = convert_attribute(semantic, accessor, &buffers, &custom, false)?;
+                mesh.insert_attribute(attr, values);
+            }
+            let reader = part.reader(|buffer| buffers.get(buffer.index()).map(Vec::as_slice));
+            if let Some(indices) = reader.read_indices() {
+                mesh.insert_indices(Indices::U32(indices.into_u32().collect()));
+            }
+            mesh.generate_tangents()
+                .map_err(|e| format!("mesh {} primitive {} tangents: {e}", model.index(), part.index()))?;
+            let Some(VertexAttributeValues::Float32x4(tangents)) = mesh.remove_attribute(Mesh::ATTRIBUTE_TANGENT)
+            else {
+                return Err("generated tangents must be four floats".into());
+            };
+            let bytes: &[u8] = bytemuck::cast_slice(&tangents);
+            let data = &mut buffers[0];
+            data.resize(data.len().next_multiple_of(4), 0);
+            let views = json["bufferViews"].as_array_mut().ok_or("model has no buffer views")?;
+            let view = views.len();
+            views.push(json!({"buffer": 0, "byteOffset": data.len(), "byteLength": bytes.len()}));
+            data.extend_from_slice(bytes);
+            let accessors = json["accessors"].as_array_mut().ok_or("model has no accessors")?;
+            let accessor = accessors.len();
+            accessors.push(json!({"bufferView": view, "type": "VEC4", "count": tangents.len(), "componentType": 5126}));
+            json["meshes"][model.index()]["primitives"][part.index()]["attributes"]["TANGENT"] = accessor.into();
+        }
+    }
+    *bin = buffers.swap_remove(0);
+    Ok(())
 }
 
 /// A glTF binary of these two parts.

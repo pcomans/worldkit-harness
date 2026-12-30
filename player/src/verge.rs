@@ -70,7 +70,7 @@ pub enum Cover {
 
 pub type Triangle = ([Vec3; 3], Cover);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum Growth {
     Mown,
     Rough,
@@ -91,9 +91,19 @@ impl Growth {
     }
 }
 
+// Keep every transform component when returning placements from a tile worker.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Transform")]
+pub(crate) struct Pose {
+    translation: Vec3,
+    rotation: Quat,
+    scale: Vec3,
+}
+
 /// A square metre of grass or ivy, or a shrub, where it stands.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Patch {
+    #[serde(with = "Pose")]
     place: Transform,
     growth: Growth,
     variant: usize,

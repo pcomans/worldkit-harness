@@ -147,24 +147,13 @@ impl AssetLoader for TileLoader {
     async fn load(&self, reader: &mut dyn Reader, _: &(), ctx: &mut LoadContext<'_>) -> Result<Tile, Error> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
-        let mut tile = if self.streets {
+        let tile = if self.streets {
             crate::work::run::<Unpack<true>>(bytes).await?
         } else {
             crate::work::run::<Unpack<false>>(bytes).await?
         };
         let (id, parts) = (tile.id, tile.parts);
         let ground: Vec<Triangle> = tile.ground.into_iter().zip(tile.covers).collect();
-        let (mut grass, mut wells) = default();
-        if self.streets && id.level == FINEST {
-            let size = id.size_m().as_vec2();
-            grass = crate::verge::patches(&ground, &tile.built, size, crate::street::offset(id));
-            grass.extend(terrace_patches(&mut tile.terraces, size, crate::street::offset(id)));
-            wells = tile
-                .objects
-                .iter()
-                .map(|o| tree_well(&ground, Vec2::new(o.at[0], o.at[2]) * size, o.at[1]))
-                .collect();
-        }
         #[cfg(not(target_arch = "wasm32"))]
         let inspection = self.inspect_camera.then(|| {
             crate::film::Geometry::new(parts.iter().map(|p| {
@@ -193,8 +182,8 @@ impl AssetLoader for TileLoader {
             inspection,
             ground: ground.into(),
             shore: tile.shore.into(),
-            grass,
-            wells,
+            grass: tile.grass,
+            wells: tile.wells.into_iter().map(|w| w.map(|well| well.0)).collect(),
             floor: floor.unwrap_or_default(),
             top: top.unwrap_or_default(),
             parts,
@@ -209,6 +198,9 @@ impl AssetLoader for TileLoader {
     }
 }
 
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Well(#[serde(with = "crate::verge::Pose")] Transform);
+
 /// A tile out of its file, not yet in Bevy's hands.
 #[derive(Serialize, Deserialize)]
 pub struct Unpacked {
@@ -218,10 +210,8 @@ pub struct Unpacked {
     #[serde(with = "plain")]
     ground: Vec<[Vec3; 3]>,
     covers: Vec<Cover>,
-    /// Planting faces on a building never become terrain for a street below.
-    terraces: Vec<Triangle>,
-    /// What stands over it (`verge::built_over`). Only in the finest tiles.
-    built: Vec<f32>,
+    grass: Vec<crate::verge::Patch>,
+    wells: Vec<Option<Well>>,
     #[serde(with = "plain")]
     shore: Vec<[Vec3; 3]>,
     colliders: Vec<SharedShape>,
@@ -286,7 +276,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
             part.lay(shift);
         }
         let mut parts: Vec<_> = parts.into_iter().collect();
-        let terraces = if STREETS && id.level == FINEST {
+        let mut terraces = if STREETS && id.level == FINEST {
             open_ground(&decks)
         } else {
             vec![]
@@ -317,7 +307,6 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
             part.lay(shift);
             parts.push((surface, part));
         }
-        let (ground, covers) = ground.into_iter().unzip();
         // Each lets go of its corners as it is packed, before the solids take their room.
         let all = parts.iter().flat_map(|(_, part)| &part.positions);
         let tile = Aabb::enclosing(all).unwrap_or_default();
@@ -353,13 +342,26 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
                 facade.validate()?;
             }
         }
+        // The dense height grid and separate roof gardens are temporary.
+        // Finish planting before handing a tile to the browser's main thread.
+        let (mut grass, mut wells) = default();
+        if STREETS && id.level == FINEST {
+            let size = id.size_m().as_vec2();
+            grass = crate::verge::patches(&ground, &built, size, shift);
+            grass.extend(terrace_patches(&mut terraces, size, shift));
+            wells = objects
+                .iter()
+                .map(|o| tree_well(&ground, Vec2::new(o.at[0], o.at[2]) * size, o.at[1]).map(Well))
+                .collect();
+        }
+        let (ground, covers) = ground.into_iter().unzip();
         Ok(Unpacked {
             id,
             parts,
             ground,
             covers,
-            terraces,
-            built,
+            grass,
+            wells,
             shore,
             colliders,
             fixtures: fixtures(extras, id)?,
@@ -1300,8 +1302,17 @@ mod tests {
             }],
             ground: vec![[Vec3::ZERO, Vec3::Z, Vec3::X]],
             covers: vec![Cover::Lawn],
-            terraces: vec![([Vec3::Y, Vec3::Y + Vec3::X, Vec3::Y + Vec3::Z], Cover::Wood)],
-            built: vec![],
+            grass: terrace_patches(
+                &mut [([Vec3::Y, Vec3::Y + Vec3::Z * 10., Vec3::Y + Vec3::X * 10.], Cover::Lawn)],
+                Vec2::splat(11.),
+                Vec2::ZERO,
+            ),
+            wells: vec![
+                None,
+                Some(Well(
+                    Transform::from_xyz(1., 2., 3.).with_rotation(Quat::from_rotation_y(1.)),
+                )),
+            ],
             shore: vec![],
             colliders: vec![SharedShape::trimesh(points.clone(), vec![[0, 2, 1], [1, 2, 3]]).unwrap()],
             objects: vec![],
@@ -1310,7 +1321,9 @@ mod tests {
         let drawn = back.parts.remove(0);
         assert_eq!((back.id, &drawn.surface), (tile.id, &tile.parts[0].surface));
         assert_eq!((&back.ground, &back.covers), (&tile.ground, &tile.covers));
-        assert_eq!(back.terraces, tile.terraces);
+        assert!(!tile.grass.is_empty());
+        assert_eq!(back.grass, tile.grass);
+        assert_eq!(back.wells, tile.wells);
         assert_eq!(back.fixtures[0].at, [-0.1, 3.0, 1.2]);
         assert_eq!(back.fixtures[0].cone_deg, None);
         assert_eq!(back.fixtures[1].cone_deg, Some(35.0));

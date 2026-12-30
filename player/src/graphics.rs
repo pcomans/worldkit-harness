@@ -178,6 +178,11 @@ pub fn lean(app: &mut App) {
                 crate::upload::phone::pace.after(AssetExtractionSystems),
             )
             .add_systems(Render, crate::memory::measure.in_set(RenderSystems::PrepareResources));
+    } else {
+        app.sub_app_mut(RenderApp).add_systems(
+            bevy::render::ExtractSchedule,
+            crate::upload::finishes.after(bevy::render::erased_render_asset::AssetExtractionSystems),
+        );
     }
     app.sub_app_mut(RenderApp).insert_resource(settings);
 }
@@ -190,6 +195,12 @@ pub struct GraphicsPlugin {
 
 impl Plugin for GraphicsPlugin {
     fn build(&self, app: &mut App) {
+        app.add_systems(
+            PostUpdate,
+            crate::shadow_bounds::fit
+                .after(bevy::light::update_directional_light_frusta)
+                .before(bevy::light::check_dir_light_mesh_visibility),
+        );
         // The sun is the only light with shadows. Bevy keeps 24 MB for those of others all the same.
         app.insert_resource(PointLightShadowMap { size: 16 });
         if self.options.scripted() {

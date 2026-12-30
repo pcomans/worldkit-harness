@@ -136,3 +136,42 @@ pub mod phone {
         WAITING.store(queue.iter().map(|(size, _)| size).sum(), Relaxed);
     }
 }
+
+/// A model library names every part with a different material. The building
+/// layout shares equivalent finishes and may use only a handful of them.
+/// Give Bevy the original material on the first frame a mesh requests it.
+/// Once used, changes and device recovery follow Bevy's usual upload path.
+#[cfg(target_arch = "wasm32")]
+pub fn finishes(
+    server: bevy::render::Extract<Res<AssetServer>>,
+    changed: bevy::render::Extract<Query<&MeshMaterial3d<StandardMaterial>, Changed<MeshMaterial3d<StandardMaterial>>>>,
+    mut assets: ResMut<bevy::render::erased_render_asset::ExtractedAssets<MeshMaterial3d<StandardMaterial>>>,
+    mut used: Local<HashSet<AssetId<StandardMaterial>>>,
+    mut pending: Local<bevy::platform::collections::HashMap<AssetId<StandardMaterial>, StandardMaterial>>,
+) {
+    for id in &assets.removed {
+        pending.remove(id);
+        used.remove(id);
+    }
+    for material in &changed {
+        let id = material.id();
+        if used.insert(id)
+            && let Some(value) = pending.remove(&id)
+            && assets.added.insert(id)
+        {
+            assets.extracted.push((id, value));
+        }
+    }
+    let assets = &mut *assets;
+    for (id, material) in assets.extracted.extract_if(.., |(id, _)| {
+        !used.contains(id)
+            && server.get_path(*id).is_some_and(|path| {
+                path.label()
+                    .is_some_and(|label| label.starts_with("Material") && label.ends_with("/std"))
+            })
+    }) {
+        assets.added.remove(&id);
+        assets.modified.remove(&id);
+        pending.insert(id, material);
+    }
+}

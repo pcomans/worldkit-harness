@@ -74,12 +74,16 @@ wesl = { git = "https://github.com/webgpu-tools/wesl-rs", rev = "7372b438f6ce674
 # to it: on an iPhone they filled what a page may have within minutes. The branch is 0.20.1 with Bevy's own
 # fix (bevyengine/bevy#25869). Goes with the next release of Bevy.
 # Ours: what lies near the end of the built world fades into the horizon (`AtmosphereEdge`, haze.rs).
-bevy_pbr = { git = "https://github.com/pcomans/bevy", rev = "33275c849b855378be06d1260c4f5f93952fd79a" }
+bevy_pbr = { git = "https://github.com/pcomans/bevy", rev = "013966a916c542bb0898279047f3966988ea99a4" }
+# Check asset changes by slot and generation. Overlapping generations and UUIDs use the map.
+bevy_asset = { git = "https://github.com/pcomans/bevy", rev = "013966a916c542bb0898279047f3966988ea99a4" }
 # Bevy keeps 4 MB of books for every block of meshes, however small. On a phone that was 100 MB.
 # It also asks the browser for the graphics device's limits at every draw. Ours asks once.
-bevy_render = { git = "https://github.com/pcomans/bevy", rev = "33275c849b855378be06d1260c4f5f93952fd79a" }
+bevy_render = { git = "https://github.com/pcomans/bevy", rev = "013966a916c542bb0898279047f3966988ea99a4" }
+# The same revision caches device features and mesh ranges and updates only changed visibility ranges.
+# Vertex packing specializes common copy widths.
 # Bevy forgets the box that packed positions are fractions of.
-bevy_mesh = { git = "https://github.com/pcomans/bevy", rev = "33275c849b855378be06d1260c4f5f93952fd79a" }
+bevy_mesh = { git = "https://github.com/pcomans/bevy", rev = "013966a916c542bb0898279047f3966988ea99a4" }
 # A browser frees dropped buffers and textures only when it gets round to it: flying over the city, nearly half
 # of the buffers were such leftovers. The branch is 30.0.2 with gfx-rs/wgpu#11527 and a fix to it. It also
 # binds a texture itself in place of a view of all of it: Safari keeps books in every view that only grow

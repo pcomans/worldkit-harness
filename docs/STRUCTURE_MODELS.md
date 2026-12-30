@@ -32,6 +32,12 @@ its proxy. The configured dimensions must match within 35 cm. Stale or
 duplicate members stop the build. A member belongs to the tile under the
 centre of its outline. Its form is marked as inferred in the build record.
 
+A `sculpture` takes a reviewed `tourism=artwork` outline tagged
+`artwork_type=sculpture`. Fit width and depth to the mapped footprint.
+Measure the projecting parts separately and check clearance over nearby
+paths. Export the four levels and collision boxes from the individual
+Blender source with `structure_export.export`.
+
 A `dock` fits a mapped bicycle rental docking station. Set `count` from
 capacity where known. `pitch` is the spacing between adjacent docks in
 metres. The extra width leaves room for the kiosk and end markers.
@@ -93,7 +99,7 @@ the Blender Python environment and ImageMagick installed.
   "$WK_ASSETS/studies/structures/palette.json"
 ```
 
-The street export replaces the street catalogue and retains each landmark.
+The street export replaces the street catalogue and retains each landmark and sculpture.
 Both share one namespace for model names and GLB files.
 Commit the exported library and GLBs together in the asset repository,
 then pin the revision with `tools/world-assets.mjs`. The player needs

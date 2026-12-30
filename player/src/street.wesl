@@ -102,6 +102,10 @@ fn overgrown(p: vec2<f32>) -> f32 {
 // How far ivy and brush cover a slope that is not mown, by the upward part of its normal. The same sum as `unmown` in verge.rs.
 fn unmown(p: vec2<f32>, up: f32) -> f32 {
     let steep = 1.0 - smoothstep(0.55, 0.93, up);
+    // On level ground the second argument to min is zero, whatever the stains.
+    if steep == 0.0 {
+        return 0.0;
+    }
     return min(smoothstep(0.0, 0.3, steep + 2.0 * (stains(p / 6.0 + 71.0) - 0.5)), smoothstep(0.0, 0.1, steep));
 }
 
@@ -321,13 +325,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
 
     // The street map.
     let at = (in.uv - street.offset) / street.size;
-    let map = vec4<f32>(
-        textureSampleGrad(paint_map, paint_sampler, at, 0, dx / street.size, dy / street.size).rg,
-        textureSampleGrad(paint_map, paint_sampler, at, 1, dx / street.size, dy / street.size).rg,
-    );
     let known = f32(street.mapped != 0u) * level_ground;
-    let edge = (map.b * 2.0 - 1.0) * 8.0;
     if street.kind == 1u {
+        let map = vec4<f32>(
+            textureSampleGrad(paint_map, paint_sampler, at, 0, dx / street.size, dy / street.size).rg,
+            textureSampleGrad(paint_map, paint_sampler, at, 1, dx / street.size, dy / street.size).rg,
+        );
+        let edge = (map.b * 2.0 - 1.0) * 8.0;
         colour *= mix(1.0, map.a * 255.0 / 128.0, known);
         // Dust and leaf litter wash to the edge of the road.
         let gutter = known * step(0.0, edge) * (1.0 - smoothstep(0.1, 1.1, edge)) * grime
@@ -423,7 +427,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let face_dy = vec3<f32>(dy.x, -rise.y, dy.y);
     // Too steep to be paved or mown: a bank of rock and earth.
     let bank = select(unmown(plan, in.world_normal.y), 1.0, street.kind == 11u);
-    let garden = select(0.0, planted(plan, in.world_normal.y), street.kind == 9u || street.kind == 10u);
+    var garden = 0.0;
+    if street.kind == 9u || street.kind == 10u {
+        garden = planted(plan, in.world_normal.y);
+    }
     if street.kind == 9u && garden > 0.0 {
         // Long grass, in places green and in places dry, and earth where it is worn, as under a lawn.
         let grass = textureSampleGrad(colour_layers, ground_sampler, turned * plan / 1.9, 2u, turned * dx / 1.9, turned * dy / 1.9);

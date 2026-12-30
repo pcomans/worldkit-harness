@@ -979,7 +979,21 @@ fn arrive(
 
 /// Things to stand on a tile once their models are here, already placed.
 #[derive(Component)]
-struct Awaiting(Vec<(Thing, Transform)>, bool);
+struct Awaiting(Vec<(Thing, Transform)>, TileId);
+
+/// Only the visual children wait. The car can be chosen, taken and hit immediately.
+#[derive(Component)]
+struct Later(TileId, Vec<PartsToPlace>);
+
+struct PartsToPlace {
+    whole: Entity,
+    at: Vec3,
+    name: String,
+    paint: Option<Handle<StandardMaterial>>,
+    car: Option<usize>,
+    near: bool,
+    range: VisibilityRange,
+}
 
 fn stand(
     mut commands: Commands,
@@ -987,9 +1001,65 @@ fn stand(
     taken: Res<Taken>,
     graphics: Res<Graphics>,
     waiting: Query<(Entity, &Awaiting)>,
+    later: Query<(Entity, &mut Later)>,
+    frame: Option<Res<crate::geo::Frame>>,
+    viewer: Res<crate::stream::Viewer>,
+    cameras: Query<&GlobalTransform, With<Camera3d>>,
 ) {
     let farther = graphics.farther();
-    for (visual, Awaiting(things, finest)) in &waiting {
+    let mut eyes = vec![viewer.position];
+    eyes.extend(cameras.iter().map(GlobalTransform::translation));
+    let place_parts = |commands: &mut Commands, tile: TileId, parts: &mut Vec<PartsToPlace>| {
+        let mut local = Vec::with_capacity(eyes.len());
+        if cfg!(target_arch = "wasm32")
+            && !crate::touch::fingers()
+            && let Some(frame) = &frame
+        {
+            let inverse = frame.tile(tile).compute_affine().inverse();
+            local.extend(eyes.iter().map(|&p| inverse.transform_point3(p)));
+        }
+        parts.retain(|p| {
+            if p.car.is_some_and(|id| taken.0.contains(&id)) {
+                return false;
+            }
+            // A second at driving speed before even the outer edge of the fade.
+            let reach = p.range.end_margin.end + 60.;
+            if !local.is_empty() && local.iter().all(|eye| eye.distance_squared(p.at) > reach * reach) {
+                return true;
+            }
+            if p.near {
+                commands
+                    .entity(p.whole)
+                    .insert(crate::car::Detail::new(&p.name, p.paint.clone()));
+            }
+            for (mesh, material, coloured) in study.parts(&p.name) {
+                let material = p.paint.as_ref().filter(|_| *coloured).unwrap_or(material).clone();
+                let mut part = commands.spawn((
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(material),
+                    Transform::default(),
+                    p.range.clone(),
+                    ChildOf(p.whole),
+                ));
+                if p.near {
+                    part.insert(crate::car::Near);
+                }
+                if tile.level != FINEST {
+                    part.insert(NotShadowCaster);
+                }
+            }
+            false
+        });
+    };
+    for (visual, mut pending) in later {
+        place_parts(&mut commands, pending.0, &mut pending.1);
+        if pending.1.is_empty() {
+            commands.entity(visual).remove::<Later>();
+        }
+    }
+    for (visual, Awaiting(things, tile)) in &waiting {
+        let finest = tile.level == FINEST;
+        let mut parts = Vec::new();
         let names = |t: &Thing| {
             if t.kind.starts_with("car-") {
                 vec![t.kind.clone(), format!("{}-far", t.kind)]
@@ -1016,10 +1086,7 @@ fn stand(
                 });
             }
             let whole = whole.id();
-            if car && *finest {
-                commands
-                    .entity(whole)
-                    .insert(crate::car::Detail::new(&thing.kind, paint.clone()));
+            if car && finest {
                 commands.spawn((
                     Collider::cuboid(0.93, 0.72, 2.35),
                     Transform::from_xyz(0.0, 0.74, 0.0),
@@ -1030,27 +1097,24 @@ fn stand(
                 let range = match (car, i) {
                     (true, 0) if !finest => continue,
                     (true, 0) => within(0.0, CAR_DETAIL_M * farther),
-                    (true, _) => within(if *finest { CAR_DETAIL_M * farther } else { 0.0 }, CAR_M * farther),
+                    (true, _) => within(if finest { CAR_DETAIL_M * farther } else { 0.0 }, CAR_M * farther),
                     _ if thing.kind.contains("signal") => within(0.0, SIGNAL_M * farther),
                     _ => within(0.0, SMALL_M * farther),
                 };
-                for (mesh, material, coloured) in study.parts(name) {
-                    let material = paint.as_ref().filter(|_| *coloured).unwrap_or(material).clone();
-                    let mut part = commands.spawn((
-                        Mesh3d(mesh.clone()),
-                        MeshMaterial3d(material),
-                        Transform::default(),
-                        range.clone(),
-                        ChildOf(whole),
-                    ));
-                    if car && i == 0 {
-                        part.insert(crate::car::Near);
-                    }
-                    if !finest {
-                        part.insert(NotShadowCaster);
-                    }
-                }
+                parts.push(PartsToPlace {
+                    whole,
+                    at: place.translation,
+                    name: name.clone(),
+                    paint: paint.clone(),
+                    car: car.then_some(thing.id),
+                    near: car && i == 0,
+                    range,
+                });
             }
+        }
+        place_parts(&mut commands, *tile, &mut parts);
+        if !parts.is_empty() {
+            commands.entity(visual).insert(Later(*tile, parts));
         }
         commands.entity(visual).remove::<Awaiting>();
     }
@@ -1153,11 +1217,14 @@ impl Streets<'_> {
             return;
         };
         let (corner, size) = (tile.id.corner(), tile.id.size_m());
-        let finest = tile.id.level == FINEST;
-        let mut placed = Vec::new();
-        for thing in things {
-            let at = (DVec2::new(thing.lon - corner.x, corner.y - thing.lat) / tile.id.side_deg() * size).as_vec2();
-            let Some((height, up, _)) = ground_at(&*tile.ground, at) else {
+        let sites = things
+            .iter()
+            .map(|thing| (DVec2::new(thing.lon - corner.x, corner.y - thing.lat) / tile.id.side_deg() * size).as_vec2())
+            .collect::<Vec<_>>();
+        let ground = GroundGrid::for_sites(&tile.ground, &sites);
+        let mut placed = Vec::with_capacity(things.len());
+        for (thing, at) in things.iter().zip(sites) {
+            let Some((height, up, _)) = ground.at(at) else {
                 warn!("no ground under a {} at {}, {}", thing.kind, thing.lat, thing.lon);
                 continue;
             };
@@ -1171,7 +1238,7 @@ impl Streets<'_> {
             let place = Transform::from_translation(Vec3::new(at.x, height, at.y)).with_rotation(lean * turn);
             placed.push((thing.clone(), place));
         }
-        commands.entity(visual).insert(Awaiting(placed, finest));
+        commands.entity(visual).insert(Awaiting(placed, tile.id));
     }
 }
 
@@ -1286,6 +1353,62 @@ impl<'a> GroundGrid<'a> {
             for x in from.x..=to.x {
                 for y in from.y..=to.y {
                     squares.entry(IVec2::new(x, y)).or_default().push(triangle);
+                }
+            }
+        }
+        Self(squares)
+    }
+
+    /// Populate just the squares that will be queried. A near-degenerate face can
+    /// pass the signed area test well outside its bounding box. In that case it
+    /// is cheaper to visit the occupied squares than to enumerate the whole box.
+    fn for_sites(ground: &'a [Triangle], sites: &[Vec2]) -> Self {
+        let mut squares: HashMap<IVec2, Vec<&Triangle>> = default();
+        let mut extent = 0.0_f32;
+        for &at in sites {
+            squares.entry(Self::square(at)).or_default();
+            extent = extent.max(at.abs().max_element());
+        }
+        if squares.is_empty() {
+            return Self(squares);
+        }
+        for face in ground {
+            let [a, b, c] = face.0.map(|v| v.xz());
+            let lo = a.min(b).min(c);
+            let hi = a.max(b).max(c);
+            let span = (hi - lo).max_element();
+            let area = (b - a).perp_dot(c - a).abs();
+            if area < 1e-6 {
+                continue;
+            }
+            // Each barycentric weight may be negative by the edge tolerance
+            // divided by the doubled area. Two such weights can extend a side.
+            // Allow for rounding of the two products and differences too.
+            let reach = extent + lo.abs().max(hi.abs()).max_element();
+            let roundoff = 16.0 * f32::EPSILON * span * reach;
+            if area <= roundoff {
+                for list in squares.values_mut() {
+                    list.push(face);
+                }
+                continue;
+            }
+            let pad = 2.0 * span * (1e-3 + roundoff) / (area - roundoff);
+            let from = Self::square(lo - pad.max(0.1));
+            let to = Self::square(hi + pad.max(0.1));
+            let count = (to.x as f64 - from.x as f64 + 1.) * (to.y as f64 - from.y as f64 + 1.);
+            if count > squares.len() as f64 {
+                for (&key, list) in &mut squares {
+                    if key.cmpge(from).all() && key.cmple(to).all() {
+                        list.push(face);
+                    }
+                }
+            } else {
+                for x in from.x..=to.x {
+                    for y in from.y..=to.y {
+                        if let Some(list) = squares.get_mut(&IVec2::new(x, y)) {
+                            list.push(face);
+                        }
+                    }
                 }
             }
         }
@@ -1568,6 +1691,30 @@ mod tests {
             );
         }
         assert!(ground_at(&ground, Vec2::new(11.0, 5.0)).is_none());
+    }
+
+    #[test]
+    fn placement_matches_full_search_even_beyond_a_thin_triangle() {
+        let p = |x, y, z| Vec3::new(x, y, z);
+        let thin = [p(0., 2., 0.), p(0., 2., 0.001), p(3.8, 2., 0.)];
+        let flat = [p(-6., 1., -6.), p(12., 1., -6.), p(0., 1., 12.)];
+        let ground = [
+            (flat, Cover::Road),
+            (thin, Cover::Paved),
+            ([thin[2], thin[1], thin[0]], Cover::Road),
+            ([p(0., 3., 0.); 3], Cover::Paved),
+            (flat, Cover::Unknown),
+        ];
+        let sites = (-90..90)
+            .flat_map(|x| (-10..10).map(move |z| Vec2::new(x as f32 / 12., z as f32 / 5000.)))
+            .collect::<Vec<_>>();
+        let grid = GroundGrid::for_sites(&ground, &sites);
+        let at = Vec2::new(4.25, 0.);
+        assert_eq!(ground_at(&ground, at).unwrap().0, 2.);
+        assert_eq!(grid.at(at), ground_at(&ground, at));
+        for at in sites {
+            assert_eq!(grid.at(at), ground_at(&ground, at), "{at}");
+        }
     }
 
     #[test]

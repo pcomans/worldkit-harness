@@ -222,3 +222,12 @@ test("a reviewed deck leaves its ground checks intact and cannot hide an authore
   assert.equal(draw(members).size, 0);
   assert.throws(() => draw(members, { fileBuildings:new Map([["w1",{}]]) }), /w1.*building file/);
 });
+
+test("a sculpture fits only its reviewed artwork outline", () => {
+  const art = { ...roof, tags: { tourism: "artwork", artwork_type: "sculpture" } };
+  const models = [{ name: "test", config: { ...config, family: "sculpture" } }];
+  assert.deepEqual(placeStructures([art], members, models).placements[0].at, [4, 4.5]);
+  for (const tags of [{ tourism: "artwork" }, { artwork_type: "sculpture" }, roof.tags])
+    assert.throws(() => placeStructures([{ ...art, tags }], members, models), /outline/);
+  assert.throws(() => placeStructures([art], [{ ...members[0], heading_deg: 90 }], models), /fit/);
+});

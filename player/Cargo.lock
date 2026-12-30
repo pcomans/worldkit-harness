@@ -635,8 +635,7 @@ dependencies = [
 [[package]]
 name = "bevy_asset"
 version = "0.20.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f76f4e872ab1723c69dc069a9da605b1d07caeb64992a1e7a0d79ec09d1d8450"
+source = "git+https://github.com/pcomans/bevy?rev=013966a916c542bb0898279047f3966988ea99a4#013966a916c542bb0898279047f3966988ea99a4"
 dependencies = [
  "async-broadcast",
  "async-channel",
@@ -1360,7 +1359,7 @@ dependencies = [
 [[package]]
 name = "bevy_mesh"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=33275c849b855378be06d1260c4f5f93952fd79a#33275c849b855378be06d1260c4f5f93952fd79a"
+source = "git+https://github.com/pcomans/bevy?rev=013966a916c542bb0898279047f3966988ea99a4#013966a916c542bb0898279047f3966988ea99a4"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1395,7 +1394,7 @@ checksum = "bff34eb29ff4b8a8688bc7299f14fb6b597461ca80fec03ed7d22939ab33e48f"
 [[package]]
 name = "bevy_pbr"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=33275c849b855378be06d1260c4f5f93952fd79a#33275c849b855378be06d1260c4f5f93952fd79a"
+source = "git+https://github.com/pcomans/bevy?rev=013966a916c542bb0898279047f3966988ea99a4#013966a916c542bb0898279047f3966988ea99a4"
 dependencies = [
  "arrayvec",
  "bevy_app",
@@ -1576,7 +1575,7 @@ dependencies = [
 [[package]]
 name = "bevy_render"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=33275c849b855378be06d1260c4f5f93952fd79a#33275c849b855378be06d1260c4f5f93952fd79a"
+source = "git+https://github.com/pcomans/bevy?rev=013966a916c542bb0898279047f3966988ea99a4#013966a916c542bb0898279047f3966988ea99a4"
 dependencies = [
  "async-channel",
  "bevy_app",
