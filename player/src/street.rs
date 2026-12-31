@@ -49,7 +49,7 @@ use crate::{
 /// Tiles share texture coordinates measured from the corner of this level's tile.
 const ANCHOR: u8 = 10;
 /// Things on the street stand in tiles down to this level.
-const FURNISHED: u8 = 16;
+pub const FURNISHED: u8 = 16;
 /// A car up close is thirteen thousand triangles, beyond this under two.
 const CAR_DETAIL_M: f32 = 22.0;
 /// No car is drawn farther away than this.
@@ -1216,30 +1216,37 @@ impl Streets<'_> {
         let Some(things) = study.things.get(&tile.id) else {
             return;
         };
-        let (corner, size) = (tile.id.corner(), tile.id.size_m());
-        let sites = things
-            .iter()
-            .map(|thing| (DVec2::new(thing.lon - corner.x, corner.y - thing.lat) / tile.id.side_deg() * size).as_vec2())
-            .collect::<Vec<_>>();
-        let ground = GroundGrid::for_sites(&tile.ground, &sites);
-        let mut placed = Vec::with_capacity(things.len());
-        for (thing, at) in things.iter().zip(sites) {
-            let Some((height, up, _)) = ground.at(at) else {
-                warn!("no ground under a {} at {}, {}", thing.kind, thing.lat, thing.lon);
-                continue;
-            };
-            let car = thing.kind.starts_with("car-");
-            let turn = Quat::from_rotation_y(-thing.heading.to_radians());
-            let lean = if car {
-                Quat::from_rotation_arc(Vec3::Y, up)
-            } else {
-                Quat::IDENTITY
-            };
-            let place = Transform::from_translation(Vec3::new(at.x, height, at.y)).with_rotation(lean * turn);
-            placed.push((thing.clone(), place));
-        }
+        let placed = placed(things, tile.id, &tile.ground, &tile.decks);
         commands.entity(visual).insert(Awaiting(placed, tile.id));
     }
+}
+
+/// Where each of these things stands in its tile. One with nothing under it is left out.
+fn placed(things: &[Thing], id: TileId, ground: &[Triangle], decks: &[[Vec3; 3]]) -> Vec<(Thing, Transform)> {
+    let (corner, size) = (id.corner(), id.size_m());
+    let sites = things
+        .iter()
+        .map(|thing| (DVec2::new(thing.lon - corner.x, corner.y - thing.lat) / id.side_deg() * size).as_vec2())
+        .collect::<Vec<_>>();
+    let ground = GroundGrid::for_sites(ground, &sites);
+    let mut placed = Vec::with_capacity(things.len());
+    for (thing, at) in things.iter().zip(sites) {
+        let on_ground = ground.at(at).map(|(height, up, _)| (height, up));
+        let Some((height, up)) = on_ground.or_else(|| deck_at(decks, at)) else {
+            warn!("no ground under a {} at {}, {}", thing.kind, thing.lat, thing.lon);
+            continue;
+        };
+        let car = thing.kind.starts_with("car-");
+        let turn = Quat::from_rotation_y(-thing.heading.to_radians());
+        let lean = if car {
+            Quat::from_rotation_arc(Vec3::Y, up)
+        } else {
+            Quat::IDENTITY
+        };
+        let place = Transform::from_translation(Vec3::new(at.x, height, at.y)).with_rotation(lean * turn);
+        placed.push((thing.clone(), place));
+    }
+    placed
 }
 
 impl Wells {
@@ -1313,24 +1320,36 @@ pub fn well_at(ground: &[Triangle], at: Vec2) -> Option<Transform> {
     )
 }
 
+/// Height and upward normal of a triangle where a point of the plan lies in it.
+fn face_at([a, b, c]: &[Vec3; 3], at: Vec2) -> Option<(f32, Vec3)> {
+    let n = (b - a).cross(c - a);
+    if n.y.abs() < 1e-6 {
+        return None;
+    }
+    let side = |p: Vec3, q: Vec3| (q.xz() - p.xz()).perp_dot(at - p.xz()) * n.y.signum();
+    // Seen from above a triangle that faces up runs clockwise in east and south.
+    if side(*a, *b) > 1e-3 || side(*b, *c) > 1e-3 || side(*c, *a) > 1e-3 {
+        return None;
+    }
+    let y = a.y - ((at.x - a.x) * n.x + (at.y - a.z) * n.z) / n.y;
+    Some((y, (n * n.y.signum()).normalize()))
+}
+
 /// Height and upward normal of the topmost ground under a point of the plan.
 pub fn ground_at<'a>(ground: impl IntoIterator<Item = &'a Triangle>, at: Vec2) -> Option<(f32, Vec3, Cover)> {
     ground
         .into_iter()
-        .filter_map(|([a, b, c], cover)| {
-            let n = (b - a).cross(c - a);
-            if n.y.abs() < 1e-6 {
-                return None;
-            }
-            let side = |p: Vec3, q: Vec3| (q.xz() - p.xz()).perp_dot(at - p.xz()) * n.y.signum();
-            // Seen from above a triangle that faces up runs clockwise in east and south.
-            if side(*a, *b) > 1e-3 || side(*b, *c) > 1e-3 || side(*c, *a) > 1e-3 {
-                return None;
-            }
-            let y = a.y - ((at.x - a.x) * n.x + (at.y - a.z) * n.z) / n.y;
-            Some((y, (n * n.y.signum()).normalize(), *cover))
-        })
+        .filter_map(|(face, cover)| face_at(face, at).map(|(y, up)| (y, up, *cover)))
         .max_by(|p, q| p.0.total_cmp(&q.0))
+}
+
+/// The same for a deck, where there is no ground. The lowest counts: the map puts things on the
+/// pier, not on the walkway above it.
+fn deck_at(decks: &[[Vec3; 3]], at: Vec2) -> Option<(f32, Vec3)> {
+    decks
+        .iter()
+        .filter_map(|face| face_at(face, at))
+        .min_by(|p, q| p.0.total_cmp(&q.0))
 }
 
 /// The ground of a tile by the squares it lies over, for whoever asks about many places.
@@ -1691,6 +1710,36 @@ mod tests {
             );
         }
         assert!(ground_at(&ground, Vec2::new(11.0, 5.0)).is_none());
+    }
+
+    #[test]
+    fn a_thing_on_a_pier_stands_on_its_deck_and_not_on_the_walkway_above() {
+        let floor = |y: f32, to: f32| [Vec3::new(0., y, 0.), Vec3::new(0., y, to), Vec3::new(to, y, 0.)];
+        let id = HERE;
+        let thing = |at: Vec2| {
+            let (corner, side) = (id.corner(), id.side_deg());
+            let part = at.as_dvec2() / id.size_m() * side;
+            Thing {
+                kind: "trash-can".into(),
+                lon: corner.x + part.x,
+                lat: corner.y - part.y,
+                heading: 0.,
+                paint: None,
+                id: 0,
+            }
+        };
+        // On land under a bridge, on the pier, on the pier under a walkway, and in the water.
+        let at = [
+            Vec2::new(1., 1.),
+            Vec2::new(12., 12.),
+            Vec2::new(5., 5.),
+            Vec2::new(40., 40.),
+        ];
+        let ground = [(floor(2., 4.), Cover::Paved)];
+        let decks = [floor(8., 12.), floor(4., 30.)];
+        let stands = placed(&at.map(thing), id, &ground, &decks);
+        let heights: Vec<_> = stands.iter().map(|(_, place)| place.translation.y).collect();
+        assert_eq!(heights, [2., 4., 4.]);
     }
 
     #[test]

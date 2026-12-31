@@ -18,8 +18,8 @@ def road(name, *line, **tags):
 CROSSING = [road("w1", (-100, 0), (0, 0)), road("w2", (0, 0), (100, 0)), road("w3", (0, -100), (0, 0)), road("w4", (0, 0), (0, 100))]
 
 
-def planned(roads, *points, buildings=()):
-    data = {"roads": roads, "crossings": [], "buildings": [[(x / MX, y / MY) for x, y in b] for b in buildings],
+def planned(roads, *points, buildings=(), steps=()):
+    data = {"roads": roads, "crossings": [], "steps": [{"id": "w9", "line": [(x / MX, y / MY) for x, y in line], "width_m": 2} for line in steps], "buildings": [[(x / MX, y / MY) for x, y in b] for b in buildings],
             "points": [{"id": f"n{i}", "tags": tags, "at": (x / MX, y / MY)} for i, (x, y, tags) in enumerate(points)]}
     return Plan(data, BOUNDS, 0)
 
@@ -44,7 +44,7 @@ class Sides(unittest.TestCase):
     def test_a_street_is_furnished_alike_on_both_sides_of_the_line_between_two_areas(self):
         # The gaps and the bus stop near one end lie out of the other area's reach.
         street = road("w1", (-900, 0), (900, 0), **{"parking:both": "lane"})
-        data = {"roads": [street, road("w2", (-700, -50), (-700, 50)), road("w3", (0, -50), (0, 50))], "crossings": [], "buildings": [],
+        data = {"roads": [street, road("w2", (-700, -50), (-700, 50)), road("w3", (0, -50), (0, 50))], "crossings": [], "steps": [], "buildings": [],
                 "points": [{"id": "n1", "tags": {"highway": "bus_stop"}, "at": (-250 / MX, 7 / MY)}]}
         def near_the_line(west, east):
             plan = Plan(data, (west / MX, -150 / MY, east / MX, 150 / MY), 0)
@@ -52,6 +52,18 @@ class Sides(unittest.TestCase):
             return sorted((k, *(round(v, 3) for v in rest)) for k, *rest in things if abs(rest[0]) < 50)
         self.assertGreater(len(near_the_line(0, 300)), 10)
         self.assertEqual(near_the_line(-300, 0), near_the_line(0, 300))
+
+
+class Meters(unittest.TestCase):
+    def test_no_meter_is_made_up_on_a_flight_of_steps(self):
+        street = [road("w1", (-100, 0), (100, 0), **{"parking:both": "lane"})]
+        def meters(**more):
+            plan = planned(street, **more)
+            return {(round(o["x"] + BOUNDS[0] * plan.mx, 2), round(o["y"] + BOUNDS[3] * plan.my, 2)) for o in plan.objects if o["kind"] == "parking-meter"}
+        every = meters()
+        x, y = min(every)
+        away = 1 if y > 0 else -1
+        self.assertEqual(every - meters(steps=[[(x + .8, y), (x + .8, y + away * 9)]]), {(x, y)})
 
 
 class Controls(unittest.TestCase):

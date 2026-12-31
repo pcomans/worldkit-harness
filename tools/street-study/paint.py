@@ -191,6 +191,8 @@ class Plan:
         rounded = road.buffer(4.5).buffer(-4.5).intersection(corners)
         self.road = unary_union([road, rounded.buffer(.01)]).difference(self.built).buffer(0)
         self.main = unary_union([r.line.buffer(r.width / 2, cap_style=2) for r in self.roads if r.main])
+        steps = [LineString([self.flat(p) for p in s["line"]]).buffer(s["width_m"] / 2) for s in data["steps"]]
+        self.steps = unary_union([s for s in steps if s.intersects(wide)])
         self.white, self.yellow, self.wear, self.tracks = [], [], [], []
         self.objects = []
         self.crossings(data["crossings"], area)
@@ -444,7 +446,8 @@ class Plan:
                     side = -1 if right else 1
                     if how == "parallel" and bay % 2 == 0:
                         k = depth / 2 + 1.0 + .35
-                        self.put("parking-meter", Point(p.x - math.sin(h) * side * k, p.y + math.cos(h) * side * k), h - side * math.pi / 2, "inferred")
+                        q = Point(p.x - math.sin(h) * side * k, p.y + math.cos(h) * side * k)
+                        if not self.steps.dwithin(q, .3): self.put("parking-meter", q, h - side * math.pi / 2, "inferred")
                     if g.random() < .78:
                         kind = g.choices(*zip(*CARS.items()))[0]
                         j = (g.uniform(-.35, .35), g.uniform(-.12, .08) - .25 * side * 0)

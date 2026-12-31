@@ -1428,6 +1428,7 @@ mod tests {
                 fixtures: vec![],
                 objects: vec![tree],
                 ground: default(),
+                decks: vec![],
                 shore: default(),
                 wells: vec![None],
                 grass: vec![],

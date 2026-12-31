@@ -1,9 +1,9 @@
 // [Street study] The mapped streets of an area, for paint.py: every ground
-// vehicle road with the width the world build gives it, the crossings, and
-// the street points. A study tool: nothing in the build reads its output.
+// vehicle road and flight of steps with the width the world build gives it,
+// the crossings, and the street points. A study tool: nothing in the build reads its output.
 //   node tools/street-study/roads.mjs <osmium geojsonseq export> <out.json> <place.json>
 import { readFileSync, writeFileSync } from "node:fs";
-import { roadWidth } from "../../pipeline/lib/classify.mjs";
+import { classify, roadWidth } from "../../pipeline/lib/classify.mjs";
 import { loadPlace, surveyWater } from "../../pipeline/lib/place.mjs";
 
 import { createProjection } from "../../pipeline/lib/projection.mjs";
@@ -13,7 +13,7 @@ import { loadPlaceTerrain } from "../../pipeline/lib/terrain-raster.mjs";
 
 const [from, to, placePath] = process.argv.slice(2);
 if (!from || !to || !placePath) throw new Error("usage: node tools/street-study/roads.mjs <export.geojsonl> <out.json> <place.json>");
-const out = { roads: [], crossings: [], points: [], buildings: [] };
+const out = { roads: [], crossings: [], steps: [], points: [], buildings: [] };
 const buried = tags => (tags.tunnel && tags.tunnel !== "no") || Number(tags.layer) < 0;
 const raised = tags => (tags.bridge && tags.bridge !== "no") || Number(tags.layer) > 0;
 const mapped = [];
@@ -35,6 +35,8 @@ measureStreetRoom(inPlan);
 keepOffBanks(inPlan, (p) => survey.sampleLonLat(...toLonLat(p)));
 for (const { id, tags, line } of mapped) {
   if (buried(tags) || raised(tags) || tags.indoor === "yes") continue;
+  const flight = classify({ tags, line });
+  if (flight?.kind === "steps") out.steps.push({ id, line, width_m: flight.width_m });
   const width = roadWidth(tags);
   if (width?.road_class === "vehicle") out.roads.push({ id, tags, line, width_m: width.width_m });
   else if (tags.footway === "crossing" || tags.path === "crossing") out.crossings.push({ id, tags, line });

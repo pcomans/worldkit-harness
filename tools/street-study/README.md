@@ -127,6 +127,18 @@ street: the only model has an arm for a whole street. A stop mapped on the
 junction's own point stops every way in, whatever its `stop` tag says.
 Every signal is that one model, also where the real one is a plain post.
 
+## Piers, and what has nothing under it
+
+`objects.json` gives no heights: the player stands each thing on the ground of
+its tile. Where there is none, as over water, it takes the lowest deck, a pier's
+or a bridge's (the tile's `decks_0`), so a trash can under an upper walkway
+stays below it. It never takes a roof. A thing with neither is left out and the
+log says `no ground under a …`: the shore, a pier or a bridge is missing in the
+build there, or the thing is mapped on steps.
+
+Parking meters are made up along mapped parking. None is put on a mapped flight
+of steps.
+
 ## Street details
 
 `details.py` records oriented artwork separately from the distance fields.

@@ -23,7 +23,7 @@ use rapier3d::geometry::{SharedShape, TriMeshFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::street::{INFERRED_CLIFF, LINED, SHORE};
+use crate::street::{FURNISHED, INFERRED_CLIFF, LINED, SHORE};
 use crate::{
     geo::{FINEST, TileId},
     release::Error,
@@ -102,6 +102,8 @@ pub struct Tile {
     pub objects: Vec<StreetObject>,
     /// The open ground, for standing things on it.
     pub ground: Arc<Vec<Triangle>>,
+    /// The tops of its piers and bridges, for things with no ground under them. Only where things stand.
+    pub decks: Vec<[Vec3; 3]>,
     /// The drop from the edge of the land into the sea.
     pub shore: Arc<Vec<[Vec3; 3]>>,
     /// Of each object, where a street tree there would have its square of soil. Only in the finest tiles.
@@ -181,6 +183,7 @@ impl AssetLoader for TileLoader {
             #[cfg(not(target_arch = "wasm32"))]
             inspection,
             ground: ground.into(),
+            decks: tile.decks,
             shore: tile.shore.into(),
             grass: tile.grass,
             wells: tile.wells.into_iter().map(|w| w.map(|well| well.0)).collect(),
@@ -210,6 +213,8 @@ pub struct Unpacked {
     #[serde(with = "plain")]
     ground: Vec<[Vec3; 3]>,
     covers: Vec<Cover>,
+    #[serde(with = "plain")]
+    decks: Vec<[Vec3; 3]>,
     grass: Vec<crate::verge::Patch>,
     wells: Vec<Option<Well>>,
     #[serde(with = "plain")]
@@ -236,23 +241,6 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
 
     fn run(bytes: &[u8]) -> Result<Unpacked, Error> {
         let glb = Glb::open(bytes)?;
-        let mut parts: HashMap<Surface, Part> = default();
-        let mut decks = HashMap::new();
-        for node in glb.list("nodes") {
-            if node["name"].as_str().is_some_and(|n| n.ends_with("_0")) {
-                for primitive in glb.item("meshes", &node["mesh"])?["primitives"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                {
-                    let terrace = node["name"] == "pieces_0"
-                        && glb.item("materials", &primitive["material"])?["name"]
-                            .as_str()
-                            .is_some_and(crate::street::is_ground);
-                    glb.draw(node, primitive, if terrace { &mut decks } else { &mut parts })?;
-                }
-            }
-        }
         let extras = &glb.json["asset"]["extras"];
         let address: Vec<u32> = extras["tile"]
             .as_str()
@@ -268,6 +256,27 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
             x,
             y,
         };
+        let mut parts: HashMap<Surface, Part> = default();
+        let mut gardens = HashMap::new();
+        let mut decks = vec![];
+        for node in glb.list("nodes") {
+            if node["name"].as_str().is_some_and(|n| n.ends_with("_0")) {
+                for primitive in glb.item("meshes", &node["mesh"])?["primitives"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                {
+                    let terrace = node["name"] == "pieces_0"
+                        && glb.item("materials", &primitive["material"])?["name"]
+                            .as_str()
+                            .is_some_and(crate::street::is_ground);
+                    glb.draw(node, primitive, if terrace { &mut gardens } else { &mut parts })?;
+                    if STREETS && id.level >= FURNISHED && node["name"] == "decks_0" {
+                        decks.extend(glb.tops(node, primitive)?);
+                    }
+                }
+            }
+        }
         let ground = open_ground(&parts);
         inferred(&mut parts, &ground);
         // Ground textures carry on from tile to tile, so all ground of a kind can share one material.
@@ -277,7 +286,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
         }
         let mut parts: Vec<_> = parts.into_iter().collect();
         let mut terraces = if STREETS && id.level == FINEST {
-            open_ground(&decks)
+            open_ground(&gardens)
         } else {
             vec![]
         };
@@ -303,7 +312,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
                 built = crate::verge::built_over(solids.chain(terraces.iter().map(|t| t.0)), id.size_m().as_vec2());
             }
         }
-        for (surface, mut part) in decks {
+        for (surface, mut part) in gardens {
             part.lay(shift);
             parts.push((surface, part));
         }
@@ -360,6 +369,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
             parts,
             ground,
             covers,
+            decks,
             grass,
             wells,
             shore,
@@ -849,6 +859,17 @@ impl<'a> Glb<'a> {
         Ok(raw.into_iter().map(|p| t + s * Vec3::from(p)).collect())
     }
 
+    /// The triangles one can stand on: those that face up and are no steeper than a ramp or stairs.
+    fn tops(&self, node: &Value, primitive: &Value) -> Result<Vec<[Vec3; 3]>, Error> {
+        let positions = self.positions(node, primitive)?;
+        let indices = self.indices(&primitive["indices"])?;
+        let corners = indices.as_chunks::<3>().0.iter();
+        Ok(corners
+            .map(|t| t.map(|i| positions[i as usize]))
+            .filter(|[a, b, c]| (b - a).cross(c - a).normalize_or_zero().y > 0.7)
+            .collect())
+    }
+
     fn draw(&self, node: &Value, primitive: &Value, parts: &mut HashMap<Surface, Part>) -> Result<(), Error> {
         let material = self.item("materials", &primitive["material"])?;
         let pbr = &material["pbrMetallicRoughness"];
@@ -1116,6 +1137,32 @@ mod tests {
     }
 
     #[test]
+    fn only_the_top_of_a_deck_can_be_stood_on() {
+        // A slab 4 m square and half a metre thick: its top, its underside and one side.
+        let mut bytes = Vec::new();
+        for y in [350u16, 400] {
+            for (x, z) in [(0, 0), (0, 400), (400, 400), (400, 0)] {
+                bytes.extend([x, y, z].into_iter().flat_map(u16::to_le_bytes));
+            }
+        }
+        for i in [4u16, 5, 6, 4, 6, 7, 0, 2, 1, 0, 3, 2, 0, 1, 5, 0, 5, 4] {
+            bytes.extend(i.to_le_bytes());
+        }
+        let glb = Glb {
+            bin: &bytes,
+            json: serde_json::json!({
+                "bufferViews":[{"byteOffset":0,"byteLength":48},{"byteOffset":48,"byteLength":36}],
+                "accessors":[{"bufferView":0,"componentType":5123,"count":8},{"bufferView":1,"componentType":5123,"count":18}]
+            }),
+        };
+        let node = serde_json::json!({"name":"decks_0","translation":[0,0,0],"scale":[0.01,0.01,0.01]});
+        let primitive = serde_json::json!({"attributes":{"POSITION":0},"indices":1});
+        let tops = glb.tops(&node, &primitive).unwrap();
+        assert_eq!(tops.len(), 2);
+        assert!(tops.iter().flatten().all(|p| (p.y - 4.0).abs() < 1e-3));
+    }
+
+    #[test]
     fn ground_with_one_steep_corner_keeps_its_texture_whole() {
         let mut part = Part::default();
         let up = [Vec3::Y, Vec3::Y, Vec3::new(0.8, 0.6, 0.0)];
@@ -1376,6 +1423,7 @@ mod tests {
             }],
             ground: vec![[Vec3::ZERO, Vec3::Z, Vec3::X]],
             covers: vec![Cover::Lawn],
+            decks: vec![[Vec3::Y, Vec3::Y + Vec3::Z, Vec3::Y + Vec3::X]],
             grass: terrace_patches(
                 &mut [([Vec3::Y, Vec3::Y + Vec3::Z * 10., Vec3::Y + Vec3::X * 10.], Cover::Lawn)],
                 Vec2::splat(11.),
@@ -1395,6 +1443,7 @@ mod tests {
         let drawn = back.parts.remove(0);
         assert_eq!((back.id, &drawn.surface), (tile.id, &tile.parts[0].surface));
         assert_eq!((&back.ground, &back.covers), (&tile.ground, &tile.covers));
+        assert_eq!(back.decks, tile.decks);
         assert!(!tile.grass.is_empty());
         assert_eq!(back.grass, tile.grass);
         assert_eq!(back.wells, tile.wells);
