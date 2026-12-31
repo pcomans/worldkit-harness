@@ -146,6 +146,11 @@ export const CARRY_REACH_M = 100;
 // it meets one other road way only, end to end, within this angle (a way
 // split in the map, not a junction).
 export const CARRY_TURN_DEG = 60;
+// Where the road stops before the deck meets it at its class's grade, the deck
+// is landed on it there down to this grade at most: steeper reads as a step, and
+// is listed as one. A chosen value: the four ends such in the first city need
+// 12 to 21 %.
+export const LAND_GRADE_MAX = 0.25;
 // A transition is drawn this much gentler than the class's grade: the
 // tiles hold heights to the millimetre, so a slab drawn at exactly the
 // limit reads a hair over it.
@@ -1773,10 +1778,12 @@ const worldOf = (p) => [round3(p[0]), round3(-p[1])];
  * - guessed_transition: no measured deck beyond the end: carried on from
  *   the end's height down at the class's drivable grade (the stricter of
  *   the deck's and the road's, less TRANSITION_MARGIN), as far as it needs
- *   to meet the drawn road, a guess.
+ *   to meet the drawn road, a guess. Where the road stops first and the deck
+ *   is within END_JOIN_M over it there, it is met there, steeper than that
+ *   (to LAND_GRADE_MAX; both grades and the stop listed).
  * - not_joined: neither fits, listed with why: the deck end lies below its
  *   road (carrying it on would put it under the drawn ground; lowering the
- *   road would move the ground), the road stops before the deck meets it
+ *   road would move the ground), the road stops before the deck is near it
  *   (a junction, its end, a structure, the reach, the place's edge), the
  *   road does not run on from it (a junction at the end, a sharp turn), or
  *   two ends' transitions overlap on one road.
@@ -1879,15 +1886,30 @@ function carryEnds(network, { entries, roads: carryNetwork, roadAt, inPlace, gro
         const g = gAt(t0);
         if (g != null && z0 - g <= END_JOIN_M) [meet, by, step] = [t0, "measured", { deck_m: round3(z0), road_m: round3(g), step_m: round3(z0 - g) }];
       }
+      // The road stops with the deck within END_JOIN_M over it: the deck takes
+      // the road's height there, as an end does that starts that near, steeper
+      // than the class's grade, down to LAND_GRADE_MAX, and where that line
+      // clears the ground on the way (UNDER_GROUND_M: nearer, it is drawn on
+      // it). Not where only the reach or the place's edge cuts the road: what
+      // is drawn would depend on where the place is cut.
+      let [fall, unlanded] = [G, null];
+      if (meet == null && gone.over <= END_JOIN_M && path.stop !== "reach" && path.stop !== "place_edge") {
+        const grade = (z0 - gAt(path.length_m)) / (path.length_m - t0);
+        let buried = false;
+        for (let t = t0 + 0.5; t < path.length_m; t += 0.5) if (gAt(t) - (z0 - grade * (t - t0)) > UNDER_GROUND_M) buried = true;
+        if (grade > LAND_GRADE_MAX) unlanded = `takes a grade of ${round3(grade)}, past ${LAND_GRADE_MAX}`;
+        else if (buried) unlanded = "would run under the ground on the way";
+        else [meet, by, fall] = [path.length_m, "transition", grade];
+      }
       const freed = E.released ? `a guessed deck raised to clear ${E.released.key} under it, falling at ${round3(E.released.grade)}, does not reach the road's height (${round3(E.released.road_m)} m) by its end: its end let go of it` : null;
       const tier = cont.run.length ? null : freed ?? unread ?? `the survey shows no deck running on along the road (beyond the end: ${cont.why})`;
       if (meet == null) {
-        notJoined(`${typeof gone === "string" ? gone : `no transition fits: the road runs ${round3(path.length_m)} m to ${STOP_WORDS[path.stop]}${measuredM > 0 ? ` (the survey's deck running on ${round3(measuredM)} m of it)` : ""}, where the deck carried on at a grade of ${round3(G)} would still stand ${round3(gone.over)} m over it`}`, { road_m_at_stop: round3(gAt(path.length_m)), stop: path.stop, reach_m: round3(path.length_m) });
+        notJoined(`${typeof gone === "string" ? gone : `no transition fits: the road runs ${round3(path.length_m)} m to ${STOP_WORDS[path.stop]}${measuredM > 0 ? ` (the survey's deck running on ${round3(measuredM)} m of it)` : ""}, where the deck carried on at a grade of ${round3(G)} would still stand ${round3(gone.over)} m over it${unlanded ? `, and landing there ${unlanded}` : ""}`}`, { road_m_at_stop: round3(gAt(path.length_m)), stop: path.stop, reach_m: round3(path.length_m) });
         continue;
       }
       const zAt = (t) => {
         if (t <= measuredM + 1e-9 && cont.run.length) return measuredAt(t);
-        return z0 - G * (t - t0);
+        return z0 - fall * (t - t0);
       };
       const ts = [];
       for (let t = STATION_M; t < meet - 1e-3; t += STATION_M) ts.push(t);
@@ -1947,7 +1969,7 @@ function carryEnds(network, { entries, roads: carryNetwork, roadAt, inPlace, gro
       Object.assign(join, {
         status, roads: path.legs.filter((l) => l.start_m < meet - 1e-9).map((l) => l.key), deck_m: round3(E.z), road_m: round3(g0), apart_m: round3(E.z - g0),
         length_m: round3(meet), measured_m: round3(measuredM), guessed_m: round3(meet - measuredM),
-        ...(meet - measuredM > 1e-6 ? { grade: round3(G), guess: tier ?? `the survey's deck running on stops ${round3(measuredM)} m along (${cont.why}) before it meets the road` } : {}),
+        ...(meet - measuredM > 1e-6 ? { grade: round3(fall), ...(fall > G ? { past_grade: round3(G), stop: path.stop } : {}), guess: tier ?? `the survey's deck running on stops ${round3(measuredM)} m along (${cont.why}) before it meets the road` } : {}),
         ...(step ? { step } : {}),
         ...(steepest != null ? { steepest_measured_grade: round3(steepest) } : {}),
         meets: { at: worldOf(stations.at(-1).p), height_m: round3(stations.at(-1).z) },
@@ -2645,7 +2667,7 @@ export function joinText(j) {
   if (j.status === "measured_continuation" || j.status === "guessed_transition") {
     const joinedAt = j.step ? `, ending at its last measured height ${j.step.deck_m} m, ${j.step.step_m} m over the road (${j.step.road_m} m): a step left (within the join tolerance, ${END_JOIN_M} m; no transition fits)` : "";
     const measured = j.measured_m > 0 ? `the survey's deck running on ${j.measured_m} m beyond the map's bridge, measured${j.steepest_measured_grade != null ? ` (steepest ${j.steepest_measured_grade})` : ""}${joinedAt}` : null;
-    const guessed = j.guessed_m > 0 ? `${measured ? "then " : ""}a transition of ${j.guessed_m} m at a grade of ${j.grade}, a guess (${j.guess})` : null;
+    const guessed = j.guessed_m > 0 ? `${measured ? "then " : ""}a transition of ${j.guessed_m} m at a grade of ${j.grade}${j.past_grade ? ` (past its class's ${j.past_grade}: the road stops at ${STOP_WORDS[j.stop]})` : ""}, a guess (${j.guess})` : null;
     const under = (j.under ?? []).map((u) => `; over ${u.key} with ${u.underside_m} m under its slab`).join("");
     const over = (j.over ?? []).map((o) => (o.over ? `; under ${o.key} (its deck ${o.deck_m} m) with ${o.clearance_m} m to its slab's underside${o.clearance_m < o.need_m ? `, ${round3(o.need_m - o.clearance_m)} m less than ${o.need_m} m` : ""}` : `; over ${o.key} (its deck ${o.deck_m} m) with ${o.clearance_m} m under its slab${o.clearance_m < o.need_m ? `, ${round3(o.need_m - o.clearance_m)} m less than ${o.need_m} m` : ""}`)).join("");
     const faceText = endFaceText(j.end_face);

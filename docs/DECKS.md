@@ -775,12 +775,28 @@ to meet the deck at the mapped end (an embankment), the deck end is within
 the join tolerance of the road and joins it as before: the road follows
 its ground to it. Where neither is measured, the map-only transition.
 
+**Where the road stops first** (a junction, most often) and the deck would
+stand no more than `END_JOIN_M` over it there, the deck takes the road's
+height there, as an end that near its road does at the map's end of the
+bridge: straight down from its last measured height, steeper than the
+class's grade, and listed with both grades and the stop (`grade`,
+`past_grade`, `stop`). At most `LAND_GRADE_MAX` (25 %, a chosen value):
+steeper, it is not joined, as before. Nor is it landed where that line would
+run more than `UNDER_GROUND_M` under the ground on the way (a road that
+humps up, then falls away to its junction), nor where only the reach or the
+place's edge cuts the road: what is drawn would depend on where the place is
+cut. On the first test place four ends of 191 that
+meet a road are landed so, 0.23 to 0.41 m over it at the class's grade and
+12 to 21 % steep as drawn (2026-12-30). Before, each was a slab in the air a
+few metres from its street. This also takes in a reading that ends just
+past the cliff above, where a stop is near.
+
 **Not joined, listed, never a hidden step**: the deck end lies below its
 road (carrying it on would put it under the drawn ground; lowering the
 road would move the ground); the road stops (a junction, its end, a
-structure, the reach, the place's edge) or falls away before the deck
-meets it, and the reading's end, if any, stood more than the join
-tolerance over the road; no road
+structure, the reach, the place's edge) or falls away with the deck, the
+deck there still over it at the class's grade and not landed as above, and
+the reading's end, if any, more than the join tolerance over it; no road
 runs on (two roads at the end, a road passing through it, a turn sharper
 than 60°, another deck way meeting it there too); two ends' transitions
 would overlap on one road (a road between two decks both over it); a
@@ -856,7 +872,10 @@ there (5.06 m); `END_FACE_M` (0.1 m) is twice the slab's lift over the ground; `
 angle, not measured; `END_JOIN_M` (1 m) is the existing join tolerance,
 and the reading's end ended where no transition fits reuses it as the
 largest step it leaves, measured on one end (the ramp's 52 m reading,
-ending 0.22 m over its road) and synthetic cases;
+ending 0.22 m over its road) and synthetic cases, and it comes first: a
+reading ending 0.5 m over a falling road keeps that step where one ending
+1.2 m over is landed at the junction; `LAND_GRADE_MAX` (25 %) is chosen from
+four ends of one place, the same for every class;
 the measured run's step rule reuses `DECK_GRADE` (15 %); the transition's
 grade is the class limit, whose pairing with map classes is provisional
 (road-limits.mjs). The transition is straight: its corners at both ends

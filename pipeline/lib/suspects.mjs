@@ -1619,7 +1619,7 @@ export function deckSuspects(decks, settings = SUSPECT_DEFAULTS) {
       const size = Math.abs(j.step?.step_m ?? j.apart_m ?? 0);
       const ranked = j.status === "not_joined" && d.status === "measured" && size > settings.deck_off_m;
       out.push({ signal: 4, kind: "deck_end", tag: j.status, osm: [d.key, ...(j.roads ?? [])], at: [j.at[0], -j.at[1]], height_m: Number.NaN, magnitude_m: size, measured: ranked, ...(ranked ? {} : { flag: true }), score: size,
-        numbers: { status: j.status, end: j.end, deck_m: j.deck_m, road_m: j.road_m, apart_m: j.apart_m, length_m: j.length_m ?? null, measured_m: j.measured_m ?? null, guessed_m: j.guessed_m ?? null, ...(j.step ? { step_m: j.step.step_m } : {}),
+        numbers: { status: j.status, end: j.end, deck_m: j.deck_m, road_m: j.road_m, apart_m: j.apart_m, length_m: j.length_m ?? null, measured_m: j.measured_m ?? null, guessed_m: j.guessed_m ?? null, grade: j.grade ?? null, ...(j.past_grade ? { past_grade: j.past_grade } : {}), ...(j.step ? { step_m: j.step.step_m } : {}),
           ...(j.end_face ? { end_face: { level_over_m: j.end_face.level.over_m, level_under_m: j.end_face.level.under_m, over_m: j.end_face.left.over_m, under_m: j.end_face.left.under_m, road_crossfall: j.end_face.crossfall, ...(j.end_face.ground_past_limit ? { ground_at_fault: true } : {}) } } : {}), ...(j.over ? { decks_crossing: j.over } : {}) },
         text: `${name}: ${joinText(j)}` });
     }

@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  CARRY_REACH_M, CARRY_TURN_DEG, DECK_GRADE, DECK_METHOD_VERSION, END_JOIN_M, SMOOTH_M, STATION_M, TRANSITION_MARGIN,
+  CARRY_REACH_M, CARRY_TURN_DEG, DECK_GRADE, DECK_METHOD_VERSION, END_JOIN_M, LAND_GRADE_MAX, SMOOTH_M, STATION_M, TRANSITION_MARGIN,
   DECK_THICKNESS_M, END_FACE_M, MIN_HEADROOM_M, carryPath, deckMesh, deckTopAt, deckText, joinText, lineDigest, planDecks, roadPieces, stationsOf, validateDecks,
 } from "../pipeline/lib/decks.mjs";
 import { judgeRoute, surfaceIndex } from "../pipeline/lib/drive-check.mjs";
@@ -285,12 +285,72 @@ test("never carried along steps", () => {
   assert.deepEqual([p.stop, p.length_m], ["steps", 20]);
 });
 
-test("no fit: the road stops (its end, a junction, a structure, the reach) before the deck meets it: not joined, listed; nothing carried", () => {
-  const need = 3 / G("residential");
-  // The road ending just short of the transition, and just long enough.
+test("the road stops just before the deck meets it: within the join tolerance there the deck lands on it, steeper than its class and listed so; nothing is left in the air", () => {
+  // Past the junction the deck would stand 0.4 m over the road at the class's grade.
+  const at = (3 - 0.4) / G("residential");
+  const { plan, end } = setup({ deck: 3, roads: [["w2", [[40, 0], [40 + at, 0], [200, 0]]], ["w9", [[40 + at, 0], [40 + at, 30]]]] });
+  assert.equal(end.status, "guessed_transition", JSON.stringify(end));
+  near(end.length_m, at, 1e-3, "carried to the junction");
+  near(plan.stations.at(-1).z, 0, 1e-9, "the road's height there");
+  near(end.grade, 3 / at, 1e-3, "the grade as drawn");
+  near(end.past_grade, G("residential"), 1e-3, "the grade it passes");
+  assert.equal(end.step, undefined);
+  assert.match(joinText(end), /at a grade of 0\.171 \(past its class's 0\.148: the road stops at a junction\)/u);
+  // At every stop where the street ends for the deck, not only a junction or its end.
+  const [x, line] = [40 + at, [[40, 0], [40 + at, 0]]];
+  const stops = {
+    structure: { roads: [["w2", [...line, [200, 0]]]], structures: [[[x, 0], [x, 30]]] },
+    steps: { roads: [["w2", line], ["w9", [[x, 0], [x + 20, 0]], "steps"]] },
+    turn: { roads: [["w2", line], ["w9", [[x, 0], [x, 30]]]] },
+  };
+  for (const [stop, given] of Object.entries(stops)) {
+    const landed = setup({ deck: 3, ...given }).end;
+    assert.deepEqual([landed.status, landed.stop], ["guessed_transition", stop]);
+  }
+  // Straight down: no station off the line from the deck's end to the road.
+  for (const x of plan.stations.filter((q) => q.carried)) near(x.z, 3 - (3 * (x.s - 40)) / at, SMOOTH_M + 1e-9, `at s ${x.s}`);
+  // After a measured run too: from its last height.
+  const over = { line_digest: lineDigest([[40, 0], [46, 0]]) };
+  const run = setup({ deck: 3, to: 46, beyond: beyondOf(falling(3, 0, 2), over) });
+  assert.deepEqual([run.end.status, run.end.measured_m], ["not_joined", undefined], "2.4 m over at the road's end: past the tolerance");
+  const longer = { line_digest: lineDigest([[40, 0], [50, 0]]) };
+  const measured = setup({ deck: 1.5, to: 50, beyond: beyondOf(falling(1.5, 0, 2), longer) });
+  assert.deepEqual([measured.end.status, measured.end.measured_m, measured.end.guessed_m, measured.end.grade], ["measured_continuation", 2, 8, 0.188]);
+  // The finder gives both grades with the entry.
+  const [entry] = deckSuspects({ decks: [{ key: "w1", name: null, highway: "residential", status: "measured", at: [20, 0], measurement: { unread: null }, lists: plan.lists }] }, { deck_off_m: 0.5 }).filter((x) => x.kind === "deck_end" && x.numbers.end === "end");
+  assert.deepEqual([entry.numbers.grade, entry.numbers.past_grade], [end.grade, end.past_grade]);
+});
+
+test("never landed past the steepest grade, nor where the road goes on: not joined, listed", () => {
+  // 1.2 m over, the road's end 2 m on: 60 % to land on it.
+  const steep = setup({ deck: 1.2, to: 42 });
+  assert.deepEqual([steep.end.status, steep.carried.length], ["not_joined", 0]);
+  assert.match(steep.end.why, /would still stand 0\.9\d* m over it, and landing there takes a grade of 0\.6, past 0\.25/u);
+  // Just within it, and just past it.
+  const at = (grade) => setup({ deck: 1.5, to: 40 + 1.5 / grade }).end.status;
+  assert.deepEqual([at(LAND_GRADE_MAX - 0.01), at(LAND_GRADE_MAX + 0.01)], ["guessed_transition", "not_joined"]);
+  // The road humps up under the deck and falls away just before its end: the
+  // straight line down to its end would run under the hump.
+  const g = G("residential");
+  const hump = (over) => ([x]) => (x <= 40 || x >= 57 ? 0 : Math.max(0, 3 - g * (x - 40) - over) * Math.min(1, 57 - x));
+  const buried = setup({ deck: 3, to: 57, groundAt: hump(0.05) });
+  assert.deepEqual([buried.end.status, buried.carried.length, buried.plan.lists.under_ground], ["not_joined", 0, null]);
+  assert.match(buried.end.why, /landing there would run under the ground on the way/u);
+  assert.equal(setup({ deck: 3, to: 57, groundAt: hump(2) }).end.status, "guessed_transition", "a hump the line clears");
+  // The place's edge and the reach cut a road that goes on: what is drawn
+  // may not depend on where the place is cut.
+  const edge = setup({ deck: 2.4, inPlace: ([x]) => x <= 51 });
+  assert.deepEqual([edge.end.status, edge.end.stop, edge.carried.length], ["not_joined", "place_edge", 0]);
+  const reach = setup({ deck: G("residential") * CARRY_REACH_M + 0.5 });
+  assert.deepEqual([reach.end.status, reach.end.stop, reach.carried.length], ["not_joined", "reach", 0]);
+});
+
+test("no fit: the road stops (its end, a junction, a structure, the reach) more than the join tolerance below the deck: not joined, listed; nothing carried", () => {
+  const need = (3 - END_JOIN_M) / G("residential");
+  // The road ending just short of the tolerance, and just long enough.
   const short = setup({ deck: 3, to: 40 + need - 0.5 });
   assert.equal(short.end.status, "not_joined");
-  assert.match(short.end.why, /no transition fits: the road runs [\d.]+ m to the road's end, where the deck carried on at a grade of 0\.148 would still stand 0\.0\d+ m over it/u);
+  assert.match(short.end.why, /no transition fits: the road runs [\d.]+ m to the road's end, where the deck carried on at a grade of 0\.148 would still stand 1\.0\d+ m over it/u);
   assert.deepEqual([short.carried.length, short.plan.stations.some((x) => x.carried)], [0, false]);
   assert.equal(setup({ deck: 3, to: 40 + need + 0.5 }).end.status, "guessed_transition");
   // A junction before it meets: not joined; past it, carried.
@@ -717,5 +777,5 @@ test("a route's approach runs on through a way split, and the roads crossing und
 test("constants as documented", () => {
   // The crossfall limits ([CROSSFALL]: 6 %, a path's 1:48, steps none) and the headroom (a path's clearance).
   assert.deepEqual([limitsFor("motorway").crossfall, limitsFor("residential").crossfall, limitsFor("footway").crossfall, limitsFor("steps").crossfall, MIN_HEADROOM_M], [0.06, 0.06, 1 / 48, Infinity, 2.4]);
-  assert.deepEqual([CARRY_REACH_M, CARRY_TURN_DEG, TRANSITION_MARGIN, END_JOIN_M, STATION_M, DECK_GRADE], [100, 60, 0.002, 1, 2, 0.15]);
+  assert.deepEqual([CARRY_REACH_M, CARRY_TURN_DEG, LAND_GRADE_MAX, TRANSITION_MARGIN, END_JOIN_M, STATION_M, DECK_GRADE], [100, 60, 0.25, 0.002, 1, 2, 0.15]);
 });
