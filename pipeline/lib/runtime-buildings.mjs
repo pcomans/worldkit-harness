@@ -1,7 +1,7 @@
 // One map-derived plan per inferred building, independent of all tenants.
 // Coordinates use the directed street edge as the horizontal axis, with
 // positive depth pointing into the building.
-import { difference } from "./booleans.mjs";
+import { difference, intersect } from "./booleans.mjs";
 import { business, seedOf, validFittings } from "./businesses.mjs";
 import { orient, signedRingArea } from "./geometry.mjs";
 import { FLAGS, headingUnits } from "./street-objects.mjs";
@@ -9,6 +9,13 @@ import { FACADE } from "./structure-models.mjs";
 import { triangulate } from "./tile-meshes.mjs";
 import { round3 } from "./util.mjs";
 export { tenantsIn } from "./businesses.mjs";
+
+// Structures without storeys or windows, by the map's building value.
+const NO_FRONT = new Set(["roof", "carport", "canopy", "gazebo", "shelter", "picnic_shelter", "pagoda", "tent", "tower", "water_tower", "silo", "grain_silo", "tank", "storage_tank", "chimney", "cooling_tower", "lighthouse", "windmill", "city_gate", "wall", "gasometer", "digester", "cistern", "bunker",
+  "container", "greenhouse", "glasshouse", "garage", "garages", "shed", "hut", "barn", "transformer_tower", "bridge", "stadium", "grandstand", "ship", "barge", "houseboat", "construction", "ruins"]);
+
+/** Whether the map's tags leave room for a guessed front. */
+export const mayHaveFront = (tags) => !NO_FRONT.has(tags.building) && !tags.man_made;
 
 const styles = ["victorian", "edwardian", "modern", "commercial", "deco", "classical", "timber"];
 const mappedStyles = new Map([
@@ -590,19 +597,113 @@ export function facadeFinish(tags, baseWall) {
   return describedFinish(baseWall) ?? mapped ?? describedFinish(baseWall?.above) ?? "auto";
 }
 
+// Match the shared kit's Wall::front, Wall::upstairs and Volume::joints.
+// Fit the whole building at once, retaining each entry, shop and suite.
+export function fitFacadeClearance(facade, position, heading, neighbours) {
+  const { style, floors, volumes } = facade;
+  const historic = style === "victorian" || style === "edwardian";
+  const stone = style === "classical" || style === "deco";
+  if (!neighbours?.length) return facade;
+  const fronts = volumes.flatMap(v => v.fronts);
+  const canOmit = fronts.length > 1 && fronts.every(f =>
+    !f.shops.length && !f.suites.length && !f.display && !f.gallery);
+  const hidden = new Set();
+  if (!canOmit && !(historic || stone || style === "timber")) return facade;
+  const [x, base, south] = position;
+  const angle = heading * Math.PI / 32768;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const margin = 0.04; // rounded survey corners and quantized placement
+  let fitted = style;
+  for (const v of volumes) {
+    const n = v.holes[0] ?? v.outline.length;
+    const ring = axes(v.outline.slice(0, n).map(([i, j]) => ({ p: [x + i * c + j * s, -south - i * s + j * c] })));
+    const publicEdges = new Set(v.fronts.map(f => f.edge));
+    const joint = (i, j) => {
+      if (!publicEdges.has(i) || !publicEdges.has(j)) return 0;
+      const turn = ring[j].angle - ring[i].angle;
+      return Math.max(0, Math.min(1, Math.sin(turn) / Math.max(0.001, 1 + Math.cos(turn))));
+    };
+    for (const front of v.fronts) {
+      const { edge } = front;
+      const { at, width } = ring[edge];
+      const left = joint((edge + n - 1) % n, edge), right = joint(edge, (edge + 1) % n);
+      function blocked(depth, bottom, corner = depth, inset = 0) {
+        // A square end butts against the party wall. Allow the centimetre
+        // seam from independently rounded footprints there, never on a bay.
+        const pad = inset ? margin : -0.01;
+        const start = inset - left * corner - pad, end = width - inset + right * corner + pad;
+        const strip = [at(start), at(start, -depth - margin), at(end, -depth - margin), at(end)];
+        return neighbours.some(other =>
+          other.top_m > base + bottom && !(other.bottom_m >= base + v.top + margin) &&
+          intersect([[strip]], [[other.outline, ...(other.courtyards ?? [])]]).length > 0);
+      }
+      const step = width / Math.max(1, Math.round(width / 3.4));
+      // Even the shallow sash reaches 0.21 + 0.161 m. Where another
+      // entrance is available, treat a blocked return as a party wall.
+      if (canOmit && floors > 1 && blocked(0.371, 2.4, 0, step * 0.13)) hidden.add(front);
+      if (fitted === "modern" || style === "commercial") continue;
+      if (style === "timber") {
+        if (blocked(0.632, v.top - 0.6, 0.6)) fitted = "modern";
+        continue;
+      }
+      // Allow for the replacement belt on every wall, including corners.
+      if (floors > 1 && blocked(0.373, 2.4, 0.32)) fitted = "modern";
+      if (!historic || fitted !== style) continue;
+      const inset = step * (0.5 - 1.75 * 0.88 / 3.36);
+      const bay = 1.113 * (style === "victorian" ? 0.92 : 0.64);
+      if (blocked(0.732, v.top - 0.46) ||
+          (floors >= 2 && floors <= 7 && step >= 2.34 && blocked(bay, 2.4, 0, inset)))
+        fitted = floors > 1 ? "deco" : "modern";
+    }
+  }
+  if (hidden.size && hidden.size < fronts.length) {
+    const walls = volumes.map(v => {
+      const omitted = new Set(v.fronts.filter(f => hidden.has(f)).map(f => f.edge));
+      return { ...v, fronts: v.fronts.filter(f => !hidden.has(f)), windows: v.windows.filter(i => !omitted.has(i)) };
+    });
+    return { ...facade, style: fitted, volumes: walls };
+  }
+  return fitted === style ? facade : { ...facade, style: fitted };
+}
+
+// Reserve an open stretch for an invented entrance. A close neighbour
+// can block only part of a frontage. Reuse the party-wall cuts so grade,
+// roof and window columns all follow the same split.
+function entryFaces(outline, faces, neighbours, base, top) {
+  if (!neighbours?.length || faces.filter(f => f.kind === "street" || f.streets?.length).length !== 1) return faces;
+  const ring = axes(outline.map(p => ({ p })));
+  return faces.map((face, i) => {
+    if (face.kind !== "street" && !face.streets?.length) return face;
+    const { at, local, width } = ring[i];
+    const strip = [at(0), at(0, -0.42), at(width, -0.42), at(width)];
+    const party = [...face.party];
+    for (const other of neighbours) {
+      if (other.top_m <= base || other.bottom_m >= base + top) continue;
+      for (const [loop] of intersect([[strip]], [[other.outline, ...(other.courtyards ?? [])]])) {
+        const along = loop.map(p => local(p)[0]);
+        const start = Math.min(...along), end = Math.max(...along);
+        if (end - start < 0.01) continue;
+        party.push({ from: Math.max(0, start - 0.04), to: Math.min(width, end + 0.04), up_to_m: top });
+      }
+    }
+    return { ...face, party };
+  });
+}
+
 // The solids come from the same massing used for the land and clearance
 // checks. Each mapped level change, passage ceiling and courtyard keeps
 // its own local loop. Fit the tenants once across all grounded solids.
 export function facadeFor(m, solids, tags, stores, grade, streetNames = new Map(), cuteness) {
   if (!grade || !between(solids.length, 1, 128)) return null;
-  if (!stores.length && tags.building !== "apartments") return null;
+  if (!stores.length && (!tags.building || !mayHaveFront(tags))) return null;
   const streets = [],
     pieces = [];
   for (const { outline, courtyards = [], faces, bottom, top } of solids) {
     if (!between(bottom, -128, 512) || !between(top, bottom + 0.01, 512) || !between(outline.length, 3, 256))
       return null;
     if (faces.length !== outline.length) throw Error(m.map_id + ": mismatched wall survey");
-    const walls = perimeter(outline, faces);
+    const available = stores.length ? faces : entryFaces(outline, faces, m.neighbours, m.base.elevation_m, top);
+    const walls = perimeter(outline, available);
     const ring = bottom <= 0 && top >= 2.45 ? gradeSections(walls, grade, top, m.map_id) : walls;
     const courts = courtyards.map((r) => (signedRingArea(r) < 0 ? r : [...r].reverse()).map((p) => ({ p })));
     const piece = { bottom, top, ring, courts, streets: [] };
@@ -692,14 +793,16 @@ export function facadeFor(m, solids, tags, stores, grade, streetNames = new Map(
     cuteness: cuteness ?? Math.round(100 * (seed / 65535) ** 5) / 100,
   };
   checkFacade(facade);
+  const heading = headingUnits((-axis.angle * 180) / Math.PI);
+  const position = [x, m.base.elevation_m, -y || 0];
   return {
     kind_index: FACADE.index,
     variant_index: 0,
     model_index: 0,
     scale: 1,
     flags: FLAGS.heading_guess | FLAGS.form_guess,
-    heading: headingUnits((-axis.angle * 180) / Math.PI),
-    position: [x, m.base.elevation_m, -y || 0],
-    facade,
+    heading,
+    position,
+    facade: fitFacadeClearance(facade, position, heading, m.neighbours),
   };
 }

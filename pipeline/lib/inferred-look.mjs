@@ -31,12 +31,7 @@ function keyNumber(key) {
   return h;
 }
 
-// Structures without storeys or windows, by the map's building value.
-const NO_FRONT = new Set(["roof", "carport", "canopy", "gazebo", "shelter", "picnic_shelter", "pagoda", "tent", "tower", "water_tower", "silo", "grain_silo", "tank", "storage_tank", "chimney", "cooling_tower", "lighthouse", "windmill", "city_gate", "wall", "gasometer", "digester", "cistern", "bunker",
-  "container", "greenhouse", "glasshouse", "garage", "garages", "shed", "hut", "barn", "transformer_tower", "bridge", "stadium", "grandstand", "ship", "barge", "houseboat", "construction", "ruins"]);
-
-/** Whether the map's tags leave room for a guessed front. */
-export const mayHaveFront = (tags) => !NO_FRONT.has(tags.building) && !tags.man_made;
+export { mayHaveFront } from "./runtime-buildings.mjs";
 
 // From here up a ground storey of its own leaves room for another over it.
 const STOREYS_M = 7.5;

@@ -1784,6 +1784,15 @@ test("a replacement takes both the storefront and its described upper walls, wit
       ),
     ].sort();
   assert.deepEqual(keys(readTile(bytes, tile)), ["w40", "w41"]);
+  const { replacePlainWalls } = await import("../pipeline/lib/replace-building.mjs");
+  const [firstShop, neighbour] = readTile(bytes, tile).json.asset.extras.objects;
+  const full = structuredClone(firstShop);
+  full.facade.volumes[0].top += 6;
+  full.facade.floors += 2;
+  const changed = readTile(replacePlainWalls(bytes, tile, new Map([["w40", { object: full }]])), tile);
+  assert.deepEqual(keys(changed), ["w41"]);
+  assert.deepEqual(changed.json.asset.extras.objects, [full, neighbour]);
+  assert.throws(() => replacePlainWalls(bytes, tile, new Map([["w42", { object: full }]])), /w42/);
   const replaced = replaceBuilding(
     bytes,
     tile,
@@ -2168,4 +2177,75 @@ test("the player pairs each facade primitive with its material in file order", a
   assert.throws(() => read(["roof:slate1"], [0]), /distant.glb.*roof/);
   assert.throws(() => read([], []), /distant.glb.*material/);
   assert.doesNotThrow(() => read(pair, [0, 1]));
+});
+
+test("plain house uses the shared kit with a graded entrance and no invented tenant", () => {
+  const result = fit({ building: "house" }, []);
+  assert.ok(result);
+  checkFacade(result.facade);
+  assert.deepEqual(tenants(result), []);
+  const [v] = result.facade.volumes;
+  assert.deepEqual(v.fronts.map(f => f.edge), [0]);
+  assert.equal(v.sides.some(s => s.edge === 1 || s.edge === 3), false);
+  assert.deepEqual(result, fit({ building: "house" }, []));
+  assert.equal(fit({ building: "garage" }, []), null);
+});
+
+test("upper bays require room beyond the wall, including at one end of a frontage", () => {
+  const beside = (gap, top_m = 11, bottom_m = 0) => ({
+    outline: [[7, -3], [12, -3], [12, -gap], [7, -gap]], top_m, bottom_m,
+  });
+  for (const style of ["victorian", "edwardian"]) {
+    const place = (...neighbours) => fit({ "building:architecture": style }, [tenant], { ...lot, neighbours });
+    const open = place();
+    const narrow = place(beside(0.32));
+    assert.equal(narrow.facade.style, "modern");
+    assert.deepEqual(narrow.facade.volumes, open.facade.volumes);
+    assert.deepEqual(place(beside(1.5)), open);
+    assert.deepEqual(place(beside(0.3, 4)), open);
+    assert.deepEqual(place(beside(0.3, 24, 14)), open);
+    assert.equal(place(beside(0.8)).facade.style, style === "edwardian" ? style : "deco");
+  }
+});
+
+test("full-width belts and crowns need clearance even outside the window columns", () => {
+  const wall = (gap) => ({ outline: [[4, -2], [5, -2], [5, -gap], [4, -gap]], bottom_m: 0, top_m: 11 });
+  for (const style of ["classical", "art_deco", "victorian", "edwardian"]) {
+    const place = (gap) => fit({ "building:architecture": style }, [tenant], { ...lot, neighbours: [wall(gap)] });
+    const open = place(1.5);
+    const tight = place(0.29);
+    assert.equal(tight.facade.style, "modern");
+    assert.deepEqual(tight.facade.volumes, open.facade.volumes);
+    assert.equal(place(0.46).facade.style, style === "classical" ? "classical" : "deco");
+  }
+});
+
+test("a square trim end butting against a party wall is not a projecting corner", () => {
+  const neighbour = { outline: [[9,-1],[14,-1],[14,9],[9,9]], bottom_m: 0, top_m: 16 };
+  const plan = fit({ "building:architecture": "victorian" }, [tenant], { ...lot, neighbours: [neighbour] });
+  assert.equal(plan.facade.style, "victorian");
+});
+
+test("a blocked return with another entrance gets no projecting window or belt", () => {
+  const neighbour = { outline: [[2,-1],[8,-1],[8,-0.29],[2,-0.29]], bottom_m: 0, top_m: 16 };
+  const edges = ["street","street","back","party"].map(kind => ({ kind, party: [] }));
+  for (const style of ["modern", "edwardian", "deco"]) {
+    const place = neighbours => fit({ building: "house", "building:architecture": style }, [], { ...lot, neighbours }, edges);
+    const open = place([]).facade.volumes[0];
+    assert.equal(open.fronts.length, 2);
+    const fitted = place([neighbour]).facade.volumes[0];
+    assert.equal(fitted.fronts.length, 1);
+    assert.deepEqual(fitted.windows, [fitted.fronts[0].edge]);
+    assert.equal(fitted.windows.length, open.windows.length - 1);
+  }
+});
+
+test("a lone entrance uses the open part of a partly blocked street wall", () => {
+  const neighbour = { outline: [[5,-1],[10,-1],[10,-0.28],[5,-0.28]], bottom_m: 0, top_m: 16 };
+  const result = fit({ building: "house" }, [], { ...lot, neighbours: [neighbour] });
+  checkFacade(result.facade);
+  const v = result.facade.volumes[0];
+  assert.equal(v.fronts.length, 1);
+  assert(v.fronts[0].end <= 5);
+  assert.equal(v.windows.length, 1);
 });

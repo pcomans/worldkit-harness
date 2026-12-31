@@ -11,6 +11,7 @@ import { distanceToLine, pointInMultiPolygon } from "./geometry.mjs";
 import { MASK_SIZE, parseGlb, readTile } from "./glb-read.mjs";
 import { GltfWriter } from "./glb-writer.mjs";
 import { T_LEVELS, tileId, tileSizeM } from "./quad-grid.mjs";
+import { checkFacade } from "./runtime-buildings.mjs";
 import { FACADE } from "./structure-models.mjs";
 import { tileStage } from "./tile-meshes.mjs";
 import { tileGlb, tileLinesMm } from "./tiles3d-write.mjs";
@@ -195,50 +196,7 @@ function takeOutBuilding({ writer, raw }, bytes, tile, { key, footprint, others,
     }
     const isOwn = (p, v) => (m.kind === "pieces" ? read.features[p.feature_ids[v]].key === key : own.has(find(corner(p, v))));
 
-    const node = J.nodes.find((n) => n.name === `${m.kind}_0`), left = [];
-    const moved = new Map(); // a primitive's POSITION accessor -> { accessor, vertex: corner -> its vertex now }
-    for (const [i, p] of m.primitives.entries()) {
-      const primitive = J.meshes[node.mesh].primitives[i], kept = [];
-      for (let t = 0; t < p.indices.length; t += 3) if (!isOwn(p, p.indices[t])) kept.push(...p.indices.subarray(t, t + 3));
-      if (kept.length === p.indices.length) {
-        left.push(primitive);
-        continue;
-      }
-      removed += (p.indices.length - kept.length) / 3;
-      const was = primitive.attributes.POSITION;
-      moved.set(was, null);
-      if (!kept.length) continue;
-      const vertices = [...new Set(kept)], now = new Map(vertices.map((v, n) => [v, n]));
-      for (const [name, a] of Object.entries(primitive.attributes)) {
-        const accessor = { ...J.accessors[a], count: vertices.length }, { bytes: _, encoded: __, ...view } = writer.views[accessor.bufferView];
-        const from = raw(accessor.bufferView), rows = new Uint8Array(vertices.length * view.stride);
-        vertices.forEach((v, n) => rows.set(from.subarray(v * view.stride, (v + 1) * view.stride), n * view.stride));
-        accessor.bufferView = writer.view(rows, { ...view, count: vertices.length });
-        if (accessor.min) for (const [end, most] of [["min", Math.min], ["max", Math.max]]) accessor[end] = [0, 1, 2].map((c) => vertices.reduce((best, v) => most(best, p.q[3 * v + c]), p.q[3 * vertices[0] + c]));
-        primitive.attributes[name] = writer.accessor(accessor);
-      }
-      primitive.indices = indices(writer, kept.map((v) => now.get(v)), vertices.length, "TRIANGLES");
-      primitive.extensions.EXT_mesh_features.featureIds[0].featureCount = new Set(vertices.map((v) => p.feature_ids[v])).size;
-      moved.set(was, { accessor: primitive.attributes.POSITION, count: vertices.length, vertex: new Map(vertices.map((v, n) => [corner(p, v), n])) });
-      left.push(primitive);
-    }
-    if (!moved.size) continue;
-    J.meshes[node.mesh].primitives = left;
-    // Each box is also a shape to collide with, made of its drawn corners.
-    const shapes = (node.children ?? []).filter((c) => {
-      const primitive = J.meshes[J.nodes[c].extras.collision.mesh].primitives[0], was = primitive.attributes.POSITION;
-      if (!moved.has(was)) return true;
-      const p = m.primitives[read.json.meshes[node.mesh].primitives.findIndex((q) => q.attributes.POSITION === was)];
-      const corners = [...read.accessor(primitive.indices)].map((v) => [v, corner(p, v)]);
-      if (isOwn(p, corners[0][0])) return false;
-      const now = moved.get(was);
-      primitive.attributes = { POSITION: now.accessor };
-      primitive.indices = indices(writer, corners.map(([, c]) => now.vertex.get(c)).sort((a, b) => a - b), now.count, "INDICES");
-      return true;
-    });
-    if (node.children) node.children = shapes;
-    if (!node.children?.length) delete node.children;
-    if (!left.length) J.nodes[0].children = J.nodes[0].children.filter((c) => J.nodes[c].name !== m.kind);
+    removed += removeFaces({ writer, raw }, read, m, corner, isOwn);
   }
   if (tile.L === T_LEVELS[0]) {
     if (!removed) throw new Error(`${where} is not drawn in it: that needs a build`);
@@ -277,4 +235,95 @@ function graft(writer, bytes) {
     J.nodes.push(n);
   }
   J.nodes[0].children = [...(J.nodes[0].children ?? []), ...shapes.map((c) => c + by.nodes)];
+}
+
+// Remove all superseded walls of a near tile together. A pitched roof
+// keeps its cap, including the gable ends down to their seat. The original
+// shop front and its grade samples must survive unchanged in the new plan.
+export function replacePlainWalls(bytes, tile, plans) {
+  if (tile.L !== T_LEVELS[0] || !plans.size) throw Error("expected near tile with replacements");
+  const opened = reopen(bytes), { writer } = opened;
+  const read = readTile(bytes, tile);
+  const extras = writer.json.asset.extras;
+  const objects = extras.objects ??= [];
+  const present = new Map(objects.flatMap((o, i) => o.facade ? [[o.facade.key, i]] : []));
+  const seen = new Set();
+  for (const [key, { object, seat }] of plans) {
+    if (object.facade?.key !== key || object.kind !== FACADE.index || (seat !== undefined && !Number.isFinite(seat)))
+      throw Error(key + ": inconsistent replacement");
+    checkFacade(object.facade);
+    if (present.has(key)) {
+      const i = present.get(key), old = objects[i];
+      const fronts = o => o.facade.volumes.map(v => [v.outline, v.fronts]);
+      if (!isDeepStrictEqual(fronts(old), fronts(object)) || !isDeepStrictEqual(old.at, object.at) ||
+          old.heading !== object.heading || old.scale !== object.scale) throw Error(key + ": displaced storefront");
+      objects[i] = object;
+    } else objects.push(object);
+  }
+  for (const m of read.meshes()) {
+    if (m.kind !== "pieces") continue;
+    const corner = (p, v) => p.q.subarray(3 * v, 3 * v + 3).join();
+    removeFaces(opened, read, m, corner, (p, v, t) => {
+      const key = read.features[p.feature_ids[v]].key;
+      const plan = plans.get(key);
+      if (!plan) return false;
+      if (t !== undefined && plan.seat !== undefined &&
+          [0,1,2].every(j => p.p[p.indices[t+j]*3+1] >= plan.seat - .006)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+  for (const key of plans.keys()) if (!seen.has(key)) throw Error(key + ": no original walls in tile");
+  prune(writer);
+  return writer.finish();
+}
+
+function removeFaces({ writer, raw }, read, m, corner, isOwn) {
+  const J = writer.json;
+  let removed = 0;
+  const node = J.nodes.find((n) => n.name === `${m.kind}_0`), left = [];
+  const moved = new Map(); // a primitive's POSITION accessor -> { accessor, vertex: corner -> its vertex now }
+  for (const [i, p] of m.primitives.entries()) {
+    const primitive = J.meshes[node.mesh].primitives[i], kept = [];
+    for (let t = 0; t < p.indices.length; t += 3) if (!isOwn(p, p.indices[t], t)) kept.push(...p.indices.subarray(t, t + 3));
+    if (kept.length === p.indices.length) {
+      left.push(primitive);
+      continue;
+    }
+    removed += (p.indices.length - kept.length) / 3;
+    const was = primitive.attributes.POSITION;
+    moved.set(was, null);
+    if (!kept.length) continue;
+    const vertices = [...new Set(kept)], now = new Map(vertices.map((v, n) => [v, n]));
+    for (const [name, a] of Object.entries(primitive.attributes)) {
+      const accessor = { ...J.accessors[a], count: vertices.length }, { bytes: _, encoded: __, ...view } = writer.views[accessor.bufferView];
+      const from = raw(accessor.bufferView), rows = new Uint8Array(vertices.length * view.stride);
+      vertices.forEach((v, n) => rows.set(from.subarray(v * view.stride, (v + 1) * view.stride), n * view.stride));
+      accessor.bufferView = writer.view(rows, { ...view, count: vertices.length });
+      if (accessor.min) for (const [end, most] of [["min", Math.min], ["max", Math.max]]) accessor[end] = [0, 1, 2].map((c) => vertices.reduce((best, v) => most(best, p.q[3 * v + c]), p.q[3 * vertices[0] + c]));
+      primitive.attributes[name] = writer.accessor(accessor);
+    }
+    primitive.indices = indices(writer, kept.map((v) => now.get(v)), vertices.length, "TRIANGLES");
+    primitive.extensions.EXT_mesh_features.featureIds[0].featureCount = new Set(vertices.map((v) => p.feature_ids[v])).size;
+    moved.set(was, { accessor: primitive.attributes.POSITION, count: vertices.length, vertex: new Map(vertices.map((v, n) => [corner(p, v), n])) });
+    left.push(primitive);
+  }
+  if (!moved.size) return 0;
+  J.meshes[node.mesh].primitives = left;
+  // Each box is also a shape to collide with, made of its drawn corners.
+  const shapes = (node.children ?? []).filter((c) => {
+    const primitive = J.meshes[J.nodes[c].extras.collision.mesh].primitives[0], was = primitive.attributes.POSITION;
+    if (!moved.has(was)) return true;
+    const p = m.primitives[read.json.meshes[node.mesh].primitives.findIndex((q) => q.attributes.POSITION === was)];
+    const corners = [...read.accessor(primitive.indices)].map((v) => [v, corner(p, v)]);
+    if (isOwn(p, corners[0][0])) return false;
+    const now = moved.get(was);
+    primitive.attributes = { POSITION: now.accessor };
+    primitive.indices = indices(writer, corners.map(([, c]) => now.vertex.get(c)).sort((a, b) => a - b), now.count, "INDICES");
+    return true;
+  });
+  if (node.children) node.children = shapes;
+  if (!node.children?.length) delete node.children;
+  if (!left.length) J.nodes[0].children = J.nodes[0].children.filter((c) => J.nodes[c].name !== m.kind);
+  return removed;
 }

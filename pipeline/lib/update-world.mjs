@@ -47,7 +47,7 @@ import { squareTree } from "./planted-trees.mjs";
 import { createProjection } from "./projection.mjs";
 import { shopsOfNow } from "./shops-of-now.mjs";
 import { T_LEVELS, contentUri, createPlanLattice, gridX, tileSizeM, tileId } from "./quad-grid.mjs";
-import { replaceBuilding } from "./replace-building.mjs";
+import { replaceBuilding, replacePlainWalls } from "./replace-building.mjs";
 import { FLAGS, drawnAs, headingUnits, objectLooks } from "./street-objects.mjs";
 import { facadeInventory } from "./facade-inventory.mjs";
 import { FACADE, LANDMARK, STRUCTURE, isLandmark, landmarkObject, placeStructures, readStructures, retainForLand } from "./structure-models.mjs";
@@ -355,7 +355,7 @@ export function refuseOtherSpots(repo, folders, lists, before, after) {
  * [[old kind, new kind, trees]], most first, left: the files of the place and
  * the assets that differ from the world's and are not in it }.
  */
-export function updateWorld({ from, out, root, world, assets: repo, harness }) {
+export function updateWorld({ from, out, root, world, assets: repo, harness, plainWalls = new Map() }) {
   if (existsSync(out)) throw new Error(`${out} exists: name a new folder`);
   const { key: _, release, ...record } = completed(from);
   if (!record.joined) throw new Error(`${from} is not blocks joined as one world (pipeline/join-blocks.mjs)`);
@@ -489,6 +489,18 @@ export function updateWorld({ from, out, root, world, assets: repo, harness }) {
       changed.add(name);
     }
   }
+  // Replace the old walls after tenant refresh but before seating fixtures.
+  // Each saved plan belongs to one finest tile. Refuse stale assignments.
+  const pending = new Set(plainWalls.keys());
+  for (const tile of roofTiles) {
+    const plans = plainWalls.get(tile.name);
+    if (!plans) continue;
+    for (const { object } of plans.values()) kit.check(object.facade);
+    write(tile.name, replacePlainWalls(readFileSync(join(out, "tiles", tile.name)), tile, plans));
+    pending.delete(tile.name);
+    changed.add(tile.name);
+  }
+  if (pending.size) throw Error("missing facade tiles: " + [...pending].join(", "));
   // Replacement landmarks can remove the surface under a fixture. Resolve
   // placement against the finished geometry and the new landmark numbering.
   for (const tile of roofTiles) if (changed.has(tile.name)) tile.glb = readFileSync(join(out,"tiles",tile.name));
