@@ -270,14 +270,38 @@ footprint.
   A small placeholder works. Another run ended while switching
   to High. Desktop High uses four 4,096-square layers (256 MiB).
   Touch High keeps the four depth ranges with 2,048-square layers
-  (64 MiB). Bevy rounds 3,072 up to 4,096.
+  (64 MiB). Shadows can look softer on touch devices. Bevy rounds an
+  intermediate size of 3,072 up to 4,096.
 
-Those changes alone can leave a gap between the live texture count and
-the process footprint. On a test build with the old High preset,
-releasing unused targets brought the settled full-resolution texture
-count down from 366 to 274 MiB with both effects off. Repeated resizing
-still killed the page. WebContent rose on each pass through the menu,
-even as live texture sizes returned to the same values.
+**Track what the renderer releases and what iOS still charges to the
+page.** With shadows and reflections off at 100%, releasing unused targets
+cut the settled texture footprint from 366 to 274 MiB. Yet each sweep
+through the same resolutions raised WebContent's footprint even as live
+texture bytes returned to the same level. Reusing a matching target avoids
+another allocation while Safari may still be accounting for the old one.
+
+### What made the difference on the phone
+
+On 2026-12-30 we replayed the sequence above in iPhone Safari 27.3.1.
+Each row is one run. Each build includes the previous row's changes.
+A sweep is one pass through all four resolutions with both effects off.
+
+| Build | Full replay |
+|---|---|
+| Original player | iOS killed WebContent on sweep 2. |
+| Release unused render targets | iOS killed WebContent on sweep 4. |
+| Also reuse camera targets | iOS killed WebContent while switching to High shadows, before the sweeps. |
+| Also reduce touch High from 256 to 64 MiB | All four sweeps completed. WebContent peaked at 1,655 MiB and settled at 1,471 MiB before leaving the page. |
+
+The reuse experiment also completed **12 resolution-only sweeps** with a
+1,639 MiB peak. That narrower test missed the shadow allocation. Keep the
+full sequence as a regression test, including the order of changes.
+
+The kernel recorded the 2,048 MiB limit in all three failures. On High,
+the last sample before the kill was just 1,569 MiB. Check the termination
+log even when the sampled peak looks safe.
+The shared GPU process briefly reached 775 MiB and recovered in the final
+run. That run leaves the separate GPU loss during travel unexplained.
 
 For rapid resizing, [reuse recently released camera targets](../player/web/targets.js)
 on touch Safari. This deliberately keeps some textures alive. Reuse is safe
