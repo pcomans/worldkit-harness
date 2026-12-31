@@ -246,3 +246,20 @@ test("a store that asks for patience is asked again after the wait it names, and
   await assert.rejects(patiently(async () => { throw Error("gone"); }, RateLimited, wait), /gone/);
   assert.equal(waits.length, 12);
 });
+
+test("a timed-out verification read retries without accepting a partial body", async () => {
+  const { publicRead } = await import("../tools/lib/world-host.mjs");
+  let calls = 0;
+  const timeout = new DOMException("slow", "TimeoutError");
+  const result = await publicRead(async () => {
+    if (++calls < 3) throw timeout;
+    return Buffer.from("whole");
+  }, async () => {});
+  assert.equal(result.toString(), "whole");
+  assert.equal(calls, 3);
+  calls = 0;
+  await assert.rejects(publicRead(async () => { calls++; throw timeout; }, async () => {}), { name: "TimeoutError" });
+  assert.equal(calls, 4);
+  await assert.rejects(publicRead(async () => { calls++; throw Error("digest mismatch"); }), /digest mismatch/);
+  assert.equal(calls, 5);
+});

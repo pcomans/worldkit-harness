@@ -247,13 +247,25 @@ export async function patiently(request, RateLimited, wait=ms=>new Promise(resol
   }
 }
 
+// Retry only idempotent reads. A machine waking from sleep can time out
+// either while fetching headers or partway through the response body.
+export async function publicRead(read, wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))) {
+  for (let attempt=0;;attempt++) {
+    try { return await read(); }
+    catch (error) {
+      if (error.name!=="TimeoutError" || attempt>=3) throw error;
+      await wait(500*2**attempt);
+    }
+  }
+}
+
 export async function blobStore(prefix,receipts) {
   const {head,put,BlobNotFoundError,BlobServiceRateLimited} = await import("@vercel/blob");
   mkdirSync(receipts,{recursive:true});
   return {
     async read(path,id) {
       let meta;
-      try { meta = await patiently(()=>head(prefix+path),BlobServiceRateLimited); }
+      try { meta = await publicRead(()=>patiently(()=>head(prefix+path),BlobServiceRateLimited)); }
       catch (error) {
         if (error instanceof BlobNotFoundError) return null;
         throw error;
@@ -266,13 +278,16 @@ export async function blobStore(prefix,receipts) {
       for (let attempt=0;attempt<4;attempt++) {
         const url = new URL(meta.url);
         if (path===channel || attempt) url.searchParams.set("verify",crypto.randomUUID());
-        const res = await fetch(url,{headers:{"accept-encoding":"identity"},redirect:"error",signal:AbortSignal.timeout(60000)});
-        if (res.ok && res.headers.get("etag")===meta.etag) {
-          const bytes = Buffer.from(await res.arrayBuffer());
+        const bytes = await publicRead(async () => {
+          const res = await fetch(url,{headers:{"accept-encoding":"identity"},redirect:"error",signal:AbortSignal.timeout(60000)});
+          if (res.ok && res.headers.get("etag")===meta.etag) return Buffer.from(await res.arrayBuffer());
+          await res.body?.cancel();
+          return null;
+        });
+        if (bytes) {
           if (receipt && digest(bytes)===id) writeFileSync(receipt,id);
           return {bytes,etag:meta.etag};
         }
-        await res.body?.cancel();
         await new Promise(resolve=>setTimeout(resolve,500*2**attempt));
       }
       throw Error("Public verification failed for "+path);
