@@ -327,7 +327,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
                 Drawn {
                     surface,
                     bounds: [bounds.min().into(), bounds.max().into()],
-                    mesh: Packed::of(part.mesh(tile)),
+                    mesh: Packed::for_drawing(part.mesh(tile)),
                 }
             })
             .collect();
@@ -409,14 +409,24 @@ fn inferred(parts: &mut HashMap<Surface, Part>, ground: &[Triangle]) {
         if out.is_empty() {
             continue;
         }
+        // Vertices can belong to more than one destination. Reuse each
+        // source index only within the same part and finish.
+        let mut mapping = vec![[u32::MAX; 2]; part.positions.len()];
         for corners in out {
             let at = corners.map(|i| part.positions[i as usize]);
             let middle = (at[0] + at[1] + at[2]) / 3.0;
             let level = corners.iter().all(|i| part.normals[*i as usize].y > 0.8);
             let walk = level && ground.at(middle.xz()).is_some_and(|g| (middle.y - g.0).abs() < WALK_M);
-            let to = &mut taken[usize::from(!walk)];
+            let destination = usize::from(!walk);
+            let to = &mut taken[destination];
             for i in corners.map(|i| i as usize) {
-                to.indices.push(to.positions.len() as u32);
+                let slot = &mut mapping[i][destination];
+                if *slot != u32::MAX {
+                    to.indices.push(*slot);
+                    continue;
+                }
+                *slot = to.positions.len() as u32;
+                to.indices.push(*slot);
                 to.positions.push(part.positions[i]);
                 to.normals.push(part.normals[i]);
                 to.uvs.push(part.uvs[i]);
@@ -644,7 +654,7 @@ fn placed(points: &[[i16; 4]], [min, max]: [Vec3; 2]) -> Vec<Vec3> {
 
 /// The numbers of a mesh that `pack` made, on their way from a worker.
 #[derive(Default, Serialize, Deserialize)]
-struct Packed {
+pub(crate) struct Packed {
     /// What the positions and the texture coordinates are fractions of.
     corners: [Vec3; 2],
     uv_range: [Vec2; 2],
@@ -666,15 +676,69 @@ struct Packed {
 }
 
 impl Packed {
+    // Compact only after quantization, retaining the two end anchors and
+    // the original bounds, UV ranges, index order and per-corner attributes.
+    fn retain_used(&mut self) {
+        let n = self.positions.len();
+        let mut map = vec![u32::MAX; n];
+        map[n - 2..].fill(0);
+        for &i in &self.near {
+            map[i as usize] = 0;
+        }
+        for &i in &self.far {
+            map[i as usize] = 0;
+        }
+        let mut end = 0usize;
+        for (i, key) in map.iter_mut().enumerate() {
+            if *key != 0 {
+                continue;
+            }
+            *key = end as u32;
+            if i != end {
+                self.positions[end] = self.positions[i];
+                self.normals[end] = self.normals[i];
+                self.uvs[end] = self.uvs[i];
+                self.tangents[end] = self.tangents[i];
+                self.colours[end] = self.colours[i];
+            }
+            end += 1;
+        }
+        if end == n {
+            return;
+        }
+        self.positions.truncate(end);
+        self.normals.truncate(end);
+        self.uvs.truncate(end);
+        self.tangents.truncate(end);
+        self.colours.truncate(end);
+        for i in &mut self.near {
+            *i = map[*i as usize] as u16;
+        }
+        for i in &mut self.far {
+            *i = map[*i as usize];
+        }
+        if !self.far.is_empty() && end <= 65535 {
+            self.near = self.far.drain(..).map(|i| i as u16).collect();
+        }
+    }
+
     /// Where the corners of its triangles are, without the two that only tell the box.
     #[cfg(not(target_arch = "wasm32"))]
     fn points(&self) -> Vec<Vec3> {
         placed(&self.positions[..self.positions.len() - 2], self.corners)
     }
 
-    fn of(mut mesh: Mesh) -> Self {
+    pub(crate) fn of(mut mesh: Mesh) -> Self {
         use VertexAttributeValues::*;
-        let (corners, uvs) = (mesh.final_aabb.unwrap(), mesh.final_uv_ranges[0].unwrap());
+        let corners = mesh.final_aabb.unwrap();
+        let uvs = if mesh.contains_attribute(Mesh::ATTRIBUTE_UV_0) {
+            mesh.final_uv_ranges[0].expect("packed UVs must have bounds")
+        } else {
+            Aabb2d {
+                min: Vec2::ZERO,
+                max: Vec2::ZERO,
+            }
+        };
         let mut packed = Self {
             corners: [corners.min.into(), corners.max.into()],
             uv_range: [uvs.min, uvs.max],
@@ -703,30 +767,44 @@ impl Packed {
         }
         packed
     }
+    fn for_drawing(mesh: Mesh) -> Self {
+        let mut packed = Self::of(mesh);
+        if !packed.colours.is_empty() {
+            packed.retain_used();
+        }
+        packed
+    }
 
-    fn mesh(self) -> Mesh {
+    pub(crate) fn mesh(self) -> Mesh {
         use VertexAttributeValues::*;
         // Bevy marks a mesh as packed only where it packs one, so one without a triangle is.
-        let mut mesh = Part {
-            uvs: vec![Vec2::ZERO],
-            positions: vec![Vec3::ZERO],
-            normals: vec![Vec3::Y],
-            tangents: vec![Vec4::X],
-            ..default()
+        let mut seed = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![Vec3::ZERO, Vec3::ONE])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![Vec3::Y; 2])
+            .with_inserted_indices(Indices::U16(vec![]));
+        if !self.uvs.is_empty() {
+            seed.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![Vec2::ZERO, Vec2::ONE]);
         }
-        .mesh(self.corners);
+        if !self.tangents.is_empty() {
+            seed.insert_attribute(Mesh::ATTRIBUTE_TANGENT, vec![Vec4::X; 2]);
+        }
+        let mut mesh = pack(seed);
         let [min, max] = self.corners.map(Vec3A::from);
         mesh.final_aabb = Some(Aabb3d { min, max });
         let [min, max] = self.uv_range;
-        mesh.final_uv_ranges[0] = Some(Aabb2d { min, max });
+        mesh.final_uv_ranges[0] = (!self.uvs.is_empty()).then_some(Aabb2d { min, max });
         let mut put = |attribute, values: VertexAttributeValues| {
             let format = (&values).into();
             mesh.insert_attribute(MeshVertexAttribute { format, ..attribute }, values);
         };
         put(Mesh::ATTRIBUTE_POSITION, Snorm16x4(self.positions));
         put(Mesh::ATTRIBUTE_NORMAL, Snorm16x2(self.normals));
-        put(Mesh::ATTRIBUTE_UV_0, Unorm16x2(self.uvs));
-        put(Mesh::ATTRIBUTE_TANGENT, Snorm16x2(self.tangents));
+        if !self.uvs.is_empty() {
+            put(Mesh::ATTRIBUTE_UV_0, Unorm16x2(self.uvs));
+        }
+        if !self.tangents.is_empty() {
+            put(Mesh::ATTRIBUTE_TANGENT, Snorm16x2(self.tangents));
+        }
         if !self.colours.is_empty() {
             put(Mesh::ATTRIBUTE_COLOR, Unorm16x4(self.colours));
         }
@@ -1292,6 +1370,55 @@ mod tests {
         let mut surface = named("road_vehicle");
         mark(&mut surface);
         assert_eq!(surface, named("road_vehicle"));
+    }
+
+    #[test]
+    fn inferred_triangles_share_their_source_corners() {
+        let piece = Part {
+            positions: vec![Vec3::ZERO, Vec3::Z, Vec3::X, Vec3::X + Vec3::Z],
+            normals: vec![Vec3::Y; 4],
+            uvs: vec![Vec2::ZERO, Vec2::Y, Vec2::X, Vec2::ONE],
+            tangents: vec![Vec4::X; 4],
+            colours: vec![[1., 0.21586, 0., 1.]; 4],
+            indices: vec![0, 1, 2, 2, 1, 3],
+        };
+        let mut parts = HashMap::default();
+        parts.insert(
+            Surface {
+                name: "piece".into(),
+                values: [0; 5],
+            },
+            piece,
+        );
+        inferred(&mut parts, &[]);
+        let (surface, concrete) = parts.into_iter().next().unwrap();
+        assert_eq!(surface.name, INFERRED_CONCRETE);
+        assert_eq!(concrete.indices, [0, 1, 2, 2, 1, 3]);
+        assert_eq!(concrete.positions.len(), 4);
+        assert_eq!(concrete.uvs, [Vec2::ZERO, Vec2::Y, Vec2::X, Vec2::ONE]);
+    }
+
+    #[test]
+    fn a_coloured_part_keeps_only_used_vertices_and_both_tile_anchors() {
+        let part = Part {
+            positions: vec![Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z, Vec3::ONE],
+            normals: vec![Vec3::Y; 5],
+            uvs: vec![Vec2::ZERO, Vec2::X, Vec2::splat(42.), Vec2::Y, Vec2::ONE],
+            tangents: vec![Vec4::X; 5],
+            colours: (0..5).map(|i| [i as f32 / 4., 0., 0., 1.]).collect(),
+            indices: vec![4, 1, 3],
+        };
+        let mesh = part.mesh([Vec3::splat(-2.), Vec3::splat(2.)]);
+        let original = unpacked(&mesh);
+        let packed = Packed::for_drawing(mesh);
+        assert_eq!(packed.positions.len(), 5);
+        assert_eq!(packed.near, [2, 0, 1]);
+        assert_eq!(packed.uv_range, [Vec2::ZERO, Vec2::splat(42.)]);
+        assert_eq!(packed.colours[2][0], u16::MAX);
+        assert_eq!(
+            unpacked(&packed.mesh()),
+            [original[1], original[3], original[4], original[5], original[6]]
+        );
     }
 
     #[test]

@@ -19,6 +19,14 @@ static SHOWN: Mutex<(bool, Vec<Waker>)> = Mutex::new((false, Vec::new()));
 static SPENT: Mutex<(Duration, Vec<Waker>)> = Mutex::new((Duration::ZERO, Vec::new()));
 
 pub fn plugin(app: &mut App) {
+    if !crate::touch::fingers() {
+        app.world()
+            .resource::<bevy::gltf::extensions::GltfExtensionHandlers>()
+            .0
+            .try_write()
+            .expect("register model pacing before loading")
+            .push(Box::new(Slice::default()));
+    }
     app.add_systems(
         Last,
         |streaming: Res<Streaming>, opening: Res<crate::opening::Opening>, mut told: Local<bool>| {
@@ -81,5 +89,59 @@ pub struct Work(Instant);
 impl Drop for Work {
     fn drop(&mut self) {
         SPENT.lock().unwrap().0 += self.0.elapsed();
+    }
+}
+
+// Break up the largest kit loads at primitive boundaries. The reader and
+// other jobs already use this budget. Never hold a permit while idle.
+#[derive(Default)]
+struct Slice {
+    large: bool,
+    work: Option<Work>,
+}
+
+impl bevy::gltf::extensions::GltfExtensionHandler for Slice {
+    fn dyn_clone(&self) -> Box<dyn bevy::gltf::extensions::ErasedGltfExtensionHandler> {
+        Box::new(Self::default())
+    }
+
+    fn on_root(
+        &mut self,
+        _: &mut bevy::asset::LoadContext<'_>,
+        gltf: &bevy::gltf::gltf::Gltf,
+        _: &bevy::gltf::GltfLoaderSettings,
+    ) {
+        self.large = gltf.materials().len() > 256 && is_shown();
+    }
+
+    fn on_material(
+        &mut self,
+        _: &mut bevy::asset::LoadContext<'_>,
+        _: &bevy::gltf::gltf::Material<'_>,
+        _: Handle<bevy::gltf::GltfMaterial>,
+        _: &bevy::gltf::GltfMaterial,
+        _: &str,
+    ) {
+        if self.large && self.work.is_none() {
+            self.work = Some(Work(Instant::now()));
+        }
+    }
+
+    async fn on_gltf_primitive(
+        &mut self,
+        _: &mut bevy::asset::LoadContext<'_>,
+        _: &bevy::gltf::gltf::Gltf,
+        _: &bevy::gltf::gltf::Mesh<'_>,
+        primitive: &bevy::gltf::gltf::Primitive<'_>,
+        _: &[Vec<u8>],
+        _: &bevy::platform::collections::HashMap<Box<str>, bevy::mesh::MeshVertexAttribute>,
+        _: bool,
+        _: bool,
+        _: &mut Option<Mesh>,
+    ) {
+        if self.large && primitive.index().is_multiple_of(64) {
+            drop(self.work.take());
+            self.work = Some(turn().await);
+        }
     }
 }

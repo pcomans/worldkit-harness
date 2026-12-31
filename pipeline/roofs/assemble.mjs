@@ -4,7 +4,7 @@ import { tileLinesMm, srgbToLinear } from "../lib/tiles3d-write.mjs";
 import { tileAt, contentUri } from "../lib/quad-grid.mjs";
 import { scan } from "./scan.mjs";
 import { headingUnits } from "../lib/street-objects.mjs";
-import { LANDMARK, validateVariant } from "../lib/structure-models.mjs";
+import { isFacade, LANDMARK, validateVariant } from "../lib/structure-models.mjs";
 import { readTile, parseGlb } from "../lib/glb-read.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -36,6 +36,10 @@ export function detachRoofs(library) {
 }
 
 function registerRoofs(library, assets = defaults) {
+  // Match the facade's mesh transitions, but keep the kit's shorter visibility limit.
+  const facade = read(path.join(assets, "models/structures/library.json")).variants.find(isFacade);
+  assert(facade, "missing facade kit for roof detail levels");
+  validateVariant({ ...facade, colliders: facade.collision });
   let kind = library.kinds.find((k) => k.index === LANDMARK.index);
   if (!kind) {
     kind = { ...LANDMARK, variants: [], draw_m: 0 };
@@ -43,7 +47,11 @@ function registerRoofs(library, assets = defaults) {
   }
   const ls = kind.variants,
     ids = {};
-  for (const [k, v] of Object.entries(kit)) {
+  for (const [k, model] of Object.entries(kit)) {
+    const lods = model.lods.map((level, i) =>
+      i === model.lods.length - 1 ? level : { ...level, until_m: facade.lods[i].until_m },
+    );
+    const v = { ...model, lods };
     validateVariant(v);
     assert(!ls.some((m) => m.name === v.name), "kit already installed");
     for (const l of v.lods) {

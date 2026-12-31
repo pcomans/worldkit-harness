@@ -147,11 +147,13 @@ fn look(
     opening: Res<Opening>,
     streaming: Res<Streaming>,
     viewer: Res<Viewer>,
+    clusters: Query<(&crate::clusters::TileModels, &InheritedVisibility)>,
     buildings: Query<(&Instance, &GlobalTransform, &InheritedVisibility)>,
     time: Res<Time<Real>>,
 ) {
     let arriving = opening.over
         && (streaming.arriving()
+            || clusters.iter().any(|(c, v)| c.late && v.get())
             || buildings
                 .iter()
                 .any(|(building, at, seen)| building.arriving(at, viewer.position) && seen.get()));

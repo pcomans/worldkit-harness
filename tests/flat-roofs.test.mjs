@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
 import { tileAt } from "../pipeline/lib/quad-grid.mjs";
 import { tileGlb, tileLinesMm } from "../pipeline/lib/tiles3d-write.mjs";
@@ -45,5 +46,11 @@ test("a finished world gets shared fixtures and a finish without changing the so
   assert.deepEqual(bin.subarray(0, source.length), source);
   assert(json.materials.some((m) => m.name.startsWith("swatch_roof_flat")));
   assert(json.asset.extras.objects.length);
+  const catalogue = JSON.parse(readFileSync(new URL("../assets/models/structures/library.json", import.meta.url)));
+  const facade = catalogue.variants.find((v) => v.config.family === "facade");
+  const switches = facade.lods.slice(0, -1).map((l) => l.until_m);
+  for (const fixture of library.kinds[0].variants) {
+    assert.deepEqual(fixture.lods.map((l) => l.until_m), [...switches, 1500], fixture.name);
+  }
   for (const o of json.asset.extras.objects) assert.match(library.kinds[0].variants[o.variant].name, /^flatkit-/);
 });

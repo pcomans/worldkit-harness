@@ -31,6 +31,7 @@ mod shot;
 mod stream;
 mod street;
 mod structures;
+mod clusters;
 mod texture;
 mod threads;
 mod tile;
@@ -187,7 +188,7 @@ fn main() -> AppExit {
     .add_systems(Startup, open)
     .add_systems(
         Update,
-        (opened, props::arrive, structures::select.after(stream::StreamSet)),
+        (opened, props::arrive, (structures::select, clusters::select).chain().after(stream::StreamSet)),
     )
     .add_systems(
         PostUpdate,

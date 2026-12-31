@@ -24,14 +24,16 @@ impl Wall {
 
 // Bound the work independently of the horizon. An omitted wall can
 // only reduce the savings. Each bit is a candidate in a horizontal sector.
-const LIMIT: usize = u64::BITS as usize;
+const WORDS: usize = 2;
+const BITS: usize = u64::BITS as usize;
+const LIMIT: usize = WORDS * BITS;
 
 pub(crate) struct Walls {
     eye: Vec3,
     forward: Vec3,
     near: f32,
     list: Vec<Wall>,
-    sectors: [u64; LIMIT],
+    sectors: [[u64; WORDS]; LIMIT],
 }
 
 impl Walls {
@@ -41,7 +43,7 @@ impl Walls {
             forward: *camera.forward(),
             near,
             list: Vec::new(),
-            sectors: [0; LIMIT],
+            sectors: [[0; WORDS]; LIMIT],
         }
     }
 
@@ -129,9 +131,12 @@ impl Walls {
                 .select_nth_unstable_by(LIMIT, |a, b| b.area.total_cmp(&a.area));
             self.list.truncate(LIMIT);
         }
+        // Try walls with the largest apparent area first. Each set bit
+        // still requires the exact five-plane containment test.
+        self.list.sort_unstable_by(|a, b| b.area.total_cmp(&a.area));
         for (i, wall) in self.list.iter().enumerate() {
             for m in &mut self.sectors[wall.span[0]..=wall.span[1]] {
-                *m |= 1u64 << i;
+                m[i / BITS] |= 1u64 << (i % BITS);
             }
         }
         !self.list.is_empty()
@@ -140,18 +145,46 @@ impl Walls {
     pub fn hidden(&self, bounds: &Aabb, at: &GlobalTransform) -> bool {
         let frame = at.affine();
         let center = Vec3::from(frame.transform_point3a(bounds.center)) - self.eye;
-        let mut mask = self.sectors[self.sector(center)];
-        if mask == 0 {
+        let masks = self.sectors[self.sector(center)];
+        if masks == [0; WORDS] {
             return false;
         }
         let half = Vec3::from(frame.matrix3.abs() * bounds.half_extents) + 0.075;
-        while mask != 0 {
-            let wall = &self.list[mask.trailing_zeros() as usize];
-            if wall.covers(center, half) {
-                return true;
+        for (word, mut mask) in masks.into_iter().enumerate() {
+            while mask != 0 {
+                let wall = &self.list[word * BITS + mask.trailing_zeros() as usize];
+                if wall.covers(center, half) {
+                    return true;
+                }
+                mask &= mask - 1;
             }
-            mask &= mask - 1;
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_smaller_wall_after_the_first_sixty_four_still_culls() {
+        let mut walls = Walls::new(&GlobalTransform::IDENTITY, 0.1);
+        let bounds = Aabb::from_min_max(Vec3::splat(-0.2), Vec3::splat(0.2));
+        let target = GlobalTransform::from_xyz(0., 0., -30.);
+        let sector = walls.sector(target.translation());
+        // The larger walls lie beyond the target. Only the last one can cover it.
+        for i in 0..65 {
+            walls.list.push(Wall {
+                normal: Vec3::NEG_Z,
+                distance: if i == 64 { 20. } else { 40. },
+                sides: [Vec3::X, Vec3::Y, Vec3::NEG_X, Vec3::NEG_Y].map(|n| (n - Vec3::Z).normalize()),
+                span: [sector; 2],
+                area: if i == 64 { 0.1 } else { 0.2 },
+            });
+        }
+        assert!(walls.index());
+        assert!(walls.hidden(&bounds, &target));
+        assert!(!walls.hidden(&bounds, &GlobalTransform::from_xyz(0., 0., -20.)));
     }
 }

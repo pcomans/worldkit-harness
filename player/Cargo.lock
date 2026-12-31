@@ -635,7 +635,7 @@ dependencies = [
 [[package]]
 name = "bevy_asset"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=6c3f3bf77e76b380dc8d9632d1f360617e1debb2#6c3f3bf77e76b380dc8d9632d1f360617e1debb2"
+source = "git+https://github.com/pcomans/bevy?rev=e5fbed3b5a3854076859069888bb0efe5da1938d#e5fbed3b5a3854076859069888bb0efe5da1938d"
 dependencies = [
  "async-broadcast",
  "async-channel",
@@ -707,8 +707,7 @@ dependencies = [
 [[package]]
 name = "bevy_camera"
 version = "0.20.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf4437e702d23468c52a80b5dab68409b41aad7e4973c09e15b2388530704704"
+source = "git+https://github.com/pcomans/bevy?rev=e5fbed3b5a3854076859069888bb0efe5da1938d#e5fbed3b5a3854076859069888bb0efe5da1938d"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1250,7 +1249,7 @@ dependencies = [
 [[package]]
 name = "bevy_light"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=6c3f3bf77e76b380dc8d9632d1f360617e1debb2#6c3f3bf77e76b380dc8d9632d1f360617e1debb2"
+source = "git+https://github.com/pcomans/bevy?rev=e5fbed3b5a3854076859069888bb0efe5da1938d#e5fbed3b5a3854076859069888bb0efe5da1938d"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1358,7 +1357,7 @@ dependencies = [
 [[package]]
 name = "bevy_mesh"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=6c3f3bf77e76b380dc8d9632d1f360617e1debb2#6c3f3bf77e76b380dc8d9632d1f360617e1debb2"
+source = "git+https://github.com/pcomans/bevy?rev=e5fbed3b5a3854076859069888bb0efe5da1938d#e5fbed3b5a3854076859069888bb0efe5da1938d"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1393,7 +1392,7 @@ checksum = "bff34eb29ff4b8a8688bc7299f14fb6b597461ca80fec03ed7d22939ab33e48f"
 [[package]]
 name = "bevy_pbr"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=6c3f3bf77e76b380dc8d9632d1f360617e1debb2#6c3f3bf77e76b380dc8d9632d1f360617e1debb2"
+source = "git+https://github.com/pcomans/bevy?rev=e5fbed3b5a3854076859069888bb0efe5da1938d#e5fbed3b5a3854076859069888bb0efe5da1938d"
 dependencies = [
  "arrayvec",
  "bevy_app",
@@ -1574,7 +1573,7 @@ dependencies = [
 [[package]]
 name = "bevy_render"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=6c3f3bf77e76b380dc8d9632d1f360617e1debb2#6c3f3bf77e76b380dc8d9632d1f360617e1debb2"
+source = "git+https://github.com/pcomans/bevy?rev=e5fbed3b5a3854076859069888bb0efe5da1938d#e5fbed3b5a3854076859069888bb0efe5da1938d"
 dependencies = [
  "async-channel",
  "bevy_app",
@@ -7479,6 +7478,7 @@ dependencies = [
  "bevy_3d_tiles_prepare",
  "bevy_rapier3d",
  "bytemuck",
+ "half",
  "icu_normalizer",
  "image",
  "js-sys",

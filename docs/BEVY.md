@@ -1,19 +1,23 @@
 # Bevy: what we build on, and our fork
 
-The [player](../player/README.md) is built on a Bevy release, with five of its
+The [player](../player/README.md) is built on a Bevy release, with six of its
 crates taken from our fork. This page says how that fits together, what has
-to stay true, and what we have already found out. Checked on 2026-12-30 with
+to stay true, and what we have already found out. Checked on 2026-12-31 with
 Bevy 0.20.1.
 
 ## How it fits together
 
 [`player/Cargo.toml`](../player/Cargo.toml) takes Bevy from crates.io. Its
 `[patch.crates-io]` section replaces `bevy_pbr`, `bevy_asset`, `bevy_render`,
-`bevy_mesh` and `bevy_light` with those of [pcomans/bevy](https://github.com/pcomans/bevy), at an exact commit. The
+`bevy_mesh`, `bevy_camera` and `bevy_light` with those of [pcomans/bevy](https://github.com/pcomans/bevy), at an exact commit. The
 comment above each patch says what it is for.
 
 | Crate | Fix | Whose | Until |
 |---|---|---|---|
+| `bevy_camera` | Visibility masks use entity slots and check generations. Native range tests run in parallel. | ours | Bevy supports equivalent range checks |
+| `bevy_mesh` | Desktop web groups pass interleaved vertices directly to the renderer through `Mesh::packed_pbr_stream` | ours | replace the constructor in [clusters.rs](../player/src/clusters.rs) and verify the vertex layout, bounds and partial writes |
+| `bevy_render` | Look up indexed mesh ranges together and share resource references during a render pass | ours | review with the matching PBR draw commands |
+| `bevy_pbr` | Reuse queued mesh IDs, avoid redundant built-in shader variants and skip unused material bindings in eligible opaque shadow passes | ours | recheck shader inputs and alpha-tested shadows on upgrade |
 | `bevy_pbr` | The buffers of the lights are reused, not made anew for every frame | Bevy's, [bevyengine/bevy#25869](https://github.com/bevyengine/bevy/pull/25869), merged after 0.20 was split off | a release has it |
 | `bevy_pbr` | Surfaces near the end of the built world fade into the horizon, in the pass that draws the sky (`AtmosphereEdge`). [`haze.rs`](../player/src/haze.rs) says where the world ends | ours; Bevy's `main` does not have it | Bevy has a way to do this from outside |
 | `bevy_render` | No 4 MB of books for every block of meshes | ours; Bevy's `main` does not have it | Bevy changes that code itself |
@@ -43,10 +47,10 @@ The fork has:
 - **`main`**: Bevy's `main`, exactly. Nothing of ours is on it, so it can
   always be fast-forwarded.
 - **A branch for each Bevy release we use**, starting at the release's tag,
-  with our commits on top. For 0.20.1 the player's pin is the tip of `fix/earth-haze`. GitHub shows
+  with our commits on top. For 0.20.1 the player's pin is the tip of `perf/worldkit-web-013f`. GitHub shows
   it hundreds of commits behind `main`. That is normal: Bevy releases from a
   side branch while `main` moves on. Our whole difference is what it has
-  [on top of the tag](https://github.com/bevyengine/bevy/compare/v0.20.1...pcomans:fix/earth-haze).
+  [on top of the tag](https://github.com/bevyengine/bevy/compare/v0.20.1...pcomans:perf/worldkit-web-013f).
   (`0.20.1-reuse-cluster-buffers` is an earlier pin, contained in it.)
 
 We follow releases, not Bevy's `main`: `bevy_rapier3d` is made for a
@@ -77,7 +81,7 @@ The browser version changes only when someone
 - **A crate we replace takes the other Bevy crates from crates.io**, not by
   `path` as Bevy's repository does. With paths, the player gets a second
   `bevy_ecs`, whose types do not match the first. This is what the changes to
-  the two `Cargo.toml` files in the fork are for.
+  the patched `Cargo.toml` files in the fork are for.
 - **The fork's version is the one Bevy asks for.** Otherwise Cargo uses the
   crate from crates.io and only warns: `patch … was not used in the crate
   graph`. The player still builds, without our fixes. In `player/`,
@@ -122,6 +126,6 @@ lacks. These are tied to the version of Bevy:
   [bevyengine/bevy#26780](https://github.com/bevyengine/bevy/pull/26780) is in
   the release.
 
-The fixes in both forks are about memory in the browser, and no test here
-notices when one is missing. [SAFARI.md](SAFARI.md) has the figures to
+Both forks also carry browser memory fixes. Passing the player tests alone
+cannot establish browser memory use. [SAFARI.md](SAFARI.md) has the figures to
 compare with and how they were measured.

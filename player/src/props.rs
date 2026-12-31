@@ -144,7 +144,7 @@ struct Model {
 
 enum Source {
     Solid(Model),
-    Structure(Vec<(f32, String)>, [Vec3; 2], Vec<Shape>, bool),
+    Structure(Vec<(f32, String)>, [Vec3; 2], Vec<Shape>, bool, bool),
     /// A tree file, fetched when the first one is placed.
     Tree {
         file: Option<String>,
@@ -243,8 +243,8 @@ pub fn arrive(
                 if let Some(Shape::Cylinder { radius_m, .. }) = collision {
                     meshes.insert(&*stem, pack(far_trunk(*profile, &crown, *radius_m)?))?;
                 }
-                for (handle, (one_in, _)) in crowns[1..].iter().zip(THINNED) {
-                    meshes.insert(handle, pack(thinned(&crown, one_in)?))?;
+                for (handle, level) in crowns[1..].iter().zip(thinned(&crown)?) {
+                    meshes.insert(handle, pack(level))?;
                 }
                 meshes.insert(&*bark, pack(trunk))?;
                 meshes.insert(&crowns[0], pack(crown))?;
@@ -394,12 +394,18 @@ fn far_trunk(profile: bevy::mesh::CylinderMeshBuilder, crown: &Mesh, radius: f32
 }
 
 /// Keeps one leaf in so many, each enlarged to cover for those left out.
-fn thinned(mesh: &Mesh, one_in: usize) -> Result<Mesh> {
-    let mut mesh = mesh.clone();
+fn thinned(mesh: &Mesh) -> Result<[Mesh; THINNED.len()]> {
     let indices: Vec<usize> = mesh.indices().ok_or("a crown has no triangles")?.iter().collect();
-    let Some(VertexAttributeValues::Float32x3(points)) = mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) else {
+    let Some(VertexAttributeValues::Float32x3(points)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else {
         return Err("a crown has no positions".into());
     };
+    let (triangles, tail) = indices.as_chunks::<3>();
+    if !tail.is_empty() {
+        return Err("a crown has an incomplete triangle".into());
+    }
+    if indices.iter().any(|&i| i >= points.len()) {
+        return Err("a crown triangle points outside its vertices".into());
+    }
     // A leaf is whatever its triangles join together.
     let mut leaf: Vec<usize> = (0..points.len()).collect();
     fn root(leaf: &mut [usize], mut i: usize) -> usize {
@@ -409,51 +415,82 @@ fn thinned(mesh: &Mesh, one_in: usize) -> Result<Mesh> {
         }
         i
     }
-    for t in indices.as_chunks::<3>().0 {
+    for t in triangles {
         for other in [t[1], t[2]] {
             let (a, b) = (root(&mut leaf, t[0]), root(&mut leaf, other));
             leaf[a.max(b)] = a.min(b);
         }
     }
-    let mut leaves: HashMap<usize, (usize, Vec3, f32)> = default();
-    for i in 0..points.len() {
-        let next = leaves.len();
-        let entry = leaves.entry(root(&mut leaf, i)).or_insert((next, Vec3::ZERO, 0.0));
-        entry.1 += Vec3::from(points[i]);
-        entry.2 += 1.0;
+    // Each root is the lowest source index in its leaf. Resolve all paths
+    // before reusing this table for dense leaf numbers in source order.
+    for i in 0..leaf.len() {
+        leaf[i] = root(&mut leaf, i);
+    }
+    let mut leaves = Vec::new();
+    for (i, &point) in points.iter().enumerate() {
+        let id = if leaf[i] == i {
+            leaves.push((Vec3::ZERO, 0.0f32));
+            leaves.len() - 1
+        } else {
+            leaf[leaf[i]]
+        };
+        leaf[i] = id;
+        leaves[id].0 += Vec3::from(point);
+        leaves[id].1 += 1.0;
     }
     // Fewer pieces are no crown of leaves, or cost little as they are.
     if leaves.len() < 1000 {
-        return Ok(mesh);
+        return Ok(THINNED.map(|_| mesh.clone()));
     }
-    // No leaf grows past two fifths of the crown.
-    let mean = |v: &mut dyn Iterator<Item = f32>| v.sum::<f32>() / points.len() as f32;
-    let middle = points.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / points.len() as f32;
-    let crown = mean(&mut points.iter().map(|p| middle.distance(Vec3::from(*p))));
-    let size = mean(&mut (0..points.len()).map(|i| {
-        let (_, sum, n) = leaves[&root(&mut leaf, i)];
-        (sum / n).distance(Vec3::from(points[i]))
-    }));
-    let one_in = one_in.min((crown * 0.4 / size).powi(2) as usize).max(1);
-    let grow = (one_in as f32).sqrt();
-    for i in 0..points.len() {
-        let (_, sum, n) = leaves[&root(&mut leaf, i)];
-        let centre = sum / n;
-        points[i] = (centre + (Vec3::from(points[i]) - centre) * grow).into();
+    // Both distances use the same centres and the same limit on growth.
+    for (centre, n) in &mut leaves {
+        *centre /= *n;
     }
-    let kept = indices
-        .as_chunks::<3>()
-        .0
+    let n = points.len() as f32;
+    let middle = points.iter().map(|p| Vec3::from(*p)).sum::<Vec3>() / n;
+    let crown = points.iter().map(|p| middle.distance(Vec3::from(*p))).sum::<f32>() / n;
+    let size = points
         .iter()
-        .filter(|t| leaves[&root(&mut leaf, t[0])].0 % one_in == 0)
-        .flatten()
-        .map(|i| *i as u32)
-        .collect();
-    mesh.insert_indices(Indices::U32(kept));
-    // Leaves the points of the leaves left out behind: they would take the graphics card's memory unseen.
-    mesh.duplicate_vertices();
-    mesh.merge_duplicate_vertices()?;
-    Ok(mesh)
+        .zip(&leaf)
+        .map(|(&p, &id)| leaves[id].0.distance(Vec3::from(p)))
+        .sum::<f32>()
+        / n;
+    let limit = ((crown * 0.4 / size).powi(2) as usize).max(1);
+    let mut remap = vec![u32::MAX; points.len()];
+    Ok(THINNED.map(|(one_in, _)| {
+        let stride = one_in.min(limit);
+        let grow = (stride as f32).sqrt();
+        let mut kept = Vec::with_capacity(indices.len() / stride);
+        let mut source = Vec::with_capacity(points.len() / stride);
+        remap.fill(u32::MAX);
+        for t in triangles {
+            if leaf[t[0]] % stride != 0 {
+                continue;
+            }
+            for &i in t {
+                if remap[i] == u32::MAX {
+                    remap[i] = source.len() as u32;
+                    source.push(i as u32);
+                }
+                kept.push(remap[i]);
+            }
+        }
+        // Gather every attribute once per retained source vertex. Sharing an
+        // index preserves seams and avoids hashing expanded triangle corners.
+        let mut level = mesh.clone();
+        let Some(VertexAttributeValues::Float32x3(out)) = level.attribute_mut(Mesh::ATTRIBUTE_POSITION) else {
+            unreachable!("checked above")
+        };
+        for &i in &source {
+            let i = i as usize;
+            let centre = leaves[leaf[i]].0;
+            out[i] = (centre + (Vec3::from(points[i]) - centre) * grow).into();
+        }
+        level.insert_indices(Indices::U32(source));
+        level.duplicate_vertices();
+        level.insert_indices(Indices::U32(kept));
+        level
+    }))
 }
 
 // One download limit on all platforms. At 10 MiB the phone worker charges 184 of its 200 MiB.
@@ -597,6 +634,11 @@ impl Props {
                             variant.bounds_m.unwrap_or_default(),
                             variant.colliders,
                             variant.config.family == "facade",
+                            crate::clusters::enabled()
+                                && variant.bounds_m.is_some()
+                                && variant.config.family == "landmark"
+                                && variant.lods.len() == 4
+                                && variant.lods.last().is_some_and(|l| l.bytes <= 4500),
                         ),
                     );
                 }
@@ -713,6 +755,7 @@ impl Props {
     ) {
         let within = |near: f32, far: f32| within(near * farther, far * farther);
         let size = tile.id.size_m().as_vec2();
+        let mut cluster = crate::clusters::TileModels::default();
         for o in &tile.objects {
             let (key, larger) = self.shown((o.kind, o.variant, o.model), o.heading as usize);
             let scale = o.scale * larger;
@@ -750,7 +793,7 @@ impl Props {
                 e.id()
             };
             let collision = match source {
-                Source::Structure(levels, bounds, boxes, kit) => {
+                Source::Structure(levels, bounds, boxes, kit, compact) => {
                     if *kit != o.facade.is_some() {
                         error!("tile {:?} mismatched building kit", tile.id);
                         commands.trigger(crate::IncompleteScene);
@@ -759,6 +802,8 @@ impl Props {
                     let bounds = o.facade.as_ref().map_or(*bounds, crate::facade::Facade::bounds);
                     if levels.is_empty() {
                         commands.trigger(crate::IncompleteScene);
+                    } else if *compact {
+                        cluster.add(levels, bounds, place, farther);
                     } else {
                         commands.spawn((
                             crate::structures::Instance::new(levels, bounds, farther).with_facade(o.facade.clone()),
@@ -860,6 +905,9 @@ impl Props {
                     ChildOf(root),
                 ));
             }
+        }
+        if !cluster.is_empty() {
+            commands.entity(visual).insert(cluster);
         }
     }
 }
@@ -997,6 +1045,14 @@ mod tests {
     }
 
     #[test]
+    fn thinning_reports_a_partial_leaf_triangle() {
+        let crown = Mesh::new(PrimitiveTopology::TriangleList, DRAWN)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0; 3]; 4])
+            .with_inserted_indices(Indices::U16(vec![0, 1, 2, 3]));
+        assert!(thinned(&crown).is_err());
+    }
+
+    #[test]
     fn a_far_crown_has_a_quarter_of_the_leaves_and_the_same_cover() {
         let area = |m: &Mesh| {
             let Some(VertexAttributeValues::Float32x3(p)) = m.attribute(Mesh::ATTRIBUTE_POSITION) else {
@@ -1022,7 +1078,9 @@ mod tests {
         let near = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
             .with_inserted_indices(Indices::U32(indices));
-        let far = thinned(&near, 4).unwrap();
+        let [far, last] = thinned(&near).unwrap();
+        assert_eq!(area(&last).0, 250);
+        assert!((area(&last).1 - area(&near).1).abs() < 1.0);
         assert_eq!(area(&far).0, 1000);
         assert!((area(&far).1 - area(&near).1).abs() < 1.0);
         assert_eq!(far.count_vertices(), 2000, "the points of the leaves left out go too");
@@ -1075,7 +1133,7 @@ mod tests {
             .with_computed_flat_normals();
         let panels = ball.count_vertices();
         let ball = ball.with_inserted_indices(Indices::U32((0..panels as u32).collect()));
-        let far = thinned(&ball, 16).unwrap();
+        let [_, far] = thinned(&ball).unwrap();
         assert_eq!(far.indices().unwrap().len(), panels);
     }
 
@@ -1200,7 +1258,10 @@ mod tests {
         let drawn = |app: &App| -> Vec<usize> {
             let mut versions = children(app, tower);
             versions.retain(|id| app.world().get::<Transform>(*id).unwrap().scale == Vec3::ONE);
-            versions.into_iter().map(|version| children(app, version).len()).collect()
+            versions
+                .into_iter()
+                .map(|version| children(app, version).len())
+                .collect()
         };
         let until = |app: &mut App, parts, before: &[usize]| {
             for _ in 0..1000 {

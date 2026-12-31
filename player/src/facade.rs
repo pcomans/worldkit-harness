@@ -1,10 +1,30 @@
 //! A kit is shared by all buildings using a given Blender file. The map
 //! stores a footprint in local (X, depth), starting along a street wall.
 //! Depth is -Z in Bevy. Distances along each wall follow the perimeter.
+// A draw list can interleave shared handles with reserved worker slots.
+fn targets<T: PartialEq>(all: impl IntoIterator<Item = T>, assembled: Vec<T>) -> Result<Vec<T>, &'static str> {
+    let mut all = all.into_iter();
+    for expected in &assembled {
+        if !all.any(|id| id == *expected) {
+            return Err("worker mesh absent from facade draws");
+        }
+    }
+    Ok(assembled)
+}
+#[cfg(test)]
+#[test]
+fn grouped_results_only_replace_their_reserved_meshes() {
+    let all = [10, 21, 22, 12, 23];
+    assert_eq!(targets(all, vec![21, 22, 23]).unwrap(), [21, 22, 23]);
+    assert_eq!(targets(all, vec![]).unwrap(), Vec::<i32>::new());
+    assert_eq!(targets(all, all.to_vec()).unwrap(), all);
+    assert!(targets(all, vec![22, 21]).is_err());
+}
+
 mod layout;
 pub(crate) mod occlusion;
 mod paint;
-mod shell;
+pub(crate) mod shell;
 
 use bevy::{
     asset::{RenderAssetUsages, StrongHandle},
@@ -161,10 +181,34 @@ impl Portal {
 
 #[derive(Debug)]
 pub struct Prepared {
+    #[cfg(target_arch = "wasm32")]
+    targets: Vec<AssetId<Mesh>>,
+    #[cfg(target_arch = "wasm32")]
+    task: Option<bevy::tasks::Task<Result<Vec<crate::tile::Packed>, crate::release::Error>>>,
     pub draws: Vec<Draw>,
     /// Which of the draws cast a shadow, in their order.
     pub shadows: Vec<bool>,
     pub rooms: Vec<(std::ops::Range<usize>, Portal)>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Prepared {
+    pub fn assembled(&mut self, meshes: &mut Assets<Mesh>) -> Result<bool> {
+        use bevy::tasks::{block_on, poll_once};
+        let Some(task) = &mut self.task else { return Ok(true) };
+        let Some(done) = block_on(poll_once(task)) else {
+            return Ok(false);
+        };
+        let parts = done?;
+        if parts.len() != self.targets.len() {
+            return Err("wrong number of facade meshes".into());
+        }
+        for (handle, part) in self.targets.drain(..).zip(parts) {
+            meshes.insert(handle, part.mesh())?;
+        }
+        self.task = None;
+        Ok(true)
+    }
 }
 
 impl Facade {
@@ -461,6 +505,7 @@ struct Piece {
     material: Handle<StandardMaterial>,
     tintable: bool,
     queued: bool,
+    group: bool,
     /// Its sides before it is placed.
     size: Vec3,
 }
@@ -634,6 +679,13 @@ impl Kit {
             }
             kit.pieces.entry(key).or_default().push(Piece {
                 mesh: part.mesh.clone(),
+                group: crate::clusters::enabled()
+                    && level == 0
+                    && mesh.count_vertices() <= 256
+                    && matches!(
+                        materials.get(&material).ok_or("missing part finish")?.alpha_mode,
+                        AlphaMode::Opaque | AlphaMode::Mask(_)
+                    ),
                 material,
                 tintable: letter || paint == "canvas" || name == "trim",
                 queued: false,
@@ -742,6 +794,7 @@ impl Kit {
         let mut shadows = Vec::with_capacity(layout.len());
         // The layout can return to an exterior material after every room.
         // Keep one exterior batch open and finish each portal independently.
+        let mut recipe = shell::Recipe::default();
         let mut outside = shell::Joined::default();
         let mut room = shell::Joined::default();
         // One Blender piece can contribute several material draws.
@@ -783,34 +836,22 @@ impl Kit {
                 // A soffit and a cap can share a triangle. Keep both on the CPU
                 // path so queuing the soffit never consumes the cap's source.
                 let project = roof && self.level < 2 && self.cap.is_some();
-                if self.level == 1 || project {
+                if self.level == 1 || project || part.group {
                     let source = meshes
                         .get(mesh)
                         .ok_or_else(|| format!("missing mesh for {key} at level {}", self.level))?;
-                    let shape = if self.walls.contains_key(&mesh.id()) {
-                        wall_mesh(source, wall_bucket(transform.scale))?
-                    } else {
-                        source.clone()
-                    };
                     let joined = if inside { &mut room } else { &mut outside };
-                    let mut shape = shape.try_transformed_by(transform)?;
-                    let material = if project
-                        && upper_cap(&transform, top)
-                        && let Some(cap) = &self.cap
-                    {
-                        // Project after placement so neighboring pieces share building metres.
-                        let Some(VertexAttributeValues::Float32x3(pos)) = shape.attribute(Mesh::ATTRIBUTE_POSITION)
-                        else {
-                            return Err("roof needs positions".into());
-                        };
-                        let uv: Vec<[f32; 2]> = pos.iter().map(|p| [p[0], p[2]]).collect();
-                        shape.insert_attribute(Mesh::ATTRIBUTE_TANGENT, vec![[1.0f32, 0.0, 0.0, -1.0]; uv.len()]);
-                        shape.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
-                        cap
-                    } else {
-                        material
-                    };
-                    joined.add(shape, material, shadow)?;
+                    let cap = self.cap.as_ref().filter(|_| project && upper_cap(&transform, top));
+                    joined.add(
+                        &mut recipe,
+                        mesh.id(),
+                        source,
+                        transform,
+                        self.walls.contains_key(&mesh.id()),
+                        cap.is_some(),
+                        cap.unwrap_or(material),
+                        shadow,
+                    )?;
                     continue;
                 }
                 let mesh = if let Some(source) = self.walls.get(&mesh.id()) {
@@ -836,12 +877,12 @@ impl Kit {
             if let Some((span, _)) = rooms.get_mut(current)
                 && span.end == index + 1
             {
-                room.finish(&mut draws, &mut shadows, meshes);
+                room.finish(&mut recipe, &mut draws, &mut shadows, meshes);
                 *span = start..draws.len();
                 current += 1;
             }
         }
-        outside.finish(&mut draws, &mut shadows, meshes);
+        outside.finish(&mut recipe, &mut draws, &mut shadows, meshes);
         debug_assert_eq!(current, rooms.len());
         if self.level >= 2 {
             if !rooms.is_empty() || !signs.is_empty() {
@@ -851,7 +892,28 @@ impl Kit {
             draws = vec![shell];
             shadows = vec![true];
         }
-        Ok(Prepared { draws, shadows, rooms })
+        let targets = targets(draws.iter().map(|d| d.0.id()), std::mem::take(&mut recipe.handles))?;
+        #[cfg(target_arch = "wasm32")]
+        let task = if !targets.is_empty() {
+            let bytes = postcard::to_stdvec(&recipe)?;
+            let near = self.level == 0;
+            Some(bevy::tasks::AsyncComputeTaskPool::get().spawn(crate::work::submit::<shell::Assemble>(bytes, near)))
+        } else {
+            None
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        for (handle, mesh) in targets.into_iter().zip(recipe.assemble()?) {
+            meshes.insert(handle, mesh)?;
+        }
+        Ok(Prepared {
+            draws,
+            shadows,
+            rooms,
+            #[cfg(target_arch = "wasm32")]
+            task,
+            #[cfg(target_arch = "wasm32")]
+            targets,
+        })
     }
 }
 #[cfg(test)]
@@ -918,6 +980,7 @@ pub(crate) mod tests {
             .init_asset::<GltfMesh>()
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
+            .init_asset::<Image>()
             .init_resource::<crate::look::Programs>()
             .add_systems(Update, select);
         app.world_mut().spawn((Camera3d::default(), Transform::default()));
@@ -1026,6 +1089,7 @@ pub(crate) mod tests {
             material: default(),
             tintable: false,
             queued: false,
+            group: false,
             size: Vec3::ONE,
         };
         for name in f.layout(0).parts.into_iter().map(|p| p.key) {
@@ -1084,6 +1148,7 @@ pub(crate) mod tests {
                     material: paints[i % 2].clone(),
                     tintable: false,
                     queued: false,
+                    group: false,
                     size: Vec3::ONE,
                 }]
             });
@@ -1168,6 +1233,7 @@ pub(crate) mod tests {
                         material,
                         tintable: false,
                         queued: false,
+                        group: false,
                         size: Vec3::ONE,
                     });
                 }

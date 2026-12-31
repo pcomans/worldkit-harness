@@ -117,6 +117,7 @@ pub mod browser {
             Ok(pieces)
         }
         match job {
+            crate::facade::shell::Assemble::NAME => made::<crate::facade::shell::Assemble>(bytes),
             crate::tile::Unpack::<true>::NAME => made::<crate::tile::Unpack<true>>(bytes),
             crate::tile::Unpack::<false>::NAME => made::<crate::tile::Unpack<false>>(bytes),
             crate::mips::Prepare::NAME => made::<crate::mips::Prepare>(bytes),
@@ -263,9 +264,12 @@ pub mod plain {
                 if bytes.len() % size_of::<T>() != 0 {
                     return Err(E::invalid_length(bytes.len(), &self));
                 }
-                let block = bytemuck::pod_collect_to_vec::<u8, T>(bytes);
-                self.0.reserve_exact(block.len() * self.1);
-                self.0.extend(block);
+                self.0.reserve_exact((bytes.len() / size_of::<T>()) * self.1);
+                if let Ok(block) = bytemuck::try_cast_slice::<u8, T>(bytes) {
+                    self.0.extend_from_slice(block);
+                } else {
+                    self.0.extend(bytemuck::pod_collect_to_vec::<u8, T>(bytes));
+                }
                 Ok(())
             }
         }

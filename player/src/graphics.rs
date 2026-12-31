@@ -184,6 +184,7 @@ pub fn lean(app: &mut App) {
             crate::upload::finishes.after(bevy::render::erased_render_asset::AssetExtractionSystems),
         );
     }
+    crate::clusters::register(app);
     app.sub_app_mut(RenderApp).insert_resource(settings);
 }
 
