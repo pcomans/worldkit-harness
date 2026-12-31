@@ -3,6 +3,7 @@
 mod arriving;
 mod car;
 mod cliffs;
+mod day;
 mod debug;
 mod facade;
 #[cfg(not(target_arch = "wasm32"))]
@@ -173,6 +174,7 @@ fn main() -> AppExit {
         threads::plugin,
         haze::plugin,
         look::plugin,
+        day::plugin,
         stream::plugin,
         street::plugin,
         water::plugin,

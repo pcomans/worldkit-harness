@@ -1,16 +1,11 @@
-//! How the world looks: sun, sky, air, camera and the materials of its surfaces.
+//! How the world looks: the camera and the materials of its surfaces. The light is in day.rs.
 
 use bevy::{
     anti_alias::{fxaa::Fxaa, taa::TemporalAntiAliasing},
     asset::AssetId,
-    camera::visibility::RenderLayers,
-    camera::{Exposure, ShadowLodOrigin, primitives::Aabb, visibility::NoAutoAabb},
+    camera::{ShadowLodOrigin, primitives::Aabb, visibility::NoAutoAabb},
     core_pipeline::tonemapping::Tonemapping,
     ecs::system::SystemParam,
-    light::{
-        Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfigBuilder, SunDisk, atmosphere::ScatteringMedium,
-        light_consts::lux,
-    },
     material::OpaqueRendererMethod,
     pbr::{AtmosphereSettings, ContactShadows, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections},
     platform::collections::HashMap,
@@ -19,7 +14,7 @@ use bevy::{
     render::{
         Render, RenderApp,
         render_resource::PipelineCache,
-        view::{ColorGrading, ColorGradingGlobal},
+        view::{ColorGrading, ColorGradingGlobal, ColorGradingSection},
     },
 };
 use bevy_rapier3d::prelude::Collider;
@@ -37,15 +32,8 @@ use crate::{
 
 pub fn plugin(app: &mut App) {
     app.init_resource::<Palette>()
-        .insert_resource(GlobalAmbientLight {
-            // What sunlit ground and walls throw back. Lit by the sky alone, shade is far too blue.
-            color: Color::srgb(1.0, 0.9, 0.76),
-            brightness: 13_000.0,
-            ..default()
-        })
-        .add_systems(Startup, sky)
         .add_systems(PreUpdate, reflections)
-        .add_systems(Update, (keep_sky_light, fade_fixtures));
+        .add_systems(Update, fade_fixtures);
     let drawn = Programs::default();
     app.insert_resource(drawn.clone());
     app.sub_app_mut(RenderApp)
@@ -56,41 +44,13 @@ pub fn plugin(app: &mut App) {
 /// The layer of things the sun sees and the camera does not.
 pub const SHADOW_ONLY: usize = 1;
 
-/// An early afternoon in September, when the street photographs this look is matched to were taken.
-const SUN_AZIMUTH_DEG: f32 = 195.0;
-const SUN_HEIGHT_DEG: f32 = 52.0;
-
-fn sky(mut commands: Commands, mut media: ResMut<Assets<ScatteringMedium>>) {
-    commands.spawn(Atmosphere {
-        // What windows reflect below the horizon: streets, not open land.
-        ground_albedo: Vec3::new(0.10, 0.115, 0.14),
-        ..Atmosphere::earth(media.add(ScatteringMedium::earth(256, 256)))
-    });
-    let (azimuth, height) = (SUN_AZIMUTH_DEG.to_radians(), SUN_HEIGHT_DEG.to_radians());
-    let to_sun = Vec3::new(
-        azimuth.sin() * height.cos(),
-        height.sin(),
-        -azimuth.cos() * height.cos(),
-    );
-    commands.spawn((
-        DirectionalLight {
-            illuminance: lux::RAW_SUNLIGHT,
-            shadow_maps_enabled: true,
-            contact_shadows_enabled: true,
-            ..default()
-        },
-        SunDisk::EARTH,
-        RenderLayers::from_layers(&[0, SHADOW_ONLY]),
-        Transform::from_translation(to_sun).looking_at(Vec3::ZERO, Vec3::Y),
-        CascadeShadowConfigBuilder {
-            num_cascades: 3,
-            first_cascade_far_bound: 15.0,
-            maximum_distance: 300.0,
-            ..default()
-        }
-        .build(),
-    ));
-}
+const DEEPER: ColorGradingSection = ColorGradingSection {
+    saturation: 1.0,
+    contrast: 1.0,
+    gamma: 0.88,
+    gain: 1.0,
+    lift: 0.0,
+};
 
 /// A camera with all it needs to see the world as intended, and what its owner adds.
 pub fn spawn_camera(commands: &mut Commands, own: impl Bundle) {
@@ -108,24 +68,20 @@ pub fn spawn_camera(commands: &mut Commands, own: impl Bundle) {
             aerial_view_lut_max_distance: REACH,
             ..default()
         },
-        // Among buildings about a third of the sky is in view.
-        AtmosphereEnvironmentMapLight {
-            intensity: 0.35,
-            ..default()
-        },
-        Exposure { ev100: 13.1 },
-        // Keeps the materials' own colours. The white balance makes sunlit pavement grey, as a camera's does.
-        Tonemapping::KhronosPbrNeutral,
+        // Goes smoothly to white, so that a low sun glows. One that keeps the materials' own colours to the end
+        // draws bands and a flat white patch around it. This takes back some of the colour and the depth of shade.
+        Tonemapping::TonyMcMapface,
         ColorGrading {
             global: ColorGradingGlobal {
-                temperature: -0.028,
-                tint: 0.026,
+                post_saturation: 1.15,
                 ..default()
             },
-            ..default()
+            shadows: DEEPER,
+            midtones: DEEPER,
+            highlights: DEEPER,
         },
         Bloom {
-            intensity: 0.03,
+            intensity: 0.04,
             ..Bloom::NATURAL
         },
         Msaa::Off,
@@ -362,6 +318,15 @@ pub struct Programs {
 }
 
 impl Programs {
+    #[cfg(test)]
+    pub fn draw(&self, frames: u32) {
+        self.drawn.fetch_add(frames, Relaxed);
+    }
+
+    pub fn drawn(&self) -> u32 {
+        self.drawn.load(Relaxed)
+    }
+
     pub fn steady(&self) -> u32 {
         self.steady.load(Relaxed)
     }
@@ -399,24 +364,7 @@ fn count_ready(programs: Res<PipelineCache>, drawn: Res<Programs>) {
     }
 }
 
-/// Bevy works out the sky's light again every frame, at a third of the frame's cost here. The sun stands
-/// still, so once is enough, when its programs are built. That takes long on a first launch.
-fn keep_sky_light(
-    mut commands: Commands,
-    drawn: Res<Programs>,
-    skies: Query<(Entity, &EnvironmentMapLight), With<AtmosphereEnvironmentMapLight>>,
-) {
-    if drawn.drawn.load(Relaxed) > 30 {
-        for (sky, light) in &skies {
-            commands
-                .entity(sky)
-                .remove::<AtmosphereEnvironmentMapLight>()
-                .insert(light.clone());
-        }
-    }
-}
-
-/// The world specifies relative energy. Scale for the outdoor EV13 camera,
+/// The world specifies relative energy. Scale for the camera at midday; as the sun sinks, it shows them brighter,
 /// with a short throw and no shadow maps, as for the original fixtures.
 #[derive(Component)]
 struct Lamp(f32);
@@ -485,33 +433,5 @@ fn fade_fixtures(
         {
             spot.intensity = intensity;
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_sky_is_worked_out_until_its_programs_are_built() {
-        let mut app = App::new();
-        app.init_resource::<Programs>().add_systems(Update, keep_sky_light);
-        let light = EnvironmentMapLight {
-            diffuse_map: default(),
-            specular_map: default(),
-            intensity: 1.0,
-            rotation: Quat::IDENTITY,
-            affects_lightmapped_mesh_diffuse: true,
-        };
-        let sky = app
-            .world_mut()
-            .spawn((AtmosphereEnvironmentMapLight::default(), light))
-            .id();
-        app.update();
-        assert!(app.world().entity(sky).contains::<AtmosphereEnvironmentMapLight>());
-        app.world().resource::<Programs>().drawn.store(31, Relaxed);
-        app.update();
-        assert!(!app.world().entity(sky).contains::<AtmosphereEnvironmentMapLight>());
-        assert!(app.world().entity(sky).contains::<EnvironmentMapLight>());
     }
 }

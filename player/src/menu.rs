@@ -8,12 +8,15 @@ use bevy::{
     },
     picking::hover::Hovered,
     prelude::*,
-    ui_widgets::{Activate, Button},
+    ui_widgets::{
+        Activate, Button, Slider, SliderRange, SliderStep, SliderThumb, SliderValue, TrackClick, ValueChange,
+    },
     window::{CursorGrabMode, CursorOptions},
 };
 use bevy_rapier3d::prelude::RapierConfiguration;
 
 use crate::{
+    day::{Day, HOURS},
     debug::{self, Debug},
     geo::Frame,
     graphics::{Graphics, Shadows},
@@ -30,6 +33,7 @@ pub enum Screen {
     Playing,
     Paused,
     Places,
+    Time,
     Controls,
     Graphics,
     Detail,
@@ -41,17 +45,20 @@ const ACCENT: Color = Color::srgb(0.61, 0.86, 1.0);
 const PANEL: Color = Color::srgb(0.07, 0.10, 0.12);
 const PLAIN: Color = Color::srgb(0.13, 0.19, 0.23);
 const HOVER: Color = Color::srgb(0.20, 0.31, 0.38);
+const QUIET: Color = Color::srgb(0.6, 0.68, 0.73);
 const CHOSEN: Color = Color::srgb(0.16, 0.42, 0.56);
 
 pub fn plugin(app: &mut App) {
     app.init_state::<Screen>()
         .add_plugins(TabNavigationPlugin)
         .add_observer(act)
-        .add_systems(Update, (keys, dress, fit))
+        .add_observer(set_time)
+        .add_systems(Update, (keys, dress, fit, show_time))
         .add_systems(OnExit(Screen::Playing), (stop_world, stop))
         .add_systems(OnEnter(Screen::Playing), go_on)
         .add_systems(OnEnter(Screen::Paused), paused)
         .add_systems(OnEnter(Screen::Places), places)
+        .add_systems(OnEnter(Screen::Time), time_of_day)
         .add_systems(OnEnter(Screen::Controls), controls)
         .add_systems(OnEnter(Screen::Graphics), graphics)
         .add_systems(OnEnter(Screen::Detail), detail)
@@ -95,9 +102,11 @@ fn keys(
     if *screen.get() == Screen::Playing {
         return;
     }
-    let turn = if keys.any_just_pressed([KeyCode::ArrowDown, KeyCode::ArrowRight]) {
+    // Left and right move the slider.
+    let sliding = *screen.get() == Screen::Time;
+    let turn = if keys.just_pressed(KeyCode::ArrowDown) || !sliding && keys.just_pressed(KeyCode::ArrowRight) {
         NavAction::Next
-    } else if keys.any_just_pressed([KeyCode::ArrowUp, KeyCode::ArrowLeft]) {
+    } else if keys.just_pressed(KeyCode::ArrowUp) || !sliding && keys.just_pressed(KeyCode::ArrowLeft) {
         NavAction::Previous
     } else {
         return;
@@ -149,6 +158,7 @@ fn paused(mut commands: Commands) {
     let panel = page(&mut commands, Screen::Paused, "Paused");
     button(&mut commands, panel, "Resume", Does::Go(Screen::Playing)).insert(AutoFocus);
     button(&mut commands, panel, "Teleport", Does::Go(Screen::Places));
+    button(&mut commands, panel, "Time of day", Does::Go(Screen::Time));
     button(&mut commands, panel, "Controls", Does::Go(Screen::Controls));
     button(&mut commands, panel, "Graphics", Does::Go(Screen::Graphics));
     button(&mut commands, panel, "Debug", Does::Go(Screen::Debug));
@@ -177,6 +187,111 @@ fn places(mut commands: Commands, options: Res<Options>, world: Option<Res<World
         words(&mut commands, panel, "The world is still opening.", 17.0, Color::WHITE);
     }
     button(&mut commands, panel, "Back", Does::Go(Screen::Paused)).insert(AutoFocus);
+}
+
+const THUMB: f32 = 24.0;
+
+#[derive(Component)]
+struct Clock;
+
+fn slider_range() -> SliderRange {
+    SliderRange::new(*HOURS.start() as f32, *HOURS.end() as f32)
+}
+
+fn time_of_day(mut commands: Commands, day: Res<Day>) {
+    let panel = page(&mut commands, Screen::Time, "Time of day");
+    commands.spawn((
+        Clock,
+        Text::default(),
+        TextFont {
+            font_size: FontSize::Px(30.0),
+            ..default()
+        },
+        TextLayout::justify(Justify::Center),
+        TextColor(ACCENT),
+        ChildOf(panel),
+    ));
+    let slider = commands
+        .spawn((
+            Slider {
+                track_click: TrackClick::Snap,
+                ..default()
+            },
+            SliderValue(day.0 as f32),
+            slider_range(),
+            // A quarter of an hour for each press of an arrow key.
+            SliderStep(0.25),
+            TabIndex(0),
+            AutoFocus,
+            Node {
+                // Tall enough for a finger.
+                height: px(42),
+                align_items: AlignItems::Center,
+                border: UiRect::all(px(2)),
+                border_radius: BorderRadius::all(px(4)),
+                ..default()
+            },
+            ChildOf(panel),
+        ))
+        .id();
+    commands.spawn((
+        Node {
+            width: percent(100),
+            height: px(6),
+            border_radius: BorderRadius::all(px(3)),
+            ..default()
+        },
+        BackgroundColor(HOVER),
+        Pickable::IGNORE,
+        ChildOf(slider),
+    ));
+    // The handle's left end stays on the track, whose right end is a handle's width further.
+    let way = commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(0),
+                right: px(THUMB),
+                height: px(THUMB),
+                ..default()
+            },
+            Pickable::IGNORE,
+            ChildOf(slider),
+        ))
+        .id();
+    commands.spawn((
+        SliderThumb,
+        Node {
+            position_type: PositionType::Absolute,
+            width: px(THUMB),
+            height: px(THUMB),
+            border_radius: BorderRadius::MAX,
+            ..default()
+        },
+        BackgroundColor(ACCENT),
+        ChildOf(way),
+    ));
+    let ends = row(&mut commands, panel);
+    words(&mut commands, ends, "Sunrise", 13.0, QUIET);
+    words(&mut commands, ends, "Sunset", 13.0, QUIET);
+    button(&mut commands, panel, "Back", Does::Go(Screen::Paused));
+}
+
+fn set_time(change: On<ValueChange<f32>>, mut commands: Commands, mut day: ResMut<Day>) {
+    day.0 = change.value as f64;
+    commands.entity(change.source).insert(SliderValue(change.value));
+}
+
+fn show_time(day: Res<Day>, mut clock: Query<&mut Text, With<Clock>>, mut thumb: Query<&mut Node, With<SliderThumb>>) {
+    for mut text in &mut clock {
+        text.set_if_neq(Text(day.to_string()));
+    }
+    for mut node in &mut thumb {
+        let left = percent(slider_range().thumb_position(day.0 as f32) * 100.0);
+        if node.left != left {
+            node.left = left;
+        }
+    }
 }
 
 fn controls(mut commands: Commands) {
@@ -293,7 +408,7 @@ fn choices(commands: &mut Commands, panel: Entity, name: &str, note: &str, choic
         button(commands, side, title, *does);
     }
     if !note.is_empty() {
-        words(commands, panel, note, 13.0, Color::srgb(0.6, 0.68, 0.73));
+        words(commands, panel, note, 13.0, QUIET);
     }
 }
 
@@ -486,17 +601,25 @@ fn debug(mut commands: Commands) {
 
 /// A panel in the middle of the darkened world, gone when its screen is left.
 fn page(commands: &mut Commands, screen: Screen, title: &str) -> Entity {
+    // The time of day is chosen by what the world looks like. Its panel is narrow enough for a phone as it is:
+    // a slider that is drawn smaller lags behind the finger. It keeps clear of the bar at a phone's bottom edge.
+    let (at, below, shade, width) = if screen == Screen::Time {
+        (AlignItems::End, 34, 0.0, 340)
+    } else {
+        (AlignItems::Center, 0, 0.55, 410)
+    };
     let shade = commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
                 width: percent(100),
                 height: percent(100),
-                align_items: AlignItems::Center,
+                align_items: at,
                 justify_content: JustifyContent::Center,
+                padding: UiRect::bottom(px(below)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.01, 0.025, 0.04, 0.55)),
+            BackgroundColor(Color::srgba(0.01, 0.025, 0.04, shade)),
             GlobalZIndex(10),
             TabGroup::modal(),
             DespawnOnExit(screen),
@@ -508,7 +631,7 @@ fn page(commands: &mut Commands, screen: Screen, title: &str) -> Entity {
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Stretch,
                 row_gap: px(7),
-                min_width: px(410),
+                min_width: px(width),
                 flex_shrink: 0.0,
                 padding: UiRect::all(px(22)),
                 border_radius: BorderRadius::all(px(7)),
@@ -601,9 +724,14 @@ fn dress(
     debug: Res<Debug>,
     focus: Res<InputFocus>,
     visible: Res<InputFocusVisible>,
-    mut buttons: Query<(Entity, &Hovered, &Does, &mut BackgroundColor, &mut BorderColor), With<Button>>,
+    mut buttons: Query<(&Hovered, &Does, &mut BackgroundColor), With<Button>>,
+    mut edges: Query<(Entity, &mut BorderColor), Or<(With<Button>, With<Slider>)>>,
 ) {
-    for (button, hovered, does, mut back, mut edge) in &mut buttons {
+    for (widget, mut edge) in &mut edges {
+        let focused = visible.0 && focus.get() == Some(widget);
+        edge.set_if_neq(BorderColor::all(if focused { ACCENT } else { Color::NONE }));
+    }
+    for (hovered, does, mut back) in &mut buttons {
         let chosen = match does {
             Does::Choose(choose) => {
                 let mut then = graphics.clone();
@@ -623,8 +751,6 @@ fn dress(
             (false, false) => PLAIN,
         };
         back.set_if_neq(BackgroundColor(color));
-        let focused = visible.0 && focus.get() == Some(button);
-        edge.set_if_neq(BorderColor::all(if focused { ACCENT } else { Color::NONE }));
     }
 }
 

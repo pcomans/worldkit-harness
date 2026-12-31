@@ -14,7 +14,6 @@ use bevy::{
     app::ScheduleRunnerPlugin,
     asset::UntypedAssetLoadFailedEvent,
     camera::RenderTarget,
-    light::AtmosphereEnvironmentMapLight,
     math::DVec2,
     prelude::*,
     render::{
@@ -136,8 +135,7 @@ fn capture(
     streaming: Res<Streaming>,
     scene: Scene,
     inspector: inspect::Inspector,
-    sky: Query<(), With<AtmosphereEnvironmentMapLight>>,
-    mut camera: Single<&mut Camera, With<Camera3d>>,
+    camera: Single<(&mut Camera, Has<EnvironmentMapLight>), With<Camera3d>>,
     undressed: Query<(), With<Undressed>>,
     mut failures: MessageReader<UntypedAssetLoadFailedEvent>,
     mut exit: MessageWriter<AppExit>,
@@ -162,7 +160,7 @@ fn capture(
         return;
     }
     let Phase::Settle(quiet) = film.phase else { return };
-    let lighting_ready = sky_ready(film.index, !sky.is_empty());
+    let (mut camera, lighting_ready) = camera.into_inner();
     let loading = !streaming.settled() || !undressed.is_empty() || scene.arriving();
     // Let the sky get its light first. On a large initial cut, keep streaming
     // without drawing partial worlds. Warm up the full view before recording.
@@ -270,13 +268,4 @@ fn north_is_local_to_the_lens_even_far_from_the_scene_origin() {
     let at = DVec2::new(key.lon, key.lat);
     let north = (frame.to_scene(at + DVec2::Y * 0.001, key.height) - frame.to_scene(at, key.height)).normalize();
     assert!((rotation(&frame, &key) * Vec3::NEG_Z - north).length() < 0.00002);
-}
-
-#[test]
-fn the_first_frame_waits_for_sky_light_to_stop_changing() {
-    assert!(!sky_ready(0, true));
-    assert!(sky_ready(0, false));
-}
-fn sky_ready(index: u32, updating: bool) -> bool {
-    index != 0 || !updating
 }

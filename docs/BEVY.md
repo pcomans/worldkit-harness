@@ -1,15 +1,15 @@
 # Bevy: what we build on, and our fork
 
-The [player](../player/README.md) is built on a Bevy release, with three of its
+The [player](../player/README.md) is built on a Bevy release, with five of its
 crates taken from our fork. This page says how that fits together, what has
-to stay true, and what we have already found out. Checked on 2026-12-25 with
+to stay true, and what we have already found out. Checked on 2026-12-30 with
 Bevy 0.20.1.
 
 ## How it fits together
 
 [`player/Cargo.toml`](../player/Cargo.toml) takes Bevy from crates.io. Its
-`[patch.crates-io]` section replaces `bevy_pbr`, `bevy_render` and `bevy_mesh` with
-those of [pcomans/bevy](https://github.com/pcomans/bevy), at one exact commit. The
+`[patch.crates-io]` section replaces `bevy_pbr`, `bevy_asset`, `bevy_render`,
+`bevy_mesh` and `bevy_light` with those of [pcomans/bevy](https://github.com/pcomans/bevy), at an exact commit. The
 comment above each patch says what it is for.
 
 | Crate | Fix | Whose | Until |
@@ -18,7 +18,9 @@ comment above each patch says what it is for.
 | `bevy_pbr` | Surfaces near the end of the built world fade into the horizon, in the pass that draws the sky (`AtmosphereEdge`). [`haze.rs`](../player/src/haze.rs) says where the world ends | ours; Bevy's `main` does not have it | Bevy has a way to do this from outside |
 | `bevy_render` | No 4 MB of books for every block of meshes | ours; Bevy's `main` does not have it | Bevy changes that code itself |
 | `bevy_render` | A graphics device is asked for its limits once, not at every draw. In a browser each time is some thirty calls into JavaScript: 12 % more frames per second in dense streets | ours; Bevy's `main` does not have it (2026-12-29) | Bevy stops asking at every draw |
+| `bevy_asset`, `bevy_render`, `bevy_mesh` | Changed assets, visible ranges and packed vertices are looked up and copied with less work | ours | Bevy changes that code itself |
 | `bevy_mesh` | A mesh with packed positions keeps the box they are fractions of when it goes to the graphics card. Without it nothing packed is drawn | ours; Bevy's `main` does not have it | Bevy mends it |
+| `bevy_light`, `bevy_pbr` | The air's haze scatters light, and lies as low as on Earth. In 0.20.1 it mostly swallows the light, because two numbers are swapped | Bevy's, [bevyengine/bevy#26143](https://github.com/bevyengine/bevy/pull/26143), merged after 0.20 was split off | a release has it |
 
 `wesl`, which Bevy uses to put shaders together, is patched there too,
 straight from its own repository.
@@ -40,10 +42,10 @@ The fork has:
 - **`main`**: Bevy's `main`, exactly. Nothing of ours is on it, so it can
   always be fast-forwarded.
 - **A branch for each Bevy release we use**, starting at the release's tag,
-  with our commits on top. For 0.20.1 it is `render-lean-books`. GitHub shows
+  with our commits on top. For 0.20.1 the player's pin is the tip of `fix/earth-haze`. GitHub shows
   it hundreds of commits behind `main`. That is normal: Bevy releases from a
   side branch while `main` moves on. Our whole difference is what it has
-  [on top of the tag](https://github.com/bevyengine/bevy/compare/v0.20.1...pcomans:render-lean-books).
+  [on top of the tag](https://github.com/bevyengine/bevy/compare/v0.20.1...pcomans:fix/earth-haze).
   (`0.20.1-reuse-cluster-buffers` is an earlier pin, contained in it.)
 
 We follow releases, not Bevy's `main`: `bevy_rapier3d` is made for a

@@ -28,7 +28,7 @@ kill %1
 | Shift | Run | |
 | Space / C | Fly up / down | Space is the handbrake |
 | F | Get in the nearest car | Get out |
-| Esc | Menu: teleport, graphics, controls, credits | The same |
+| Esc | Menu: teleport, time of day, graphics, controls, credits | The same |
 
 While buildings close by are still loading, a small sign in the top right corner says so and blinks
 softly: "Loading buildings", beside three of them. A plain or missing building is then still on its way.
@@ -67,6 +67,7 @@ street dressing and uses the simple driveable car.
 | Option | What it does |
 | --- | --- |
 | `--at <lat,lon[,height\|ground[,heading[,pitch]]]>` | Starts there. Without it, the world in `WK_WORLD_CHANNEL` starts at the first place in `WK_PLACES`, and any other at its own first start. A number for `height` is an elevation in the world's own heights (`y`, docs/CHUNK_FORMAT.md, Units and coordinates), not a height above the ground: from inside a hill, `--shot` can save a blank, sky-coloured picture and reports no error |
+| `--time <hours>:<minutes>` | The [time of day](#time-of-day), from `06:06` to `17:54`; `16:30` without it. `?time=` in the browser. A `--shot`, `--tour` or `--film` keeps it, and in play it runs on from there |
 | `--graphics <name>=<value>,...` | [Graphics and detail](#level-of-detail) for a `--shot`, `--tour` or `--film`, which ignore what the menu saved |
 | `--size <width>x<height>` | Window size |
 | `--shot <png>` | Saves a picture and reports load and frame times. If the scene is still loading after 90 seconds, it saves a diagnostic picture and exits with an error. Settling and timing a loaded scene can take longer. |
@@ -112,6 +113,18 @@ The build is a page and two folders, `program-<digest>` and `files-<digest>`, ea
 Serve the folders with `Cache-Control: public, max-age=31536000, immutable`: a second visit then asks only
 for the page, and a new worker for nothing. The page itself must be asked for anew every time.
 
+## Time of day
+
+Play begins in the late afternoon and time passes at its real pace, until the sun
+is about to set. There it stops: night is not drawn. Esc, then Time of day, moves the
+sun to any moment from sunrise to sunset.
+
+It is the day of an equinox everywhere, by the sun's own time: the sun rises at 6,
+stands highest at 12 and sets at 18, whatever the latitude, the date and the time zone.
+So a time names the same light on every day and in every run. To compare
+with a dated photo, pick the time that puts the sun where the photo has it.
+[`day.rs`](src/day.rs) holds the sun, the air and what follows from them.
+
 ## Debug
 
 Esc, then Debug, shows what helps to find faults in the world. In the browser,
@@ -121,7 +134,7 @@ Esc, then Debug, shows what helps to find faults in the world. In the browser,
 | --- | --- |
 | Demo | Plays by itself: walks, runs, drives and flies at one place of the Teleport menu after another, until a key or a touch takes over |
 | Debug text (`text`, F3) | Frame times, tiles by level, tiles still to come or failed, and where you are |
-| Camera command (`camera`) | Where the camera is, as `--at` takes it (`?at=` in the browser). With `--shot` it takes this view again; without, you start there on foot |
+| Camera command (`camera`) | Where the camera is and the time of day, as `--at` and `--time` take them (`?at=` and `&time=` in the browser). With `--shot` it takes this view again; without, you start there on foot |
 | Tile outlines (`tiles`, L) | The tiles drawn now, a color for each level |
 | Highlight holes (`holes`, P) | Bright green where the ground is missing |
 | False colors (`unknown`) | A plain ball for trees of unknown species, and orange for trees and ground the build guessed |

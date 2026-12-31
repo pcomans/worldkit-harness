@@ -3,6 +3,7 @@
 use bevy::{color::palettes::css, prelude::*};
 
 use crate::{
+    day::Day,
     geo::Frame,
     options::{Options, Place},
     props::Props,
@@ -267,7 +268,7 @@ fn write(
     world: Option<Res<World_>>,
     releases: Res<Assets<Release>>,
     walker: Single<(&Walker, &Transform), Without<Camera3d>>,
-    camera: Single<&Transform, With<Camera3d>>,
+    (camera, day): (Single<&Transform, With<Camera3d>>, Res<Day>),
     meshes: Query<&ViewVisibility, With<Mesh3d>>,
     words: Single<(&mut Text, &mut Visibility), With<Words>>,
     // Frames, their seconds and the longest, since the last writing.
@@ -325,9 +326,15 @@ fn write(
     }
     if debug.camera {
         lines.push(format!(
-            "{}{}",
+            "{}{}{}{}",
             if cfg!(target_arch = "wasm32") { "?at=" } else { "--at " },
-            command(&view(&frame, *camera))
+            command(&view(&frame, *camera)),
+            if cfg!(target_arch = "wasm32") {
+                "&time="
+            } else {
+                " --time "
+            },
+            *day
         ));
     }
     text.0 = lines.join("\n");

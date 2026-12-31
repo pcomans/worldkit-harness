@@ -2,7 +2,7 @@
 
 use bevy::{math::DVec2, prelude::*};
 
-use crate::{debug::Debug, graphics::Graphics, release::Release};
+use crate::{day::Day, debug::Debug, graphics::Graphics, release::Release};
 
 #[derive(Resource, Clone, Default)]
 pub struct Options {
@@ -10,6 +10,8 @@ pub struct Options {
     pub world: String,
     /// Where to begin, rather than at `start`.
     pub at: Option<Place>,
+    /// The time of day to begin at.
+    pub time: Option<Day>,
     pub shot: Option<String>,
     pub shot_timeout_s: f32,
     /// The window in exact pixels, whatever the screen's density.
@@ -99,7 +101,7 @@ pub fn asked() -> impl Iterator<Item = String> {
         .and_then(|w| w.location().search().ok())
         .unwrap_or_default();
     let query = web_sys::UrlSearchParams::new_with_str(&query).expect("a page's address can be read");
-    ["world", "at", "size", "shot", "streets", "debug"]
+    ["world", "at", "time", "size", "shot", "streets", "debug"]
         .into_iter()
         .filter_map(move |name| Some([format!("--{name}"), query.get(name)?]))
         .flatten()
@@ -144,6 +146,7 @@ impl Options {
             match arg.as_str() {
                 "--world" => o.world = value()?,
                 "--at" => o.at = Some(Place::parse(&value()?).map_err(|e| format!("--at: {e}"))?),
+                "--time" => o.time = Some(value()?.parse().map_err(|e| format!("--time: {e}"))?),
                 "--size" => {
                     let text = value()?;
                     let size = text
@@ -185,7 +188,7 @@ impl Options {
                 }
                 _ => {
                     return Err(format!(
-                        "unknown option {arg}: --world <channel url|build folder>, --at <lat,lon[,height|ground[,heading[,pitch]]]>, --graphics <name>=<value>,..., --shot <png>, --size <width>x<height>, --streets off, --tour <folder>, --film <route.json> [--fps <rate>] --output <movie.mp4>, --debug <text,camera,tiles,holes,unknown,reflections>"
+                        "unknown option {arg}: --world <channel url|build folder>, --at <lat,lon[,height|ground[,heading[,pitch]]]>, --time <hours>:<minutes>, --graphics <name>=<value>,..., --shot <png>, --size <width>x<height>, --streets off, --tour <folder>, --film <route.json> [--fps <rate>] --output <movie.mp4>, --debug <text,camera,tiles,holes,unknown,reflections>"
                     ));
                 }
             }
