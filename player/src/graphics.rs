@@ -1,5 +1,7 @@
 //! What the person can trade between looks and speed, kept from one run to the next.
 
+pub mod reflections;
+
 use bevy::{
     anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening,
     camera::RenderTarget,

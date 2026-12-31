@@ -57,6 +57,10 @@ impl Debug {
                 }
             } = true;
         }
+        if debug.reflections && !crate::graphics::reflections::available() {
+            warn!("Screen-space reflections are disabled on iPhone Safari");
+            debug.reflections = false;
+        }
         Ok(debug)
     }
 }

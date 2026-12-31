@@ -438,16 +438,18 @@ fn graphics(mut commands: Commands) {
             ("High", Does::Choose(|g| g.shadows = Shadows::High)),
         ],
     );
-    choices(
-        &mut commands,
-        panel,
-        "Screen-space reflections",
-        "Reflect nearby architecture this session. May lower the frame rate.",
-        &[
-            ("Off", Does::Debug(|d| d.reflections = false)),
-            ("On", Does::Debug(|d| d.reflections = true)),
-        ],
-    );
+    if crate::graphics::reflections::available() {
+        choices(
+            &mut commands,
+            panel,
+            "Screen-space reflections",
+            "Reflect nearby architecture this session. May lower the frame rate.",
+            &[
+                ("Off", Does::Debug(|d| d.reflections = false)),
+                ("On", Does::Debug(|d| d.reflections = true)),
+            ],
+        );
+    }
     // In a browser the page sets the pace.
     #[cfg(not(target_arch = "wasm32"))]
     choices(

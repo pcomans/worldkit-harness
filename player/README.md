@@ -146,7 +146,8 @@ L and P work while the debug text is up.
 In Graphics, **Screen-space reflections** lets smooth building surfaces
 reflect nearby architecture visible on screen. It starts off. Use
 `--debug reflections` (also with `--film`) or `?debug=reflections` to
-start with it on. Transparent panes stay clear. The switch lasts for the
+start with it on. Safari on iPhone hides the switch and ignores the
+reflections flag because the graphics device can be lost. Transparent panes stay clear. The switch lasts for the
 session. Turning it off stops reflection tracing. The player keeps the
 deferred pass until restart.
 
