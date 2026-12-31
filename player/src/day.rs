@@ -153,12 +153,24 @@ fn on_streets(up: f32) -> Vec3 {
 }
 
 /// The light of the whole sky on level ground: half of what the air takes from the sun's.
-fn skylight(up: f32) -> f32 {
-    (lux::RAW_SUNLIGHT - sunlight(up).y) * up / 2.0
+fn skylight(up: f32) -> Vec3 {
+    (Vec3::splat(lux::RAW_SUNLIGHT) - sunlight(up)) * up / 2.0
 }
 
-/// The height of the sun the exposure is chosen for.
+/// The height of the sun the camera is set for: its exposure, and what it takes for white.
 const HIGH: f32 = 0.79;
+
+/// The colour of daylight under a high sun, as CIE 1931 *xy*. A camera takes this for white all day:
+/// then white walls are white by day, and only a low sun is golden.
+pub fn white() -> Vec2 {
+    let light = on_streets(HIGH) + skylight(HIGH);
+    let xyz = Mat3::from_cols_array_2d(&[
+        [0.4124, 0.2126, 0.0193],
+        [0.3576, 0.7152, 0.1192],
+        [0.1805, 0.0722, 0.9505],
+    ]) * light;
+    xyz.xy() / xyz.element_sum()
+}
 
 fn shine(
     day: Res<Day>,
@@ -183,8 +195,8 @@ fn shine(
     bounced.brightness = brightness;
 
     // A camera follows the light, but not all the way: a low sun should look like less light.
-    let stops = |up| (on_streets(up).y + skylight(up)).log2();
-    exposure.ev100 = 12.5 + 0.4 * (stops(to_sun.y) - stops(HIGH));
+    let stops = |up| (on_streets(up) + skylight(up)).y.log2();
+    exposure.ev100 = 12.8 + 0.4 * (stops(to_sun.y) - stops(HIGH));
 }
 
 /// The sky's light, being worked out for the sun at this place.
@@ -235,7 +247,7 @@ fn light_from_sky(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::math::DVec2;
+    use bevy::{math::DVec2, render::view::ColorGradingUniform};
 
     #[test]
     fn the_sun_rises_in_the_east_and_stands_over_the_equator_at_noon() {
@@ -355,9 +367,42 @@ mod tests {
     }
 
     #[test]
+    fn a_white_wall_is_white_under_a_high_sun_and_golden_under_a_low_one() {
+        let seen = |up| {
+            let c = ColorGradingUniform::from(crate::look::grading()).balance * (on_streets(up) + skylight(up));
+            c / c.y
+        };
+        assert!(seen(HIGH).abs_diff_eq(Vec3::ONE, 0.02), "{}", seen(HIGH));
+        assert!(seen(0.1).x > 1.3 && seen(0.1).z < 0.7, "{}", seen(0.1));
+    }
+
+    #[test]
     fn a_low_sun_is_weaker_and_redder() {
         let (high, low) = (sunlight(0.79), sunlight(0.05));
         assert!(low.max_element() < high.max_element() / 2.0);
         assert!(low.x / low.z > 3.0 * high.x / high.z, "{high} {low}");
+    }
+
+    /// The haze beside the sun, and the sun itself, are brighter than 16 bits hold. An iPhone stores that as
+    /// infinity: what faces the sun turned black, and the sun was a black dot. A Mac does not, so a picture taken
+    /// here cannot tell. tools/play-web.mjs plays it.
+    #[test]
+    fn the_sky_is_stored_within_what_16_bits_hold() {
+        let mut app = App::new();
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()));
+        app.init_asset::<Shader>().add_plugins(bevy::pbr::AtmospherePlugin);
+        let source = app.world().resource::<AssetServer>().get_source("embedded").unwrap();
+        for (shader, limit) in [
+            ("sky_view_lut", "vec4(min(result.inscattering, vec3(65504.0)), 1.0)"),
+            ("render_sky", "inscattering = min(inscattering, vec3(64512.0));"),
+        ] {
+            let path = format!("bevy_pbr/atmosphere/{shader}.wesl");
+            let text = bevy::tasks::block_on(async {
+                let mut bytes = Vec::new();
+                source.reader().read(path.as_ref()).await.unwrap().read_to_end(&mut bytes).await.unwrap();
+                String::from_utf8(bytes).unwrap()
+            });
+            assert!(text.contains(limit), "our Bevy no longer limits the light in {path}");
+        }
     }
 }

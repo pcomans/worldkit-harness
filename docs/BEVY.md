@@ -21,6 +21,7 @@ comment above each patch says what it is for.
 | `bevy_asset`, `bevy_render`, `bevy_mesh` | Changed assets, visible ranges and packed vertices are looked up and copied with less work | ours | Bevy changes that code itself |
 | `bevy_mesh` | A mesh with packed positions keeps the box they are fractions of when it goes to the graphics card. Without it nothing packed is drawn | ours; Bevy's `main` does not have it | Bevy mends it |
 | `bevy_light`, `bevy_pbr` | The air's haze scatters light, and lies as low as on Earth. In 0.20.1 it mostly swallows the light, because two numbers are swapped | Bevy's, [bevyengine/bevy#26143](https://github.com/bevyengine/bevy/pull/26143), merged after 0.20 was split off | a release has it |
+| `bevy_pbr` | The sky and the sun's disc stay within what a 16-bit texture holds. An iPhone stores brighter light as infinity: its world turned black, and the sun was a black dot. Macs store the largest number by themselves | ours; Bevy's `main` does not have it (2026-12-30) | Bevy limits it |
 
 `wesl`, which Bevy uses to put shaders together, is patched there too,
 straight from its own repository.

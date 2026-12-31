@@ -635,7 +635,7 @@ dependencies = [
 [[package]]
 name = "bevy_asset"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=7ae895306d80ce993a5dc3cb40c95de3c89ae97f#7ae895306d80ce993a5dc3cb40c95de3c89ae97f"
+source = "git+https://github.com/pcomans/bevy?rev=6c3f3bf77e76b380dc8d9632d1f360617e1debb2#6c3f3bf77e76b380dc8d9632d1f360617e1debb2"
 dependencies = [
  "async-broadcast",
  "async-channel",
@@ -1250,7 +1250,7 @@ dependencies = [
 [[package]]
 name = "bevy_light"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=7ae895306d80ce993a5dc3cb40c95de3c89ae97f#7ae895306d80ce993a5dc3cb40c95de3c89ae97f"
+source = "git+https://github.com/pcomans/bevy?rev=6c3f3bf77e76b380dc8d9632d1f360617e1debb2#6c3f3bf77e76b380dc8d9632d1f360617e1debb2"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1358,7 +1358,7 @@ dependencies = [
 [[package]]
 name = "bevy_mesh"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=7ae895306d80ce993a5dc3cb40c95de3c89ae97f#7ae895306d80ce993a5dc3cb40c95de3c89ae97f"
+source = "git+https://github.com/pcomans/bevy?rev=6c3f3bf77e76b380dc8d9632d1f360617e1debb2#6c3f3bf77e76b380dc8d9632d1f360617e1debb2"
 dependencies = [
  "bevy_app",
  "bevy_asset",
@@ -1393,7 +1393,7 @@ checksum = "bff34eb29ff4b8a8688bc7299f14fb6b597461ca80fec03ed7d22939ab33e48f"
 [[package]]
 name = "bevy_pbr"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=7ae895306d80ce993a5dc3cb40c95de3c89ae97f#7ae895306d80ce993a5dc3cb40c95de3c89ae97f"
+source = "git+https://github.com/pcomans/bevy?rev=6c3f3bf77e76b380dc8d9632d1f360617e1debb2#6c3f3bf77e76b380dc8d9632d1f360617e1debb2"
 dependencies = [
  "arrayvec",
  "bevy_app",
@@ -1574,7 +1574,7 @@ dependencies = [
 [[package]]
 name = "bevy_render"
 version = "0.20.1"
-source = "git+https://github.com/pcomans/bevy?rev=7ae895306d80ce993a5dc3cb40c95de3c89ae97f#7ae895306d80ce993a5dc3cb40c95de3c89ae97f"
+source = "git+https://github.com/pcomans/bevy?rev=6c3f3bf77e76b380dc8d9632d1f360617e1debb2#6c3f3bf77e76b380dc8d9632d1f360617e1debb2"
 dependencies = [
  "async-channel",
  "bevy_app",

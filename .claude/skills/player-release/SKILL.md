@@ -40,13 +40,18 @@ the right fix.
       player, play it in a desktop browser and compare frame times with the
       player it replaces. The Mac app goes out by itself once it is on main,
       so play it on a Mac before that.
+- [ ] For the web player, [`tools/play-web.mjs`](../../../tools/play-web.mjs) passes. It
+      stores too-bright light as infinity, as a phone's chip may: a world that was
+      right on every Mac turned black on an iPhone half a minute into play.
+- [ ] A change to light, sky or shaders was looked at on an iPhone for a minute, without
+      touching a setting, and once straight into the sun. Chips differ there in ways a Mac does not show.
 - [ ] The published files hold no path of the machine that built them.
 - [ ] The public address serves the new player, and the rest of the site is as
       it was.
 - [ ] The report names the commit, the world release it was tested with, how to
       go back, and what was not tested.
 
-Phone profiling is optional. If a permission is missing, say which box stays open.
+Otherwise phone profiling is optional. If a permission is missing, say which box stays open.
 
 ## Good to know
 

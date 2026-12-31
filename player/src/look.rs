@@ -47,10 +47,27 @@ pub const SHADOW_ONLY: usize = 1;
 const DEEPER: ColorGradingSection = ColorGradingSection {
     saturation: 1.0,
     contrast: 1.0,
-    gamma: 0.88,
+    gamma: 0.77,
     gain: 1.0,
     lift: 0.0,
 };
+
+/// The camera's white balance, and more depth and colour than the tone curve leaves.
+pub fn grading() -> ColorGrading {
+    // Bevy wants the white point as steps away from its own white, D65.
+    let white = crate::day::white();
+    ColorGrading {
+        global: ColorGradingGlobal {
+            temperature: 0.31272 - white.x,
+            tint: white.y - 0.32903,
+            post_saturation: 1.15,
+            ..default()
+        },
+        shadows: DEEPER,
+        midtones: DEEPER,
+        highlights: DEEPER,
+    }
+}
 
 /// A camera with all it needs to see the world as intended, and what its owner adds.
 pub fn spawn_camera(commands: &mut Commands, own: impl Bundle) {
@@ -71,15 +88,7 @@ pub fn spawn_camera(commands: &mut Commands, own: impl Bundle) {
         // Goes smoothly to white, so that a low sun glows. One that keeps the materials' own colours to the end
         // draws bands and a flat white patch around it. This takes back some of the colour and the depth of shade.
         Tonemapping::TonyMcMapface,
-        ColorGrading {
-            global: ColorGradingGlobal {
-                post_saturation: 1.15,
-                ..default()
-            },
-            shadows: DEEPER,
-            midtones: DEEPER,
-            highlights: DEEPER,
-        },
+        grading(),
         Bloom {
             intensity: 0.04,
             ..Bloom::NATURAL
