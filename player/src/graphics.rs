@@ -5,7 +5,7 @@ use bevy::{
     camera::RenderTarget,
     light::{CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap, PointLightShadowMap},
     prelude::*,
-    render::render_resource::TextureFormat,
+    render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
     settings::{ReflectSettingsGroup, SaveSettingsDeferred, SettingsGroup, SettingsPlugin},
     window::PrimaryWindow,
 };
@@ -255,11 +255,7 @@ fn shadows(
     let (mut light, mut cascades) = sun.into_inner();
     light.shadow_maps_enabled = graphics.shadows != Shadows::Off;
     // Cascades, how far the first reaches, and texels across each.
-    let (num_cascades, first_cascade_far_bound, size) = match graphics.shadows {
-        Shadows::Off | Shadows::Low => (2, 20.0, 2048),
-        Shadows::Medium => (3, 15.0, 2048),
-        Shadows::High => (4, 12.0, 4096),
-    };
+    let (num_cascades, first_cascade_far_bound, size) = shadow_settings(graphics.shadows, crate::touch::fingers());
     map.size = size;
     *cascades = CascadeShadowConfigBuilder {
         num_cascades,
@@ -270,9 +266,18 @@ fn shadows(
     .build();
 }
 
-/// Draws the menus, and the world's picture when that is smaller than the window.
-#[derive(Component)]
-struct Overlay;
+fn shadow_settings(shadows: Shadows, touch: bool) -> (usize, f32, usize) {
+    match shadows {
+        // Even with shadows off, Bevy allocates a layer for the shader binding.
+        Shadows::Off => (2, 20.0, 16),
+        Shadows::Low => (2, 20.0, 2048),
+        Shadows::Medium => (3, 15.0, 2048),
+        // Four 4096-square layers alone take 256 MiB. On a phone, keep all four
+        // distances and use 64 MiB. Bevy rounds intermediate sizes up to 4096.
+        Shadows::High if touch => (4, 12.0, 2048),
+        Shadows::High => (4, 12.0, 4096),
+    }
+}
 
 #[derive(Component)]
 struct Picture;
@@ -282,16 +287,6 @@ struct Rate;
 
 fn overlay(mut commands: Commands) {
     let fingers = crate::touch::fingers();
-    commands.spawn((
-        Overlay,
-        Camera2d,
-        Camera {
-            is_active: false,
-            order: 1,
-            ..default()
-        },
-        Msaa::Off,
-    ));
     commands.spawn((
         Picture,
         ImageNode::default(),
@@ -328,8 +323,8 @@ fn overlay(mut commands: Commands) {
 fn picture(
     graphics: Res<Graphics>,
     window: Single<&Window, With<PrimaryWindow>>,
-    world: Single<(Entity, &mut Camera, &mut RenderTarget, &mut Projection), (With<Camera3d>, Without<Overlay>)>,
-    overlay: Single<(Entity, &mut Camera), With<Overlay>>,
+    world: Single<(Entity, &mut Camera, &mut RenderTarget, &mut Projection), With<Camera3d>>,
+    mut overlay: Local<Option<Entity>>,
     shown: Single<(&mut ImageNode, &mut Node), With<Picture>>,
     mut images: ResMut<Assets<Image>>,
     mut commands: Commands,
@@ -349,25 +344,46 @@ fn picture(
     let (world, mut camera, mut target, mut projection) = world.into_inner();
     // Bevy measures a camera's target again when its projection changes, not when the target does.
     projection.set_changed();
-    let (overlay, mut above) = overlay.into_inner();
     let (mut image, mut node) = shown.into_inner();
     let small = size != UVec2::ZERO;
-    above.is_active = small;
     camera.order = if small { -1 } else { 0 };
     node.display = if small { Display::Flex } else { Display::None };
     if small {
-        let format = TextureFormat::Bgra8UnormSrgb;
-        image.image = images.add(Image::new_target_texture(size.x, size.y, format, None));
+        // The camera writes the entire image. No need to allocate and upload a blank copy.
+        let mut target_image = Image::new_uninit(
+            Extent3d {
+                width: size.x,
+                height: size.y,
+                ..default()
+            },
+            TextureDimension::D2,
+            TextureFormat::Bgra8UnormSrgb,
+            default(),
+        );
+        target_image.texture_descriptor.usage = TextureUsages::TEXTURE_BINDING | TextureUsages::RENDER_ATTACHMENT;
+        image.image = images.add(target_image);
         *target = RenderTarget::Image(image.image.clone().into());
-        commands.entity(world).insert(ContrastAdaptiveSharpening::default());
+        commands
+            .entity(world)
+            .insert(ContrastAdaptiveSharpening::default())
+            .remove::<IsDefaultUiCamera>();
+        overlay.get_or_insert_with(|| {
+            commands
+                .spawn((Camera2d, Camera { order: 1, ..default() }, Msaa::Off, IsDefaultUiCamera))
+                .id()
+        });
     } else {
         *target = RenderTarget::default();
         image.image = default();
-        commands.entity(world).remove::<ContrastAdaptiveSharpening>();
+        commands
+            .entity(world)
+            .remove::<ContrastAdaptiveSharpening>()
+            .insert(IsDefaultUiCamera);
+        // An inactive camera still holds its full-size render targets.
+        if let Some(entity) = overlay.take() {
+            commands.entity(entity).despawn();
+        }
     }
-    let (of_menus, other) = if small { (overlay, world) } else { (world, overlay) };
-    commands.entity(other).remove::<IsDefaultUiCamera>();
-    commands.entity(of_menus).insert(IsDefaultUiCamera);
 }
 
 fn rate(
@@ -410,6 +426,55 @@ fn limit(graphics: Res<Graphics>, mut due: Local<Option<std::time::Instant>>) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn shadow_maps_fit_the_phone_and_keep_all_cascades() {
+        let (count, first, size) = shadow_settings(Shadows::High, true);
+        assert_eq!((count, first), (4, 12.0));
+        assert!(size.is_power_of_two());
+        assert!(count * size * size * 4 <= 64 << 20);
+        let (medium, distance, _) = shadow_settings(Shadows::Medium, true);
+        assert!(count > medium && first < distance);
+        assert_eq!(shadow_settings(Shadows::High, false), (4, 12.0, 4096));
+        assert_eq!(shadow_settings(Shadows::Off, true).2, 16);
+    }
+
+    #[test]
+    fn only_a_scaled_picture_keeps_a_second_camera() {
+        let mut app = App::new();
+        app.init_resource::<Graphics>()
+            .init_resource::<Assets<Image>>()
+            .add_systems(Startup, overlay)
+            .add_systems(Update, picture);
+        let world = app.world_mut();
+        world.spawn((Window::default(), PrimaryWindow));
+        let camera = world.spawn(Camera3d::default()).id();
+        for resolution in [100, 50, 67, 75, 100, 50, 100] {
+            app.world_mut().resource_mut::<Graphics>().resolution = resolution;
+            app.update();
+            let world = app.world_mut();
+            let full = resolution == 100;
+            assert_eq!(world.query::<&Camera2d>().iter(world).count(), usize::from(!full));
+            assert_eq!(world.query::<&IsDefaultUiCamera>().iter(world).count(), 1);
+            assert_eq!(world.entity(camera).contains::<IsDefaultUiCamera>(), full);
+            let target = world.entity(camera).get::<RenderTarget>().unwrap();
+            if let RenderTarget::Image(target) = target {
+                assert!(!full);
+                assert!(
+                    world
+                        .resource::<Assets<Image>>()
+                        .get(&target.handle)
+                        .unwrap()
+                        .data
+                        .is_none()
+                );
+            } else {
+                assert!(full);
+            }
+        }
+    }
+
     #[test]
     fn a_window_is_drawn_at_about_as_many_dots_as_a_common_screen_has() {
         let sizes = [

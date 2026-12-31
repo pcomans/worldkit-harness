@@ -4,7 +4,10 @@ use bevy::{
     anti_alias::{fxaa::Fxaa, taa::TemporalAntiAliasing},
     asset::AssetId,
     camera::{ShadowLodOrigin, primitives::Aabb, visibility::NoAutoAabb},
-    core_pipeline::tonemapping::Tonemapping,
+    core_pipeline::{
+        prepass::{DeferredPrepass, DepthPrepass},
+        tonemapping::Tonemapping,
+    },
     ecs::system::SystemParam,
     material::OpaqueRendererMethod,
     pbr::{AtmosphereSettings, ContactShadows, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections},
@@ -217,35 +220,44 @@ pub fn architecture(surface: &Surface) -> bool {
 fn reflections(
     mut commands: Commands,
     debug: Res<crate::debug::Debug>,
-    camera: Single<(Entity, Has<ScreenSpaceReflections>), With<Camera3d>>,
+    camera: Single<(Entity, Has<ScreenSpaceReflections>, Has<DepthPrepass>), With<Camera3d>>,
+    mut keep_depth: Local<bool>,
     mut palette: ResMut<Palette>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let (entity, enabled) = *camera;
+    let (entity, enabled, depth) = *camera;
     if enabled == debug.reflections {
         return;
     }
-    if !debug.reflections {
-        // Keep the G-buffer for materials already queued by the render world.
-        // Removing their prepass would make them disappear.
-        commands.entity(entity).remove::<ScreenSpaceReflections>();
-        return;
-    }
-    commands.entity(entity).insert(ScreenSpaceReflections {
-        // Backed windows are at 0.06. Fade out before matte stone and brick.
-        min_perceptual_roughness: 0.01..0.05,
-        max_perceptual_roughness: 0.44..0.54,
-        ..default()
-    });
-    if !palette.deferred {
-        for (surface, id) in &palette.known {
-            if architecture(surface)
-                && let Some(mut paint) = materials.get_mut(*id)
-            {
-                paint.opaque_render_method = OpaqueRendererMethod::Deferred;
-            }
+    // Switch the existing buildings and those still streaming in together with the camera.
+    // Deferred materials would disappear without their prepass. Leaving it on instead costs
+    // another full set of depth and surface textures at every resolution.
+    palette.deferred = debug.reflections;
+    let method = if debug.reflections {
+        *keep_depth = depth;
+        commands.entity(entity).insert(ScreenSpaceReflections {
+            // Backed windows are at 0.06. Fade out before matte stone and brick.
+            min_perceptual_roughness: 0.01..0.05,
+            max_perceptual_roughness: 0.44..0.54,
+            ..default()
+        });
+        OpaqueRendererMethod::Deferred
+    } else {
+        commands
+            .entity(entity)
+            .remove::<(ScreenSpaceReflections, DeferredPrepass)>();
+        // Temporal antialiasing and ambient occlusion need depth even without reflections.
+        if !*keep_depth {
+            commands.entity(entity).remove::<DepthPrepass>();
         }
-        palette.deferred = true;
+        OpaqueRendererMethod::Auto
+    };
+    for (surface, id) in &palette.known {
+        if architecture(surface)
+            && let Some(mut paint) = materials.get_mut(*id)
+        {
+            paint.opaque_render_method = method;
+        }
     }
 }
 
@@ -441,6 +453,49 @@ fn fade_fixtures(
             && spot.intensity != intensity
         {
             spot.intensity = intensity;
+        }
+    }
+}
+
+#[test]
+fn reflections_release_only_the_passes_they_added() {
+    for depth in [false, true] {
+        let mut app = App::new();
+        app.init_resource::<crate::debug::Debug>()
+            .init_resource::<Palette>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .add_systems(PreUpdate, reflections);
+        let world = app.world_mut();
+        let camera = world.spawn(Camera3d::default()).id();
+        if depth {
+            world.entity_mut(camera).insert(DepthPrepass);
+        }
+        let wall = world
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial::default());
+        let surface = Surface {
+            name: "building".into(),
+            values: [0; 5],
+        };
+        world.resource_mut::<Palette>().known.insert(surface, wall.id());
+        for on in [true, false, true, false] {
+            app.world_mut().resource_mut::<crate::debug::Debug>().reflections = on;
+            app.update();
+            let world = app.world();
+            let camera = world.entity(camera);
+            assert_eq!(camera.contains::<ScreenSpaceReflections>(), on);
+            assert_eq!(camera.contains::<DeferredPrepass>(), on);
+            assert_eq!(camera.contains::<DepthPrepass>(), depth || on);
+            assert_eq!(world.resource::<Palette>().deferred, on);
+            let paint = world.resource::<Assets<StandardMaterial>>().get(&wall).unwrap();
+            assert_eq!(
+                paint.opaque_render_method,
+                if on {
+                    OpaqueRendererMethod::Deferred
+                } else {
+                    OpaqueRendererMethod::Auto
+                }
+            );
         }
     }
 }

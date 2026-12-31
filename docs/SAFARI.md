@@ -27,6 +27,7 @@ the threshold again for the hardware and OS you support.
 | Death on arrival, then a low steady footprint on successful runs | Visit the destination directly, then from another heavy scene. Align [worker and upload activity](#phone-memory-budget) with both peaks. | A high peak even on direct entry warrants isolating the largest single job. |
 | Each visit leaves a higher floor | Repeat A → B → A after queues drain. Compare live allocations, heap capacity and occupied versus allocated GPU bytes. | A plateau at the largest scene suggests reusable capacity. A new step on every identical lap warrants tracing owners. |
 | A model never sharpens or loses parts | Follow one file from catalogue to request, decode, upload and [first complete draw](#when-a-model-is-missing). | A rejected file, a queued mesh and a pending pipeline need different fixes. |
+| Settings changes kill a stationary tab | [Reach the same settings by two routes](#when-changing-graphics-settings-fills-the-page). | Stable live textures can hide the cost of repeated allocations. |
 | A fresh tab succeeds and re-entry fails | Compare the PID and initial footprint across navigation, reload and a fresh process. | The previous page may have spent the headroom before the first request. |
 | Long freeze with stable memory | Correlate frames with [pipeline creation](#drawing-programs), network waits and main-thread decode. | An empty request queue during a compiler stall can look like a slow server. |
 
@@ -239,6 +240,53 @@ gave median frame times of 32 and 35 ms on v11, 37 and 32 ms on v12.
 The 95th percentiles were 37 and 41 ms versus 60 and 66 ms. This is a
 reason to profile loading stalls. Two pairs with different load times
 cannot isolate the cost of the decoder or establish a phone memory gain.
+
+## When changing graphics settings fills the page
+
+Hold the camera still and reach the same settings by two routes. Start
+at full resolution with shadows and reflections off. Then try turning
+reflections on and off, cycling shadow quality through High, moving the
+sun, and stepping through 50%, 67%, 75% and 100% resolution several times.
+Record the physical canvas size, how long each setting was held, and
+whether each step captured a frame. A readback can itself cost memory.
+Check which settings persisted across reloads.
+
+On an iPhone with a 1,206 × 2,142 canvas, the second route ended WebContent
+at its 2,048 MiB limit. The GPU process survived. During the last sweep
+the WASM capacity and mesh buffers barely moved. Counting **which textures
+survived** explained why turning effects off failed to restore the original
+footprint.
+
+- Reflections had switched building materials to deferred rendering.
+  Removing the effect left the depth and surface passes running at each
+  new resolution. Switch the camera, existing materials and the defaults
+  for incoming buildings together. Keep depth where other effects use it.
+- At full resolution the world camera draws the menus. Disabling the
+  second camera left its render targets alive. Despawning it releases them.
+  Below full size the world camera fills the image before use, so it
+  needs no blank image uploaded from WASM.
+- With shadows off, the renderer still allocated one layer for the
+  directional light binding. At 2,048 pixels square that was 16 MiB.
+  A small placeholder works. Another run ended while switching
+  to High. Desktop High uses four 4,096-square layers (256 MiB).
+  Touch High keeps the four depth ranges with 2,048-square layers
+  (64 MiB). Bevy rounds 3,072 up to 4,096.
+
+Those changes alone can leave a gap between the live texture count and
+the process footprint. On a test build with the old High preset,
+releasing unused targets brought the settled full-resolution texture
+count down from 366 to 274 MiB with both effects off. Repeated resizing
+still killed the page. WebContent rose on each pass through the menu,
+even as live texture sizes returned to the same values.
+
+For rapid resizing, [reuse recently released camera targets](../player/web/targets.js)
+on touch Safari. This deliberately keeps some textures alive. Reuse is safe
+here because wgpu releases them after submission, the same queue orders the
+next draws, and the camera overwrites their contents. Check those assumptions
+again if changing renderers. The idle set holds at most 120 MiB and each
+entry expires after 11 seconds. Measure the peak while cycling and the
+settled footprint after expiry. Never generalize this to asset textures
+or assume a call to `destroy()` returns physical memory synchronously.
 
 ## The graphics process fills by itself
 

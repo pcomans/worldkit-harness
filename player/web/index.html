@@ -196,6 +196,10 @@
     const { requestDevice } = GPUAdapter.prototype;
     GPUAdapter.prototype.requestDevice = async function (...asked) {
       const device = await requestDevice.apply(this, asked);
+      if (safari && matchMedia("(pointer: coarse)").matches) {
+        const { reuseTargets } = await import(new URL("targets.js", program));
+        reuseTargets(device);
+      }
       device.lost.then(() => {
         stop("The graphics were taken away, which happens when memory runs short. Tap or click to start again.");
         lost = true;

@@ -16,7 +16,7 @@ rm -rf "$out"/program "$out"/program-* "$out"/files "$out"/files-*
 mkdir -p "$out/program" "$out/files/assets"
 wasm-bindgen --target web --no-typescript --remove-name-section --out-dir "$out/program" --out-name player \
   "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/web/worldkit-player.wasm"
-cp web/worker.js icon/wordmark.png "$out/program/"
+cp web/worker.js web/targets.js icon/wordmark.png "$out/program/"
 mkdir "$out/program/opening"
 for name in $pictures; do cp "$WK_PICTURES/$name" "$out/program/opening/"; done
 cp assets/avatar.glb "$out/files/assets/"
