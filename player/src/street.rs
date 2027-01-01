@@ -1312,7 +1312,7 @@ pub fn well_at(ground: &[Triangle], at: Vec2) -> Option<Transform> {
 }
 
 /// Height and upward normal of a triangle where a point of the plan lies in it.
-fn face_at([a, b, c]: &[Vec3; 3], at: Vec2) -> Option<(f32, Vec3)> {
+pub fn face_at([a, b, c]: &[Vec3; 3], at: Vec2) -> Option<(f32, Vec3)> {
     let n = (b - a).cross(c - a);
     if n.y.abs() < 1e-6 {
         return None;

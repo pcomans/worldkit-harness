@@ -4,6 +4,8 @@
 //! ground is always covered exactly once. Requests are ordered by how badly the
 //! view needs them; a failed tile leaves its parent drawn and is asked for again.
 
+use std::sync::Arc;
+
 use bevy::{
     math::DVec2,
     platform::collections::{HashMap, HashSet},
@@ -80,8 +82,9 @@ pub struct Viewer {
     /// How far off each level gives way at least, the coarsest first: finer ones carry trees, cars and
     /// other things that are drawn this far.
     pub carried_m: [f32; LEVELS],
-    /// The lowest ground of the tile below, and of all that are loaded.
+    /// The lowest ground of the tile below, or the ground right below where that tile is a wide one.
     pub floor: f32,
+    /// The lowest ground of all tiles that are loaded.
     pub lowest: f32,
 }
 
@@ -103,6 +106,7 @@ enum State {
     Ready {
         root: Entity,
         visual: Entity,
+        relief: Arc<Vec<[Vec3; 3]>>,
         floor: f32,
         top: f32,
     },
@@ -701,6 +705,7 @@ fn stream(
                 State::Ready {
                     root,
                     visual,
+                    relief: default(),
                     floor: level,
                     top: level,
                 }
@@ -764,6 +769,7 @@ fn stream(
                         State::Ready {
                             root,
                             visual,
+                            relief: tile.relief.clone(),
                             floor: tile.floor,
                             top: tile.top,
                         }
@@ -793,12 +799,20 @@ fn stream(
         let keep = node.used == now || (!viewer.budget.full && now - node.used < keep_s);
         let was_shown = std::mem::replace(&mut node.shown, drawn.contains(id));
         if let State::Ready {
-            root, visual, floor, ..
+            root,
+            visual,
+            relief,
+            floor,
+            ..
         } = &mut node.state
         {
             if drawn.contains(id) && id.level >= below.root_level() && below.ancestor(id.level) == *id {
-                // The lowest point of a wide tile says how far the Earth curves away, not where the ground is.
-                viewer.floor = if id.level >= COARSEST { *floor } else { 0.0 };
+                viewer.floor = if relief.is_empty() {
+                    *floor
+                } else {
+                    // The lowest point of a wide tile says how far the Earth curves away, not where the ground is.
+                    height_in(relief, frame.tile(*id), viewer.position).unwrap_or(viewer.floor)
+                };
             }
             if id.level >= COARSEST {
                 lowest = lowest.min(*floor);
@@ -832,6 +846,15 @@ fn stream(
     if lowest < f32::MAX {
         viewer.lowest = lowest;
     }
+}
+
+/// The height of the topmost of a tile's faces over or under a place in the scene.
+fn height_in(relief: &[[Vec3; 3]], tile: Transform, at: Vec3) -> Option<f32> {
+    relief
+        .iter()
+        .filter_map(|face| crate::street::face_at(&face.map(|p| tile.transform_point(p)), at.xz()))
+        .map(|(height, _)| height)
+        .max_by(f32::total_cmp)
 }
 
 fn spawn_root(commands: &mut Commands, id: TileId, frame: &Frame) -> (Entity, Entity) {
@@ -950,11 +973,33 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_tile_says_how_high_the_ground_is_in_it() {
+        let place = DVec2::new(20.3, 40.2);
+        for level in [3, 7, 10, COARSEST - 1] {
+            let id = TileId::containing(level, place);
+            let size = id.size_m().as_vec2() / 16.0;
+            // A plateau 1600 m high, with a side that reaches down, as skirts do.
+            let point = |x: i32, y: i32, up| id.bend().place(Vec3::new(x as f32 * size.x, up, y as f32 * size.y));
+            let mut relief = vec![[point(0, 0, 1600.0), point(0, 16, 1600.0), point(0, 0, 0.0)]];
+            for (x, y) in (0..16).flat_map(|x| (0..16).map(move |y| (x, y))) {
+                let [a, b, c, d] = [(0, 0), (0, 1), (1, 0), (1, 1)].map(|(i, j)| point(x + i, y + j, 1600.0));
+                relief.extend([[a, b, c], [c, b, d]]);
+            }
+            let frame = Frame::at(place + DVec2::new(0.01, -0.01));
+            let height = height_in(&relief, frame.tile(id), frame.to_scene(place, 30.0)).unwrap();
+            // Between its points a tile is flat and the Earth is not.
+            let sags = size.length_squared() / 8.0 / 6.3e6 + 1.0;
+            assert!((-sags..1.0).contains(&(height - 1600.0)), "level {level}: {height}");
+        }
+    }
+
+    #[test]
     fn a_tile_is_replaced_only_by_tiles_that_have_their_paint() {
         let ready = |undressed| Node {
             state: State::Ready {
                 root: Entity::PLACEHOLDER,
                 visual: Entity::PLACEHOLDER,
+                relief: default(),
                 floor: 0.0,
                 top: 0.0,
             },
@@ -999,6 +1044,7 @@ fn a_cached_tile_alone_does_not_cover_the_current_view() {
             state: State::Ready {
                 root: Entity::PLACEHOLDER,
                 visual: Entity::PLACEHOLDER,
+                relief: default(),
                 floor: 0.,
                 top: 0.,
             },
@@ -1017,6 +1063,7 @@ fn the_vicinity_is_arriving_while_a_coarser_tile_stands_in_for_it() {
     let state = || State::Ready {
         root: Entity::PLACEHOLDER,
         visual: Entity::PLACEHOLDER,
+        relief: default(),
         floor: 0.0,
         top: 0.0,
     };
@@ -1094,6 +1141,7 @@ fn from_high_up_a_wide_tile_gives_way_only_to_four() {
             state: State::Ready {
                 root: Entity::PLACEHOLDER,
                 visual: Entity::PLACEHOLDER,
+                relief: default(),
                 floor: 0.0,
                 top: 0.0,
             },

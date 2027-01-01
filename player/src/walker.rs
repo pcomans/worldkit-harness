@@ -31,6 +31,8 @@ const WALK: f32 = 4.0;
 const RUN: f32 = 7.0;
 /// The jetpack, m/s, unless the Debug menu says otherwise.
 pub const JET: f32 = 30.0;
+/// So far over the ground one stays where nothing is built to land on.
+const HOVER_M: f32 = 30.0;
 const GRAVITY: f32 = 14.0;
 
 /// Where the menu wants the person next.
@@ -317,13 +319,17 @@ pub fn walk(
     {
         velocity = Vec3::new(0.0, velocity.y.max(0.0), 0.0);
         walker.held = Some(Ground::Coming);
-    } else if below == Ground::Unknown && transform.translation.y < viewer.floor + 30.0 {
-        // Beyond the known world there is nothing to land on: hover at its edge.
+    }
+    let under = viewer.floor + HOVER_M - transform.translation.y;
+    let mut lift = 0.0;
+    if below == Ground::Unknown && under > 0.0 {
+        // Hover, also where what is drawn rises.
         velocity.y = velocity.y.max(0.0);
+        lift = under * 4.0;
     }
     walker.velocity = velocity;
     controller.snap_to_ground = (!walker.flying).then_some(CharacterLength::Absolute(0.3));
-    controller.translation = Some(velocity * dt);
+    controller.translation = Some((velocity + Vec3::Y * lift) * dt);
 }
 
 /// The camera, and the tiles, follow the person.

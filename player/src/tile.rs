@@ -25,7 +25,7 @@ use serde_json::Value;
 
 use crate::street::{FURNISHED, INFERRED_CLIFF, LINED, SHORE};
 use crate::{
-    geo::{FINEST, TileId},
+    geo::{COARSEST, FINEST, TileId},
     plan::Plan,
     release::Error,
     verge::{Cover, Triangle},
@@ -111,6 +111,8 @@ pub struct Tile {
     pub wells: Vec<Option<Transform>>,
     /// The grass, ivy and shrubs that can grow on it.
     pub grass: Vec<crate::verge::Patch>,
+    /// All it draws, of a tile so wide that its lowest point does not say how high the ground is in it.
+    pub relief: Arc<Vec<[Vec3; 3]>>,
     /// The heights of its lowest point and its highest.
     pub floor: f32,
     pub top: f32,
@@ -186,6 +188,7 @@ impl AssetLoader for TileLoader {
             ground: ground.into(),
             decks: tile.decks,
             shore: tile.shore.into(),
+            relief: tile.relief.into(),
             grass: tile.grass,
             wells: tile.wells.into_iter().map(|w| w.map(|well| well.0)).collect(),
             floor: floor.unwrap_or_default(),
@@ -220,6 +223,8 @@ pub struct Unpacked {
     wells: Vec<Option<Well>>,
     #[serde(with = "plain")]
     shore: Vec<[Vec3; 3]>,
+    #[serde(with = "plain")]
+    relief: Vec<[Vec3; 3]>,
     colliders: Vec<SharedShape>,
     fixtures: Vec<Fixture>,
     objects: Vec<StreetObject>,
@@ -319,6 +324,12 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
             part.lay(plan);
             parts.push((surface, part));
         }
+        let relief = if id.level < COARSEST {
+            let faces = |p: &Part| Vec::from_iter(p.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| p.positions[i as usize])));
+            parts.iter().flat_map(|(_, part)| faces(part)).collect()
+        } else {
+            vec![]
+        };
         // Bare land, all there is of its place, is as solid as it looks.
         let bare = if alone {
             let (mut points, mut triangles) = (vec![], vec![]);
@@ -399,6 +410,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
             grass,
             wells,
             shore,
+            relief,
             colliders,
             fixtures,
             objects,
@@ -1627,6 +1639,7 @@ mod tests {
                 )),
             ],
             shore: vec![],
+            relief: vec![[Vec3::ZERO, Vec3::Z, Vec3::Y]],
             colliders: vec![SharedShape::trimesh(points.clone(), vec![[0, 2, 1], [1, 2, 3]]).unwrap()],
             objects: vec![],
         };
@@ -1634,7 +1647,7 @@ mod tests {
         let drawn = back.parts.remove(0);
         assert_eq!((back.id, &drawn.surface), (tile.id, &tile.parts[0].surface));
         assert_eq!((&back.ground, &back.covers), (&tile.ground, &tile.covers));
-        assert_eq!(back.decks, tile.decks);
+        assert_eq!((back.decks, back.relief), (tile.decks.clone(), tile.relief.clone()));
         assert!(!tile.grass.is_empty());
         assert_eq!(back.grass, tile.grass);
         assert_eq!(back.wells, tile.wells);

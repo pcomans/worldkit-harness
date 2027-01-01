@@ -1493,6 +1493,7 @@ mod tests {
                 shore: default(),
                 wells: vec![None],
                 grass: vec![],
+                relief: default(),
                 floor: 0.0,
                 top: 0.0,
             };
