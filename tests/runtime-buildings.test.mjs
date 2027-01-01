@@ -1789,39 +1789,43 @@ test("a replacement takes both the storefront and its described upper walls, wit
   const full = structuredClone(firstShop);
   full.facade.volumes[0].top += 6;
   full.facade.floors += 2;
-  const changed = readTile(replacePlainWalls(bytes, tile, new Map([["w40", { object: full }]])), tile);
+  const plain = replacePlainWalls(bytes, tile, new Map([["w40", { object: full }]]));
+  const changed = readTile(plain, tile);
   assert.deepEqual(keys(changed), ["w41"]);
   assert.deepEqual(changed.json.asset.extras.objects, [full, neighbour]);
   assert.throws(() => replacePlainWalls(bytes, tile, new Map([["w42", { object: full }]])), /w42/);
-  const replaced = replaceBuilding(
-    bytes,
-    tile,
-    {
-      key: "w40",
-      facade: "ground",
-      footprint: records[0].footprint,
-      others: [records[1].footprint],
-      lamps: [],
-      stood: null,
-      near: parts[0],
-      object: {
-        kind_index: LANDMARK.index,
-        variant_index: 0,
-        model_index: 0,
-        flags: 0,
-        heading: 0,
-        scale: 1,
-        position: [5, 0, -6],
+  // With its own walls above the shop, and with all of them replaced by the shared front.
+  for (const was of [bytes, plain]) {
+    const replaced = replaceBuilding(
+      was,
+      tile,
+      {
+        key: "w40",
+        facade: "ground",
+        footprint: records[0].footprint,
+        others: [records[1].footprint],
+        lamps: [],
+        stood: null,
+        near: parts[0],
+        object: {
+          kind_index: LANDMARK.index,
+          variant_index: 0,
+          model_index: 0,
+          flags: 0,
+          heading: 0,
+          scale: 1,
+          position: [5, 0, -6],
+        },
       },
-    },
-    { projection, materials },
-  );
-  const read = readTile(replaced, tile);
-  assert.deepEqual(keys(read), ["w41"]);
-  assert.deepEqual(
-    read.json.asset.extras.objects.map((x) => x.facade?.key ?? "landmark"),
-    ["w41", "landmark"],
-  );
+      { projection, materials },
+    );
+    const read = readTile(replaced, tile);
+    assert.deepEqual(keys(read), ["w41"]);
+    assert.deepEqual(
+      read.json.asset.extras.objects.map((x) => x.facade?.key ?? "landmark"),
+      ["w41", "landmark"],
+    );
+  }
 });
 
 test("a fitted runtime building never generates discarded look geometry, context keeps its look", async () => {

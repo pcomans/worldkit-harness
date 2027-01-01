@@ -199,7 +199,9 @@ function takeOutBuilding({ writer, raw }, bytes, tile, { key, footprint, others,
     removed += removeFaces({ writer, raw }, read, m, corner, isOwn);
   }
   if (tile.L === T_LEVELS[0]) {
-    if (!removed) throw new Error(`${where} is not drawn in it: that needs a build`);
+    // The storefront taken out before may have been all there was of it: a shared
+    // front draws the upper storeys too (replacePlainWalls), and the tile still lists its name.
+    if (!removed && !upper) throw new Error(`${where} is not drawn in it: that needs a build`);
     for (const [east, height, south] of lamps) {
       const i = (extras.lights ?? []).findIndex(({ at }) => {
         const [x, y] = planOf([at[0] * W, 0, at[2] * H]);
