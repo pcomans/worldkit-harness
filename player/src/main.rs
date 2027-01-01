@@ -3,6 +3,7 @@
 mod arriving;
 mod car;
 mod cliffs;
+mod clusters;
 mod day;
 mod debug;
 mod facade;
@@ -23,6 +24,7 @@ mod opening;
 mod options;
 #[cfg(target_arch = "wasm32")]
 mod pace;
+mod plan;
 mod props;
 mod release;
 mod rocks;
@@ -31,7 +33,6 @@ mod shot;
 mod stream;
 mod street;
 mod structures;
-mod clusters;
 mod texture;
 mod threads;
 mod tile;
@@ -188,7 +189,11 @@ fn main() -> AppExit {
     .add_systems(Startup, open)
     .add_systems(
         Update,
-        (opened, props::arrive, (structures::select, clusters::select).chain().after(stream::StreamSet)),
+        (
+            opened,
+            props::arrive,
+            (structures::select, clusters::select).chain().after(stream::StreamSet),
+        ),
     )
     .add_systems(
         PostUpdate,
@@ -196,7 +201,10 @@ fn main() -> AppExit {
             .after(VisibilitySystems::UpdateFrusta)
             .before(VisibilitySystems::VisibilityPropagate),
     )
-    .add_systems(PostUpdate, structures::occlude.after(VisibilitySystems::CheckVisibility))
+    .add_systems(
+        PostUpdate,
+        structures::occlude.after(VisibilitySystems::CheckVisibility),
+    )
     .add_systems(PostUpdate, props::bound.before(VisibilitySystems::CalculateBounds));
     if options.film.is_some() {
         #[cfg(not(target_arch = "wasm32"))]

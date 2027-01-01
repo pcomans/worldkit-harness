@@ -18,7 +18,7 @@ const F: f64 = 1.0 / 298.257_223_563;
 const E2: f64 = F * (2.0 - F);
 
 /// Metres per degree east and north on WGS84 at a latitude.
-fn metres_per_degree(lat: f64) -> DVec2 {
+pub fn metres_per_degree(lat: f64) -> DVec2 {
     let (sin, cos) = lat.to_radians().sin_cos();
     let w = 1.0 - E2 * sin * sin;
     DVec2::new(A / w.sqrt() * cos, A * (1.0 - E2) / (w * w.sqrt())) * 1f64.to_radians()

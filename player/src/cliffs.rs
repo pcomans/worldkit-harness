@@ -6,6 +6,8 @@
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
+use crate::plan::Plan;
+
 /// Steeper than this (the upward part of the normal) a bank holds no soil.
 const STEEP: f32 = 0.78;
 /// A bank lower than this may be a garden wall or a terrace.
@@ -33,22 +35,25 @@ fn hash(p: IVec3) -> f32 {
     ((h ^ (h >> 15)) >> 8) as f32 / (1u32 << 24) as f32
 }
 
-fn noise(p: Vec3) -> f32 {
-    let (i, f) = (p.floor().as_ivec3(), p - p.floor());
+/// One bump to about `size` metres.
+fn noise(plan: Plan, p: Vec3, size: Vec3) -> f32 {
+    let (p, before) = plan.cells_in_space(p, size);
+    let (i, f) = (p.floor().as_ivec3() + before, p - p.floor());
     let u = f * f * (3.0 - 2.0 * f);
     let row = |y, z| hash(i + IVec3::new(0, y, z)).lerp(hash(i + IVec3::new(1, y, z)), u.x);
     row(0, 0).lerp(row(1, 0), u.y).lerp(row(0, 1).lerp(row(1, 1), u.y), u.z)
 }
 
-/// How far the rock stands out of the surveyed face, in metres, at a place in the region.
-fn relief(p: Vec3) -> f32 {
+/// How far the rock stands out of the surveyed face, in metres, at a place on the plan.
+fn relief(plan: Plan, p: Vec3) -> f32 {
+    let noise = |p, size: f32| noise(plan, p, Vec3::splat(size));
     // Beds a few metres thick, not quite level: each juts at its top and is cut back under it.
-    let bed = (p.y + 1.6 * noise(p / 11.0)) / 2.3;
+    let bed = (p.y + 1.6 * noise(p, 11.0)) / 2.3;
     let jut = bed.fract_gl().powi(2) - 0.35;
     // Blocks broken out along the joints.
-    let bent = p + 1.2 * (noise(p / 2.9) - 0.5);
-    let block = (2.6 * (noise(bent / Vec3::new(2.4, 1.6, 2.4)) - 0.5)).clamp(-0.5, 0.5);
-    let rough = noise(p / 0.7) - 0.5;
+    let bent = p + 1.2 * (noise(p, 2.9) - 0.5);
+    let block = (2.6 * (self::noise(plan, bent, Vec3::new(2.4, 1.6, 2.4)) - 0.5)).clamp(-0.5, 0.5);
+    let rough = noise(p, 0.7) - 0.5;
     (0.75 * jut + 0.6 * block + 0.3 * rough).clamp(-MOST_M, MOST_M)
 }
 
@@ -58,13 +63,13 @@ const ROUND: f32 = 0.7;
 /// Splits steep faces from the rest of a surface. Returns the rest, and the
 /// faces of the cliffs with their normals.
 /// `built` is where anything built lies in plan.
-/// `offset` is the tile's corner in the region and `size` its sides, so that relief carries on.
+/// `plan` is where the tile lies, so that relief carries on, and `size` its sides.
 /// `coarser` counts how often the detail is halved, for a tile seen from further off.
 pub fn carve(
     positions: &[Vec3],
     indices: &[u32],
     built: &[Rect],
-    offset: Vec2,
+    plan: Plan,
     size: Vec2,
     coarser: u8,
 ) -> (Vec<u32>, Vec<[(Vec3, Vec3); 3]>) {
@@ -159,8 +164,8 @@ pub fn carve(
             };
             match long.iter().filter(|l| **l).count() {
                 0 => rock.push(face.map(|((p, w), d): (Corner, Vec3)| {
-                    let place = p + Vec3::new(offset.x, 0.0, offset.y);
-                    p + d * w * relief(place)
+                    let at = plan.at(p.xz());
+                    p + d * w * relief(plan, Vec3::new(at.x, p.y, at.y))
                 })),
                 3 => {
                     let m = [half(0), half(1), half(2)];
@@ -235,7 +240,7 @@ mod tests {
     #[test]
     fn a_cliff_breaks_up_without_coming_apart() {
         let (positions, indices) = bank(12.0);
-        let (rest, rock) = carve(&positions, &indices, &[], Vec2::new(300.0, 700.0), Vec2::splat(24.0), 0);
+        let (rest, rock) = carve(&positions, &indices, &[], Plan::default(), Vec2::splat(24.0), 0);
         let rock: Vec<[Vec3; 3]> = rock.iter().map(|t| t.map(|(p, _)| p)).collect();
         assert!(rock.len() > 500);
         let flat = rest.as_chunks::<3>().0.iter().map(|t| t.map(|i| positions[i as usize]));
@@ -274,7 +279,7 @@ mod tests {
         let (mut positions, indices) = bank(12.0);
         positions.iter_mut().for_each(|p| *p /= 3.0);
         assert!(
-            carve(&positions, &indices, &[], Vec2::ZERO, Vec2::splat(8.0), 0)
+            carve(&positions, &indices, &[], Plan::default(), Vec2::splat(8.0), 0)
                 .1
                 .is_empty()
         );
@@ -286,12 +291,12 @@ mod tests {
         let far = Vec2::splat(24.0);
         let road = |z: f32| [Rect::from_corners(Vec2::new(0.0, z), Vec2::new(24.0, z + 7.0))];
         assert!(
-            carve(&positions, &indices, &road(20.0), Vec2::ZERO, far, 0)
+            carve(&positions, &indices, &road(20.0), Plan::default(), far, 0)
                 .1
                 .is_empty()
         );
         assert!(
-            !carve(&positions, &indices, &road(60.0), Vec2::ZERO, far, 0)
+            !carve(&positions, &indices, &road(60.0), Plan::default(), far, 0)
                 .1
                 .is_empty()
         );

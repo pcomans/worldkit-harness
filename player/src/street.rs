@@ -37,6 +37,7 @@ use crate::{
     geo::{FINEST, TileId},
     graphics::Graphics,
     mips::{self, Prepared},
+    plan::Plan,
     props::Props,
     release::{Error, Release, StreetLists, StreetMap, object},
     rocks::{Heap, Rocks, Stone, heap},
@@ -46,8 +47,6 @@ use crate::{
     water::Water,
 };
 
-/// Tiles share texture coordinates measured from the corner of this level's tile.
-const ANCHOR: u8 = 10;
 /// Things on the street stand in tiles down to this level.
 pub const FURNISHED: u8 = 16;
 /// A car up close is thirteen thousand triangles, beyond this under two.
@@ -91,9 +90,9 @@ pub struct Street {
 
 #[derive(ShaderType, Clone, Debug)]
 struct About {
+    plan: Plan,
     tint: Vec4,
     mean: Vec4,
-    offset: Vec2,
     size: Vec2,
     reach: f32,
     layer: u32,
@@ -256,8 +255,8 @@ struct Maps {
     atlas: Handle<Image>,
     colours: Handle<Image>,
     relief: Handle<Image>,
-    /// Ground with a street map has its own material; all other ground of a kind shares one.
-    known: HashMap<(Option<TileId>, String), AssetId<Ground>>,
+    /// Ground with a street map has its own material; all other ground of a kind in a region shares one.
+    known: HashMap<(TileId, String), AssetId<Ground>>,
     /// Ground drawn without its map until all pictures are here. Only its material keeps them after that.
     coming: Vec<Coming>,
 }
@@ -286,7 +285,7 @@ impl Maps {
     ) -> Option<Handle<Ground>> {
         let (layer, tint, kind) = made_of(surface)?;
         let map = map.filter(|_| matches!(kind, 1 | 2));
-        let key = (map.map(|_| id), surface.to_owned());
+        let key = (if map.is_some() { id } else { Plan::region(id) }, surface.to_owned());
         if let Some(kept) = self.known.get(&key).and_then(|id| grounds.get_strong_handle(*id)) {
             return Some(kept);
         }
@@ -294,9 +293,9 @@ impl Maps {
             base: StandardMaterial::default(),
             extension: Street {
                 about: About {
+                    plan: Plan::of(id),
                     tint: tint.into(),
                     mean: LAYERS[layer as usize].into(),
-                    offset: offset(id),
                     size: id.size_m().as_vec2(),
                     reach: 0.5 * 2f32.powi(FINEST as i32 - id.level as i32),
                     layer,
@@ -773,9 +772,9 @@ impl Study {
                 base: StandardMaterial::default(),
                 extension: Street {
                     about: About {
+                        plan: Plan::default(),
                         tint: Vec4::new(0.034, 0.026, 0.019, 0.96),
                         mean: LAYERS[4].into(),
-                        offset: Vec2::ZERO,
                         size: Vec2::ONE,
                         reach: 1.0,
                         layer: 4,
@@ -1285,15 +1284,6 @@ impl Wells {
     }
 }
 
-/// Metres east and south from the regional anchor to a tile's corner. One scale serves the
-/// whole region, so that a texture carries on from tile to tile.
-pub fn offset(id: TileId) -> Vec2 {
-    let anchor = id.ancestor(ANCHOR);
-    let per_degree = anchor.size_m() / anchor.side_deg();
-    let from = id.corner() - anchor.corner();
-    (DVec2::new(from.x, -from.y) * per_degree).as_vec2()
-}
-
 /// Where a tree's square of soil would lie: on paving within five metres of a road, with its kerb
 /// across the shortest way there. It lies only where a tree stands.
 pub fn well_at(ground: &[Triangle], at: Vec2) -> Option<Transform> {
@@ -1787,14 +1777,6 @@ mod tests {
                 assert_eq!(grid.at(at), ground_at(&ground, at), "{at}");
             }
         }
-    }
-
-    #[test]
-    fn a_texture_carries_on_from_tile_to_tile() {
-        let id = TileId::containing(FINEST, DVec2::new(12.345, 40.2));
-        let east = TileId { x: id.x + 1, ..id };
-        let gap = offset(east).x - offset(id).x - id.size_m().x as f32;
-        assert!(gap.abs() < 0.05, "{gap}");
     }
 
     #[test]

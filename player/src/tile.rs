@@ -26,6 +26,7 @@ use serde_json::Value;
 use crate::street::{FURNISHED, INFERRED_CLIFF, LINED, SHORE};
 use crate::{
     geo::{FINEST, TileId},
+    plan::Plan,
     release::Error,
     verge::{Cover, Triangle},
     work::{Job, plain},
@@ -127,7 +128,7 @@ fn tree_well(ground: &[Triangle], at: Vec2, height: f32) -> Option<Transform> {
     crate::street::well_at(ground, at).filter(|well| (height - well.translation.y).abs() < WALK_M)
 }
 
-fn terrace_patches(decks: &mut [Triangle], size: Vec2, offset: Vec2) -> Vec<crate::verge::Patch> {
+fn terrace_patches(decks: &mut [Triangle], size: Vec2, plan: Plan) -> Vec<crate::verge::Patch> {
     // A raised pad can mask a lawn. Another storey has an independent garden.
     let height = |face: &Triangle| face.0[0].y;
     decks.sort_by(|a, b| height(a).total_cmp(&height(b)));
@@ -135,7 +136,7 @@ fn terrace_patches(decks: &mut [Triangle], size: Vec2, offset: Vec2) -> Vec<crat
     let mut remaining = &decks[..];
     while let Some(first) = remaining.first() {
         let end = remaining.partition_point(|t| height(t) - height(first) < WALK_M);
-        patches.extend(crate::verge::patches(&remaining[..end], &[], size, offset));
+        patches.extend(crate::verge::patches(&remaining[..end], &[], size, plan));
         remaining = &remaining[end..];
     }
     patches
@@ -280,9 +281,9 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
         let ground = open_ground(&parts);
         inferred(&mut parts, &ground);
         // Ground textures carry on from tile to tile, so all ground of a kind can share one material.
-        let shift = crate::street::offset(id);
+        let plan = Plan::of(id);
         for (_, part) in parts.iter_mut().filter(|(s, _)| crate::street::is_ground(&s.name)) {
-            part.lay(shift);
+            part.lay(plan);
         }
         let mut parts: Vec<_> = parts.into_iter().collect();
         let mut terraces = if STREETS && id.level == FINEST {
@@ -313,7 +314,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
             }
         }
         for (surface, mut part) in gardens {
-            part.lay(shift);
+            part.lay(plan);
             parts.push((surface, part));
         }
         // Each lets go of its corners as it is packed, before the solids take their room.
@@ -356,8 +357,8 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
         let (mut grass, mut wells) = default();
         if STREETS && id.level == FINEST {
             let size = id.size_m().as_vec2();
-            grass = crate::verge::patches(&ground, &built, size, shift);
-            grass.extend(terrace_patches(&mut terraces, size, shift));
+            grass = crate::verge::patches(&ground, &built, size, plan);
+            grass.extend(terrace_patches(&mut terraces, size, plan));
             wells = objects
                 .iter()
                 .map(|o| tree_well(&ground, Vec2::new(o.at[0], o.at[2]) * size, o.at[1]).map(Well))
@@ -516,6 +517,7 @@ fn cliffs(parts: &mut Vec<(Surface, Part)>, id: TileId) {
             Rect::new(x, z, right, bottom)
         })
         .collect();
+    let plan = Plan::of(id);
     let mut faces = Part::default();
     // Roots hold the soil of a wood and of scrub, however steep: the map says what grows there, and it is
     // not rock. What the map calls rock is drawn as rock already.
@@ -524,12 +526,12 @@ fn cliffs(parts: &mut Vec<(Surface, Part)>, id: TileId) {
         .iter_mut()
         .filter(|(s, _)| open(s) && !settled.contains(&s.name.as_str()))
     {
-        let (offset, size) = (crate::street::offset(id), id.size_m().as_vec2());
+        let size = id.size_m().as_vec2();
         let (rest, rock) = crate::cliffs::carve(
             &part.positions,
             &part.indices,
             &built,
-            offset,
+            plan,
             size,
             (FINEST - id.level).saturating_sub(1),
         );
@@ -551,7 +553,7 @@ fn cliffs(parts: &mut Vec<(Surface, Part)>, id: TileId) {
             values: [0.24, 0.20, 0.15, 0.93, 0.0].map(|v: f32| (v * 65535.0) as u16),
         };
         if crate::street::is_ground(&surface.name) {
-            faces.lay(crate::street::offset(id));
+            faces.lay(plan);
         }
         parts.push((surface, faces));
     }
@@ -585,8 +587,8 @@ struct Part {
 impl Part {
     /// Lays the texture from above. A bank is textured from its side elsewhere, which on ground
     /// would tear every triangle with one steep corner.
-    fn lay(&mut self, shift: Vec2) {
-        self.uvs = self.positions.iter().map(|p| p.xz() + shift).collect();
+    fn lay(&mut self, plan: Plan) {
+        self.uvs = self.positions.iter().map(|p| plan.at(p.xz())).collect();
         self.tangents.fill(Vec4::new(1.0, 0.0, 0.0, 1.0));
     }
 
@@ -1147,7 +1149,7 @@ mod tests {
     #[test]
     fn two_overlapping_gardens_grow_independently_but_paving_masks_a_lawn() {
         let floor = |y, cover| ([Vec3::Y * y, Vec3::new(0., y, 10.), Vec3::new(10., y, 0.)], cover);
-        let count = |faces: &mut [Triangle]| terrace_patches(faces, Vec2::splat(11.), Vec2::ZERO).len();
+        let count = |faces: &mut [Triangle]| terrace_patches(faces, Vec2::splat(11.), Plan::default()).len();
         let lawn = floor(6., Cover::Lawn);
         let other = floor(16., Cover::Lawn);
         assert!(count(&mut [lawn]) > 0);
@@ -1250,7 +1252,7 @@ mod tests {
             part.uvs.push(uv);
             part.tangents.push(tangent);
         }
-        part.lay(Vec2::new(4000.0, 7000.0));
+        part.lay(Plan::default());
         for (p, uv) in part.positions.iter().zip(&part.uvs) {
             assert_eq!(*uv - part.uvs[0], p.xz());
         }
@@ -1554,7 +1556,7 @@ mod tests {
             grass: terrace_patches(
                 &mut [([Vec3::Y, Vec3::Y + Vec3::Z * 10., Vec3::Y + Vec3::X * 10.], Cover::Lawn)],
                 Vec2::splat(11.),
-                Vec2::ZERO,
+                Plan::default(),
             ),
             wells: vec![
                 None,

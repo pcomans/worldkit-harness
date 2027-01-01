@@ -20,13 +20,25 @@ import bevy_pbr::render::{
     pbr_functions::{apply_pbr_lighting, main_pass_post_lighting_processing},
 };
 
+// Where the tile lies on the plan that patterns are laid out on: see plan.rs.
+struct Plan {
+    // Its region, counted east and south, and what a region measures.
+    region: vec2<i32>,
+    size: vec2<f32>,
+    // The tile's corner in the region.
+    corner: vec2<f32>,
+    // The plan's metres in one of the tile's, and in one of the region's, taken as a whole.
+    scale: vec2<f32>,
+    stretch: vec2<f32>,
+}
+
 struct Street {
+    plan: Plan,
     // Linear colour and roughness the surface has on average.
     tint: vec4<f32>,
     // The texture's own average colour, and its size in metres.
     mean: vec4<f32>,
-    // Metres east and south of a regional anchor to the tile's corner, and the tile's size.
-    offset: vec2<f32>,
+    // The tile's own, in metres.
     size: vec2<f32>,
     // Metres the paint distances span.
     reach: f32,
@@ -67,7 +79,7 @@ const HEIGHT_COUNTS: f32 = 5.0;
 const SHARP: f32 = 3.0;
 
 // From 0 to 1, by chance. In whole numbers, which every machine works out alike: the same sum as `hash`
-// in verge.rs, so that what grows there grows where the ground is green.
+// in plan.rs, so that what grows there grows where the ground is green.
 fn hash(cell: vec2<i32>) -> f32 {
     let c = vec2<u32>(cell);
     var h = (c.x * 0x9e3779b1u) ^ (c.y * 0x85ebca77u);
@@ -76,27 +88,64 @@ fn hash(cell: vec2<i32>) -> f32 {
     return f32((h ^ (h >> 15u)) >> 8u) / 16777216.0;
 }
 
-// Smooth noise, from 0 to 1, one bump to the unit.
-fn noise(p: vec2<f32>) -> f32 {
+// Smooth noise, from 0 to 1, one bump to the unit, its cells counted on from `before`.
+fn bumps(p: vec2<f32>, before: vec2<i32>) -> f32 {
     let f = fract(p);
-    let i = vec2<i32>(floor(p));
+    let i = vec2<i32>(floor(p)) + before;
     let u = f * f * (3.0 - 2.0 * f);
     return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
 }
 
-// Patchy at several sizes at once.
-fn stains(p: vec2<f32>) -> f32 {
-    return noise(p) * 0.5 + noise(p * 2.7 + 17.0) * 0.3 + noise(p * 7.1 + 5.0) * 0.2;
+// The same at a place on the plan, so many bumps to the region.
+fn noise_of(p: vec2<f32>, laps: vec2<f32>, shift: i32) -> f32 {
+    return bumps(p * laps / street.plan.size, street.plan.region * vec2<i32>(laps) + shift);
+}
+
+// The same, one bump to about `size` metres. Another `shift` gives another noise. The same sum as in plan.rs.
+fn noise(p: vec2<f32>, size: f32, shift: i32) -> f32 {
+    return noise_of(p, round(street.plan.size / size), shift);
+}
+
+// Patchy at several sizes at once. The same sum as in plan.rs.
+fn stains(p: vec2<f32>, size: f32, shift: i32) -> f32 {
+    let laps = round(street.plan.size / size);
+    return noise_of(p, laps, shift) * 0.5 + noise_of(p, floor(laps * 2.7 + 0.75), shift + 17) * 0.3 + noise_of(p, floor(laps * 7.1 + 0.75), shift + 5) * 0.2;
+}
+
+// Turns a texture by 36.87 degrees. In fifths, so that one turned still fits into a region.
+const TURNED = mat2x2<f32>(0.8, 0.6, -0.6, 0.8);
+
+// About this size, but so that a texture fits a whole number of times into a region, turned or not.
+fn snug(size: f32) -> vec2<f32> {
+    return street.plan.size / (5.0 * round(street.plan.size / (5.0 * size)));
+}
+
+// The same for a texture on a face, where its height needs no fitting.
+fn snug_on_face(size: f32) -> vec3<f32> {
+    let flat = snug(size);
+    return vec3<f32>(flat.x, size, flat.y);
+}
+
+// How far along a way a place on the plan lies, in steps of about `size` metres, and how many of them lie before
+// its region. The way is in parts of 25, so that whole steps fit into a region.
+struct Along {
+    at: f32,
+    before: i32,
+}
+fn along(p: vec2<f32>, way: vec2<i32>, size: f32) -> Along {
+    let steps = vec2<i32>(round(street.plan.size / (25.0 * size))) * way;
+    let before = street.plan.region * steps;
+    return Along(dot(p / street.plan.size, vec2<f32>(steps)), before.x + before.y);
 }
 
 // Bare and trodden places in grass. The same sum as `worn` in verge.rs.
 fn worn_ground(p: vec2<f32>) -> f32 {
-    return smoothstep(0.70, 0.82, stains(p / 7.0));
+    return smoothstep(0.70, 0.82, stains(p, 7.0, 0));
 }
 
 // Where ivy and shrubs grow on the floor of a wood, and bushes and reeds in the open. The same sum as `overgrown` in verge.rs.
 fn overgrown(p: vec2<f32>) -> f32 {
-    return smoothstep(0.34, 0.50, stains(p / 11.0 + 60.0));
+    return smoothstep(0.34, 0.50, stains(p, 11.0, 60));
 }
 
 // How far ivy and brush cover a slope that is not mown, by the upward part of its normal. The same sum as `unmown` in verge.rs.
@@ -106,36 +155,39 @@ fn unmown(p: vec2<f32>, up: f32) -> f32 {
     if steep == 0.0 {
         return 0.0;
     }
-    return min(smoothstep(0.0, 0.3, steep + 2.0 * (stains(p / 6.0 + 71.0) - 0.5)), smoothstep(0.0, 0.1, steep));
+    return min(smoothstep(0.0, 0.3, steep + 2.0 * (stains(p, 6.0, 71) - 0.5)), smoothstep(0.0, 0.1, steep));
 }
 
 // How far ground that the map says nothing about is planted: it is too steep to be paved. The same sum as `planted` in verge.rs.
 fn planted(p: vec2<f32>, up: f32) -> f32 {
-    return smoothstep(0.0, 1.0, (0.985 - up) / 0.034 + 0.8 * (stains(p / 3.0 + 113.0) - 0.5));
+    return smoothstep(0.0, 1.0, (0.985 - up) / 0.034 + 0.8 * (stains(p, 3.0, 113) - 0.5));
 }
 
 // How far weeds have taken bare land. The same sum as `weedy` in verge.rs.
 fn weedy(p: vec2<f32>, up: f32) -> f32 {
-    return smoothstep(0.68, 0.84, stains(p / 6.0 + 151.0) + 1.6 * min(1.0 - up, 0.15)) * smoothstep(0.60, 0.75, up);
+    return smoothstep(0.68, 0.84, stains(p, 6.0, 151) + 1.6 * min(1.0 - up, 0.15)) * smoothstep(0.60, 0.75, up);
 }
 
 // The tracks of vehicles, all going about one way: how deep a place lies in one from 0 to 1, and which way
 // the ground there faces, in the plan. Too far off to be told apart, they are gone. Inferred, like their ways.
-fn tracks(p: vec2<f32>, way: vec2<f32>, chance: f32, pixel: f32) -> vec3<f32> {
+fn tracks(p: vec2<f32>, way: vec2<i32>, chance: i32, pixel: f32) -> vec3<f32> {
     // They bend, and pass each other at any distance.
-    let bend = 9.0 * (noise(p / 31.0 + chance) - 0.5) + 2.0 * (noise(p / 9.0 + chance) - 0.5);
-    let across = dot(p, vec2(-way.y, way.x)) + bend;
-    let lane = floor(across / 8.0);
-    let middle = (fract(across / 8.0) - 0.5) * 8.0 + 4.5 * (hash(vec2<i32>(i32(lane), i32(chance))) - 0.5);
+    let bend = 9.0 * (noise(p, 31.0, chance) - 0.5) + 2.0 * (noise(p, 9.0, chance) - 0.5);
+    let side = vec2<i32>(-way.y, way.x);
+    let across = along(p, side, 8.0);
+    let place = across.at + bend / 8.0;
+    let lane = vec2<i32>(i32(floor(place)) + across.before, chance);
+    let middle = (fract(place) - 0.5) * 8.0 + 4.5 * (hash(lane) - 0.5);
     // Two wheels, 1.9 m apart.
     let wheel = abs(middle) - 0.95;
     let soft = max(0.10, pixel);
     let inside = 1.0 - smoothstep(0.20 - soft / 2.0, 0.20 + soft, abs(wheel));
-    let faded = smoothstep(0.50, 0.85, noise(vec2(lane * 3.7 + chance, dot(p, way) / 14.0)));
+    let down = along(p, way, 14.0);
+    let faded = smoothstep(0.50, 0.85, bumps(vec2(hash(lane + 7), down.at), vec2(3 * lane.x + chance, down.before)));
     let depth = inside * faded * (1.0 - smoothstep(0.25, 0.70, pixel));
     // Its sides face its middle.
     let faces = -sign(middle) * clamp(wheel / 0.2, -1.0, 1.0) * depth;
-    return vec3(depth, faces * vec2(-way.y, way.x));
+    return vec3(depth, faces * vec2<f32>(side) / 25.0);
 }
 
 // How much of the ground is what covers `share` of it, where the two lie this high: what is deeper fills up
@@ -151,7 +203,7 @@ fn prevails(share: f32, height: f32, other: f32) -> f32 {
 // How far off the place lies that is seen here on bare earth, in metres of the plan: a stone hides what is
 // behind it. One look at the height, from where the ray enters the relief, says how far down it goes
 // ("parallax with offset limiting"). `pixel` ends it where it is too small to see.
-fn seen(p: vec2<f32>, tile: f32, dx: vec2<f32>, dy: vec2<f32>, to_eye: vec3<f32>, normal: vec3<f32>, pixel: f32) -> vec2<f32> {
+fn seen(p: vec2<f32>, tile: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, to_eye: vec3<f32>, normal: vec3<f32>, pixel: f32) -> vec2<f32> {
     let near_enough = 1.0 - smoothstep(0.012, 0.024, pixel);
     if near_enough == 0.0 {
         return vec2<f32>(0.0);
@@ -169,9 +221,8 @@ fn line(d: f32, half_width: f32, pixel: f32) -> f32 {
 }
 
 /// A ground texture at a place on a face, in metres, mixed with a larger copy so that no repeat shows.
-fn upright(layers: texture_2d_array<f32>, layer: u32, tile: f32, at: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+fn upright(layers: texture_2d_array<f32>, layer: u32, tile: vec2<f32>, far: vec2<f32>, at: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     let near = textureSampleGrad(layers, ground_sampler, at / tile, layer, dx / tile, dy / tile);
-    let far = tile * 3.1;
     return mix(near, textureSampleGrad(layers, ground_sampler, at / far, layer, dx / far, dy / far), 0.45);
 }
 
@@ -182,17 +233,19 @@ fn sides(normal: vec3<f32>) -> vec3<f32> {
 }
 
 /// The same on a face of any slope: seen from each side by how far it faces that way, so that it does not smear.
-fn face(layer: u32, tile: f32, normal: vec3<f32>, at: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> vec4<f32> {
+fn face(layer: u32, size: f32, normal: vec3<f32>, at: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> vec4<f32> {
     let share = sides(normal);
+    let tile = snug_on_face(size);
+    let far = snug_on_face(size * 3.1);
     var seen = vec4<f32>(0.0);
     if share.x > 0.0 {
-        seen += share.x * upright(colour_layers, layer, tile, at.zy, dx.zy, dy.zy);
+        seen += share.x * upright(colour_layers, layer, tile.zy, far.zy, at.zy, dx.zy, dy.zy);
     }
     if share.z > 0.0 {
-        seen += share.z * upright(colour_layers, layer, tile, at.xy, dx.xy, dy.xy);
+        seen += share.z * upright(colour_layers, layer, tile.xy, far.xy, at.xy, dx.xy, dy.xy);
     }
     if share.y > 0.0 {
-        seen += share.y * upright(colour_layers, layer, tile, at.xz, dx.xz, dy.xz);
+        seen += share.y * upright(colour_layers, layer, tile.xz, far.xz, at.xz, dx.xz, dy.xz);
     }
     return seen;
 }
@@ -202,21 +255,32 @@ fn rock(normal: vec3<f32>, at: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, grime: f
     return stone.rgb * vec3<f32>(0.46, 0.39, 0.30) * mix(0.8, 1.15, grime) * mix(0.55, 1.2, stone.a);
 }
 
+/// Patchy on a face, whose level line goes along `way`: one patch to about `size` metres in width and height.
+fn patches(p: vec3<f32>, way: vec2<i32>, size: vec2<f32>, shift: i32) -> f32 {
+    let across = along(p.xz, way, size.x);
+    return bumps(vec2<f32>(across.at, p.y / size.y), vec2<i32>(across.before, 0) + shift);
+}
+
+fn stains_on_face(p: vec3<f32>, way: vec2<i32>, size: vec2<f32>, shift: i32) -> f32 {
+    return patches(p, way, size, shift) * 0.5 + patches(p, way, size / 2.7, shift + 17) * 0.3 + patches(p, way, size / 7.1, shift + 5) * 0.2;
+}
+
 /// Old concrete on a slope: patchy, and stained in thin streaks where rain has run down it for years.
 fn lining(normal: vec3<f32>, at: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>, pixel: f32) -> vec3<f32> {
     // Which way the face looks, of four ways and their opposites: the streaks run down it, whichever it is.
     let looks = normal.xz / max(length(normal.xz), 1e-3);
-    let ways = array<vec2<f32>, 4>(vec2(1.0, 0.0), vec2(0.7071, 0.7071), vec2(0.0, 1.0), vec2(-0.7071, 0.7071));
+    let ways = array<vec2<i32>, 4>(vec2(25, 0), vec2(20, 15), vec2(0, 25), vec2(-15, 20));
     var streak = 0.0;
     var patchy = 0.0;
     var all = 0.0;
     for (var i = 0u; i < 4u; i++) {
-        let share = max(abs(dot(looks, ways[i])) - 0.85, 0.0);
+        let share = max(abs(dot(looks, vec2<f32>(ways[i]))) / 25.0 - 0.85, 0.0);
         if share > 0.0 {
-            let across = dot(at.xz, vec2(-ways[i].y, ways[i].x)) + 31.0 * f32(i);
+            let level = vec2<i32>(-ways[i].y, ways[i].x);
+            let shift = 31 * i32(i);
             // A streak starts somewhere on the face and thins out below.
-            streak += share * smoothstep(0.48, 0.78, stains(vec2<f32>(across / 0.55, at.y / 7.0)));
-            patchy += share * stains(vec2<f32>(across / 3.7, at.y / 2.9) + 90.0);
+            streak += share * smoothstep(0.48, 0.78, stains_on_face(at, level, vec2(0.55, 7.0), shift));
+            patchy += share * stains_on_face(at, level, vec2(3.7, 2.9), shift + 90);
             all += share;
         }
     }
@@ -239,15 +303,17 @@ fn turned_by(share: vec3<f32>, along_x: vec2<f32>, along_y: vec2<f32>, along_z: 
 /// The cracks and grain of rock on a face of any slope, too fine for the ground's shape to hold.
 fn cracks(normal: vec3<f32>, at: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> vec3<f32> {
     let share = sides(normal);
+    let tile = snug_on_face(ROCK_M);
+    let far = snug_on_face(ROCK_M * 3.1);
     var leans = array<vec2<f32>, 3>();
     if share.x > 0.0 {
-        leans[0] = upright(relief_layers, 5u, ROCK_M, at.zy, dx.zy, dy.zy).xy * 2.0 - 1.0;
+        leans[0] = upright(relief_layers, 5u, tile.zy, far.zy, at.zy, dx.zy, dy.zy).xy * 2.0 - 1.0;
     }
     if share.y > 0.0 {
-        leans[1] = upright(relief_layers, 5u, ROCK_M, at.xz, dx.xz, dy.xz).xy * 2.0 - 1.0;
+        leans[1] = upright(relief_layers, 5u, tile.xz, far.xz, at.xz, dx.xz, dy.xz).xy * 2.0 - 1.0;
     }
     if share.z > 0.0 {
-        leans[2] = upright(relief_layers, 5u, ROCK_M, at.xy, dx.xy, dy.xy).xy * 2.0 - 1.0;
+        leans[2] = upright(relief_layers, 5u, tile.xy, far.xy, at.xy, dx.xy, dy.xy).xy * 2.0 - 1.0;
     }
     return ROCK_DEPTH * turned_by(share, leans[0], leans[1], leans[2]);
 }
@@ -293,7 +359,7 @@ fn stamp(at: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>, pixel: f32) -> vec4<f32> {
 fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
-    // Metres from a regional anchor: too large for exact differences, which the scene's own metres give.
+    // Metres on the plan, from the region's corner: too large for exact differences, which the scene's own metres give.
     let plan = in.uv;
     let dx = dpdx(in.world_position.xz);
     let dy = dpdy(in.world_position.xz);
@@ -302,8 +368,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let level_ground = f32(in.world_normal.y > 0.7);
 
     // The same texture twice, turned and at another size, so that no repeat lines up.
-    let turned = mat2x2<f32>(0.809, 0.588, -0.588, 0.809);
-    let tile = street.mean.w;
+    let tile = snug(street.mean.w);
     var shown = plan;
     // Rock has the earth's layer and paints over it.
     if street.layer == 3u && street.kind != 5u {
@@ -311,11 +376,11 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     let near = textureSampleGrad(colour_layers, ground_sampler, shown / tile, street.layer, dx / tile, dy / tile);
     let relief = textureSampleGrad(relief_layers, ground_sampler, shown / tile, street.layer, dx / tile, dy / tile);
-    let wide_tile = tile * 2.7;
-    let wide = textureSampleGrad(colour_layers, ground_sampler, turned * shown / wide_tile, street.layer, turned * dx / wide_tile, turned * dy / wide_tile);
+    let wide_tile = snug(street.mean.w * 2.7);
+    let wide = textureSampleGrad(colour_layers, ground_sampler, TURNED * (shown / wide_tile), street.layer, TURNED * dx / wide_tile, TURNED * dy / wide_tile);
     // Stains and fading over tens of metres.
-    let broad = stains(plan / 9.0);
-    let grime = smoothstep(0.35, 0.65, stains(plan / 2.3 + 40.0));
+    let broad = stains(plan, 9.0, 0);
+    let grime = smoothstep(0.35, 0.65, stains(plan, 2.3, 40));
 
     let tone = mix(near.rgb, wide.rgb, 0.4) / street.mean.rgb;
     var colour = street.tint.rgb * tone * mix(0.84, 1.16, smoothstep(0.3, 0.7, broad));
@@ -324,7 +389,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     var ruts = vec2<f32>(0.0);
 
     // The street map.
-    let at = (in.uv - street.offset) / street.size;
+    let at = (in.uv - street.plan.corner) / (street.size * street.plan.scale);
     let known = f32(street.mapped != 0u) * level_ground;
     if street.kind == 1u {
         let map = vec4<f32>(
@@ -355,8 +420,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         let texels = vec2<f32>(textureDimensions(direction_map));
         let texel = vec2<i32>(clamp(at * texels, vec2(0.0), texels - 1.0));
         let turn = textureLoad(direction_map, texel, 0).r * 255.0 / 256.0 * 3.14159265;
-        let along = vec2<f32>(cos(turn), -sin(turn));
-        let q = vec2<f32>(dot(plan, along), dot(plan, vec2<f32>(-along.y, along.x))) / SLAB;
+        let way = vec2<f32>(cos(turn), -sin(turn));
+        // A slab keeps its size, wherever it is.
+        let place = plan / street.plan.stretch;
+        let q = vec2<f32>(dot(place, way), dot(place, vec2<f32>(-way.y, way.x))) / SLAB;
         let gap = (fract(q) - 0.5) * SLAB;
         let joint = known * max(line(abs(gap.x) - SLAB / 2.0, 0.006, max(pixel, 0.002)), line(abs(gap.y) - SLAB / 2.0, 0.006, max(pixel, 0.002)));
         let slab = fract(sin(dot(floor(q), vec2<f32>(12.9898, 78.233)) % 6283.0) * 43758.5);
@@ -364,35 +431,35 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         colour *= mix(0.82, 1.0, grime);
     } else if street.kind == 3u {
         // Soil shows where the grass is worn. It is dug, so its own height decides the ragged edge.
-        let soil = textureSampleGrad(colour_layers, ground_sampler, plan / 2.6, 3u, dx / 2.6, dy / 2.6);
+        let soil = textureSampleGrad(colour_layers, ground_sampler, plan / snug(2.6), 3u, dx / 2.6, dy / 2.6);
         let bare = prevails(worn_ground(plan), soil.a - EARTH_LEVEL, (near.a - GRASS_LEVEL) * GRASS_RELIEF);
         colour = mix(colour, soil.rgb * vec3<f32>(0.172, 0.126, 0.082), bare);
     } else if street.kind == 6u {
         // Leaves lie deeper in some places, and elsewhere the dark earth shows between them.
-        colour *= mix(0.62, 1.12, smoothstep(0.30, 0.62, stains(plan / 3.1 + 11.0)));
+        colour *= mix(0.62, 1.12, smoothstep(0.30, 0.62, stains(plan, 3.1, 11)));
         // Under the ivy, and in its place where the leaves are too far off to be drawn.
-        let green = textureSampleGrad(colour_layers, ground_sampler, turned * plan / 1.9, 2u, turned * dx / 1.9, turned * dy / 1.9);
+        let green = textureSampleGrad(colour_layers, ground_sampler, TURNED * (plan / snug(1.9)), 2u, TURNED * dx / 1.9, TURNED * dy / 1.9);
         let grown = smoothstep(0.35, 0.65, overgrown(plan) + (0.5 - near.a) * 0.5);
         // From afar it is dark, with lighter humps, and no lawn.
-        let humps = smoothstep(0.32, 0.68, stains(plan / 1.3 + 23.0));
+        let humps = smoothstep(0.32, 0.68, stains(plan, 1.3, 23));
         let leafy = green.rgb * vec3<f32>(0.115, 0.145, 0.115) * mix(0.45, 1.4, humps);
         colour = mix(colour, leafy, grown * 0.85);
     } else if street.kind == 7u {
         // Dry grass between, and the green of the bushes or reeds in their place where they are too far
         // off to be drawn.
-        let grass = textureSampleGrad(colour_layers, ground_sampler, turned * plan / 2.3, 2u, turned * dx / 2.3, turned * dy / 2.3);
+        let grass = textureSampleGrad(colour_layers, ground_sampler, TURNED * (plan / snug(2.3)), 2u, TURNED * dx / 2.3, TURNED * dy / 2.3);
         let thin = worn_ground(plan) + (0.5 - near.a) * 0.6;
         colour = mix(colour, grass.rgb * street.tint.rgb * vec3<f32>(6.2, 4.2, 6.5), 0.7 * (1.0 - smoothstep(0.1, 0.6, thin)));
         let grown = smoothstep(0.35, 0.65, overgrown(plan) + (0.5 - near.a) * 0.5);
-        let humps = smoothstep(0.32, 0.68, stains(plan / 1.7 + 23.0));
+        let humps = smoothstep(0.32, 0.68, stains(plan, 1.7, 23));
         colour = mix(colour, grass.rgb * vec3<f32>(0.20, 0.20, 0.20) * mix(0.5, 1.35, humps), grown * 0.85);
     } else if street.kind == 12u {
         // Packed pale by what drives over it, and dark where it was dug or lies damp, its hollows first.
-        let dug = smoothstep(0.50, 0.66, stains(plan / 17.0 + 201.0) + (EARTH_LEVEL - near.a) * 0.15);
+        let dug = smoothstep(0.50, 0.66, stains(plan, 17.0, 201) + (EARTH_LEVEL - near.a) * 0.15);
         colour *= mix(vec3<f32>(1.12, 1.12, 1.12), vec3<f32>(0.60, 0.58, 0.58), dug);
-        colour *= mix(vec3<f32>(1.0), vec3<f32>(0.80, 0.80, 0.86), smoothstep(0.42, 0.62, stains(plan / 41.0 + 83.0)));
-        let one = tracks(plan, vec2<f32>(0.86, 0.51), 5.0, pixel);
-        let other = tracks(plan, vec2<f32>(-0.34, 0.94), 40.0, pixel);
+        colour *= mix(vec3<f32>(1.0), vec3<f32>(0.80, 0.80, 0.86), smoothstep(0.42, 0.62, stains(plan, 41.0, 83)));
+        let one = tracks(plan, vec2(20, 15), 5, pixel);
+        let other = tracks(plan, vec2(-7, 24), 40, pixel);
         let driven = (one + other) * level_ground;
         // The ground's bitangent points north, against z.
         ruts = vec2(driven.y, -driven.z);
@@ -400,15 +467,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // Weeds, most of them dry, thinning out into single tufts.
         let weeds = weedy(plan, in.world_normal.y);
         if weeds > 0.0 {
-            let tufts = 0.9 * (noise(plan * 1.9) - 0.5) + 0.7 * (noise(plan * 5.3) - 0.5);
-            let grass = textureSampleGrad(colour_layers, ground_sampler, turned * plan / 1.9, 2u, turned * dx / 1.9, turned * dy / 1.9);
-            let dry = smoothstep(0.1, 0.6, noise(plan / 5.3 + 7.0));
+            let tufts = 0.9 * (noise(plan, 1.0 / 1.9, 0) - 0.5) + 0.7 * (noise(plan, 1.0 / 5.3, 0) - 0.5);
+            let grass = textureSampleGrad(colour_layers, ground_sampler, TURNED * (plan / snug(1.9)), 2u, TURNED * dx / 1.9, TURNED * dy / 1.9);
+            let dry = smoothstep(0.1, 0.6, noise(plan, 5.3, 7));
             let green = grass.rgb * mix(vec3<f32>(0.40, 0.33, 0.36), vec3<f32>(0.82, 0.47, 0.70), dry) * mix(0.8, 1.15, grime);
             colour = mix(colour, green, prevails(clamp(weeds + tufts * min(1.0, 4.0 * weeds), 0.0, 1.0), (grass.a - GRASS_LEVEL) * GRASS_RELIEF, near.a - EARTH_LEVEL) * 0.85);
         }
     } else if street.kind == 8u {
         // Too short for its blades to be told apart: only their grain.
-        let grain = textureSampleGrad(colour_layers, ground_sampler, turned * plan / 0.8, 2u, turned * dx / 0.8, turned * dy / 0.8);
+        let grain = textureSampleGrad(colour_layers, ground_sampler, TURNED * (plan / snug(0.8)), 2u, TURNED * dx / 0.8, TURNED * dy / 0.8);
         let broad_tone = mix(0.90, 1.10, smoothstep(0.3, 0.7, broad));
         colour = street.tint.rgb * broad_tone * mix(vec3<f32>(1.0), grain.rgb / street.mean.rgb, 0.35);
     }
@@ -433,10 +500,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     }
     if street.kind == 9u && garden > 0.0 {
         // Long grass, in places green and in places dry, and earth where it is worn, as under a lawn.
-        let grass = textureSampleGrad(colour_layers, ground_sampler, turned * plan / 1.9, 2u, turned * dx / 1.9, turned * dy / 1.9);
-        let dry = smoothstep(0.3, 0.7, noise(plan / 5.3 + 7.0));
+        let grass = textureSampleGrad(colour_layers, ground_sampler, TURNED * (plan / snug(1.9)), 2u, TURNED * dx / 1.9, TURNED * dy / 1.9);
+        let dry = smoothstep(0.3, 0.7, noise(plan, 5.3, 7));
         let green = grass.rgb * mix(vec3<f32>(0.27, 0.28, 0.27), vec3<f32>(0.474, 0.302, 0.448), dry) * mix(0.8, 1.15, grime);
-        let soil = textureSampleGrad(colour_layers, ground_sampler, plan / 2.6, 3u, dx / 2.6, dy / 2.6);
+        let soil = textureSampleGrad(colour_layers, ground_sampler, plan / snug(2.6), 3u, dx / 2.6, dy / 2.6);
         let bare = prevails(worn_ground(plan), soil.a - EARTH_LEVEL, (grass.a - GRASS_LEVEL) * GRASS_RELIEF);
         colour = mix(colour, mix(green, soil.rgb * vec3<f32>(0.172, 0.126, 0.082), bare), garden);
         roughness = mix(roughness, 0.95, garden);
@@ -461,7 +528,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         if street.kind != 3u {
             // Unmapped, weeds hold on between them too: about two parts green for one that is bare, as aerial
             // photos show such ground among houses.
-            holds = max(holds, smoothstep(0.15, 0.70, normal.y) + 1.6 * (stains(around / 3.7 + 31.0) - 0.5));
+            holds = max(holds, smoothstep(0.15, 0.70, normal.y) + 1.6 * (stains(around, 3.7, 31) - 0.5));
             // Its texture lies higher.
             low = 0.62;
         }
@@ -472,9 +539,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         }
         if grown > 0.0 {
             let leaves = face(2u, 1.9, normal, on_face, face_dx, face_dy).rgb;
-            let humps = smoothstep(0.2, 0.8, noise(around / 1.3 + 23.0));
+            let humps = smoothstep(0.2, 0.8, noise(around, 1.3, 23));
             // Some of it green, some of it dry.
-            let dry = smoothstep(0.3, 0.7, noise(around / 5.3 + 7.0));
+            let dry = smoothstep(0.3, 0.7, noise(around, 5.3, 7));
             let leafy = leaves * mix(vec3<f32>(0.125, 0.150, 0.115), vec3<f32>(0.30, 0.20, 0.20), dry) * mix(0.5, 1.35, humps);
             face_colour = mix(face_colour, leafy, grown);
         }
