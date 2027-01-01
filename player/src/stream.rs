@@ -692,11 +692,12 @@ fn stream(
         (*blocks.get(&block)?)?.streets.get(&id)
     };
 
-    // Move each wanted tile one step along, the most needed first.
-    wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let first = |id: TileId| nearby(id, &frame, &viewer);
+    // Move each wanted tile one step along, the most needed first. At the start those are the widest: until they
+    // stand, nothing finer is drawn.
+    let starts = |id: TileId| !streaming.around && id.level < COARSEST && first(id);
+    wanted.sort_by(|a, b| starts(b.1).cmp(&starts(a.1)).then(a.0.total_cmp(&b.0)));
     streaming.missing = wanted.len();
-    // A tile is drawn once the four of its square are there, so what is nearby needs those beside it.
-    let first = |id: TileId| distance(above(id), &frame, &viewer, None) < NEARBY;
     if !streaming.around && !streaming.pages_pending {
         let (stand, all) = standing(&streaming.nodes, now, first);
         streaming.near = Some((stand, all));
@@ -904,9 +905,18 @@ fn spawn_root(commands: &mut Commands, id: TileId, frame: &Frame) -> (Entity, En
     (root, visual)
 }
 
-/// The tile whose square is drawn at once: its parent, but a block and what is coarser stand for themselves.
+/// The tile whose square is drawn at once: its parent, and the whole Earth stands for itself.
 fn above(id: TileId) -> TileId {
-    id.ancestor(if id.level > COARSEST { id.level - 1 } else { id.level })
+    id.ancestor(id.level.saturating_sub(1))
+}
+
+/// Whether the start waits for this tile. One is drawn once the four of its square are there, at every level
+/// from the Earth down, so what is nearby needs those beside it. Heights say nothing yet: the ground of a wide
+/// tile can lie kilometres below the street.
+fn nearby(id: TileId, frame: &Frame, viewer: &Viewer) -> bool {
+    let here = frame.to_earth(viewer.position).0;
+    let there = above(id).nearest(here);
+    frame.to_scene(there, 0.0).distance(frame.to_scene(here, 0.0)) < NEARBY
 }
 
 /// How many blocks lie on each side of one: as far as the world is drawn and one more, because whether the
@@ -1150,6 +1160,53 @@ fn the_vicinity_is_arriving_while_a_coarser_tile_stands_in_for_it() {
         ..default()
     };
     assert!(!arriving(100.0, still, again), "one that failed may never come");
+}
+
+#[test]
+fn the_start_waits_until_the_street_is_drawn_and_not_the_earth() {
+    let place = DVec2::new(10.003, 20.004);
+    let frame = Frame::at(place);
+    // The flat face of the whole Earth's tile lies far below the street.
+    let viewer = Viewer {
+        position: frame.to_scene(place, 2.0),
+        floor: -3_600.0,
+        sharpness: 771.0,
+        ..default()
+    };
+    let content = Content::Glb("a".into());
+    let mut nodes = HashMap::default();
+    // Only what the start waits for arrives.
+    for _ in 0..=FINEST {
+        let (mut wanted, mut drawn) = (Vec::new(), Vec::new());
+        Cut {
+            frame: &frame,
+            viewer: &viewer,
+            height: 2.0,
+            tile: &|_| Listed::Tile(&content),
+            unlisted: &mut Vec::new(),
+            now: 1.0,
+            wanted: &mut wanted,
+            drawn: &mut drawn,
+            arriving: &mut false,
+        }
+        .visit(&mut nodes, TileId::containing(0, place), true);
+        let (stand, all) = standing(&nodes, 1.0, |id| nearby(id, &frame, &viewer));
+        if stand == all {
+            let here = drawn.iter().find(|id| TileId::containing(id.level, place) == **id);
+            assert_eq!(here.map(|id| id.level), Some(FINEST));
+            return;
+        }
+        for (_, id, _) in wanted.iter().filter(|(_, id, _)| nearby(*id, &frame, &viewer)) {
+            nodes.get_mut(id).unwrap().state = State::Ready {
+                root: Entity::PLACEHOLDER,
+                visual: Entity::PLACEHOLDER,
+                relief: default(),
+                floor: 0.0,
+                top: 0.0,
+            };
+        }
+    }
+    panic!("what is nearby never stands");
 }
 
 #[test]

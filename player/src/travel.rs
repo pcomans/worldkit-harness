@@ -18,6 +18,8 @@ const RHO: f64 = 1.4;
 /// Seconds for the shortest way, and for each step of the path's own length on top.
 const AT_LEAST_S: f64 = 1.6;
 const STEP_S: f64 = 0.2;
+/// The Earth turns below no faster than this, degrees a second. Between continents the flight takes longer for it.
+const TURN: f64 = 40.0;
 /// The path is worked out for no less height above the ground than this, metres.
 const LOW: f64 = 30.0;
 /// It waits here for the ground to arrive, but not for longer than this.
@@ -127,10 +129,10 @@ fn fly(
         if !solid && above < WAITS_AT && trip.waited < WAITS_S {
             trip.waited += dt;
         } else {
-            trip.at += dt as f64;
+            trip.advance(dt as f64);
         }
     } else {
-        trip.at += dt as f64;
+        trip.advance(dt as f64);
     }
     if trip.at >= path.seconds() || (pressed && trip.at > 0.3) {
         go.0 = Some(trip.to);
@@ -176,8 +178,19 @@ impl Trip {
 
     /// How far along, from 0 to 1: it sets off and arrives gently.
     fn part(&self) -> f64 {
-        let t = (self.at / self.path().seconds()).clamp(0.0, 1.0);
+        self.part_at(self.at)
+    }
+
+    fn part_at(&self, at: f64) -> f64 {
+        let t = (at / self.path().seconds()).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
+    }
+
+    fn advance(&mut self, dt: f64) {
+        let path = self.path();
+        let across = |at: f64| path.at(self.part_at(at)).0 * (path.far / EARTH_M).to_degrees();
+        let turn = (across(self.at + dt) - across(self.at)).abs();
+        self.at += dt * (TURN * dt / turn.max(1e-9)).min(1.0);
     }
 
     fn view(&self) -> End {
@@ -311,6 +324,40 @@ mod tests {
         // Within a city a few kilometres up, between continents thousands.
         assert!((1_000.0..5_000.0).contains(&Path::new(4.0, 4.0, 4_000.0).highest()));
         assert!(before > 4_000_000.0);
+    }
+
+    #[test]
+    fn the_earth_turns_slowly_enough_to_follow() {
+        let flight = |to: DVec2| {
+            let from = End {
+                lonlat: DVec2::new(10.0, 20.0),
+                above: 4.0,
+                ground: 0.0,
+                yaw: 0.0,
+                pitch: 0.0,
+            };
+            let to = Place {
+                lonlat: to,
+                height: None,
+                heading_deg: 0.0,
+                pitch_deg: 0.0,
+            };
+            let mut trip = Trip::new(from, to);
+            let (dt, mut frames, mut fastest) = (1.0 / 60.0, 0, 0.0f64);
+            while trip.at < trip.path().seconds() {
+                let before = trip.view().lonlat;
+                trip.advance(dt);
+                fastest = fastest.max(angle(before, trip.view().lonlat).to_degrees() / dt);
+                frames += 1;
+            }
+            (fastest, frames as f64 * dt, trip.path().seconds())
+        };
+        let (fastest, took, _) = flight(DVec2::new(120.0, -10.0));
+        assert!(fastest < TURN * 1.1, "{fastest} degrees a second");
+        assert!((6.0..12.0).contains(&took), "{took} s");
+        // Nothing is slower within a city.
+        let (_, took, path) = flight(DVec2::new(10.05, 20.02));
+        assert!((took - path).abs() < 0.05, "{took} s, {path} s");
     }
 
     #[test]
