@@ -9,7 +9,7 @@ import { lineLon, lineLat } from "../pipeline/lib/quad-grid.mjs";
 
 test("authored ownership uses numerical ancestry across tile boundaries", () => {
   assert.equal(commonSquare(["16/2/10","16/3/11"]), "15/1/5");
-  assert.equal(commonSquare(["16/65535/40","16/65536/40"]), "");
+  assert.equal(commonSquare(["16/65535/40000","16/65536/40000"]), "");
   assert.equal(squarePath("16/2/10"), "16/2/10");
   for (const id of ["84222222","16/2/010","17/1/1","../x"]) assert.throws(()=>squarePath(id));
   const covers = coversSquare(["16/2/10","16/3/11","16/2/100"],["16/2/10"]);
@@ -74,12 +74,12 @@ test("a shared ancestor only contributes records touching this selection",()=>{
   const dir=join(tmp.path,"spots","test.w1");
   mkdirSync(dir,{recursive:true});
   writeFileSync(join(dir,"notes.md"),"observed");
-  writeFileSync(join(dir,"coverage.json"),JSON.stringify(["16/65535/500","16/65536/500"]));
+  writeFileSync(join(dir,"coverage.json"),JSON.stringify(["16/65535/40000","16/65536/40000"]));
   const read=cell=>loadWorldTree(tmp.path,{origin,placeId:"north",placeCells:[cell]});
-  assert.equal(read("16/65535/501").spotFolders.size,0);
-  const tree=read("16/65536/500");
+  assert.equal(read("16/65535/40001").spotFolders.size,0);
+  const tree=read("16/65536/40000");
   assert.equal(tree.spotFolders.size,1);
-  const partial=treeFailures(tree,{spots:[],pieces:[],graded:true,covers:coversSquare(["16/65536/500"],["16/65536/500"])});
+  const partial=treeFailures(tree,{spots:[],pieces:[],graded:true,covers:coversSquare(["16/65536/40000"],["16/65536/40000"])});
   assert.equal(partial.failures.length,0);
   assert.equal(partial.notChecked.length,1);
 });

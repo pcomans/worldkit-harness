@@ -15,7 +15,7 @@
 
 import { difference, intersect } from "./booleans.mjs";
 import { area, bounds, boundsOverlap, rectangle } from "./geometry.mjs";
-import { MAX_LEVEL, createPlanLattice } from "./quad-grid.mjs";
+import { MAX_LEVEL, createPlanLattice, latticeTilesIn, span } from "./quad-grid.mjs";
 import { seaAreaCells } from "./sea-area.mjs";
 import { compareSourceKeys, round3 } from "./util.mjs";
 
@@ -43,7 +43,12 @@ export function withoutOpenWater({ outline, seaArea, surface, gridM, marginM, fe
     const [from, to] = [lineAt(tile), lineAt(tile + 1)];
     return (from + Math.round(((k - tile * PER_TILE) * (to - from)) / PER_TILE) + PAST_LINE_MM) / 1000;
   };
-  const rectOf = (x, y) => [side(lattice.lineX, x), side(lattice.lineY, y), side(lattice.lineX, x + 1), side(lattice.lineY, y + 1)];
+  // How wide the tiles of a row of squares are (quad-grid.mjs), and so its squares.
+  const wideAt = (y) => span(MAX_LEVEL, Math.floor(y / PER_TILE));
+  const rectOf = (x, y) => {
+    const lineX = (k) => lattice.lineX(k * wideAt(y));
+    return [side(lineX, x), side(lattice.lineY, y), side(lineX, x + 1), side(lattice.lineY, y + 1)];
+  };
 
   // What the survey says of a square: whether it lacks a height there, and
   // its highest ground over the water, metres (null: none).
@@ -71,14 +76,12 @@ export function withoutOpenWater({ outline, seaArea, surface, gridM, marginM, fe
   const cells = new Map();
   for (const polygon of outline) {
     const box = bounds([polygon]);
-    const [first, last] = [lattice.at(16, [box.min_x, box.min_y]), lattice.at(16, [box.max_x, box.max_y])];
-    for (let y = first.y - 1; y <= last.y; y += 1) {
-      for (let x = first.x - 1; x <= last.x; x += 1) {
-        const [west, south] = rectOf(x * PER_CELL, y * PER_CELL);
-        const [, , east, north] = rectOf((x + 1) * PER_CELL - 1, (y + 1) * PER_CELL - 1);
-        const rect = [west, south, east, north];
-        if (boundsOverlap(boxOf(rect), box) && area(intersect(rectangle(...rect), [polygon])) > 0) cells.set(`${x},${y}`, { code: `${x},${y}`, rect, x, y });
-      }
+    const past = PAST_LINE_MM / 1000; // a cell's squares begin this far past its lines
+    for (const { x, y } of latticeTilesIn(lattice, 16, [box.min_x - past, box.min_y - past, box.max_x, box.max_y])) {
+      const [west, south] = rectOf(x * PER_CELL, y * PER_CELL);
+      const [, , east, north] = rectOf((x + 1) * PER_CELL - 1, (y + 1) * PER_CELL - 1);
+      const rect = [west, south, east, north];
+      if (boundsOverlap(boxOf(rect), box) && area(intersect(rectangle(...rect), [polygon])) > 0) cells.set(`${x},${y}`, { code: `${x},${y}`, rect, x, y });
     }
   }
   const coast = features.filter((f) => f.tags.natural === "coastline");
@@ -94,7 +97,10 @@ export function withoutOpenWater({ outline, seaArea, surface, gridM, marginM, fe
         const rect = rectOf(x, y);
         const off = Math.ceil(marginM / Math.min(rect[2] - rect[0], rect[3] - rect[1]));
         let near = false;
-        for (let v = y - off; !near && v <= y + off; v += 1) for (let u = x - off; !near && u <= x + off; u += 1) near = surveyOf(u, v).hole;
+        for (let v = y - off; !near && v <= y + off; v += 1) {
+          const wider = wideAt(y) / wideAt(v);
+          for (let u = Math.floor((x - off) * wider); !near && u < (x + 1 + off) * wider; u += 1) near = surveyOf(u, v).hole;
+        }
         if (!near) continue;
         const square = rectangle(...rect);
         if (area(intersect(square, outline)) > 0 && area(difference(square, seaArea)) === 0) inside.push({ code: `${x},${y}`, rect, over: surveyOf(x, y).over });

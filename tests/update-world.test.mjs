@@ -24,7 +24,7 @@ import { shopsOfNow } from "../pipeline/lib/shops-of-now.mjs";
 import { fitRecord } from "../pipeline/lib/look-facade.mjs";
 import { GltfWriter } from "../pipeline/lib/glb-writer.mjs";
 import { readTile } from "../pipeline/lib/glb-read.mjs";
-import { gridX } from "../pipeline/lib/quad-grid.mjs";
+import { tileOfUri } from "../pipeline/lib/quad-grid.mjs";
 import { FACADE, LANDMARK, STRUCTURE } from "../pipeline/lib/structure-models.mjs";
 import { squareOfPoints, writeTreesFiles } from "../pipeline/lib/world-tree.mjs";
 import SWATCHES from "../pipeline/kit/palette.json" with { type: "json" };
@@ -147,8 +147,7 @@ function writeBuilding(id, outline, height, model, base = 6) {
 
 /** What a tile draws and what it is solid with, however its file is laid out. */
 function shown(dir, name) {
-  const [, side, L, x, y] = /^([we])\/t\/(\d+)\/(\d+)\/(\d+)\.glb$/u.exec(name);
-  const tile = readTile(readFileSync(join(dir, name)), { L: +L, x: gridX(side, +L, +x), y: +y });
+  const tile = readTile(readFileSync(join(dir, name)), tileOfUri(name));
   const drawn = tile.meshes().flatMap((m) => m.primitives.flatMap((p) => Array.from({ length: p.indices.length / 3 }, (_, t) => {
     const at = [0, 1, 2].map((c) => p.indices[3 * t + c]), { key, material } = tile.features[p.feature_ids[at[0]]];
     return { what: ["drawn", m.kind, p.material.name, key, material, p.colors ? p.colors.subarray(4 * at[0], 4 * at[0] + 4) : ""].join(), corners: at.map((v) => [...p.p.subarray(3 * v, 3 * v + 3)]) };
@@ -282,8 +281,8 @@ test("a finished world is given new tree kinds, sizes, models and street paint: 
   let dated = 0;
   const asBuilt = inventory(join(root, "then/tiles"));
   for (const name of Object.keys(asBuilt).filter((path) => path.endsWith(".glb"))) {
-    const path = join(root, "then/tiles", name), [, side, L, x, y] = /^([we])\/t\/(\d+)\/(\d+)\/(\d+)\.glb$/u.exec(name);
-    writeFileSync(path, updateTile(readFileSync(path), { L: +L, x: gridX(side, +L, +x), y: +y }, (_, tree) => tree, (facade) => {
+    const path = join(root, "then/tiles", name);
+    writeFileSync(path, updateTile(readFileSync(path), tileOfUri(name), (_, tree) => tree, (facade) => {
       dated += 1;
       const old = JSON.parse(JSON.stringify(facade));
       for (const { tenant } of old.volumes.flatMap((v) => v.fronts.flatMap((f) => [...f.shops, ...f.suites]))) tenant.stock = ["bakery0"];

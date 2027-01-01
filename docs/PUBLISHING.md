@@ -216,7 +216,7 @@ Keep the existing session open to confirm it remains on its original ID.
 | Blob path | Contents |
 | --- | --- |
 | `channels/v1.json` | Mutable reference with channel schema version and release ID |
-| `releases/<sha256>.json` | Immutable manifest with source revisions, two hemisphere roots, tileset, library and asset index digests |
+| `releases/<sha256>.json` | Immutable manifest with source revisions, the world tree's roots, tileset, library and asset index digests |
 | `objects/<sha256>` | Immutable JSON, subtree page, GLB or compressed texture |
 
 Each sparse page contains its subtree availability bytes, child page

@@ -1,21 +1,23 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { T_LEVELS, childTiles, contentUri, gridX, lineLat, lineLon, parentTile, parseTileId, rootOf, subtreeUri, tileAt, tileBounds, tileId, tileSizeM } from "../pipeline/lib/quad-grid.mjs";
+import { createProjection } from "../pipeline/lib/projection.mjs";
+import { T_LEVELS, ancestors, childTiles, columns, commonSquare, containsSquare, contentUri, createPlanLattice, gridTile, lineLat, lineLon, parentTile, parseTileId, rootOf, span, subtreeUri, tileAt, tileBounds, tileId, tileOfUri, tileSizeM, tilesBeside, tilesRound } from "../pipeline/lib/quad-grid.mjs";
 
 // Made-up points only (no real places).
 test("tile levels T0..T4 are grid levels 18..14", () => {
   assert.deepEqual(T_LEVELS, [18, 17, 16, 15, 14]);
 });
 
-test("a tile's bounds: 2^(L+1) by 2^L tiles of 180°/2^L, x from 180° W, y from 90° S", () => {
+test("a tile's bounds: 180°/2^L high and, below 60°, as wide, x from 180° W, y from 90° S", () => {
   assert.deepEqual(tileBounds(0, 0, 0), { west: -180, south: -90, east: 0, north: 90 });
   assert.deepEqual(tileBounds(0, 1, 0), { west: 0, south: -90, east: 180, north: 90 });
   assert.deepEqual(tileBounds(2, 3, 1), { west: -45, south: -45, east: 0, north: 0 });
-  const b = tileBounds(18, 1000, 2000);
+  const b = tileBounds(18, 1000, 100000);
   assert.equal(b.east - b.west, 180 / 2 ** 18);
   assert.equal(b.west, lineLon(18, 1000));
-  assert.equal(b.north, lineLat(18, 2001));
+  assert.equal(b.north, lineLat(18, 100001));
 });
 
 test("tileAt finds the tile holding a point, a point on a line in the tile east or north of it", () => {
@@ -30,7 +32,7 @@ test("tileAt finds the tile holding a point, a point on a line in the tile east 
 test("ids: L/x/y, parsed back; anything else refused by name", () => {
   assert.equal(tileId(18, 5, 7), "18/5/7");
   assert.deepEqual(parseTileId("18/5/7"), { L: 18, x: 5, y: 7 });
-  for (const bad of ["18/5", "18/5/7/1", "a/5/7", "2/8/0", "2/0/4", "-1/0/0", "2/1.5/0"]) assert.throws(() => parseTileId(bad), /tile id/);
+  for (const bad of ["18/5", "18/5/7/1", "a/5/7", "2/8/0", "2/0/4", "-1/0/0", "2/1.5/0", "7/128/110"]) assert.throws(() => parseTileId(bad), /tile id/);
 });
 
 test("parent and children", () => {
@@ -40,14 +42,15 @@ test("parent and children", () => {
 });
 
 test("roots: west x < 2^L, east x - 2^L; templates per root", () => {
-  assert.deepEqual(rootOf(3, 7), { root: "w", ix: 7 });
-  assert.deepEqual(rootOf(3, 8), { root: "e", ix: 0 });
-  assert.equal(gridX("e", 3, 0), 8);
-  assert.equal(gridX("w", 3, 7), 7);
+  assert.deepEqual(rootOf(3, 7, 2), { root: "w", level: 3, ix: 7, iy: 2 });
+  assert.deepEqual(rootOf(3, 8, 2), { root: "e", level: 3, ix: 0, iy: 2 });
+  assert.deepEqual(gridTile("e", 3, 0, 2), { L: 3, x: 8, y: 2 });
+  assert.deepEqual(gridTile("w", 3, 7, 2), { L: 3, x: 7, y: 2 });
   assert.equal(contentUri(3, 9, 2), "e/t/3/1/2.glb");
   assert.equal(subtreeUri(0, 0, 0), "w/s/0/0/0.subtree");
-  assert.equal(subtreeUri(14, 2 ** 14 + 3, 5), "e/s/14/3/5.subtree");
-  assert.throws(() => gridX("x", 3, 0), /root/);
+  assert.equal(subtreeUri(14, 2 ** 14 + 3, 8005), "e/s/14/3/8005.subtree");
+  assert.throws(() => gridTile("x", 3, 0, 0), /tile id/);
+  assert.throws(() => gridTile("w", 3, 8, 0), /no tile of that root/);
 });
 
 test("tile size in metres: the metres a degree at its middle latitude (projection.mjs metresPerDegree) times its side, 180°/2^L", async () => {
@@ -63,8 +66,6 @@ test("tile size in metres: the metres a degree at its middle latitude (projectio
 });
 
 test("the plan lattice: lines in whole plan millimetres at T0's resolution, shared by every level", async () => {
-  const { createPlanLattice } = await import("../pipeline/lib/quad-grid.mjs");
-  const { createProjection } = await import("../pipeline/lib/projection.mjs");
   const projection = createProjection({ lon: -30, lat: 40 });
   const lattice = createPlanLattice(projection);
   const x = 2 ** 17 * 2 * 0 + Math.floor(((-30 + 180) * 2 ** 18) / 180);
@@ -89,8 +90,6 @@ test("the plan lattice: lines in whole plan millimetres at T0's resolution, shar
 });
 
 test("the plan lattice's cell at a plan point: the tile whose lattice rectangle holds it, west and south sides in, east and north out", async () => {
-  const { createPlanLattice } = await import("../pipeline/lib/quad-grid.mjs");
-  const { createProjection } = await import("../pipeline/lib/projection.mjs");
   const projection = createProjection({ lon: -30, lat: 40 });
   const lattice = createPlanLattice(projection);
   for (const L of [16, 18]) {
@@ -132,4 +131,69 @@ test("one authored owner for a footprint across siblings and roots regardless of
   assert.equal(authoredOwner([[179.999,1],[-179.999,1]]),"");
   assert.throws(() => authoredOwner([]),/empty/);
   assert.throws(() => authoredOwner([[200,1]]),/longitude/);
+});
+
+// The grid where its tiles are widened. Made-up points and tiles.
+test("every tile, its sides and its file as the table the player is held to has them", () => {
+  const { tiles } = JSON.parse(readFileSync(new URL("./fixtures/grid-cases.json", import.meta.url), "utf8"));
+  for (const { level: L, lon, lat, x, y, file, ...sides } of tiles) {
+    assert.deepEqual(tileAt(L, lon, lat), { x, y }, `${L}: ${lon}, ${lat}`);
+    assert.deepEqual(tileBounds(L, x, y), sides);
+    assert.equal(contentUri(L, x, y), file);
+    assert.deepEqual(tileOfUri(file), { L, x, y });
+    assert.deepEqual(parseTileId(tileId(L, x, y)), { L, x, y });
+  }
+});
+
+test("no tile is much narrower or wider than high, and each row of tiles goes once round the Earth", () => {
+  for (let y = 0; y < 2 ** 7; y += 1) {
+    const lat = Math.abs(lineLat(7, y) + lineLat(7, y + 1)) / 2;
+    const { W, H } = tileSizeM(7, y);
+    assert.equal(columns(7, y) * span(7, y), 2 ** 8);
+    if (lat < 84) assert.ok(W / H > 0.47 && W / H < 1.01, `row ${y}, at ${lat}°: ${W} by ${H} m`);
+  }
+});
+
+test("beside a tile: one each way, but two over a widened tile's side toward the equator, each with it beside them", () => {
+  const edge = 107 * 2 ** 11; // the first widened row of T0 tiles in the north
+  assert.deepEqual(tilesBeside(18, 50, edge).south, [{ L: 18, x: 100, y: edge - 1 }, { L: 18, x: 101, y: edge - 1 }]);
+  assert.deepEqual(tilesBeside(18, 101, edge - 1).north, [{ L: 18, x: 50, y: edge }]);
+  const south = 21 * 2 ** 11; // the first row in the south that is not
+  assert.deepEqual(tilesBeside(18, 50, south - 1).north, [{ L: 18, x: 100, y: south }, { L: 18, x: 101, y: south }]);
+  const opposite = { west: "east", east: "west", north: "south", south: "north" };
+  const same = (a, b) => a.L === b.L && a.x === b.x && a.y === b.y;
+  for (const [x, y] of [[0, edge], [2 ** 18 - 1, edge], [0, edge - 1], [2 ** 19 - 1, edge - 1], [77, 118 * 2 ** 11], [77, 0]]) {
+    for (const [side, tiles] of Object.entries(tilesBeside(18, x, y))) for (const t of tiles) {
+      assert.ok(tilesBeside(18, t.x, t.y)[opposite[side]].some((back) => same(back, { L: 18, x, y })), `${side} of ${x}/${y}`);
+    }
+  }
+  assert.deepEqual(tilesBeside(18, 77, 0).south, []);
+  // Round a widened tile, itself among them: three in its row and the next, six below it.
+  assert.equal(tilesRound(18, 50, edge).length, 3 + 3 + 6);
+  assert.equal(tilesRound(18, 0, 2 ** 17).length, 9);
+});
+
+test("the plan lattice across a line where tiles widen: a wide tile's side is the two beside it, to the millimetre", () => {
+  const edge = 107 * 2 ** 11, x = 2 ** 17 + 40;
+  const projection = createProjection({ lon: tileBounds(18, x, edge).west + 0.001, lat: lineLat(18, edge) });
+  const lattice = createPlanLattice(projection);
+  for (const L of [14, 16, 18]) {
+    const [i, j] = [x >> (18 - L), edge >> (18 - L)];
+    const [west, south, east] = lattice.rect(L, i, j), [a, b] = tilesBeside(L, i, j).south.map((t) => lattice.rect(L, t.x, t.y));
+    assert.deepEqual([west, east, a[2], south, south], [a[0], b[2], b[0], a[3], b[3]]);
+    assert.deepEqual(lattice.at(L, [(west + 5) / 1000, (south + 5) / 1000]), { x: i, y: j });
+    assert.deepEqual(lattice.at(L, [(b[0] + 5) / 1000, (south - 5) / 1000]), { x: 2 * i + 1, y: j - 1 });
+  }
+});
+
+test("a widened band's tiles have the level-7 tile over them as root, for the tree and for what is filed by hand", () => {
+  const cell = "16/9000/56000"; // about 63.8° N
+  assert.deepEqual(ancestors(cell).slice(-2), ["7/17/109", ""]);
+  assert.equal(containsSquare("6/17/54", cell), false);
+  assert.equal(commonSquare([cell, "16/9001/56000"]), "15/4500/28000");
+  assert.equal(commonSquare([cell, "16/12000/56000"]), "");
+  assert.throws(() => parentTile(7, 17, 109), /it is a root/);
+  assert.deepEqual(childTiles(6, 10, 53), [{ L: 7, x: 20, y: 106 }, { L: 7, x: 21, y: 106 }], "only those that are not roots");
+  assert.throws(() => gridTile("7/20/106", 0, 0, 0), /widened band/);
+  assert.throws(() => gridTile("w", 14, 3, 109 * 128), /no tile of that root/);
 });

@@ -1,6 +1,6 @@
 # The world tree
 
-Worldkit uses **WorldCRS84Quad** for authored records, build selection,
+Worldkit uses **one global grid** for authored records, build selection,
 car starts, review lists and streamed tiles. [Grid arithmetic](../pipeline/lib/quad-grid.mjs)
 and [the player's](../player/src/geo.rs) implement
 the same south-origin convention. See [the tile format](TILES3D_FORMAT.md#the-grid)
@@ -9,15 +9,18 @@ assets, releases and private data.
 
 ## Addresses
 
-`L/x/y` denotes a square with side `180° / 2^L`. At level L there are
-`2^(L+1)` columns east from −180° and `2^L` rows north from −90°.
+`L/x/y` denotes a tile `180° / 2^L` high. At level L there are `2^L` rows
+north from −90°. A row has `2^(L+1)` columns east from −180°, each as wide
+as it is high. Past 60.47° north or south [tiles widen](TILES3D_FORMAT.md#the-grid)
+and a row has a half, a quarter or an eighth as many.
 The west and south edges belong to the cell. Longitude wraps at 180°.
 Use unsigned decimal integers without leading zeros. T0 through T4
 correspond to grid levels 18 through 14. **Cell means T2, level 16.**
 
 For a point in degrees, compute the column by flooring
 `(lon + 180) * 65536 / 180` modulo 131072. The row is
-`floor((lat + 90) * 65536 / 180)`, capped at 65535. Determine ownership
+`floor((lat + 90) * 65536 / 180)`, capped at 65535. Where tiles widen,
+divide the column by 2, 4 or 8 before flooring. Determine ownership
 from source geometry before rounding local mesh coordinates.
 
 | Operation | Address or input |
@@ -26,7 +29,7 @@ from source geometry before rounding local mesh coordinates.
 | Choose where the game begins | Nothing to do: the build picks a road the car may use near the middle. `--start=16/54614/47442` names another cell of a whole place. A block's build takes none |
 | Inspect the build | `world.json.grid_cells` includes accepted sea cells. `world.json.cells` is the sorted land subset used for review lists. |
 | Select a position in the player | `--at <lat,lon>` starts at a point. |
-| Locate a tile on disk | For an address with content use [contentUri](../pipeline/lib/quad-grid.mjs). The east subtree subtracts `2^L` from global x for storage. Built open water has no file. |
+| Locate a tile on disk | For an address with content use [contentUri](../pipeline/lib/quad-grid.mjs). The east subtree subtracts `2^L` from global x for storage, and widened tiles are stored under their level-7 tile. Built open water has no file. |
 
 ## The authored tree
 

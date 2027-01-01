@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 
 import { readTile } from "./glb-read.mjs";
-import { createPlanLattice, tileId, tilesUnder } from "./quad-grid.mjs";
+import { createPlanLattice, span, tileId, tilesBeside, tilesUnder } from "./quad-grid.mjs";
 import { tileStage } from "./tile-meshes.mjs";
 import { tileGlb, tileLinesMm } from "./tiles3d-write.mjs";
 
@@ -30,7 +30,7 @@ export function seaTiles({ sea, built, blocks, projection, water, skirts }) {
   const wanted = [...cells.flatMap(([L, x, y]) => [{ L, x, y }, ...tilesUnder(L, x, y, 17), ...tilesUnder(L, x, y, 18)]), ...above(15), ...above(14)];
   return wanted.map(({ L, x, y }) => {
     const [level, rect] = [18 - L, lattice.rect(L, x, y)];
-    const mesh = sheet({ L, x, y, rect, lines: tileLinesMm(L, x, y, projection), built, drawn, lattice, water });
+    const mesh = sheet({ L, x, y, rect, projection, built, drawn, lattice, water });
     return mesh ? { L, x, y, glb: tileGlb(tileStage(mesh, { level, rect, skirt_m: skirts[level], name: tileId(L, x, y) }), { L, x, y, rectMm: rect, projection, materials }) } : { L, x, y, openWater: true };
   });
 }
@@ -50,23 +50,37 @@ function pointsOn(tile, side, [low, high]) {
 // The water over a tile's built cells, or null where two triangles over the
 // whole tile do. Every cell is a fan round its middle; along the tile's side a
 // point only where the neighbour has one or a cell on either side of it ends.
-function sheet({ L, x, y, rect: [west, south, east, north], lines: edges, built, drawn, lattice, water }) {
-  const n = 2 ** Math.max(0, 16 - L), wide = 2 ** 17;
-  const at = (i, j) => built.has(L >= 16 ? tileId(16, (((x + i) >> (L - 16)) + wide) % wide, (y + j) >> (L - 16)) : tileId(16, (x * n + i + wide) % wide, y * n + j));
-  const lines = (first, k) => (n === 1 ? (k ? (first ? east : north) : first ? west : south) : lattice.rect(16, x * n + k, y * n + k)[first ? 0 : 1]);
+function sheet({ L, x, y, rect: [west, south, east, north], projection, built, drawn, lattice, water }) {
+  const n = 2 ** Math.max(0, 16 - L), M = Math.max(16, L);
+  const inBuilt = (t) => built.has(tileId(16, t.x >> (M - 16), t.y >> (M - 16)));
+  const at = (i, j) => inBuilt({ x: x * n + i, y: y * n + j });
+  const lines = (first, k) => (n === 1 ? (k ? (first ? east : north) : first ? west : south) : first ? lattice.rect(16, x * n + k, y * n)[0] : lattice.rect(16, x * n, y * n + k)[1]);
   const steps = Array.from({ length: n }, (_, k) => k);
-  const cols = 2 ** (L + 1);
-  // Along each side, from its west or south end: cell(k, 0) is the tile's own, cell(k, 1) the neighbour's.
+  const beside = tilesBeside(L, x, y);
+  // Along each side, from its west or south end: row(k): the tile's own cell there.
   const sides = [
-    { cell: (k, out) => at(k, -out), near: [x, y - 1, "north"], place: (mm) => [mm, south], first: true, turn: false, row: (k) => [k, 0] },
-    { cell: (k, out) => at(n - 1 + out, k), near: [(x + 1) % cols, y, "west"], place: (mm) => [east, mm], first: false, turn: false, row: (k) => [n - 1, k] },
-    { cell: (k, out) => at(k, n - 1 + out), near: [x, y + 1, "south"], place: (mm) => [mm, north], first: true, turn: true, row: (k) => [k, n - 1] },
-    { cell: (k, out) => at(-out, k), near: [(x - 1 + cols) % cols, y, "east"], place: (mm) => [west, mm], first: false, turn: true, row: (k) => [0, k] },
+    { side: "south", facing: "north", place: (mm) => [mm, south], first: true, turn: false, row: (k) => [k, 0] },
+    { side: "east", facing: "west", place: (mm) => [east, mm], first: false, turn: false, row: (k) => [n - 1, k] },
+    { side: "north", facing: "south", place: (mm) => [mm, north], first: true, turn: true, row: (k) => [k, n - 1] },
+    { side: "west", facing: "east", place: (mm) => [west, mm], first: false, turn: true, row: (k) => [0, k] },
   ].map((side) => {
     const line = (k) => lines(side.first, k);
-    const ends = steps.filter((k) => k && [0, 1].some((out) => side.cell(k - 1, out) !== side.cell(k, out))).map(line);
-    const [i, j, facing] = side.near;
-    return { ...side, line, points: [...new Set([line(0), line(n), ...ends, ...pointsOn(drawn.get(tileId(L, i, j)), facing, side.first ? [edges[0], edges[2]] : [edges[1], edges[3]])])].sort((a, b) => a - b) };
+    const cell = (k) => at(...side.row(k));
+    const [low, high] = [line(0), line(n)], axis = side.first ? 0 : 1;
+    const ends = steps.filter((k) => k && cell(k - 1) !== cell(k)).map(line);
+    // The cells beyond the side, each with where along it it begins.
+    const out = steps.flatMap((k) => { const [i, j] = side.row(k); return tilesBeside(M, x * n + i, y * n + j)[side.side]; });
+    const begins = out.filter((t, k) => k && inBuilt(out[k - 1]) !== inBuilt(t)).map((t) => lattice.rect(M, t.x, t.y)[axis]);
+    // A widened tile meets two there, whose corner is on its side.
+    const [, second] = beside[side.side];
+    if (second && out.some(inBuilt)) begins.push(lattice.rect(L, second.x, second.y)[axis]);
+    const theirs = beside[side.side].flatMap((t) => {
+      const edges = tileLinesMm(L, t.x, t.y, projection), [from, to] = [edges[axis], edges[axis + 2]];
+      // A wider neighbour rounds this tile's corner to its own steps, and reaches past it.
+      const step = side.first && span(L, t.y) > span(L, y) ? Math.ceil((to - from) / Q_MAX) : 0;
+      return pointsOn(drawn.get(tileId(L, t.x, t.y)), side.facing, [from, to]).filter((mm) => mm > low + step && mm < high - step);
+    });
+    return { ...side, cell, line, points: [...new Set([low, high, ...ends, ...begins, ...theirs])].sort((a, b) => a - b) };
   });
   if (sides.every(({ points }) => points.length === 2) && steps.every((i) => steps.every((j) => at(i, j)))) return null;
 
@@ -93,9 +107,9 @@ function sheet({ L, x, y, rect: [west, south, east, north], lines: edges, built,
   // Along the sides: from the points on the side to the middles of its cells.
   for (const { cell, points, place, line, turn, row } of sides) {
     for (let k = 0; k < n; k += 1) {
-      if (!cell(k, 0)) continue;
+      if (!cell(k)) continue;
       const first = k;
-      while (k + 1 < n && cell(k + 1, 0)) k += 1;
+      while (k + 1 < n && cell(k + 1)) k += 1;
       const run = points.filter((mm) => mm >= line(first) && mm <= line(k + 1));
       let m = first;
       for (let p = 0; p + 1 < run.length; p += 1) {

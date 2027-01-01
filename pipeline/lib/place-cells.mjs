@@ -9,7 +9,7 @@
 import { difference, intersect } from "./booleans.mjs";
 import { readExtractRecord } from "./extract-record.mjs";
 import { area, bounds, boundsOverlap, pointInMultiPolygon, rectangle } from "./geometry.mjs";
-import { createPlanLattice, tileAt, tileBounds, tileId } from "./quad-grid.mjs";
+import { createPlanLattice, span, tileBounds, tileId, tilesIn, tilesOver } from "./quad-grid.mjs";
 import { ringCells } from "./reach.mjs";
 import { seaAreaCells } from "./sea-area.mjs";
 import { round3 } from "./util.mjs";
@@ -39,9 +39,9 @@ export function readSeaRecord(place, placePath, projection) {
 export function cellsRound(id, lattice, round = true) {
   const [, x, y] = /^14\/(\d+)\/(\d+)$/u.exec(id) ?? [];
   if (id !== `14/${Number(x)}/${Number(y)}`) throw new Error(`--block=${id}: a block is a grid tile of level 14, 14/<x>/<y>`);
-  const ring = round ? ringCells(lattice.rect(16, 4 * x, 4 * y)) : 0;
-  const along = (first) => Array.from({ length: 4 + 2 * ring }, (_, k) => first - ring + k);
-  return along(4 * y).flatMap((j) => along(4 * x).map((i) => `16/${(i + 2 ** 17) % 2 ** 17}/${j}`));
+  // Rows, each over the block's longitudes and as far round them: across the edge of a band the cells are of another width.
+  const ring = round ? ringCells(lattice.rect(16, 4 * x, 4 * y)) : 0, wide = span(14, y);
+  return Array.from({ length: 4 + 2 * ring }, (_, k) => tilesOver(16, 4 * y - ring + k, (4 * x - ring) * wide, (4 * x + 4 + ring) * wide).map((t) => tileId(16, t.x, t.y))).flat();
 }
 
 /** The cells a build of block `id` holds: its own and those round it, of `held`, the place's (16/<x>/<y>). */
@@ -83,17 +83,14 @@ export function placeGridCells({ place, projection, clip, features, seaRecord })
     const [lon0, lon1] = [Math.min(...lonLat.map((p) => p[0])), Math.max(...lonLat.map((p) => p[0]))];
     const [lat0, lat1] = [Math.min(...lonLat.map((p) => p[1])), Math.max(...lonLat.map((p) => p[1]))];
     const cells = [];
-    const [sw, ne] = [tileAt(16, lon0, lat0), tileAt(16, lon1, lat1)];
-    for (let y = sw.y; y <= ne.y; y += 1) {
-      for (let x = sw.x; x <= ne.x; x += 1) {
-        const { west, south, east, north } = tileBounds(16, x, y);
-        const rect = lattice.rect(16, x, y);
-        if (onLand(...rect.map((v) => v / 1000))) continue;
-        const cell = rectangle(west, south, east, north);
-        const partly = area(difference(cell, areaRing)) > 0;
-        if (partly && !(area(intersect(cell, areaRing)) > 0)) continue;
-        cells.push({ code: tileId(16, x, y), partly, rect: rect.map((v) => v / 1000), mm: rect });
-      }
+    for (const { x, y } of tilesIn(16, [lon0, lat0, lon1, lat1])) {
+      const { west, south, east, north } = tileBounds(16, x, y);
+      const rect = lattice.rect(16, x, y);
+      if (onLand(...rect.map((v) => v / 1000))) continue;
+      const cell = rectangle(west, south, east, north);
+      const partly = area(difference(cell, areaRing)) > 0;
+      if (partly && !(area(intersect(cell, areaRing)) > 0)) continue;
+      cells.push({ code: tileId(16, x, y), partly, rect: rect.map((v) => v / 1000), mm: rect });
     }
     const within = (p) => pointInMultiPolygon(projection.toLonLat(p), areaRing);
     seaArea = seaAreaCells({ cells, features, reach: seaRecord, within });
@@ -118,12 +115,9 @@ export function placeGridCells({ place, projection, clip, features, seaRecord })
     const box = bounds(clip);
     const [lonW, latS] = projection.toLonLat([box.min_x, box.min_y]);
     const [lonE, latN] = projection.toLonLat([box.max_x, box.max_y]);
-    const [sw, ne] = [tileAt(16, lonW, latS), tileAt(16, lonE, latN)];
-    for (let y = sw.y; y <= ne.y; y += 1) {
-      for (let x = sw.x; x <= ne.x; x += 1) {
-        const rect = lattice.rect(16, x, y);
-        if (onLand(...rect.map((v) => v / 1000))) landGridCells.push({ id: tileId(16, x, y), x, y, rect });
-      }
+    for (const { x, y } of tilesIn(16, [lonW, latS, lonE, latN])) {
+      const rect = lattice.rect(16, x, y);
+      if (onLand(...rect.map((v) => v / 1000))) landGridCells.push({ id: tileId(16, x, y), x, y, rect });
     }
   }
   const gridIdAt = (p) => {

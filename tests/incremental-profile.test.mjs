@@ -34,10 +34,10 @@ test("detect changed, removed, new and unexpected served bytes", () => {
 });
 
 test("forecasts cover served metadata and flag unexpected additions", () => {
-  const files = {"tileset.json":"a","w/s/0/0/0.subtree":"b","library.json":"c","w/t/18/9/8.glb":"d"};
-  const edit = predict("finish", "18/9/8", {"18/9/8":5}, files);
+  const files = {"tileset.json":"a","w/s/0/0/0.subtree":"b","library.json":"c","w/t/18/9/100008.glb":"d"};
+  const edit = predict("finish", "18/9/100008", {"18/9/100008":5}, files);
   assert.deepEqual(edit.files, Object.keys(files).sort());
-  assert.deepEqual(predict("unchanged","18/9/8",{"18/9/8":5},files).files, []);
+  assert.deepEqual(predict("unchanged","18/9/100008",{"18/9/100008":5},files).files, []);
   const changed = compare(files, {...files, "library.json":"e", "extra.json":"f"});
   assert.deepEqual(changed.filter(name => !edit.files.includes(name)), ["extra.json"]);
 });

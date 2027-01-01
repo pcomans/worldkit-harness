@@ -144,7 +144,7 @@ impl Job for Prepare {
     type Made = Bytes;
 
     fn run(bytes: &[u8]) -> Result<Bytes, Error> {
-        let Glb { mut json, bin } = Glb::open(bytes)?;
+        let Glb { mut json, bin, .. } = Glb::open(bytes)?;
         // The structure exporter uses the same lossless buffer views as world tiles.
         // Expand them here, before appending textures. Bevy expects a single ordinary buffer.
         let mut bin = if json["extensionsRequired"]

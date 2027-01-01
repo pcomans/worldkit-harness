@@ -241,8 +241,8 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
     type Made = Unpacked;
 
     fn run(bytes: &[u8]) -> Result<Unpacked, Error> {
-        let glb = Glb::open(bytes)?;
-        let extras = &glb.json["asset"]["extras"];
+        let mut glb = Glb::open(bytes)?;
+        let extras = glb.json["asset"]["extras"].take();
         let address: Vec<u32> = extras["tile"]
             .as_str()
             .unwrap_or_default()
@@ -257,6 +257,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
             x,
             y,
         };
+        glb.bend = id.bend();
         let mut parts: HashMap<Surface, Part> = default();
         let mut gardens = HashMap::new();
         let mut decks = vec![];
@@ -339,12 +340,19 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
                 colliders.extend(glb.collider(glb.item("nodes", &geometry["node"])?, geometry["convexHull"] == true)?);
             }
         }
-        let objects: Vec<StreetObject> = if extras["objects"].is_null() {
+        // What stands in the tile stands on its ground: in the file by the part of its sides.
+        let place = |at: &mut [f32; 3]| {
+            let size = id.size_m().as_vec2();
+            let p = glb.bend.place(Vec3::new(at[0] * size.x, at[1], at[2] * size.y));
+            *at = [p.x / size.x, p.y, p.z / size.y];
+        };
+        let mut objects: Vec<StreetObject> = if extras["objects"].is_null() {
             vec![]
         } else {
             serde_json::from_value(extras["objects"].clone())?
         };
-        for object in &objects {
+        for object in &mut objects {
+            place(&mut object.at);
             if let Some(facade) = &object.facade {
                 if object.variant != 0 || object.model != 0 || object.scale != 1. || object.heading > 65535 {
                     return Err(format!("tile {id:?}: invalid facade placement").into());
@@ -365,6 +373,10 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
                 .collect();
         }
         let (ground, covers) = ground.into_iter().unzip();
+        let mut fixtures = fixtures(&extras, id)?;
+        for light in &mut fixtures {
+            place(&mut light.at);
+        }
         Ok(Unpacked {
             id,
             parts,
@@ -375,7 +387,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
             wells,
             shore,
             colliders,
-            fixtures: fixtures(extras, id)?,
+            fixtures,
             objects,
         })
     }
@@ -532,7 +544,7 @@ fn cliffs(parts: &mut Vec<(Surface, Part)>, id: TileId) {
             &part.indices,
             &built,
             plan,
-            size,
+            (size, id.bend()),
             (FINEST - id.level).saturating_sub(1),
         );
         part.indices = rest;
@@ -833,6 +845,8 @@ pub(crate) fn mapping(p: Vec3, n: Vec3) -> (Vec2, Vec4) {
 pub struct Glb<'a> {
     pub json: Value,
     pub bin: &'a [u8],
+    /// How its positions lie on the Earth: for a tile.
+    pub bend: crate::geo::Bend,
 }
 
 fn vec3(v: &Value) -> Result<Vec3, Error> {
@@ -853,7 +867,11 @@ impl<'a> Glb<'a> {
         let end = 20 + word(12)?;
         let json = serde_json::from_slice(bytes.get(20..end).ok_or("tile is cut short")?)?;
         let bin = bytes.get(end + 8..end + 8 + word(end)?).ok_or("tile is cut short")?;
-        Ok(Self { json, bin })
+        Ok(Self {
+            json,
+            bin,
+            bend: default(),
+        })
     }
 
     fn list(&self, kind: &str) -> impl Iterator<Item = &Value> {
@@ -936,7 +954,10 @@ impl<'a> Glb<'a> {
     fn positions(&self, node: &Value, primitive: &Value) -> Result<Vec<Vec3>, Error> {
         let (t, s) = (vec3(&node["translation"])?, vec3(&node["scale"])?);
         let raw = self.read::<_, 3>(&primitive["attributes"]["POSITION"], 5123, |b| u16_of(b) as f32)?;
-        Ok(raw.into_iter().map(|p| t + s * Vec3::from(p)).collect())
+        Ok(raw
+            .into_iter()
+            .map(|p| self.bend.place(t + s * Vec3::from(p)))
+            .collect())
     }
 
     /// The triangles one can stand on: those that face up and are no steeper than a ramp or stairs.
@@ -1193,6 +1214,7 @@ mod tests {
                 "bufferViews":[{"byteOffset":0,"byteLength":48},{"byteOffset":48,"byteLength":24},{"byteOffset":72,"byteLength":72}],
                 "accessors":[{"bufferView":0,"componentType":5123,"count":8},{"bufferView":1,"componentType":5120,"count":8},{"bufferView":2,"componentType":5123,"count":36}]
             }),
+            bend: default(),
         };
         let node = serde_json::json!({"name":"barriers_fence_0","translation":[0,0,0],"scale":[0.01,0.01,0.01]});
         let primitive = serde_json::json!({"attributes":{"POSITION":0,"NORMAL":1},"indices":2,"material":0});
@@ -1234,6 +1256,7 @@ mod tests {
                 "bufferViews":[{"byteOffset":0,"byteLength":48},{"byteOffset":48,"byteLength":36}],
                 "accessors":[{"bufferView":0,"componentType":5123,"count":8},{"bufferView":1,"componentType":5123,"count":18}]
             }),
+            bend: default(),
         };
         let node = serde_json::json!({"name":"decks_0","translation":[0,0,0],"scale":[0.01,0.01,0.01]});
         let primitive = serde_json::json!({"attributes":{"POSITION":0},"indices":1});

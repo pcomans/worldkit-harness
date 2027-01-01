@@ -22,7 +22,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readSync, readdirSync, read
 import { basename, dirname, join } from "node:path";
 
 import { member } from "./file-inventory.mjs";
-import { ancestors, cellIndexOf, indexOf as cellIndex, codeAt, commonSquare, containsSquare, parseTileId, squarePath } from "./quad-grid.mjs";
+import { ancestors, cellIndexOf, indexOf as cellIndex, codeAt, commonSquare, containsSquare, parseTileId, span, squarePath, tilesOver } from "./quad-grid.mjs";
 export { commonSquare, squarePath };
 import { createProjection } from "./projection.mjs";
 import { solidPlan } from "./pieces.mjs";
@@ -809,10 +809,16 @@ export const notCoveredText = (code) => `not checked in this build: the build fi
 
 // --- Touching cells ----------------------------------------------------
 
-// A plan point in global cell indices (fractional): i east, j north.
+// A plan point in cells (fractional) east of 180° W, where none is widened (quad-grid.mjs span), and north of the pole.
 const indexOfPlan = (projection, p) => {
   const [lon, lat] = projection.toLonLat(p);
   return [(lon + 180) * 65536 / 180, (lat + 90) * 65536 / 180];
+};
+
+// The cells under the box round some such points: column i of row j, whose cells are `wide` of the unit.
+const cellsUnder = (points) => {
+  const [low, high] = [Math.min, Math.max].map((most) => [0, 1].map((k) => Math.floor(most(...points.map((p) => p[k])))));
+  return Array.from({ length: high[1] - low[1] + 1 }, (_, k) => tilesOver(16, low[1] + k, low[0], high[0] + 1).map(({ x, y }) => ({ i: x, j: y, wide: span(16, y) }))).flat();
 };
 
 // Whether the segment a → b (cell indices) meets the closed box [i, i + 1] × [j, j + 1].
@@ -849,9 +855,7 @@ export function cellsTouched(projection, { points = [], lines = [], ground = [],
     const q = line.map((p) => indexOfPlan(projection, p));
     for (let k = 1; k < q.length + (closed ? 1 : 0); k += 1) {
       const [a, b] = [q[k - 1], q[k % q.length]];
-      for (let i = Math.floor(Math.min(a[0], b[0])); i <= Math.floor(Math.max(a[0], b[0])); i += 1) {
-        for (let j = Math.floor(Math.min(a[1], b[1])); j <= Math.floor(Math.max(a[1], b[1])); j += 1) if (segmentMeetsCell(a, b, i, j)) cells.add(codeAt(i, j));
-      }
+      for (const { i, j, wide } of cellsUnder([a, b])) if (segmentMeetsCell([a[0] / wide, a[1]], [b[0] / wide, b[1]], i, j)) cells.add(codeAt(i, j));
     }
     return q;
   };
@@ -859,10 +863,8 @@ export function cellsTouched(projection, { points = [], lines = [], ground = [],
   for (const ring of rings) {
     // Its outline, and every cell whose middle lies inside it.
     const q = segments(ring, true);
-    const [i0, i1] = [Math.floor(Math.min(...q.map((p) => p[0]))), Math.floor(Math.max(...q.map((p) => p[0])))];
-    const [j0, j1] = [Math.floor(Math.min(...q.map((p) => p[1]))), Math.floor(Math.max(...q.map((p) => p[1])))];
-    for (let i = i0; i <= i1; i += 1) for (let j = j0; j <= j1; j += 1) {
-      const [x, y] = [i + 0.5, j + 0.5];
+    for (const { i, j, wide } of cellsUnder(q)) {
+      const [x, y] = [(i + 0.5) * wide, j + 0.5];
       let inside = false;
       for (let k = 0, m = q.length - 1; k < q.length; m = k, k += 1) {
         if ((q[k][1] > y) !== (q[m][1] > y) && x < ((q[m][0] - q[k][0]) * (y - q[k][1])) / (q[m][1] - q[k][1]) + q[k][0]) inside = !inside;

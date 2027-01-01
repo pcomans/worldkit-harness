@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { ClipType, combine } from "../../pipeline/lib/booleans.mjs";
 import { createChunkGrid } from "../../pipeline/lib/chunk-grid.mjs";
 import { FRAME_TRANSFORMATION, verticalOfName } from "../../pipeline/lib/datum.mjs";
-import { codeAt, lineLon, lineLat } from "../../pipeline/lib/quad-grid.mjs";
+import { codeAt, lineLon, lineLat, span } from "../../pipeline/lib/quad-grid.mjs";
 import { canonicalMultiPolygon, centroid, pointInMultiPolygon } from "../../pipeline/lib/geometry.mjs";
 import { createProjection, metresPerDegree } from "../../pipeline/lib/projection.mjs";
 import { PLACE_DEFAULTS, placeClip, placeOutlines } from "../../pipeline/lib/place.mjs";
@@ -76,12 +76,8 @@ export function terrainRequest(place, buildings) {
   const outline = placeOutlines(place).flat();
   // The outline's cells: its extreme coordinates out to whole cells (one
   // on a cell edge stays there, as snapToCells).
-  const cells = lonLatBox([
-    cellIndexOf(Math.min(...outline.map((p) => p[0])), 180, Math.floor) / CELLS_A_DEGREE - 180,
-    cellIndexOf(Math.min(...outline.map((p) => p[1])), 90, Math.floor) / CELLS_A_DEGREE - 90,
-    cellIndexOf(Math.max(...outline.map((p) => p[0])), 180, Math.ceil) / CELLS_A_DEGREE - 180,
-    cellIndexOf(Math.max(...outline.map((p) => p[1])), 90, Math.ceil) / CELLS_A_DEGREE - 90,
-  ]);
+  const round = cellsRound(outline);
+  const cells = lonLatBox([lineLon(16, round.west), lineLat(16, round.south), lineLon(16, round.east), lineLat(16, round.north)]);
   const parts = {
     chunks: [Math.min(...chunks.map(({ x }) => x * S)), Math.min(...chunks.map(({ z }) => -(z + 1) * S)), Math.max(...chunks.map(({ x }) => (x + 1) * S)), Math.max(...chunks.map(({ z }) => -z * S))],
     cells: boxOf([[cells[0], cells[1]], [cells[2], cells[3]]]),
@@ -398,10 +394,24 @@ const ON_EDGE_CELLS = 1e-6;
 // The cell edge (its index, `offset` 180 for longitude, 90 for latitude)
 // at or past a coordinate, rounding with `round` (Math.floor west and
 // south, Math.ceil east and north); a coordinate on an edge is on it.
-function cellIndexOf(value, offset, round) {
-  const cells = (value + offset) * CELLS_A_DEGREE;
+// wide: how many of the narrowest cells wide these are, in whose numbers the answer is.
+function cellIndexOf(value, offset, round, wide = 1) {
+  const cells = (value + offset) * CELLS_A_DEGREE / wide;
   const nearest = Math.round(cells);
-  return Math.abs(cells - nearest) < ON_EDGE_CELLS ? nearest : round(cells);
+  return (Math.abs(cells - nearest) < ON_EDGE_CELLS ? nearest : round(cells)) * wide;
+}
+
+// The lines of the box round some points ([lon, lat]) grown outward to whole
+// cells (quad-grid.mjs lineLon and lineLat, level 16), and the most columns of
+// cells a row of it has. Where rows are of cells of several widths, its sides
+// are on lines of the widest, which are lines of the others too.
+function cellsRound(points) {
+  const [lons, lats] = [0, 1].map((k) => points.map((p) => p[k]));
+  const [south, north] = [cellIndexOf(Math.min(...lats), 90, Math.floor), cellIndexOf(Math.max(...lats), 90, Math.ceil)];
+  const spans = [south, Math.max(south, north - 1)].map((row) => span(16, Math.min(2 ** 16 - 1, row))), widest = Math.max(...spans);
+  const narrowest = south < 2 ** 15 && north > 2 ** 15 ? 1 : Math.min(...spans);
+  const [west, east] = [cellIndexOf(Math.min(...lons), 180, Math.floor, widest), cellIndexOf(Math.max(...lons), 180, Math.ceil, widest)];
+  return { west, south, east, north, columns: (east - west) / narrowest };
 }
 
 /**
@@ -418,9 +428,7 @@ export function snapToCells(points) {
   const lons = points.map((p) => p[0]);
   const lats = points.map((p) => p[1]);
   invariant(Math.max(...lons)>Math.min(...lons) && Math.max(...lats)>Math.min(...lats), "snapToCells: the points span no width or no height");
-  const index = cellIndexOf;
-  const [i0, i1] = [index(Math.min(...lons), 180, Math.floor), index(Math.max(...lons), 180, Math.ceil)];
-  const [j0, j1] = [index(Math.min(...lats), 90, Math.floor), index(Math.max(...lats), 90, Math.ceil)];
+  const { west: i0, south: j0, east: i1, north: j1, columns } = cellsRound(points);
   invariant(i1 > i0 && j1 > j0, "snapToCells: the points span no width or no height");
   const lon = (i) => lineLon(16,i);
   const lat = (j) => lineLat(16,j);
@@ -431,7 +439,7 @@ export function snapToCells(points) {
   const round3 = (value) => Math.round(value * 1000) / 1000;
   return {
     clip_polygon: [[west, south], [east, south], [east, north], [west, north]],
-    cells: { south_west: codeAt(i0,j0), north_east: codeAt(i1-1,j1-1), columns: i1 - i0, rows: j1 - j0 },
+    cells: { south_west: codeAt(i0/span(16,j0),j0), north_east: codeAt(i1/span(16,j1-1)-1,j1-1), columns, rows: j1 - j0 },
     width_m: round3(x1 - x0),
     height_m: round3(y1 - y0),
     area_km2: round3(((x1 - x0) * (y1 - y0)) / 1e6),

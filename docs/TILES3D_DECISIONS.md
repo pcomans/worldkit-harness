@@ -247,3 +247,25 @@ measured in November 2026 on one place of 193 tiles, levels 0 to 4.
   tile.
 - **By:** owner, PHP-218.
 - **The contract:** docs/TILES3D_FORMAT.md, What is cut at a tile's sides.
+
+### D27. Tiles widen toward the poles, in bands (2026-12-31)
+- **Decision:** a tile's width in degrees doubles where it would be narrower
+  than about half its height: from 60.47°, 75.94° and 82.97°.
+- **Why:** a T0 tile was 60 x 76 m at 38° but 26 x 77 m at 70° and 8 x 77 m
+  at 84°, so the same ground took up to ten times the tiles.
+- **By:** owner, over a cube grid such as S2. A cube has one rule for the
+  whole planet, but changes every address, and its tiles are skewed: corners
+  of 69° and 111° at 37.8° N, 122.4° W. In bands every address, file and byte
+  below 60.47° stays.
+- **The lines are lines of level 7**, where an index page of the tree begins:
+  each widened level-7 tile is a root with its own files, so an implicit
+  quadtree needs no exception inside it. 60.47° is the first such line past
+  60°.
+- **The format version stays 13.** A world with no tile past 60.47° is byte
+  for byte what it was, so players and worlds of before and after open each
+  other. A world with tiles there needs a player with this rule: an older one
+  refuses the whole world at the first root it does not know, so that player
+  has to be out before the first such world. A tile addressed the old way
+  there is refused by name.
+- **Not in it:** the polar caps. The builder's local plan still ends at 84°.
+- **The contract:** docs/TILES3D_FORMAT.md, The grid.

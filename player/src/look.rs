@@ -10,6 +10,7 @@ use bevy::{
     },
     ecs::system::SystemParam,
     material::OpaqueRendererMethod,
+    mesh::VertexAttributeValues,
     pbr::{AtmosphereSettings, ContactShadows, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections},
     platform::collections::HashMap,
     post_process::bloom::Bloom,
@@ -27,6 +28,7 @@ use std::sync::{
 };
 
 use crate::{
+    geo::{Bend, TileId},
     release::{Release, object},
     stream::REACH,
     tile::{Surface, fence},
@@ -117,7 +119,9 @@ pub fn spawn_camera(commands: &mut Commands, own: impl Bundle) {
 struct Palette {
     known: HashMap<Surface, AssetId<StandardMaterial>>,
     deferred: bool,
-    water: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
+    /// Flat water by a tile's level and row.
+    water: HashMap<(u8, u32), Handle<Mesh>>,
+    still: Option<Handle<StandardMaterial>>,
 }
 
 #[derive(SystemParam)]
@@ -174,28 +178,23 @@ impl Surfaces<'_> {
         commands: &mut Commands,
         root: Entity,
         visual: Entity,
-        size: Vec2,
+        id: TileId,
         level: f32,
         solid: bool,
         moving: Option<Handle<Water>>,
     ) {
         let (meshes, materials) = (&mut self.meshes, &mut self.materials);
-        let (mesh, material) = self
+        let size = id.size_m().as_vec2();
+        // All tiles of a row have one shape, and are drawn together.
+        let mesh = self
             .palette
             .water
-            .get_or_insert_with(|| {
-                (
-                    meshes.add(Plane3d::default().mesh().size(1.0, 1.0)),
-                    materials.add(water()),
-                )
-            })
+            .entry((id.level, id.y))
+            .or_insert_with(|| meshes.add(sheet(size, id.bend())))
             .clone();
+        let material = self.palette.still.get_or_insert_with(|| materials.add(water())).clone();
         let centre = Vec3::new(size.x / 2.0, level, size.y / 2.0);
-        let mut sheet = commands.spawn((
-            Mesh3d(mesh),
-            Transform::from_translation(centre).with_scale(Vec3::new(size.x, 1.0, size.y)),
-            ChildOf(visual),
-        ));
+        let mut sheet = commands.spawn((Mesh3d(mesh), Transform::from_xyz(0.0, level, 0.0), ChildOf(visual)));
         match moving {
             Some(water) => sheet.insert(MeshMaterial3d(water)),
             None => sheet.insert(MeshMaterial3d(material)),
@@ -208,6 +207,22 @@ impl Surfaces<'_> {
             ));
         }
     }
+}
+
+/// A flat square as large as a tile, with its corners where the tile's are.
+fn sheet(size: Vec2, bend: Bend) -> Mesh {
+    let mut mesh = Plane3d::default().mesh().size(size.x, size.y).build();
+    let corners = match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+        Some(VertexAttributeValues::Float32x3(at)) => at.clone(),
+        _ => unreachable!("a plane has corners"),
+    };
+    let half = Vec3::new(size.x / 2.0, 0.0, size.y / 2.0);
+    let placed: Vec<Vec3> = corners
+        .into_iter()
+        .map(|at| bend.place(Vec3::from(at) + half))
+        .collect();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, placed);
+    mesh
 }
 
 // SSR runs between the deferred and forward passes. Draw opaque building

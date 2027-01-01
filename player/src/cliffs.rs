@@ -6,7 +6,7 @@
 
 use bevy::{platform::collections::HashMap, prelude::*};
 
-use crate::plan::Plan;
+use crate::{geo::Bend, plan::Plan};
 
 /// Steeper than this (the upward part of the normal) a bank holds no soil.
 const STEEP: f32 = 0.78;
@@ -64,13 +64,14 @@ const ROUND: f32 = 0.7;
 /// faces of the cliffs with their normals.
 /// `built` is where anything built lies in plan.
 /// `plan` is where the tile lies, so that relief carries on, and `size` its sides.
+/// The sides lie where `bend` puts them, as the positions do.
 /// `coarser` counts how often the detail is halved, for a tile seen from further off.
 pub fn carve(
     positions: &[Vec3],
     indices: &[u32],
     built: &[Rect],
     plan: Plan,
-    size: Vec2,
+    (size, bend): (Vec2, Bend),
     coarser: u8,
 ) -> (Vec<u32>, Vec<[(Vec3, Vec3); 3]>) {
     let triangles = indices.as_chunks::<3>().0;
@@ -130,7 +131,9 @@ pub fn carve(
         for k in 0..3 {
             let p = at[k];
             *out.entry(key(p)).or_default() += n;
-            let side = p.x < 0.01 || p.z < 0.01 || p.x > size.x - 0.01 || p.z > size.y - 0.01;
+            let east = bend.place(Vec3::new(size.x, p.y, p.z)).x;
+            let [north, south] = [0.0, size.y].map(|z| bend.place(Vec3::new(p.x, p.y, z)).z);
+            let side = p.x < 0.01 || p.z < north + 0.01 || p.x > east - 0.01 || p.z > south - 0.01;
             *held.entry(key(p)).or_default() |= !cliff[i] || side;
             let (a, b) = (key(p), key(at[(k + 1) % 3]));
             let edge = if a.to_array() < b.to_array() { (a, b) } else { (b, a) };
@@ -240,7 +243,14 @@ mod tests {
     #[test]
     fn a_cliff_breaks_up_without_coming_apart() {
         let (positions, indices) = bank(12.0);
-        let (rest, rock) = carve(&positions, &indices, &[], Plan::default(), Vec2::splat(24.0), 0);
+        let (rest, rock) = carve(
+            &positions,
+            &indices,
+            &[],
+            Plan::default(),
+            (Vec2::splat(24.0), Bend::default()),
+            0,
+        );
         let rock: Vec<[Vec3; 3]> = rock.iter().map(|t| t.map(|(p, _)| p)).collect();
         assert!(rock.len() > 500);
         let flat = rest.as_chunks::<3>().0.iter().map(|t| t.map(|i| positions[i as usize]));
@@ -274,21 +284,69 @@ mod tests {
     }
 
     #[test]
+    fn a_cliff_stays_where_it_meets_the_next_tile_at_any_latitude() {
+        for lat in [-75.0, 0.0, 38.0, 60.5, 83.9] {
+            let id = crate::geo::TileId::containing(14, bevy::math::DVec2::new(20.0, lat));
+            let (size, bend) = (id.size_m().as_vec2(), id.bend());
+            // A bank from side to side of the tile, and one turned to end at the other two.
+            for turned in [false, true] {
+                let (mut positions, mut indices) = bank(12.0);
+                let side = |p: &Vec3| p.x == 0.0 || p.x == 24.0 || p.z == 0.0 || p.z == 24.0;
+                let sides: Vec<bool> = positions.iter().map(side).collect();
+                for p in &mut positions {
+                    let at = if turned { p.zyx() } else { *p } / 24.0;
+                    *p = bend.place(Vec3::new(at.x * size.x, p.y * size.x / 24.0, at.z * size.y));
+                }
+                // The skirt under each side, so that no side is open.
+                for t in indices.clone().as_chunks::<3>().0 {
+                    for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                        let (p, q) = (positions[a as usize], positions[b as usize]);
+                        let middle = (p.xz() + q.xz()) / 2.0 / size;
+                        let near = middle.min(1.0 - middle).min_element() < 0.01;
+                        if sides[a as usize] && sides[b as usize] && near {
+                            let low = positions.len() as u32;
+                            positions.extend([p - Vec3::Y * 5.0, q - Vec3::Y * 5.0]);
+                            indices.extend([a, low, b, b, low, low + 1]);
+                        }
+                    }
+                }
+                let (_, rock) = carve(&positions, &indices, &[], Plan::default(), (size, bend), 7);
+                let rock: std::collections::HashSet<Key> = rock.iter().flatten().map(|(p, _)| key(*p)).collect();
+                let held = (0..sides.len()).filter(|i| sides[*i]);
+                // The corners of the bank's own faces, away from its top and foot.
+                let amid = |p: &Vec3| (0.4..0.6).contains(&(if turned { p.x / size.x } else { p.z / size.y }));
+                let held: Vec<Vec3> = held.map(|i| positions[i]).filter(amid).collect();
+                assert!(held.len() >= 2);
+                for p in held {
+                    assert!(rock.contains(&key(p)), "{lat}, turned {turned}: {p} moved");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_low_bank_is_left_alone() {
         // As steep as the cliff above, and four metres tall.
         let (mut positions, indices) = bank(12.0);
         positions.iter_mut().for_each(|p| *p /= 3.0);
         assert!(
-            carve(&positions, &indices, &[], Plan::default(), Vec2::splat(8.0), 0)
-                .1
-                .is_empty()
+            carve(
+                &positions,
+                &indices,
+                &[],
+                Plan::default(),
+                (Vec2::splat(8.0), Bend::default()),
+                0
+            )
+            .1
+            .is_empty()
         );
     }
 
     #[test]
     fn a_bank_beside_a_road_stays_as_it_was_graded() {
         let (positions, indices) = bank(12.0);
-        let far = Vec2::splat(24.0);
+        let far = (Vec2::splat(24.0), Bend::default());
         let road = |z: f32| [Rect::from_corners(Vec2::new(0.0, z), Vec2::new(24.0, z + 7.0))];
         assert!(
             carve(&positions, &indices, &road(20.0), Plan::default(), far, 0)

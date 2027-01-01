@@ -42,10 +42,13 @@ export function writeSliceSynthetic(dir, { osm, extent = SLICE_EXTENT, ...option
   return join(dir, "place.json");
 }
 
+/** Runs the real build on the synthetic place: { code, output } (stdout and stderr). */
+export const buildSlice = (place, out, args = []) => execBuild(place, out, [`--start=${START_CELL}`, ...args]);
+
 /** Runs the real build on a place: { code, output } (stdout and stderr). */
-export function buildSlice(place, out, args = []) {
+export function execBuild(place, out, args) {
   return new Promise((done) => {
-    execFile(process.execPath, [BUILD, place, out, `--start=${START_CELL}`, ...args], { maxBuffer: 64 * 2 ** 20 },
+    execFile(process.execPath, [BUILD, place, out, ...args], { maxBuffer: 64 * 2 ** 20 },
       (error, stdout, stderr) => done({ code: error ? error.code : 0, output: `${stdout}${stderr}` }));
   });
 }

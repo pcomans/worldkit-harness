@@ -1,7 +1,7 @@
 import { readWallPurposes } from "../walls/purposes.mjs";
 import { intersect } from "../lib/booleans.mjs";
 import { area } from "../lib/geometry.mjs";
-import { tileId, tilesUnder } from "../lib/quad-grid.mjs";
+import { tileId, tilesRound, tilesUnder } from "../lib/quad-grid.mjs";
 import { createTerrainSurface } from "../lib/terrain-surface.mjs";
 import { levelsOutlineShiftM, surveyGaps, surveyGapsText } from "../lib/survey-gaps.mjs";
 import { loadPlaceTerrain } from "../lib/terrain-raster.mjs";
@@ -59,11 +59,9 @@ export function readWorld({
   const kindOf = new Map();
   {
     const beyond = option("context-beyond") == null ? Infinity : Number(option("context-beyond"));
-    const [ci, cj] = cellIndex(option("context-centre") ?? startCodes?.[0] ?? gridCells[Math.floor(gridCells.length / 2)].id);
-    for (const code of codes) {
-      const [i, j] = cellIndex(code);
-      kindOf.set(code, Math.max(Math.abs(i - ci), Math.abs(j - cj)) > beyond ? "context" : "full");
-    }
+    const centre = cellIndex(option("context-centre") ?? startCodes?.[0] ?? gridCells[Math.floor(gridCells.length / 2)].id);
+    const near = beyond === Infinity ? null : new Set(tilesRound(16, ...centre, beyond).map(({ x, y }) => tileId(16, x, y)));
+    for (const code of codes) kindOf.set(code, near && !near.has(code) ? "context" : "full");
   }
   const fullCodes = codes.filter((code) => kindOf.get(code) === "full");
   // The partition's units (slice.mjs buildQuarters' "quarters"): the grid

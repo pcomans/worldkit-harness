@@ -4,7 +4,7 @@
 // partition's cells as triangles (groundTriangles, for tests of the
 // partition, tests/helpers.mjs).
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { BARRIER_CLASSES } from "../pipeline/lib/classify.mjs";
@@ -13,7 +13,7 @@ import { tileGlb, FORMAT_VERSION } from "../pipeline/lib/tiles3d-write.mjs";
 import { waterRecipe } from "../pipeline/lib/open-water.mjs";
 import { readTile, readSubtree } from "../pipeline/lib/glb-read.mjs";
 import { boxesOfTriangles } from "../pipeline/lib/jagged-tops.mjs";
-import { contentUri, gridX, tileBounds, tileId, tileLonLat, tileSizeM } from "../pipeline/lib/quad-grid.mjs";
+import { contentUri, tileBounds, tileId, tileLonLat, tileOfUri, tileSizeM } from "../pipeline/lib/quad-grid.mjs";
 
 // The partition's owner codes for a cell outside the place and a cut cell.
 const GROUND_OUTSIDE = 0xffff;
@@ -353,20 +353,18 @@ export function treeTiles(out, { T = 0, projection } = {}) {
   const world = JSON.parse(readFileSync(join(base, "tileset.json"))).metadata.properties;
   if (world.format_version !== FORMAT_VERSION) throw Error("Unexpected world format_version " + world.format_version);
   const d = L - 14, side = 2 ** d;
-  for (const root of ["w", "e"]) {
-    const dir = join(base, root, "s", "14");
-    if (!existsSync(dir)) continue;
-    for (const ix of readdirSync(dir)) for (const file of readdirSync(join(dir, ix))) {
-      const page = readSubtree(readFileSync(join(dir, ix, file)));
-      for (let i = 0; i < side; i++) for (let j = 0; j < side; j++) {
-        if (!page.available(d, i, j)) continue;
-        const x = gridX(root, L, Number(ix) * side + i), y = parseInt(file, 10) * side + j;
-        const glb = page.content(d, i, j) ? readFileSync(join(base, contentUri(L, x, y)))
-          : waterBytes(L, x, y, projection, waterRecipe(page, d, i, j, world));
-        const tile = { id: tileId(L, x, y), L, x, y, ...readTreeTile(glb, { L, x, y, projection }) };
-        if (!page.content(d, i, j)) tile.waterBytes = glb;
-        tiles.push(tile);
-      }
+  for (const file of readdirSync(base, { recursive: true })) {
+    const at = file.endsWith(".subtree") ? tileOfUri(file) : null;
+    if (at?.L !== 14) continue;
+    const page = readSubtree(readFileSync(join(base, file)));
+    for (let i = 0; i < side; i++) for (let j = 0; j < side; j++) {
+      if (!page.available(d, i, j)) continue;
+      const x = at.x * side + i, y = at.y * side + j;
+      const glb = page.content(d, i, j) ? readFileSync(join(base, contentUri(L, x, y)))
+        : waterBytes(L, x, y, projection, waterRecipe(page, d, i, j, world));
+      const tile = { id: tileId(L, x, y), L, x, y, ...readTreeTile(glb, { L, x, y, projection }) };
+      if (!page.content(d, i, j)) tile.waterBytes = glb;
+      tiles.push(tile);
     }
   }
   if (tiles.length === 0) throw new Error(`${join(out, "tiles")}: no T${T} tile in the world tree`);

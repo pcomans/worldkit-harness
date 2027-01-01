@@ -6,12 +6,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { digest, member } from "../../pipeline/lib/file-inventory.mjs";
 import { FORMAT_VERSION } from "../../pipeline/lib/tiles3d-write.mjs";
-import { gridX } from "../../pipeline/lib/quad-grid.mjs";
+import { isRoot, subtreeUri, tileOfUri } from "../../pipeline/lib/quad-grid.mjs";
 
 const channel = "channels/v1.json";
 const VERSION = 2; // of the channel and the release. player/src/release.rs reads no other.
 const encode = data => Buffer.from(JSON.stringify(data));
 const hash = /^[a-f0-9]{64}$/u;
+// Every world has these pages, and one for each root of a widened band it has tiles in.
+const hemispheres = [subtreeUri(0,0,0),subtreeUri(0,1,0)];
 function add(objects, bytes, read = () => bytes) {
   const id = digest(bytes);
   objects.set(id,read);
@@ -24,17 +26,17 @@ export function planWorld(objects,pages,manifest) {
   const roots = {};
   for (const level of [14,7,0]) {
     for (const [path,page] of pages) {
-      const [side,,l,x,y] = path.slice(0,-8).split("/");
-      if (Number(l) !== level) continue;
+      const {L,x,y} = tileOfUri(path) ?? {};
+      if (L !== level) continue;
       const id = add(objects,encode({subtree:page.bytes.toString("base64"),tiles:page.tiles,streets:page.streets,children:page.children ?? {}}));
-      if (!level) roots[path] = id;
+      if (isRoot(L,y)) roots[path] = id;
       else {
-        const parent = pages.get(`${side}/s/${level-7}/${x>>7}/${y>>7}.subtree`);
+        const parent = pages.get(subtreeUri(L-7,x>>7,y>>7));
         (parent.children ??= {})[path] = id;
       }
     }
   }
-  if (Object.keys(roots).length !== 2) throw Error("Missing hemisphere");
+  if (!hemispheres.every(path => roots[path])) throw Error("Missing hemisphere");
   const bytes = encode({version:VERSION,...manifest,roots});
   return {objects,id:digest(bytes),bytes};
 }
@@ -119,8 +121,8 @@ export function hostedPlan(root,textures,validate) {
         for (const name of paths) streamed[name] ??= file("assets",name);
       }
       pages.get(page).tiles[path] = file("tiles",path);
-      const [side,,level,x,y] = path.slice(0,-4).split("/");
-      const map = `streets/${level}_${gridX(side,+level,+x)}_${y}`;
+      const {L,x,y} = tileOfUri(path);
+      const map = `streets/${L}_${x}_${y}`;
       if (packed.files.assets[map+".webp"])
         pages.get(page).streets[path] = {paint:file("assets",map+".webp"),direction:file("assets",map+".dir.png"),detail:file("assets",map+".detail.png")};
     }
@@ -198,7 +200,7 @@ export async function rollback(store,id,expected) {
   }
   const bytes = await verified("releases/"+id+".json",id);
   const manifest = JSON.parse(bytes);
-  if (manifest.version!==VERSION || Object.keys(manifest.roots).length!==2) throw Error("Unknown hosted release");
+  if (manifest.version!==VERSION || !hemispheres.every(path => manifest.roots[path])) throw Error("Unknown hosted release");
   const objects = new Map();
   function requireObject(sha) {
     if (!hash.test(sha)) throw Error("Invalid dependency digest");

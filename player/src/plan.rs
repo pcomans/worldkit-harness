@@ -50,18 +50,18 @@ impl Default for Plan {
 impl Plan {
     pub fn of(id: TileId) -> Self {
         let region = Self::region(id);
-        let side = region.side_deg();
+        let sides = region.sides_deg();
         let equator = metres_per_degree(0.0).x;
         let shrunk = |lat| metres_per_degree(lat).x / equator;
         let step = shrunk(FOURTH).powf(0.25);
-        let steps = (shrunk(region.corner().y - side / 2.0).ln() / step.ln()).floor();
-        let size = DVec2::new(equator * step.powf(steps + 0.5), NORTH) * side;
-        let from = (id.corner() - region.corner()) * DVec2::new(1.0, -1.0) / side;
+        let steps = (shrunk(region.corner().y - sides.y / 2.0).ln() / step.ln()).floor();
+        let size = DVec2::new(equator * step.powf(steps + 0.5), NORTH) * sides;
+        let from = (id.corner() - region.corner()) * DVec2::new(1.0, -1.0) / sides;
         Self {
             region: IVec2::new(region.x as i32, -(region.y as i32)),
             size: size.as_vec2(),
             corner: (from * size).as_vec2(),
-            scale: (size / side * id.side_deg() / id.size_m()).as_vec2(),
+            scale: (size / sides * id.sides_deg() / id.size_m()).as_vec2(),
             stretch: (size / region.size_m()).as_vec2(),
         }
     }
@@ -160,7 +160,8 @@ mod tests {
 
     #[test]
     fn patterns_carry_on_from_region_to_region() {
-        for lonlat in [(12.3, 40.2), (-122.4, 37.8), (-70.1, -20.3), (30.2, 58.1), (100.0, 0.1)] {
+        let widened = [(25.0, 65.0), (20.0, 77.0), (-40.0, -84.0)];
+        for lonlat in [(12.3, 40.2), (-122.4, 37.8), (-70.1, -20.3), (30.2, 58.1), (100.0, 0.1)].into_iter().chain(widened) {
             for level in [COARSEST, FINEST] {
                 for part in [0.0, 0.21, 0.5, 0.83] {
                     for [(a, p), (b, q)] in across(level, lonlat.into(), part) {
@@ -190,7 +191,7 @@ mod tests {
             let plan = Plan::of(TileId { level: REGION, x: 7, y });
             assert!((plan.stretch - 1.0).abs().max_element() < 0.1, "{y}: {}", plan.stretch);
             // A step of an f32 is two millimetres up to here.
-            assert!(plan.size.max_element() < 20_000.0);
+            assert!(plan.size.max_element() < 32_768.0);
             scales += i32::from(y < 856 && last.is_some_and(|x| x != plan.size.x));
             last = Some(plan.size.x);
         }

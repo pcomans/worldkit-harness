@@ -40,16 +40,16 @@ const TIU = "Cesium3DTiles/test/TestImplicitTilingUtilities.cpp";
 /**
  * The made-up world of these tests: whole cells (grid level 16) on the
  * 180° line (the west root's first columns) in the band's northern half,
- * and one far south (81.6° S, inside the built band).
+ * and one farther east in it.
  * - (10, 35852) and (11, 35855): T4 (14, 2, 8963) and T3 (15, 5, 17926),
  *   (15, 5, 17927): relative (1, 1, 0) and (1, 1, 1) in the T4's subtree.
  * - (8, 35855): T0 (18, 32..35, 143420..143423), with (17, 16, 71711):
  *   relative (3, 0, 7) in the T4's subtree.
- * - (2048, 3072): under the level-6 tile (6, 2, 3), in the root subtree.
+ * - (2048, 35840): under the level-6 tile (6, 2, 35), in the root subtree.
  * The level-7 subtree over them is (7, 0, 70); the T4's child bit there is
  * Morton (2, 3) = 14.
  */
-const CELLS = [[10, 35852], [11, 35855], [8, 35855], [2048, 3072]];
+const CELLS = [[10, 35852], [11, 35855], [8, 35855], [2048, 35840]];
 let world;
 const W = () => (world ??= writeCells("implicit", CELLS));
 /** readSubtree of a written subtree file at grid (L, x, y). */
@@ -63,7 +63,7 @@ cesiumTest("implicit.coords-in-range", `${IC}:45,82`, () => {
   // first past it there.
   assert.deepEqual(parseTileId("4/3/2"), { L: 4, x: 3, y: 2 });
   assert.deepEqual(parseTileId("0/1/0"), { L: 0, x: 1, y: 0 }, "the east root");
-  assert.deepEqual(parseTileId(`18/${2 ** 19 - 1}/${2 ** 18 - 1}`), { L: 18, x: 2 ** 19 - 1, y: 2 ** 18 - 1 }, "the last tile at the finest level (180°, the north pole's row)");
+  assert.deepEqual(parseTileId(`18/${2 ** 16 - 1}/${2 ** 18 - 1}`), { L: 18, x: 2 ** 16 - 1, y: 2 ** 18 - 1 }, "the last tile at the finest level (180°, the north pole's row)");
   for (const id of ["-1/0/0", "0/-1/0", "0/0/-1", "0/4/0", "0/0/4", "0/2/0", "0/0/1", `18/${2 ** 19}/0`, `18/0/${2 ** 18}`]) {
     assert.throws(() => parseTileId(id), /not L\/x\/y on the grid/, `tile id ${id}`);
   }
@@ -150,7 +150,7 @@ cesiumTest("implicit.child-order", `${TIU}:28`, () => {
   // (12,5,6), (12,4,7), (12,5,7), x fastest (Morton order). Ours:
   // childTiles gives the four in that order, in either root.
   assert.deepEqual(childTiles(11, 2, 3), [{ L: 12, x: 4, y: 6 }, { L: 12, x: 5, y: 6 }, { L: 12, x: 4, y: 7 }, { L: 12, x: 5, y: 7 }]);
-  assert.deepEqual(childTiles(11, 2 + 2 ** 11, 3).map((c) => rootOf(c.L, c.x)), Array(4).fill(null).map((_, k) => ({ root: "e", ix: 4 + (k & 1) })), "the east root's: implicit x 4 and 5");
+  assert.deepEqual(childTiles(11, 2 + 2 ** 11, 3).map((c) => rootOf(c.L, c.x, 2 ** 11)).map(({ root, ix }) => ({ root, ix })), Array(4).fill(null).map((_, k) => ({ root: "e", ix: 4 + (k & 1) })), "the east root's: implicit x 4 and 5");
 });
 
 cesiumTest("implicit.subdivision-scheme", `${ISS}:4`, () => {
@@ -165,7 +165,7 @@ cesiumTest("implicit.level-denominator", `${TIU}:236`, () => {
   // cesium-native: level 0, 1, 2 divide the root by 1, 2, 4. Ours: a tile's
   // side is its root's side over 2^L, in degrees, at every level.
   for (const [L, denominator] of [[0, 1], [1, 2], [2, 4], [18, 2 ** 18]]) {
-    const b = tileBounds(L, 0, 0);
+    const b = tileBounds(L, 0, 2 ** L >> 1);
     assert.equal(b.east - b.west, 180 / denominator, `level ${L}: width`);
     assert.equal(b.north - b.south, 180 / denominator, `level ${L}: height`);
   }
@@ -174,13 +174,13 @@ cesiumTest("implicit.level-denominator", `${TIU}:236`, () => {
 cesiumTest("implicit.uri-template", `${TIU}:97`, () => {
   // cesium-native: "tiles/{level}/{x}/{y}" for (11,2,3) gives tiles/11/2/3
   // under the base. Ours: each root's template, relative to tileset.json,
-  // filled with its implicit coordinates; grid (11, 2, 3) is the west
-  // root's, (11, 2 + 2^11, 3) the east root's with the same implicit ones.
+  // filled with its implicit coordinates; grid (11, 2, 1003) is the west
+  // root's, (11, 2 + 2^11, 1003) the east root's with the same implicit ones.
   const [west, east] = W().tileset.root.children;
   const fill = (tpl, L, x, y) => tpl.replaceAll("{level}", L).replaceAll("{x}", x).replaceAll("{y}", y);
-  assert.equal(fill(west.content.uri, 11, 2, 3), "w/t/11/2/3.glb");
-  assert.equal(fill(west.content.uri, 11, 2, 3), contentUri(11, 2, 3));
-  assert.equal(fill(east.content.uri, 11, 2, 3), contentUri(11, 2 + 2 ** 11, 3));
+  assert.equal(fill(west.content.uri, 11, 2, 1003), "w/t/11/2/1003.glb");
+  assert.equal(fill(west.content.uri, 11, 2, 1003), contentUri(11, 2, 1003));
+  assert.equal(fill(east.content.uri, 11, 2, 1003), contentUri(11, 2 + 2 ** 11, 1003));
   assert.equal(fill(west.implicitTiling.subtrees.uri, 14, 2, 8963), subtreeUri(14, 2, 8963));
   assert.ok(existsSync(join(W().dir, fill(west.implicitTiling.subtrees.uri, 14, 2, 8963))), "the subtree file is at the template filled, under the tileset's folder");
 });
@@ -191,8 +191,8 @@ cesiumTest("implicit.morton-relative", `${TIU}:117,133; ${IC}:729`, () => {
   // Morton 42 at level 3 is (0, 7). Ours, the bits the writer wrote and
   // readSubtree reads, in the written subtrees:
   // - the root subtree holds levels 0 to 6 with absolute coordinates:
-  //   tile (6, 2, 3) is bit (4^6 − 1)/3 + 14 = 1379, its mirror (6, 3, 2)
-  //   (bit 1378) is not built;
+  //   tile (6, 2, 35) is bit (4^6 − 1)/3 + 2062 = 3427, its mirror (6, 3, 34)
+  //   (bit 3426) is not built;
   // - in the level-7 subtree (7, 0, 70), child subtree (14, 2, 8963) is at
   //   relative (2, 3): child bit 14;
   // - in the T4's subtree (14, 2, 8963), (15, 5, 17926) is relative
@@ -206,9 +206,9 @@ cesiumTest("implicit.morton-relative", `${TIU}:117,133; ${IC}:729`, () => {
     return bitsOfBytes(body.subarray(v.byteOffset, v.byteOffset + v.byteLength), i + 1)[i];
   };
   const root = subtreeAt(0, 0, 0);
-  assert.equal(root.available(6, 2, 3), true, "(6, 2, 3) in the root subtree");
-  assert.equal(root.available(6, 3, 2), false, "(6, 3, 2) is not built");
-  assert.deepEqual([1379, 1378].map((i) => storedBit(0, 0, 0, "tileAvailability", i)), ["1", "0"], "tile bits 1379 (6, 2, 3) and 1378 (6, 3, 2)");
+  assert.equal(root.available(6, 2, 35), true, "(6, 2, 35) in the root subtree");
+  assert.equal(root.available(6, 3, 34), false, "(6, 3, 34) is not built");
+  assert.deepEqual([3427, 3426].map((i) => storedBit(0, 0, 0, "tileAvailability", i)), ["1", "0"], "tile bits 3427 (6, 2, 35) and 3426 (6, 3, 34)");
   const l7 = subtreeAt(7, 0, 70);
   assert.equal(l7.childSubtree(2, 3), true, "child subtree (14, 2, 8963)");
   assert.equal(l7.childSubtree(3, 2), false, "x and y the other way, not built");
@@ -238,7 +238,7 @@ cesiumTest("implicit.offset-in-subtree", `${IC}:305; ${TIU}:205`, () => {
   assert.equal(t4.available(2, 2, 0), true, "(16, 10, 35852): offset (2, 2, 0)");
   assert.equal(t4.available(1, 0, 0), false, "(15, 4, 17926): offset (1, 0, 0), not built");
   // In the root subtree the offset is the tile's own coordinates.
-  assert.equal(subtreeAt(0, 0, 0).available(6, 2, 3), true);
+  assert.equal(subtreeAt(0, 0, 0).available(6, 2, 35), true);
 });
 
 cesiumTest("implicit.subtree-of-tile", `${IC}:426,490,679,685,692; ${TIU}:183`, () => {
@@ -259,9 +259,9 @@ cesiumTest("implicit.subtree-of-tile", `${IC}:426,490,679,685,692; ${TIU}:183`, 
   assert.equal(subtreeAt(14, 2, 8963).available(0, 0, 0), true);
   assert.equal(existsSync(join(w.dir, subtreeUri(10, 0, 560))), false, "no subtree file at level 10");
   assert.equal(subtreeAt(7, 0, 70).available(3, 0, 560 - (70 << 3)), true, "(10, 0, 560) in (7, 0, 70) at offset (3, 0, 0)");
-  // (8, 0, 140) (CesiumJS's (3,7,7) moved) is in (7, 0, 70); (6, 2, 3) (CesiumJS's (1,1,1)) in the root subtree.
+  // (8, 0, 140) (CesiumJS's (3,7,7) moved) is in (7, 0, 70); (6, 2, 35) (CesiumJS's (1,1,1)) in the root subtree.
   assert.equal(subtreeAt(7, 0, 70).available(1, 0, 0), true);
-  assert.equal(subtreeAt(0, 0, 0).available(6, 2, 3), true);
+  assert.equal(subtreeAt(0, 0, 0).available(6, 2, 35), true);
   // Parent subtrees: (14, 2, 8963)'s is (7, 0, 70) (child bit Morton(2, 3)); (7, 0, 70)'s is the root subtree (child bit Morton(0, 70)).
   assert.equal(subtreeAt(7, 0, 70).childSubtree(2, 3), true);
   assert.equal(subtreeAt(0, 0, 0).childSubtree(0, 70), true);

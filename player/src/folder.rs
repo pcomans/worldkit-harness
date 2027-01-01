@@ -51,7 +51,7 @@ impl FolderReader {
                 "tileset": "tiles/tileset",
                 "library": "tiles/library",
                 "assets": "assets",
-                "roots": { "w/s/0/0/0.subtree": "tiles/w/s/0/0/0", "e/s/0/0/0.subtree": "tiles/e/s/0/0/0" },
+                "roots": self.roots()?,
             })),
             ("assets.json", _) => made(self.assets()?),
             (_, Some(("tiles", at))) if kind == "page" => made(self.page(at)?),
@@ -83,6 +83,23 @@ impl FolderReader {
             (_, Some(("assets", at))) => read(&self.assets.join(format!("{at}.{kind}"))),
             _ => Err(format!("a world has no {path}").into()),
         }
+    }
+
+    /// The first index page of each tree in the world, as its tileset lists them.
+    fn roots(&self) -> Result<Value, Error> {
+        let tileset: Value = serde_json::from_slice(&read(&self.tiles.join("tileset.json"))?)?;
+        let trees = tileset["root"]["children"]
+            .as_array()
+            .ok_or("tileset.json has no trees")?;
+        let mut roots = Map::new();
+        for tree in trees {
+            let pages = tree["implicitTiling"]["subtrees"]["uri"].as_str();
+            let at = pages
+                .and_then(|uri| uri.strip_suffix("/{level}/{x}/{y}.subtree"))
+                .ok_or("tileset.json: a tree does not say where its pages are")?;
+            roots.insert(format!("{at}/0/0/0.subtree"), format!("tiles/{at}/0/0/0").into());
+        }
+        Ok(roots.into())
     }
 
     /// The materials there are, and the models the world was built with.
@@ -326,6 +343,18 @@ mod tests {
         ] {
             build.put(&format!("assets/streets/{file}"), file);
         }
+        let tree = |at: &str| json!({ "implicitTiling": { "subtrees": { "uri": format!("{at}/{{level}}/{{x}}/{{y}}.subtree") } } });
+        let trees = ["w/s", "e/s", "7/36/107/s"].map(tree);
+        build.put(
+            "tiles/tileset.json",
+            json!({ "root": { "children": trees } }).to_string(),
+        );
+        // Beside the hemispheres, a tree under a widened tile: its first page leads to its blocks.
+        build.put(
+            "tiles/7/36/107/s/0/0/0.subtree",
+            subtree(&[(0, 0)], &[], &[morton(0, 1)]),
+        );
+        build.put("tiles/7/36/107/s/7/0/1.subtree", subtree(&[(0, 0)], &[(0, 0)], &[]));
         let reader = build.reader();
 
         let release = json_of(&reader, "releases/folder.json");
@@ -336,6 +365,14 @@ mod tests {
             assert_eq!((page.children.len(), page.tiles.len()), (1, 0));
             at = page.children[&block.ancestor(level + 7)].clone();
         }
+        let far = TileId {
+            level: COARSEST,
+            x: 36 << 7,
+            y: (107 << 7) + 1,
+        };
+        let root = release["roots"]["7/36/107/s/0/0/0.subtree"].as_str().unwrap();
+        let below = page(root, far.ancestor(7)).children[&far].clone();
+        assert_eq!(page(&below, far).tiles.len(), 1);
         let page = page(&at, block);
         let [south_west, south_east, north_west, _] = block.children();
         assert_eq!(page.tiles.len(), 3);

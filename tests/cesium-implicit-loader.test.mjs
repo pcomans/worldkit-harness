@@ -25,7 +25,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { readSubtree, readTile } from "../pipeline/lib/glb-read.mjs";
-import { contentUri, gridX, subtreeUri, tileBounds } from "../pipeline/lib/quad-grid.mjs";
+import { contentUri, gridTile, subtreeUri, tileBounds } from "../pipeline/lib/quad-grid.mjs";
 import { writeFlatWorld } from "./cesium/make-worlds.mjs";
 import { cesiumTest } from "./cesium/support.mjs";
 import { cleanup, cellsTiles, scratchDir, writeCells } from "./cesium/world.mjs";
@@ -107,7 +107,7 @@ cesiumTest("implicit-loader.derived-regions", `${TIQL}:381; ${TIU}:897`, () => {
   ];
   for (const [name, root, L, ix, iy, rect, what] of cases) {
     nearAll(derived(root, L, ix, iy), [...rect, ...H], `${what}, derived`);
-    const b = tileBounds(L, gridX(name, L, ix), iy);
+    const b = tileBounds(L, gridTile(name, L, ix, iy).x, iy);
     nearAll([b.west * D, b.south * D, b.east * D, b.north * D], rect, `${what}, tileBounds`);
   }
 });
@@ -162,8 +162,8 @@ cesiumTest("implicit-loader.content-at-template", `${TIQL}:134`, () => {
   const east = tileset.root.children[1];
   for (const [L, ix, y] of [[16, 0, 30000], [14, 0, 7500], [18, 3, 120003]]) {
     const rel = east.content.uri.replace("{level}", L).replace("{x}", ix).replace("{y}", y);
-    const tile = readTile(readFileSync(join(dir, rel)), { L, x: gridX("e", L, ix), y });
-    assert.equal(tile.json.asset.extras.tile, `${L}/${gridX("e", L, ix)}/${y}`, rel);
+    const tile = readTile(readFileSync(join(dir, rel)), gridTile("e", L, ix, y));
+    assert.equal(tile.json.asset.extras.tile, `${L}/${gridTile("e", L, ix, y).x}/${y}`, rel);
     assert.ok(tile.meshes().length > 0, `${rel}: a mesh`);
   }
 });

@@ -20,7 +20,7 @@ import { posix } from "node:path";
 
 import { cellsRound } from "../../pipeline/lib/place-cells.mjs";
 import { createProjection } from "../../pipeline/lib/projection.mjs";
-import { createPlanLattice, parseTileId, tileId } from "../../pipeline/lib/quad-grid.mjs";
+import { createPlanLattice, parseTileId, tileId, tilesRound } from "../../pipeline/lib/quad-grid.mjs";
 import { CELL_CONTENTS } from "../../pipeline/lib/world-tree.mjs";
 
 const ON_LAND = /^(?:(?:(\d+)\/(\d+)\/(\d+)\/)?buildings\/[^/]+(?=\/)|selections\/[^/]+\/(\d+)\/(\d+)\/(\d+)\/(?:trees|hydrants)\.json$)/u;
@@ -87,7 +87,7 @@ export function placeFiles(repo, commit, place, block) {
   // The grid's lines are rounded to the millimetre: what stands on one may be drawn in the cell beside its list's.
   const beside = (cell) => {
     const { x, y } = parseTileId(cell);
-    return [-1, 0, 1].flatMap((j) => [-1, 0, 1].map((i) => tileId(16, (x + i + 2 ** 17) % 2 ** 17, y + j)));
+    return tilesRound(16, x, y).map((t) => tileId(16, t.x, t.y));
   };
   const held = block ? new Set(cellsRound(block, createPlanLattice(createProjection(recipe.origin)))) : null;
   const onLand = {}, without = [], emptied = [];

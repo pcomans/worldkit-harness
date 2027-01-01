@@ -33,7 +33,7 @@ import {
 import { canonicalMultiPolygon, centroid, circle, clipLine, distanceToLine, pointInMultiPolygon, pointInRing } from "./lib/geometry.mjs";
 import { barrierCrossings, barrierOpenings } from "./lib/lines-and-points.mjs";
 import { LAND_USE, classify, structureWidth } from "./lib/classify.mjs";
-import { indexOf } from "./lib/quad-grid.mjs";
+import { cellBounds } from "./lib/quad-grid.mjs";
 import { loadPlace, surveyWater, validatePlace } from "./lib/place.mjs";
 import { placeLand } from "./lib/piers.mjs";
 import { createProjection } from "./lib/projection.mjs";
@@ -475,8 +475,8 @@ const built = new Set(fullCells);
 // object reaching past them) is filed in the nearest built cell's list,
 // under "outside", and every summary above it names it.
 const cellCentre = new Map(fullCells.map((c) => {
-  const [i, j] = indexOf(c);
-  return [c, projection.toPlan([(i + 0.5) * 180 / 65536 - 180, (j + 0.5) * 180 / 65536 - 90])];
+  const { west, south, east, north } = cellBounds(c);
+  return [c, projection.toPlan([(west + east) / 2, (south + north) / 2])];
 }));
 for (const s of all) {
   if (built.has(s.cell)) continue;

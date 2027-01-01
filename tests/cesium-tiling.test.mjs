@@ -24,7 +24,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
-import { childTiles, contentUri, parentTile, rootOf, subtreeUri, tileAt, tileBounds } from "../pipeline/lib/quad-grid.mjs";
+import { childTiles, columns, contentUri, parentTile, rootOf, subtreeUri, tileAt, tileBounds } from "../pipeline/lib/quad-grid.mjs";
 import { cesiumTest, near, EPS } from "./cesium/support.mjs";
 import { cleanup, writeCells } from "./cesium/world.mjs";
 
@@ -81,16 +81,16 @@ cesiumTest("tiling.adjacent-share-sides", `${TS}:99`, () => {
   for (const L of [1, 2, 14, 15, 16, 17, 18]) {
     const cols = 2 ** (L + 1);
     const rows = 2 ** L;
-    for (const [x, y] of [[0, 0], [cols / 2 - 1, rows / 2 - 1], [cols - 2, rows - 1], [Math.min(7, cols - 2), Math.min(5, rows - 1)]]) {
+    for (const [x, y] of [[0, 0], [cols / 2 - 1, rows / 2 - 1], [columns(L, rows - 1) - 2, rows - 1], [Math.min(7, cols - 2), Math.min(5, rows - 1)]]) {
       const a = tileBounds(L, x, y);
       const east = tileBounds(L, x + 1, y);
       near(a.east, east.west, EPS(15), `L${L} ${x}/${y} east side`);
       if (y + 1 < rows) near(a.north, tileBounds(L, x, y + 1).south, EPS(15), `L${L} ${x}/${y} north side`);
     }
-    near(tileBounds(L, cols - 1, 0).east - 360, tileBounds(L, 0, 0).west, EPS(12), `L${L} the 180° line`);
-    near(tileBounds(L, cols / 2 - 1, 0).east, tileBounds(L, cols / 2, 0).west, EPS(15), `L${L} the prime meridian`);
-    assert.equal(rootOf(L, cols / 2 - 1).root, "w", `L${L}: the column west of the prime meridian is the west root's`);
-    assert.equal(rootOf(L, cols / 2).root, "e", `L${L}: the column east of it the east root's`);
+    near(tileBounds(L, columns(L, 0) - 1, 0).east - 360, tileBounds(L, 0, 0).west, EPS(12), `L${L} the 180° line`);
+    near(tileBounds(L, columns(L, 0) / 2 - 1, 0).east, tileBounds(L, columns(L, 0) / 2, 0).west, EPS(15), `L${L} the prime meridian`);
+    assert.equal(rootOf(L, cols / 2 - 1, rows / 2).root, "w", `L${L}: the column west of the prime meridian is the west root's`);
+    assert.equal(rootOf(L, cols / 2, rows / 2).root, "e", `L${L}: the column east of it the east root's`);
   }
 });
 
@@ -111,7 +111,7 @@ cesiumTest("tiling.tile-of-tile-centre", `${TS}:202`, () => {
   assert.deepEqual(tileAt(0, -90, 0), { x: 0, y: 0 });
   assert.deepEqual(tileAt(1, 135, 90), { x: 3, y: 1 });
   // And the centre of every tile at a fine level maps back to it.
-  for (const [L, x, y] of [[18, 0, 0], [18, 2 ** 19 - 1, 2 ** 18 - 1], [16, 2 ** 16, 2 ** 15], [14, 12_345, 6_789]]) {
+  for (const [L, x, y] of [[18, 0, 0], [18, 2 ** 16 - 1, 2 ** 18 - 1], [16, 2 ** 16, 2 ** 15], [14, 12_345, 6_789]]) {
     const b = tileBounds(L, x, y);
     assert.deepEqual(tileAt(L, (b.west + b.east) / 2, (b.south + b.north) / 2), { x, y }, `centre of ${L}/${x}/${y}`);
   }
@@ -157,8 +157,8 @@ cesiumTest("coords.ancestors", `${IC}:204`, () => {
   assert.deepEqual(up({ L: 1, x: 0, y: 0 }, 1), { L: 0, x: 0, y: 0 });
   assert.deepEqual(up({ L: 1, x: 1, y: 1 }, 1), { L: 0, x: 0, y: 0 });
   // The east root: grid x of the east half has the east root (0, 1, 0) as its level-0 ancestor.
-  assert.deepEqual(up({ L: 18, x: 2 ** 18, y: 7 }, 18), { L: 0, x: 1, y: 0 });
-  assert.deepEqual(up({ L: 18, x: 2 ** 18 - 1, y: 7 }, 18), { L: 0, x: 0, y: 0 });
+  assert.deepEqual(up({ L: 18, x: 2 ** 18, y: 2 ** 17 + 7 }, 18), { L: 0, x: 1, y: 0 });
+  assert.deepEqual(up({ L: 18, x: 2 ** 18 - 1, y: 2 ** 17 + 7 }, 18), { L: 0, x: 0, y: 0 });
 });
 
 cesiumTest("coords.child-order", `${IC}:370,699`, () => {
@@ -201,13 +201,13 @@ cesiumTest("coords.template-values", `${IC}:822`, () => {
   const fill = (tpl, v) => tpl.replace("{level}", v.level).replace("{x}", v.x).replace("{y}", v.y);
   assert.equal(fill(east.content.uri, { level: 4, x: 3, y: 2 }), contentUri(4, 3 + 16, 2));
   assert.equal(fill(west.content.uri, { level: 4, x: 3, y: 2 }), contentUri(4, 3, 2));
-  assert.equal(fill(east.implicitTiling.subtrees.uri, { level: 14, x: 3, y: 2 }), subtreeUri(14, 3 + 2 ** 14, 2));
+  assert.equal(fill(east.implicitTiling.subtrees.uri, { level: 14, x: 3, y: 8002 }), subtreeUri(14, 3 + 2 ** 14, 8002));
   assert.notEqual(contentUri(4, 3, 2), contentUri(4, 3 + 16, 2), "two tiles, two files");
   // And every tile the writer wrote is at its root's template filled with its implicit coordinates.
   for (const L of [14, 15, 16, 17, 18]) {
     const x = L <= 16 ? (2 ** 17 - 1) >> (16 - L) : ((2 ** 17 - 1) << (L - 16)) + 1;
     const y = L <= 16 ? 40000 >> (16 - L) : 40000 << (L - 16);
-    const { root, ix } = rootOf(L, x);
+    const { root, ix } = rootOf(L, x, y);
     const tpl = (root === "w" ? west : east).content.uri;
     assert.ok(existsSync(join(w.dir, fill(tpl, { level: L, x: ix, y }))), `${L}/${x}/${y} at ${fill(tpl, { level: L, x: ix, y })}`);
   }

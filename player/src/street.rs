@@ -1222,10 +1222,9 @@ impl Streets<'_> {
 
 /// Where each of these things stands in its tile. One with nothing under it is left out.
 fn placed(things: &[Thing], id: TileId, ground: &[Triangle], decks: &[[Vec3; 3]]) -> Vec<(Thing, Transform)> {
-    let (corner, size) = (id.corner(), id.size_m());
     let sites = things
         .iter()
-        .map(|thing| (DVec2::new(thing.lon - corner.x, corner.y - thing.lat) / id.side_deg() * size).as_vec2())
+        .map(|thing| id.plan(DVec2::new(thing.lon, thing.lat)))
         .collect::<Vec<_>>();
     let ground = GroundGrid::for_sites(ground, &sites);
     let mut placed = Vec::with_capacity(things.len());
@@ -1707,7 +1706,7 @@ mod tests {
         let floor = |y: f32, to: f32| [Vec3::new(0., y, 0.), Vec3::new(0., y, to), Vec3::new(to, y, 0.)];
         let id = HERE;
         let thing = |at: Vec2| {
-            let (corner, side) = (id.corner(), id.side_deg());
+            let (corner, side) = (id.corner(), id.sides_deg());
             let part = at.as_dvec2() / id.size_m() * side;
             Thing {
                 kind: "trash-can".into(),

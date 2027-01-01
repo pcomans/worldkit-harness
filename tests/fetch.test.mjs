@@ -6,7 +6,7 @@ import { dirname, join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { cellBounds, cellOf } from "../pipeline/lib/quad-grid.mjs";
+import { cellBounds, cellOf, lineLat } from "../pipeline/lib/quad-grid.mjs";
 import { readOsmFeatures } from "../pipeline/lib/osm.mjs";
 import { loadPlace, placeClip, validatePlace } from "../pipeline/lib/place.mjs";
 import { placeBuildings } from "../pipeline/lib/derive-heights.mjs";
@@ -486,6 +486,14 @@ test("a box is snapped outward to whole T2 cells; a side on a cell edge stays", 
   assert.deepEqual(snapToCells(snapped.clip_polygon).clip_polygon,snapped.clip_polygon);
   assert.ok(Math.abs(snapped.height_m / 2 - 305) < 1, String(snapped.height_m));
   assert.ok(Math.abs(snapped.area_km2 - (snapped.width_m * snapped.height_m) / 1e6) < 0.001);
+  // Across the line where tiles widen (quad-grid.mjs span) both sides are on lines of the wide cells.
+  const line = lineLat(16, 107 * 512), deg = 180 / 65536;
+  const across = snapToCells([[-30 + 1.1 * deg, line - 0.5 * deg], [-30 + 2.9 * deg, line + 0.5 * deg]]);
+  const [[w, s], , [e, n]] = across.clip_polygon;
+  assert.deepEqual([across.cells.columns, across.cells.rows], [Math.round((e - w) / deg), 2]);
+  for (const lon of [w, e]) assert.equal((((lon + 180) / deg) % 2), 0);
+  assert.deepEqual([across.cells.south_west, across.cells.north_east], [cellOf(s + deg / 2, w + deg / 2), cellOf(n - deg / 2, e - deg / 2)]);
+  assert.deepEqual(snapToCells(across.clip_polygon).clip_polygon, across.clip_polygon);
   assert.throws(() => snapToCells([[-30, 40]]), /at least two/u);
   assert.throws(() => snapToCells([[-30.0225, 40.41], [-30.0225, 40.415]]), /no width or no height/u);
 });

@@ -14,7 +14,7 @@
 //
 // --json writes every line's numbers and each failing line's profile, plus all zigzags.
 
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { readTreeTile } from "../tests/reader.mjs";
@@ -23,7 +23,8 @@ import { BARRIER_CLASSES, classify } from "./lib/classify.mjs";
 import { loadPlace } from "./lib/place.mjs";
 import { createProjection } from "./lib/projection.mjs";
 import { readOsmFeatures } from "./lib/osm.mjs";
-import { gridX, tileAt } from "./lib/quad-grid.mjs";
+import { tileAt } from "./lib/quad-grid.mjs";
+import { tileFiles } from "./lib/tile-files.mjs";
 import { barrierInclines, MIN_BANK_M, MIN_RISE_M, STEEP_DEG } from "./lib/barrier-inclines.mjs";
 import { REACH_M, SWING_M, zigzags } from "./lib/zigzags.mjs";
 
@@ -37,15 +38,7 @@ const round3 = (v) => Math.round(v * 1000) / 1000;
 
 // The level-0 tiles' files.
 const L = 18;
-const files = [];
-for (const root of ["w", "e"]) {
-  const dir = join(out, "tiles", root, "t", String(L));
-  if (!existsSync(dir)) continue;
-  for (const ix of readdirSync(dir)) for (const file of readdirSync(join(dir, ix))) {
-    if (!/^\d+\.glb$/u.test(file)) throw new Error(`${join(dir, ix, file)}: not a tile's file`);
-    files.push({ x: gridX(root, L, Number(ix)), y: Number(file.slice(0, -4)), file: join(dir, ix, file) });
-  }
-}
+const files = tileFiles(join(out, "tiles"), L);
 if (files.length === 0) throw new Error(`${join(out, "tiles")}: no level-0 tile: nothing measured`);
 
 // Each tile's drawn ground (lib groundSurface: "ground" only, not its
@@ -57,8 +50,8 @@ const KINDS = ["ground", ...Object.keys(BARRIER_CLASSES).map((k) => `barriers_${
 const surfaces = new Map();
 const boxes = [];
 const started = performance.now();
-for (const [k, { x, y, file }] of files.entries()) {
-  const tile = readTreeTile(readFileSync(file), { L, x, y, projection, kinds: KINDS });
+for (const [k, { x, y, path }] of files.entries()) {
+  const tile = readTreeTile(readFileSync(path), { L, x, y, projection, kinds: KINDS });
   surfaces.set(`${x}/${y}`, groundSurface(tile.triangles));
   for (const b of tile.barriers) {
     const corners = [...new Map(b.triangles.flatMap((t) => t.points).map((p) => [p.join(","), p])).values()];

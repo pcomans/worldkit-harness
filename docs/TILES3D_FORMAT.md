@@ -82,10 +82,30 @@ roughness and metallic. NOT YET BUILT in this version: mapped objects as
 
 ## The grid
 
-WorldCRS84Quad: at level L the world is 2^(L+1) tiles east-west by 2^L
-north-south, each 180°/2^L a side. A tile is (L, x, y): x from 0 at 180° W
-eastward, y from 0 at 90° S northward (3D Tiles' implicit order; OGC's
-TileMatrix counts rows from the north). Its id is `L/x/y`.
+At level L the world is 2^L rows of tiles, each 180°/2^L high. From 60.47°
+S to 60.47° N a row has 2^(L+1) tiles, each as wide in degrees as it is
+high: OGC's WorldCRS84Quad. A tile is (L, x, y): x from 0 at 180° W
+eastward in its own row, y from 0 at 90° S northward (3D Tiles' implicit
+order; OGC's TileMatrix counts rows from the north). Its id is `L/x/y`.
+
+**Where tiles widen.** The meridians draw together toward the poles, so
+from level 7 down the tiles there are wider in degrees and a row has fewer
+(D27):
+
+| Latitude, north or south | Rows of level 7 from the equator | Tiles in a row | A T0 tile, at the ends of the band |
+|---|---|---|---|
+| to 60.46875° | 0 to 42 | 2^(L+1) | 76 x 76 to 38 x 76 m |
+| to 75.9375° | 43 to 53 | 2^L | 75 x 77 to 37 x 77 m |
+| to 82.96875° | 54 to 58 | 2^(L−1) | 74 x 77 to 38 x 77 m |
+| on | 59 to 63 | 2^(L−2) | 75 x 77 m, narrowing to nothing at the pole |
+
+The lines between are lines of level 7, so of every finer level, and a
+wide tile's sides are lines of the narrow ones: on such a line one wide tile
+has two narrow ones beside it. Levels 0 to 6 have no content and do not
+widen. `pipeline/lib/quad-grid.mjs`, `player/src/geo.rs` and
+`tools/street-study/grid.py` implement this rule and are held to one table,
+`tests/fixtures/grid-cases.json`. The builder stops at 84° (`BAND_ROWS`):
+its local plan does not hold nearer a pole.
 
 | Tile level | L | About, at 38° N |
 |---|---|---|
@@ -139,7 +159,11 @@ step of a cell line lies on both stretches beside it). Beside a cell not
 built, a tile's side is the edge of the built world: its skirt hangs there
 and nothing is known of that cell at any distance, as beside a T0 to T2 tile with
 no neighbour. A point on a side over its own tile's cells not built is
-refused.
+refused. **Where tiles widen** a wide tile's north or south side is
+two narrow tiles' sides: each stretch holds the same points in both, the
+narrow tiles' shared corner among them. A place on the two sides is stored
+in 16-bit steps of different tiles, so the two may differ by one step of the
+wide tile along the side; the skirts hide it.
 
 ## Files
 
@@ -149,14 +173,17 @@ refused.
   w/s/<L>/<x>/<y>.subtree   the west root's subtrees, at L 0, 7 and 14
   w/t/<L>/<x>/<y>.glb       the west root's tiles, at L 14 to 18
   e/s/…, e/t/…              the east root's, the same way
+  7/<x>/<y>/s/<l>/…         a widened root's subtrees, at its levels 0 and 7
+  7/<x>/<y>/t/<l>/…         its tiles, at its levels 7 to 11
   library.json              the street objects' models (docs/CHUNK_FORMAT.md, Street objects)
   build.json …              the build's own records (never read by the game)
 ```
 
-Each root has its own templates (`w/…` west, `e/…` east): template
-variables are a root's implicit coordinates (3D Tiles), and the two roots'
-implicit coordinates are the same numbers, so one template for both would
-give two tiles one file name. A reader takes each root's URIs from
+Each root has its own templates (`w/…` west, `e/…` east, and the root's
+own id in a widened band, tileset.json): template
+variables are a root's implicit coordinates (3D Tiles), and every root's
+implicit coordinates are the same numbers, so one template for all would
+give several tiles one file name. A reader takes each root's URIs from
 tileset.json as they are; files are never named by the grid's x.
 
 ## tileset.json
@@ -189,7 +216,16 @@ tileset.json as they are; files are never named by the grid's x.
   takes the grid's x as the implicit x plus 2^L for the east root.** The
   templates name files by the implicit (level, x, y), which for the east
   root is the grid's x − 2^L.
-- That is the one world tree: no other roots, no regional roots (the
+- **Where tiles widen**, a level-7 tile is no quarter of a level-6 tile, so
+  each one with a built tile in it is a root of its own: a further child of
+  the explicit root, after the two hemispheres, by row and then column. Its
+  `region` is the tile's, its `geometricError` 204.8 (the grid's at level 7),
+  its templates begin with its id (`7/<x>/<y>/t/{level}/{x}/{y}.glb`), its
+  `subtreeLevels` are 7 and its `availableLevels` 12. Its implicit level l is
+  grid level l + 7, and its (x, y) are the grid's less its corner's. The
+  hemispheres' trees hold nothing there. A world with no tile past 60.47° has
+  the two hemispheres alone.
+- That is the one world tree: no roots but these, none for a region (the
   owner's "one world implicit tree with no regional roots": WorldCRS84Quad
   has two level-0 tiles by definition, and a single 3D Tiles quadtree root
   splits its region in four, so it cannot be them; agreed with the lead,
@@ -205,7 +241,7 @@ tileset.json as they are; files are never named by the grid's x.
 
 Binary subtree files of 3D Tiles 1.1 ("subt", version 1, 24-byte header,
 JSON, binary body, both padded to 8 bytes), one per available subtree root:
-at L0 (the two roots), at L7 and at L14 (one per built T4 tile, covering T4
+at L0 (the two hemispheres), at L7 and at L14 (one per built T4 tile, covering T4
 to T0 and two empty levels below). Each has `tileAvailability`,
 `contentAvailability` (one) and `childSubtreeAvailability`, each a
 `constant` (0 or 1) or a `bitstream` (one buffer, buffer views on multiples
@@ -303,9 +339,13 @@ a T4 tile's far (south-east) corner about 0.2 m off its true WGS84 point
 (measured, 2026-12-05: 0.234 m at the equator, 0.211 m at 37.8° N, 0.186 m
 at 60° N; the projection-ellipsoid record's probe; from curvature and the
 narrowing toward the pole, which the flat rectangle leaves out). **The player does not use it**:
-it places the tile's frame on the ellipsoid from the tile's address
-(`player/src/geo.rs`) and decodes positions with the mesh nodes'
-quantization (Positions).
+it places the tile's frame on the ellipsoid from the tile's address, decodes
+positions with the mesh nodes' quantization (Positions) and sets each vertex
+where its longitude, latitude and height are, to within a centimetre
+(`player/src/geo.rs` Bend). A file's fractions of W and H are fractions of
+its sides in degrees. What it leaves out is worth metres on a T4 tile near
+84°, where two narrow tiles and a wide one would not meet. A general viewer
+sees that gap.
 
 **Kind nodes** under `placement`, those the tile has, in this order:
 `ground`, `water`, `buildings`, `barriers_fence`, `barriers_wall`,

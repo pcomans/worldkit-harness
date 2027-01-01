@@ -21,7 +21,8 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { readTile } from "../pipeline/lib/glb-read.mjs";
-import { tileBounds, tileSizeM } from "../pipeline/lib/quad-grid.mjs";
+import { rootOf, tileBounds, tileSizeM } from "../pipeline/lib/quad-grid.mjs";
+import { implicitRoot } from "../pipeline/lib/tiles3d-write.mjs";
 import { glbOf } from "./cesium/make-worlds.mjs";
 import { EPS, cesiumTest, near } from "./cesium/support.mjs";
 import { cleanup, writeCells } from "./cesium/world.mjs";
@@ -44,10 +45,10 @@ function edgeTiles(poles = true) {
       [L, cols - 1, rows / 2 - 1, "west of 180°, south of the equator"],
       [L, cols / 2 - 1, rows / 2, "west of the prime meridian (the west root's last column)"],
       [L, cols / 2, rows / 2 - 1, "east of the prime meridian (the east root's first column)"],
-      [L, 23456 % cols, Math.floor(BAND[0] * 2 ** (L - 16)), "the band's southern edge (84° S)"],
-      [L, 65432 % cols, Math.floor((BAND[1] + 1) * 2 ** (L - 16)) - 1, "the band's northern edge (84° N)"],
+      [L, 23456 % (cols / 8), Math.floor(BAND[0] * 2 ** (L - 16)), "the band's southern edge (84° S)"],
+      [L, 65432 % (cols / 8), Math.floor((BAND[1] + 1) * 2 ** (L - 16)) - 1, "the band's northern edge (84° N)"],
     );
-    if (poles) out.push([L, 12345 % cols, 0, "on the south pole"], [L, 54321 % cols, rows - 1, "on the north pole"]);
+    if (poles) out.push([L, 12345 % (cols / 8), 0, "on the south pole"], [L, 54321 % (cols / 8), rows - 1, "on the north pole"]);
   }
   return out;
 }
@@ -56,7 +57,8 @@ cesiumTest("region.implicit-subdivision-is-the-grid", `${ICS}:1077; cesium-nativ
   // Cesium: a viewer derives an implicit tile's region from its root's:
   // west + x·Δλ/2^L, south + y·Δφ/2^L (y from the south), the root's
   // heights; a root's children and a level-1 tile's children are its
-  // quarters. Ours: the two roots in the tileset.json the writer puts on
+  // quarters. Ours: the two roots, and in a widened band the root the writer
+  // gives its tiles, in the tileset.json the writer puts on
   // disk give each grid tile exactly: every tile at levels 1 and 2, and
   // tiles on the 180° line, the prime meridian, the equator and both poles
   // at levels 14 to 18. Left out: a root across 180° (Implicit3DTileContentSpec.js:1097:
@@ -69,11 +71,10 @@ cesiumTest("region.implicit-subdivision-is-the-grid", `${ICS}:1077; cesium-nativ
   const coarse = [];
   for (const L of [1, 2]) for (let x = 0; x < 2 ** (L + 1); x += 1) for (let y = 0; y < 2 ** L; y += 1) coarse.push([L, x, y, "a coarse tile"]);
   for (const [L, x, y, what] of [...coarse, ...edgeTiles()]) {
-    const k = x < 2 ** L ? 0 : 1;
-    const [rw, rs, re, rn, hLo, hHi] = roots[k].boundingVolume.region;
-    const ix = x - k * 2 ** L;
-    const n = 2 ** L;
-    const derived = [rw + (ix * (re - rw)) / n, rs + (y * (rn - rs)) / n, rw + ((ix + 1) * (re - rw)) / n, rs + ((y + 1) * (rn - rs)) / n];
+    const { root, level, ix, iy } = rootOf(L, x, y);
+    const [rw, rs, re, rn, hLo, hHi] = (roots["we".indexOf(root)] ?? implicitRoot(root).tile).boundingVolume.region;
+    const n = 2 ** level;
+    const derived = [rw + (ix * (re - rw)) / n, rs + (iy * (rn - rs)) / n, rw + ((ix + 1) * (re - rw)) / n, rs + ((iy + 1) * (rn - rs)) / n];
     const b = tileBounds(L, x, y);
     const grid = [b.west, b.south, b.east, b.north].map((v) => v * DEG);
     derived.forEach((v, i) => assert.ok(Math.abs(v - grid[i]) <= 1e-12, `${L}/${x}/${y} (${what}): side ${i} derived ${v}, the grid's ${grid[i]}`));

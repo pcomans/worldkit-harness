@@ -6,13 +6,14 @@
 // build's own unsolved items there. Run on a build already made
 // (pipeline/ground-cliffs.mjs), not by the build.
 
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { readTile } from "./glb-read.mjs";
 import { CLIFF_BARS, drawnGrid, groundCliffs } from "./ground-cliffs.mjs";
 import { FIELD_DEFAULTS, surveyOnGrid } from "./ground-field.mjs";
-import { gridX, tileId, tileLonLat } from "./quad-grid.mjs";
+import { tileId, tileLonLat } from "./quad-grid.mjs";
+import { tileFiles } from "./tile-files.mjs";
 import { round3, stableJson } from "./util.mjs";
 import { lonLatOf, locationOfPlan } from "./world-tree.mjs";
 
@@ -65,15 +66,7 @@ function nearestHull(hulls, p) {
 
 // The build's T0 tiles: { x, y, path }.
 function t0Tiles(out) {
-  const tiles = [];
-  for (const root of ["w", "e"]) {
-    const dir = join(out, "tiles", root, "t", "18");
-    if (!existsSync(dir)) continue;
-    for (const ix of readdirSync(dir)) for (const file of readdirSync(join(dir, ix))) {
-      if (!/^\d+\.glb$/u.test(file) || !/^\d+$/u.test(ix)) throw new Error(`${join(dir, ix, file)}: not a T0 tile's file (<x>/<y>.glb)`);
-      tiles.push({ x: gridX(root, 18, Number(ix)), y: Number(file.slice(0, -4)), path: join(dir, ix, file) });
-    }
-  }
+  const tiles = tileFiles(join(out, "tiles"), 18);
   if (tiles.length === 0) throw new Error(`${join(out, "tiles")}: no T0 tile in the world tree: nothing drawn to read, the check did not run`);
   return tiles;
 }

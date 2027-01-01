@@ -5,7 +5,7 @@
 // drawn is read from the tiles too (a deck top under most of the way's
 // line), never from the deck planner's lists.
 
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { classify, structureWidth } from "./classify.mjs";
@@ -14,7 +14,8 @@ import { limitsFor } from "./road-limits.mjs";
 import { maxheightOf } from "./decks.mjs";
 import { APPROACH_M, ROUTE_REACH_M, clearanceOver, judgeRoute, lineLength, pointAt, surfaceIndex } from "./drive-check.mjs";
 import { readTile } from "./glb-read.mjs";
-import { gridX, tileId, tileLonLat } from "./quad-grid.mjs";
+import { tileId, tileLonLat } from "./quad-grid.mjs";
+import { tileFiles } from "./tile-files.mjs";
 
 /**
  * The drawn surfaces of a build's T0 tiles (the world tree, <out>/tiles;
@@ -86,15 +87,7 @@ export function readBuildSurfaces(out, { projection, near = null, reach = 60 } =
 }
 // A build's T0 tiles, by their files.
 function nearTiles(out) {
-  const tiles = [];
-  for (const root of ["w", "e"]) {
-    const dir = join(out, "tiles", root, "t", "18");
-    if (!existsSync(dir)) continue;
-    for (const ix of readdirSync(dir)) for (const file of readdirSync(join(dir, ix))) {
-      if (!/^\d+\.glb$/u.test(file) || !/^\d+$/u.test(ix)) throw new Error(`${join(dir, ix, file)}: not a T0 tile's file (<x>/<y>.glb)`);
-      tiles.push({ x: gridX(root, 18, Number(ix)), y: Number(file.slice(0, -4)), path: join(dir, ix, file) });
-    }
-  }
+  const tiles = tileFiles(join(out, "tiles"), 18);
   if (tiles.length === 0) throw new Error(`${join(out, "tiles")}: no T0 tile in the world tree: nothing drawn to read`);
   return tiles;
 }

@@ -12,9 +12,9 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileDigest, digest, inventory, member, verify } from "../pipeline/lib/file-inventory.mjs";
 import { readSubtree, readTile } from "../pipeline/lib/glb-read.mjs";
-import { gridX } from "../pipeline/lib/quad-grid.mjs";
+import { gridTile, uriIn } from "../pipeline/lib/quad-grid.mjs";
 import { waterRecipe } from "../pipeline/lib/open-water.mjs";
-import { FORMAT_VERSION } from "../pipeline/lib/tiles3d-write.mjs";
+import { FORMAT_VERSION, implicitRoot } from "../pipeline/lib/tiles3d-write.mjs";
 import { validateVariant } from "../pipeline/lib/structure-models.mjs";
 import { OBJECT_LIBRARY_VERSION } from "../pipeline/lib/object-models.mjs";
 import { joinedKey } from "../pipeline/lib/join-blocks.mjs";
@@ -25,7 +25,7 @@ import { inputKey } from "./main-build.mjs";
 const json = path => JSON.parse(readFileSync(path));
 const groups = ["assets", "tiles"];
 
-// Visit every implicit reference, including the two roots. A missing page
+// Visit every implicit reference, from every root. A missing page
 // or model must fail before a client can resolve the new active release.
 export function validate(root, files, observer) {
   const read = name => readFileSync(join(root,"tiles",name));
@@ -60,15 +60,16 @@ export function validate(root, files, observer) {
     }
   }
   let count = 0;
-  function visit(side, base, x, y) {
-    const path = `${side}/s/${base}/${x}/${y}.subtree`;
+  // One page of a root's tree, whose tile is on the grid at level `top`.
+  function visit(root, top, base, x, y) {
+    const path = uriIn(root,"s",base,x,y);
     const bytes = read(path);
     const page = readSubtree(bytes);
     observer?.page(path,bytes);
-    for (let d = 0; d < 7 && base + d <= 18; d++) {
+    for (let d = 0; d < 7 && top + base + d <= 18; d++) {
       const n = 2 ** d;
       for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-        const L = base + d, ix = x*n+i, iy = y*n+j;
+        const L = top + base + d, ix = x*n+i, iy = y*n+j;
         if (!page.content(d,i,j)) {
           if (L >= 14 && page.available(d,i,j)) {
             waterRecipe(page,d,i,j,ts.metadata.properties);
@@ -77,30 +78,29 @@ export function validate(root, files, observer) {
           continue;
         }
         if (!page.available(d,i,j)) throw Error("Content in unavailable tile");
-        const tile = readTile(read(`${side}/t/${L}/${ix}/${iy}.glb`), { L, x:gridX(side,L,ix), y:iy });
+        const uri = uriIn(root,"t",base+d,ix,iy);
+        const tile = readTile(read(uri), gridTile(root,base+d,ix,iy));
         for (const obj of tile.json.asset.extras?.objects ?? []) {
           const v = kinds.get(obj.kind)?.[obj.variant];
           if (!v || !(v.solid || v.lods ? obj.model === 0 : v.models[obj.model]))
             throw Error("Unknown tile model " + JSON.stringify(obj));
         }
-        observer?.tile(path,`${side}/t/${L}/${ix}/${iy}.glb`,tile.json,kinds);
+        observer?.tile(path,uri,tile.json,kinds);
         count++;
       }
     }
     if (page.childSubtrees()) {
-      if (base >= 14) throw Error("Subtree exceeds grid");
+      if (top+base >= 14) throw Error("Subtree exceeds grid");
       for (let i=0;i<128;i++) for (let j=0;j<128;j++)
-        if (page.childSubtree(i,j)) visit(side, base+7, x*128+i, y*128+j);
+        if (page.childSubtree(i,j)) visit(root, top, base+7, x*128+i, y*128+j);
     }
   }
-  for (const [index, side] of ["w","e"].entries()) {
-    const tile = ts.root.children[index];
-    if (tile.content.uri !== side+"/t/{level}/{x}/{y}.glb" ||
-        tile.implicitTiling.subtrees.uri !== side+"/s/{level}/{x}/{y}.subtree" ||
-        tile.implicitTiling.subdivisionScheme !== "QUADTREE" ||
-        tile.implicitTiling.availableLevels !== 19 ||
-        tile.implicitTiling.subtreeLevels !== 7) throw Error("Unexpected tile templates");
-    visit(side,0,0,0);
+  const roots = ts.root.children.map(child => /^(.+)\/t\/\{level\}\/\{x\}\/\{y\}\.glb$/u.exec(child.content?.uri)?.[1]);
+  if (roots[0] !== "w" || roots[1] !== "e" || new Set(roots).size !== roots.length) throw Error("Unexpected tile templates");
+  for (const [index, root] of roots.entries()) {
+    const { L, tile } = implicitRoot(root);
+    if (JSON.stringify(ts.root.children[index]) !== JSON.stringify(tile)) throw Error("Unexpected tile templates");
+    visit(root,L,0,0,0);
   }
   if (!count) throw Error("No tiles");
 

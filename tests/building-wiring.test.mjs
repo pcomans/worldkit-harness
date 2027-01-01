@@ -20,7 +20,7 @@ import { STEP_LISTED_M, buildingFileSolids, edgeSteps } from "../pipeline/lib/bu
 import { DEFAULT_SWATCH, fitCheck, readBuildingFile } from "../pipeline/lib/building-file.mjs";
 import { PALETTE } from "../pipeline/lib/look-file.mjs";
 import { buildingMassing } from "../pipeline/lib/building-massing.mjs";
-import { gridX } from "../pipeline/lib/quad-grid.mjs";
+import { tileId, tileOfUri } from "../pipeline/lib/quad-grid.mjs";
 import { loadWorldTree, scanTree } from "../pipeline/lib/world-tree.mjs";
 import { pieceTriangles, treeTiles } from "./reader.mjs";
 import { BUILDING_FILE, BUILDING_FILE_BASE_M, BUILDING_FILE_WAYS, EAST_CELL, PROJECTION, squareDir, writeWorldPlace } from "./fixtures/world-place.mjs";
@@ -121,8 +121,8 @@ const fileSolid = (tile) => {
 const recordIn = (b) => b.rings[0].every(([x, z]) => x > X0 && x < X1 && z > Z0 && z < Z1);
 // A build's tiles (tiles/<root>/t/<L>/<x>/<y>.glb) by id L/x/y, with their bytes.
 const tileFiles = (out) => new Map(readdirSync(join(out, "tiles"), { recursive: true }).filter((f) => f.endsWith(".glb")).map((f) => {
-  const [root, , L, ix, y] = f.split("/");
-  return [`${L}/${gridX(root, Number(L), Number(ix))}/${y.slice(0, -4)}`, readFileSync(join(out, "tiles", f))];
+  const { L, x, y } = tileOfUri(f);
+  return [tileId(L, x, y), readFileSync(join(out, "tiles", f))];
 }));
 
 test("end to end: the file's solids in exactly one owner tile a level, the box and parts nowhere, heights on the base, its colours one group each, the step listed and nothing moved; two builds the same bytes; without the file every tile the same bytes but the owner's", { timeout: 600_000 }, async () => {

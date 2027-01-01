@@ -12,6 +12,8 @@ from PIL import Image, PngImagePlugin
 from shapely import STRtree, box
 from shapely.geometry import Point
 
+import grid
+
 # Order and sizes across and along traffic match finish.street and street.wesl.
 SIZE = {1: (.84, .84), 2: (.56, .84), 3: (1.62, .66), 4: (2.5, 2.6),
         5: (1.36, 2.4), 6: (2.7, 3.6), 7: (1.4, 2.), 8: (3., 3.),
@@ -105,9 +107,9 @@ def raster(out, names, details, flat, mx, my):
     resolution = 256
     for name in names:
         level, x, y = map(int, name.split("_"))
-        step = 180/2**level
-        west, north = flat((x*step-180, (y+1)*step-90))
-        metres = np.array([step*mx, step*my])
+        w, s, e, n = grid.bounds(level, x, y)
+        west, north = flat((w, n))
+        metres = np.array([(e-w)*mx, (n-s)*my])
         scale = resolution/metres
         tile = np.zeros((resolution, resolution, 4), dtype=np.uint8)
         evidence = []

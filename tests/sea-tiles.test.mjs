@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { readTile } from "../pipeline/lib/glb-read.mjs";
 import { createProjection } from "../pipeline/lib/projection.mjs";
-import { createPlanLattice, lineLat, lineLon, tileId } from "../pipeline/lib/quad-grid.mjs";
+import { createPlanLattice, lineLat, lineLon, tileId, tilesBeside, tilesOver } from "../pipeline/lib/quad-grid.mjs";
 import { seaTiles } from "../pipeline/lib/sea-tiles.mjs";
 import { tileStage } from "../pipeline/lib/tile-meshes.mjs";
 import { refuseDifferingSides } from "../pipeline/lib/tile-sides.mjs";
@@ -73,3 +73,31 @@ test("a side takes the points a finished block has on it, at every level", () =>
   // One tile of each column that meets the block has a file; the rest of the sea has none.
   assert.equal(tiles.filter((t) => t.glb).length, 1 + 2 + 4 + 8 + 16);
 });
+
+// Where the grid's tiles widen (quad-grid.mjs span), a wide tile's side is two narrower ones'.
+for (const [where, row] of [["north", 107 * 2 ** 9], ["south", 21 * 2 ** 9], ["far north", 118 * 2 ** 9]]) {
+  test(`across the line where tiles widen in the ${where}, whatever cells are sea, all sides match`, () => {
+    const west = 2 ** 16 + 640; // of the narrowest cells
+    const projection = createProjection({ lon: lineLon(16, west + 8), lat: lineLat(16, row) });
+    const field = Array.from({ length: 16 }, (_, k) => tilesOver(16, row - 8 + k, west, west + 16)).flat().map((t) => tileId(16, t.x, t.y));
+    let seed = 11, corners = 0;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    for (let round = 0; round < 12; round += 1) {
+      const share = round ? 0.4 + 0.5 * random() : 1, sea = field.filter(() => random() < share);
+      const tiles = seaTiles({ sea, built: new Set(sea), blocks: [], projection, water: WATER, skirts: [1, 1, 2, 4, 8] });
+      refuseDifferingSides(tiles, WATER);
+      const at = new Map(tiles.map((t) => [tileId(t.L, t.x, t.y), t]));
+      for (const t of tiles) for (const pair of [tilesBeside(t.L, t.x, t.y).south, tilesBeside(t.L, t.x, t.y).north]) {
+        if (pair.length < 2 || t.L < 16 || !pair.some((n) => at.has(tileId(n.L, n.x, n.y)))) continue;
+        assert.ok(t.glb, `${t.L}/${t.x}/${t.y}: a file, for the corner of the two beside it`);
+        corners += 1;
+      }
+      // Without that corner the sides differ, and are refused.
+      if (!round) {
+        const wide = tiles.find((t) => t.glb && t.L === 16);
+        assert.throws(() => refuseDifferingSides(tiles.map((t) => (t === wide ? { L: t.L, x: t.x, y: t.y, openWater: true } : t)), WATER), /side/u);
+      }
+    }
+    assert.ok(corners > 100, `${corners} corners`);
+  });
+}

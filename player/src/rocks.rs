@@ -81,13 +81,9 @@ impl Rocks {
         let Some(stones) = self.stones.get(&tile.id) else {
             return;
         };
-        let (corner, size) = (tile.id.corner(), tile.id.size_m());
         let placed: Vec<_> = stones
             .iter()
-            .map(|(lon, lat, side)| {
-                let at = (DVec2::new(lon - corner.x, corner.y - lat) / tile.id.side_deg() * size).as_vec2();
-                (at, *side)
-            })
+            .map(|(lon, lat, side)| (tile.id.plan(DVec2::new(*lon, *lat)), *side))
             .collect();
         let (ground, shore, level) = (tile.ground.clone(), tile.shore.clone(), tile.id.level);
         // A phone has not the memory for the finest: a shore of them took a third of what a page may have.

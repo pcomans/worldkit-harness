@@ -10,16 +10,21 @@ test("a place is painted block by block, with no gap between them and nothing tw
   const box = (x0, y0, x1, y1) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
   const inBlocks = (outlines) => paintAreas(outlines).map(([w, s, e, n]) => [(w + 180) * k, (s + 90) * k, (e + 180) * k, (n + 90) * k].map((v) => Math.round(v * 1e4) / 1e4));
   // Two and a half blocks wide, one and a half high; a second outline inside it, a third beside it.
-  const town = box(100, 200, 102.5, 201.5);
-  assert.deepEqual(inBlocks([town, box(100.25, 200.25, 100.5, 200.5), box(103.25, 200, 103.5, 200.5)]), [
-    [100, 200, 101, 201], [101, 200, 102, 201], [102, 200, 102.5, 201],
-    [100, 201, 101, 201.5], [101, 201, 102, 201.5], [102, 201, 102.5, 201.5],
-    [103.25, 200, 103.5, 200.5],
+  const town = box(100, 9000, 102.5, 9001.5);
+  assert.deepEqual(inBlocks([town, box(100.25, 9000.25, 100.5, 9000.5), box(103.25, 9000, 103.5, 9000.5)]), [
+    [100, 9000, 101, 9001], [101, 9000, 102, 9001], [102, 9000, 102.5, 9001],
+    [100, 9001, 101, 9001.5], [101, 9001, 102, 9001.5], [102, 9001, 102.5, 9001.5],
+    [103.25, 9000, 103.5, 9000.5],
   ]);
   assert.equal(paintAreas([town, town]).length, 6);
   // No tile lies in two areas: an area ends short of the next one's first tile.
   const [first, second] = paintAreas([town]);
   assert.ok(first[2] < second[0] && second[0] - first[2] < 2e-9);
+  // Across the line where tiles widen (quad-grid.mjs span) each row has its own blocks.
+  const line = 107 * 2 ** 7;
+  assert.deepEqual(inBlocks([box(100, line - 1, 102, line + 1)]), [
+    [100, line - 1, 101, line], [101, line - 1, 102, line], [100, line, 102, line + 1],
+  ]);
 });
 
 test("areas painted apart are one paint: where two overlap, a thing stands once", () => {

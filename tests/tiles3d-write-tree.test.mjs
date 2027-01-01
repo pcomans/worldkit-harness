@@ -76,7 +76,7 @@ test("tileset.tree-from-writer (a contract test: the writer's tileset.json is th
 
 /** Eight made-up cells, one in each of the west root's level-2 tiles (0,0) (1,0) (0,1) (1,1) (0,2) (1,2) (0,3) (1,3). */
 const L2_TILES = [[0, 0], [1, 0], [0, 1], [1, 1], [0, 2], [1, 2], [0, 3], [1, 3]];
-const L2_CELLS = L2_TILES.map(([x, y]) => [x * 2 ** 14 + 3000, y * 2 ** 14 + 8000]);
+const L2_CELLS = L2_TILES.map(([x, y]) => [x * 2 ** 14 + 3000, y * 2 ** 14 + 14000 - y * 3000]);
 const preorder = (s, maxD) => {
   const out = [];
   const walk = (d, x, y) => {

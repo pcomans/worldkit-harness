@@ -46,7 +46,7 @@ import { loadPlace, placeClip } from "./place.mjs";
 import { squareTree } from "./planted-trees.mjs";
 import { createProjection } from "./projection.mjs";
 import { shopsOfNow } from "./shops-of-now.mjs";
-import { T_LEVELS, contentUri, createPlanLattice, gridX, tileSizeM, tileId } from "./quad-grid.mjs";
+import { T_LEVELS, contentUri, createPlanLattice, tileOfUri, tileSizeM, tileId } from "./quad-grid.mjs";
 import { replaceBuilding, replacePlainWalls } from "./replace-building.mjs";
 import { FLAGS, drawnAs, headingUnits, objectLooks } from "./street-objects.mjs";
 import { facadeInventory } from "./facade-inventory.mjs";
@@ -442,21 +442,18 @@ export function updateWorld({ from, out, root, world, assets: repo, harness, pla
     facades.set(facade.key, { at, now });
   };
   // Every placement occurs at level 18, where its walls are too: that comes first.
-  const levelIn = (name) => Number(/^[we]\/t\/(\d+)\//u.exec(name)?.[1] ?? 0);
-  for (const name of Object.keys(tiles).sort((a, b) => levelIn(b) - levelIn(a))) {
-    const [, side, L, x, y] = /^([we])\/t\/(\d+)\/(\d+)\/(\d+)\.glb$/u.exec(name) ?? [];
-    if (!side) continue;
+  const named = Object.keys(tiles).filter((name) => name.endsWith(".glb")).map((name) => [name, tileOfUri(name)]).filter(([, at]) => at);
+  for (const [name, at] of named.sort(([, a], [, b]) => b.L - a.L)) {
     const bytes = readFileSync(join(from, "tiles", name));
-    const at = { L: +L, x: gridX(side, +L, +x), y: +y };
     const updated = updateTile(bytes, at, (tile, tree) => {
       const now = find(tile, tree);
-      if (L === "18") {
+      if (at.L === 18) {
         const step = JSON.stringify([nameIn(before, tree), nameIn(after, now)]);
         counts.set(step, (counts.get(step) ?? 0) + 1);
       }
       return now;
     }, (facade) => {
-      if (L === "18") refit(facade, bytes, at);
+      if (at.L === 18) refit(facade, bytes, at);
       return facades.get(facade.key).now;
     }, additions.has(name) ? standSculptures(bytes, at, additions.get(name), projection) : [], roofVariants);
     roofTiles.push({...at, name, glb: updated});

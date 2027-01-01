@@ -5,7 +5,7 @@ import { readPlaceMap } from "../lib/osm.mjs";
 import { placeWater, surveyWater, validatePlace } from "../lib/place.mjs";
 import { placeLand } from "../lib/piers.mjs";
 import { blockCells, placeGridCells, readSeaRecord } from "../lib/place-cells.mjs";
-import { indexOf as cellIndex } from "../lib/quad-grid.mjs";
+import { columns, indexOf as cellIndex } from "../lib/quad-grid.mjs";
 import { keepOffMm, tileLinesMm } from "../lib/tiles3d-write.mjs";
 import { createProjection } from "../lib/projection.mjs";
 import { round3 } from "../lib/util.mjs";
@@ -224,7 +224,7 @@ export async function readSite({ run: { args, given, gradeTolerance, recipe, out
     for (const id of option("cells").split(",")) {
       if (/^[23456789CFGHJMPQRVWX]{8}\+?$/u.test(id)) refuse(`${id} is a plus-code cell, no longer a unit the build builds: ${form}`);
       const m = /^16\/(\d+)\/(\d+)$/u.exec(id);
-      if (!m || id !== `16/${Number(m[1])}/${Number(m[2])}` || Number(m[1]) >= 2 ** 17 || Number(m[2]) >= 2 ** 16) refuse(`${id} is not a grid cell: ${form}`);
+      if (!m || id !== `16/${Number(m[1])}/${Number(m[2])}` || Number(m[2]) >= 2 ** 16 || Number(m[1]) >= columns(16, Number(m[2]))) refuse(`${id} is not a grid cell: ${form}`);
       if (named.has(id)) refuse(`${id} is named twice`);
       named.add(id);
       const [x, y] = [Number(m[1]), Number(m[2])];

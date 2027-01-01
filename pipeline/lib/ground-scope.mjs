@@ -7,7 +7,7 @@
 import { difference } from "./booleans.mjs";
 import { fingerprint } from "./solve-cache.mjs";
 import { fieldReach } from "./ground-field.mjs";
-import { tileId } from "./quad-grid.mjs";
+import { latticeTilesIn, tileId } from "./quad-grid.mjs";
 import { boxesMeet, boxOf, grow } from "./way-geometry.mjs";
 import { planWays } from "./way-order.mjs";
 import { roadScope } from "./way-scope.mjs";
@@ -83,9 +83,7 @@ export function groundScope(before, after) {
   }
   const cells = new Set();
   for (const box of boxes) {
-    const [west, south, east, north] = grow(box, reach);
-    const [sw, ne] = [after.lattice.at(16, [west, south]), after.lattice.at(16, [east, north])];
-    for (let y = sw.y; y <= ne.y; y += 1) for (let x = sw.x; x <= ne.x; x += 1) cells.add(tileId(16, x, y));
+    for (const { x, y } of latticeTilesIn(after.lattice, 16, grow(box, reach))) cells.add(tileId(16, x, y));
   }
   return { sections, boxes, reach, cells: [...cells].sort() };
 }

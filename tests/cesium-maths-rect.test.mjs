@@ -74,8 +74,8 @@ cesiumTest("maths.rect-size", `${RS}:34,45`, () => {
       near(H, north * (b.north - b.south), 1e-9 * H, `${L}/${x}/${y}: H`);
       near(W, east * (b.east - b.west), 1e-9 * W, `${L}/${x}/${y}: W`);
     }
-    assert.equal(tileBounds(L, cols - 1, 0).east, 180, `L${L}: the last column ends on 180° exactly`);
-    assert.equal(tileBounds(L, 0, 0).west, -180, `L${L}: the first column starts on −180° exactly`);
+    assert.equal(tileBounds(L, cols - 1, rows / 2).east, 180, `L${L}: the last column ends on 180° exactly`);
+    assert.equal(tileBounds(L, 0, rows / 2).west, -180, `L${L}: the first column starts on −180° exactly`);
   }
 });
 
@@ -284,12 +284,12 @@ test("maths.rect-split-at-180 (a contract test: the grid's columns of a rectangl
   // 30°) spans both roots in one run.
   const L = 16;
   const cols = 2 ** (L + 1);
-  assert.equal(rootOf(L, tileAt(L, 0, 0).x).root, "e", "the prime meridian starts the east root");
-  assert.equal(rootOf(L, tileAt(L, -1e-9, 0).x).root, "w", "just west of the prime meridian: the west root");
-  assert.equal(tileBounds(L, cols - 1, 0).east, 180, "the first piece ends on 180° (+π)");
-  assert.equal(tileBounds(L, 0, 0).west, -180, "the second starts on −180° (−π)");
-  assert.equal(rootOf(L, cols - 1).root, "e");
-  assert.equal(rootOf(L, 0).root, "w");
+  assert.equal(rootOf(L, tileAt(L, 0, 0).x, 2 ** 15).root, "e", "the prime meridian starts the east root");
+  assert.equal(rootOf(L, tileAt(L, -1e-9, 0).x, 2 ** 15).root, "w", "just west of the prime meridian: the west root");
+  assert.equal(tileBounds(L, cols - 1, 2 ** 15).east, 180, "the first piece ends on 180° (+π)");
+  assert.equal(tileBounds(L, 0, 2 ** 15).west, -180, "the second starts on −180° (−π)");
+  assert.equal(rootOf(L, cols - 1, 2 ** 15).root, "e");
+  assert.equal(rootOf(L, 0, 2 ** 15).root, "w");
   for (const [w, s, e, n, crosses] of [[-10, -20, 30, 40, false], [10, -20, 30, 40, false], [160, -20, -170, 40, true], [170, -20, -160, 40, true], [-10, -20, -160, 40, true]]) {
     const first = tileAt(L, w, s).x;
     const last = tileAt(L, e, n).x;

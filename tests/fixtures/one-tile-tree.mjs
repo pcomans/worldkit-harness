@@ -88,7 +88,7 @@ export const STEP = Math.max(E0 - W0, N0 - S0) / 65535 / 1000;
 // A one-tile world tree in a new folder: { out, done() }.
 export function oneTileTree() {
   const out = mkdtempSync(join(tmpdir(), "worldkit-reader-"));
-  const { root, ix } = rootOf(L, X);
+  const { root, ix } = rootOf(L, X, Y);
   mkdirSync(join(out, "tiles", root, "t", String(L), String(ix)), { recursive: true });
   const page = join(out, "tiles", root, "s", "14", String(ix >> 4));
   mkdirSync(page, { recursive: true });

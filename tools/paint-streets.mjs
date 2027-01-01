@@ -7,6 +7,7 @@ import { member } from "../pipeline/lib/file-inventory.mjs";
 import { promisify } from "node:util";
 import { bounds } from "../pipeline/lib/geometry.mjs";
 import { placeOutlines, validatePlace } from "../pipeline/lib/place.mjs";
+import { tileBounds, tilesIn } from "../pipeline/lib/quad-grid.mjs";
 import { buildInputs } from "../pipeline/lib/shared-cache.mjs";
 import { refuseUnlessMadeUp } from "./machine-lock.mjs";
 import { installProblem } from "./world-assets.mjs";
@@ -41,13 +42,14 @@ const LEVEL = 14; // a block's
  * once: 20 km² of a city took 49 GB. It reads past an area, so a street is painted
  * across a side as within. */
 export function paintAreas(outlines) {
-  const k = 2 ** LEVEL / 180, areas = [];
+  const areas = [];
   for (const ring of outlines) {
     const { min_x, min_y, max_x, max_y } = bounds([[ring]]);
-    for (let y = Math.floor((min_y + 90) * k); y / k - 90 < max_y; y++)
-      for (let x = Math.floor((min_x + 180) * k); x / k - 180 < max_x; x++)
-        // A tenth of a millimetre short of the next block: paint.py paints every tile its area touches.
-        areas.push([Math.max(min_x, x / k - 180), Math.max(min_y, y / k - 90), Math.min(max_x, (x + 1) / k - 180 - 1e-9), Math.min(max_y, (y + 1) / k - 90 - 1e-9)]);
+    const SHORT = 1e-9; // A tenth of a millimetre short of the next block: paint.py paints every tile its area touches.
+    for (const { x, y } of tilesIn(LEVEL, [min_x, min_y, max_x - SHORT, max_y - SHORT])) {
+      const { west, south, east, north } = tileBounds(LEVEL, x, y);
+      areas.push([Math.max(min_x, west), Math.max(min_y, south), Math.min(max_x, east - SHORT), Math.min(max_y, north - SHORT)]);
+    }
   }
   const holds = (a, b) => a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3];
   return areas.filter((a, i) => !areas.some((b, j) => j !== i && holds(b, a) && (j < i || !holds(a, b))));

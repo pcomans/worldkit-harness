@@ -110,7 +110,7 @@ cesiumTest("maths.lon-convert-range", `${NT}:50; ${MS}:166,172,179`, () => {
   for (const L of [0, 14, 18]) {
     assert.deepEqual(tileAt(L, 270, 10), tileAt(L, -90, 10), `L${L}: 270° is −90°`);
     assert.deepEqual(tileAt(L, (3 * Math.PI) / 2 / DEG, -10), tileAt(L, -90, -10), `L${L}: 3π/2 is −π/2`);
-    const b = tileBounds(L, tileAt(L, 270, 10).x, 0);
+    const b = tileBounds(L, tileAt(L, 270, 10).x, tileAt(L, 270, 10).y);
     assert.ok(b.west <= -90 && -90 < b.east && b.west >= -180, `L${L}: the column of 270° holds −90° (${b.west}° to ${b.east}°), within [−180°, 180°)`);
     assert.equal(tileAt(L, 180, 0).x, 0, `L${L}: +π is column 0 (−π)`);
     assert.equal(tileAt(L, -180, 0).x, 0, `L${L}: −π is column 0`);

@@ -108,7 +108,7 @@ test("a block holds as many cells round it as its rules may look, more where cel
     const everywhere = { has: () => true };
     return (Math.sqrt(blockCells(`14/16384/${y}`, everywhere, grid).length) - 4) / 2;
   };
-  assert.deepEqual([0, 38, 48, 51, 60, 70].map(ring), [1, 1, 1, 2, 2, 2]);
+  assert.deepEqual([0, 38, 48, 51, 60, 61, 70].map(ring), [1, 1, 1, 2, 2, 1, 1]);
 });
 
 test("a block asks about what is near its cells and near the whole of a road or a row of joined bridges that runs into them, and nothing farther off", () => {

@@ -58,13 +58,13 @@ const EDGE_TILES = {
   "equator at the prime meridian": [16, 2 ** 16, 2 ** 15 - 1],
   "equator at 180° W": [16, 0, 2 ** 15 - 1],
   "equator, the last column (west of 180°)": [16, 2 ** 17 - 1, 2 ** 15 - 1],
-  "north pole at the prime meridian": [16, 2 ** 16, 2 ** 16 - 1],
+  "north pole at the prime meridian": [16, 2 ** 13, 2 ** 16 - 1],
   "north pole at 180° W": [18, 0, 2 ** 18 - 1],
-  "a row from the south pole": [18, 2 ** 18 + 5, 0],
+  "a row from the south pole": [18, 2 ** 15 + 5, 0],
   "made-up mid-latitude north": [14, 12_345, 12_000],
-  "made-up mid-latitude south, east root": [17, 2 ** 17 + 77_777, 20_000],
-  "84° N band edge": [16, 40_000, 63_350],
-  "84° S band edge": [16, 90_000, 2_185],
+  "made-up mid-latitude south, east root": [17, 2 ** 17 + 77_777, 30_000],
+  "84° N band edge": [16, 5_000, 63_350],
+  "84° S band edge": [16, 11_250, 2_185],
 };
 
 test(`the reference (tests/cesium/geodesy.mjs) gives Cesium's spec values (${ES}:110,134,163,218 ${CS}:164,176)`, () => {
@@ -147,7 +147,7 @@ cesiumTest("placement.enu-near-south-pole", `${FT}:107`, () => {
   // of it); the southernmost row's corner at the prime meridian is
   // 180°/2^18 from it: the frame is Cesium's turned by that angle.
   const [L, , y] = EDGE_TILES["a row from the south pole"];
-  const f = frameOf(L, 2 ** 18, y);
+  const f = frameOf(L, 2 ** 15, y);
   const angle = (180 / 2 ** 18) * DEG;
   nearAll(f.E, [0, 1, 0], EPS(15), "east");
   nearAll(f.N, [1, 0, 0], angle * 1.01, "north");

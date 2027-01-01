@@ -56,19 +56,23 @@ impl Haze {
             (middle.x as i64 - beside.x as i64) * CELLS as i64,
             (middle.y as i64 + 1 + beside.y as i64) * CELLS as i64 - 1,
         );
-        let columns = 1i64 << (LEVEL + 1);
+        // Cells as wide as those in the middle, though a row can be of tiles of another width.
+        let (rows, wide) = (1i64 << LEVEL, middle.span());
         let mut cells: Vec<u8> = (0..size.y)
             .flat_map(|j| (0..size.x).map(move |i| (i, j)))
             .map(|(i, j)| {
                 let y = first.1 - j as i64;
                 // Beyond a pole lies no edge.
-                let there = !(0..columns / 2).contains(&y)
-                    || exists(TileId {
+                let there = !(0..rows).contains(&y) || {
+                    let row = TileId {
                         level: LEVEL,
-                        x: (first.0 + i as i64).rem_euclid(columns) as u32,
+                        x: 0,
                         y: y as u32,
-                    })
-                    .unwrap_or(true);
+                    };
+                    let west = ((first.0 + i as i64) * wide as i64).rem_euclid(2 * rows) as u32;
+                    (west / row.span()..(west + wide).div_ceil(row.span()))
+                        .all(|x| exists(TileId { x, ..row }).unwrap_or(true))
+                };
                 if there { INSIDE } else { NOTHING }
             })
             .collect();
@@ -178,8 +182,8 @@ mod tests {
             haze.look(middle, UVec2::new(3, 2), 35, exists);
             let corner = middle.corner();
             for metres in [5.0, 100.0, 400.0] {
-                let east = metres / middle.size_m().x * middle.side_deg();
-                let at = frame.to_scene(corner + DVec2::new(east, -middle.side_deg() / 2.0), 0.0);
+                let east = metres / middle.size_m().x * middle.sides_deg().x;
+                let at = frame.to_scene(corner + DVec2::new(east, -middle.sides_deg().y / 2.0), 0.0);
                 let away = haze.to_edge(&frame, at).unwrap();
                 let expected = (middle.size_m().x + metres) as f32;
                 assert!((away - expected).abs() < 2.0, "{lat}: {away} for {expected}");
@@ -190,6 +194,27 @@ mod tests {
             assert!(row[..8].iter().all(|c| *c == NOTHING));
             assert!(row[8..8 + near].iter().all(|c| *c == EDGE), "{lat}: {row:?}");
             assert!(row[8 + near..].iter().all(|c| *c == INSIDE), "{lat}: {row:?}");
+        }
+    }
+
+    #[test]
+    fn the_haze_reads_rows_of_tiles_of_another_width() {
+        // On either side of the line where tiles widen, a world that ends two blocks to the west.
+        for lat in [60.4688, 60.4687] {
+            let place = DVec2::new(20.0, lat);
+            let middle = TileId::containing(COARSEST, place);
+            let edge = middle.corner().x - 2.0 * middle.sides_deg().x;
+            let mut haze = Haze::default();
+            haze.look(middle, UVec2::new(3, 2), 1, |t| {
+                assert!(t.x < t.columns());
+                Some(t.corner().x >= edge - 1e-9)
+            });
+            for row in haze.cells.chunks(28) {
+                assert!(
+                    row[..4].iter().all(|c| *c == NOTHING) && row[4..].iter().all(|c| *c != NOTHING),
+                    "{row:?}"
+                );
+            }
         }
     }
 

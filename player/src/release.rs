@@ -598,7 +598,7 @@ fn addressed<T>(by_uri: HashMap<String, T>) -> Result<HashMap<TileId, T>, Error>
         .into_iter()
         .map(|(uri, v)| {
             Ok((
-                TileId::from_uri(&uri).ok_or_else(|| format!("{uri}: not a tile address"))?,
+                TileId::from_uri(&uri).ok_or_else(|| format!("{uri}: not an address in the world's tree"))?,
                 v,
             ))
         })
@@ -651,7 +651,6 @@ impl Page {
 }
 
 /// How many levels a subtree covers; the next ones begin below them.
-#[cfg(not(target_arch = "wasm32"))]
 pub const SUBTREE_LEVELS: u8 = 7;
 
 /// The addresses a 3D Tiles 1.1 subtree marks in one of its lists, this many levels below its root.
@@ -875,11 +874,11 @@ mod tests {
         let root = TileId {
             level: 14,
             x: 10,
-            y: 20,
+            y: 9020,
         };
         let page = serde_json::json!({
             "subtree": base64::engine::general_purpose::STANDARD.encode(subtree(&bits)),
-            "tiles": { "w/t/14/10/20.glb": "abc" },
+            "tiles": { "w/t/14/10/9020.glb": "abc" },
             "streets": {},
         });
         let page = Page::parse(root, page.to_string().as_bytes()).unwrap();
@@ -888,7 +887,7 @@ mod tests {
             page.tiles.get(&TileId {
                 level: 15,
                 x: 21,
-                y: 40
+                y: 18040
             }),
             Some(&Content::OpenWater)
         );

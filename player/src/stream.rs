@@ -4,7 +4,11 @@
 //! ground is always covered exactly once. Requests are ordered by how badly the
 //! view needs them; a failed tile leaves its parent drawn and is asked for again.
 
-use bevy::{math::DVec2, platform::collections::HashMap, prelude::*};
+use bevy::{
+    math::DVec2,
+    platform::collections::{HashMap, HashSet},
+    prelude::*,
+};
 use bevy_rapier3d::prelude::ColliderMassProperties;
 
 use crate::{
@@ -14,7 +18,7 @@ use crate::{
     look::Surfaces,
     options::Options,
     props::Props,
-    release::{Content, Page, PageLoader, Release, object},
+    release::{Content, Page, PageLoader, Release, SUBTREE_LEVELS, object},
     street::{FADE, Streets, Undressed},
     tile::Tile,
 };
@@ -131,6 +135,8 @@ impl Node {
 
 #[derive(Resource, Default)]
 pub struct Streaming {
+    /// The roots the world has, once it is known.
+    roots: Option<HashSet<TileId>>,
     pages: HashMap<TileId, Handle<Page>>,
     /// When index pages failed to load.
     broken: HashMap<TileId, f32>,
@@ -224,11 +230,14 @@ impl Streaming {
         }
     }
 
-    /// The index page of a coarsest tile, through its two parents.
+    /// The index page of a coarsest tile, through its parents.
     fn page<'a>(&self, block: TileId, pages: &'a Assets<Page>) -> Found<'a> {
+        let root = block.ancestor(block.root_level());
+        if self.roots.as_ref().is_some_and(|roots| !roots.contains(&root)) {
+            return Found::Nothing;
+        }
         let mut found = Found::Nothing;
-        for level in [0, 7, COARSEST] {
-            let id = block.ancestor(level);
+        for id in pages_to(block) {
             if let Found::Page(parent) = found
                 && !parent.children.contains_key(&id)
             {
@@ -241,6 +250,13 @@ impl Streaming {
         }
         found
     }
+}
+
+/// The tiles whose index pages lead to a block's, from the root of its tree down to the block.
+fn pages_to(block: TileId) -> impl Iterator<Item = TileId> {
+    (block.root_level()..=COARSEST)
+        .step_by(SUBTREE_LEVELS as usize)
+        .map(move |level| block.ancestor(level))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -439,6 +455,9 @@ fn stream(
     let now = time.elapsed_secs();
     let streaming = &mut *streaming;
     streaming.begun = true;
+    if streaming.roots.is_none() {
+        streaming.roots = Some(release.roots.keys().copied().collect());
+    }
     // Things get their ranges when a tile is placed, so all are placed again.
     if streaming.objects != graphics.objects {
         streaming.objects = graphics.objects;
@@ -475,63 +494,52 @@ fn stream(
 
     // The blocks within reach, and the index pages that lead to them.
     let here = TileId::containing(COARSEST, frame.to_earth(viewer.position).0);
-    let size = here.size_m().as_vec2();
-    // One block farther than is drawn: whether the last tiles lie on the edge depends on it.
-    let (across, up) = ((REACH / size.x).ceil() as i64 + 1, (REACH / size.y).ceil() as i64 + 1);
-    let columns = 1i64 << (COARSEST + 1);
     let mut blocks: HashMap<TileId, Option<&Page>> = default();
     let mut wanted = Vec::new();
     let mut drawn = Vec::new();
     streaming.pages_pending = false;
     streaming.arriving = false;
-    for y in (here.y as i64 - up).max(0)..=(here.y as i64 + up).min((1 << COARSEST) - 1) {
-        for x in here.x as i64 - across..=here.x as i64 + across {
-            let block = TileId {
-                level: COARSEST,
-                x: x.rem_euclid(columns) as u32,
-                y: y as u32,
-            };
-            let far = distance(block, &frame, &viewer, None);
-            if far > REACH + size.length() {
-                continue;
+    for block in blocks_around(here) {
+        let far = distance(block, &frame, &viewer, None);
+        if far > REACH + block.size_m().as_vec2().length() {
+            continue;
+        }
+        match streaming.page(block, &pages) {
+            Found::Nothing => {
+                blocks.insert(block, None);
             }
-            match streaming.page(block, &pages) {
-                Found::Nothing => {
-                    blocks.insert(block, None);
+            Found::Pending => {
+                streaming.pages_pending |= request_page(
+                    &mut streaming.pages,
+                    &mut streaming.broken,
+                    now,
+                    block,
+                    release,
+                    &pages,
+                    &server,
+                );
+            }
+            Found::Page(page) => {
+                blocks.insert(block, Some(page));
+                if far > REACH {
+                    continue;
                 }
-                Found::Pending => {
-                    streaming.pages_pending |= request_page(
-                        &mut streaming.pages,
-                        &mut streaming.broken,
-                        now,
-                        block,
-                        release,
-                        &pages,
-                        &server,
-                    );
+                Cut {
+                    frame: &frame,
+                    viewer: &viewer,
+                    tiles: &page.tiles,
+                    now,
+                    wanted: &mut wanted,
+                    drawn: &mut drawn,
+                    arriving: &mut streaming.arriving,
                 }
-                Found::Page(page) => {
-                    blocks.insert(block, Some(page));
-                    if far > REACH {
-                        continue;
-                    }
-                    Cut {
-                        frame: &frame,
-                        viewer: &viewer,
-                        tiles: &page.tiles,
-                        now,
-                        wanted: &mut wanted,
-                        drawn: &mut drawn,
-                        arriving: &mut streaming.arriving,
-                    }
-                    .visit(&mut streaming.nodes, block, true);
-                }
+                .visit(&mut streaming.nodes, block, true);
             }
         }
     }
 
     // Blocks come within reach and leave it far off, where another count shows it soon enough.
-    haze.look(here, UVec2::new(across as u32, up as u32), blocks.len(), |id| {
+    haze.look(here, beside(here), blocks.len(), |id| {
         let page = blocks.get(&id.ancestor(COARSEST))?;
         Some(page.is_some_and(|page| page.tiles.contains_key(&id)))
     });
@@ -578,13 +586,12 @@ fn stream(
         let next = match (&node.state, &content) {
             (State::Wanted, Content::OpenWater) if streets.ready() => {
                 let (root, visual) = spawn_root(&mut commands, id, &frame);
-                let size = id.size_m().as_vec2();
                 let level = release.water_level.unwrap_or(0.0);
                 surfaces.spawn_water(
                     &mut commands,
                     root,
                     visual,
-                    size,
+                    id,
                     level,
                     id.level == FINEST,
                     streets.water(),
@@ -676,7 +683,7 @@ fn stream(
     // Draw the cut, hide the rest, and let go of what has not been used for a while.
     streaming.drawn = drawn.len();
     streaming.finest_drawn = drawn.iter().filter(|id| id.level == FINEST).count();
-    let drawn: bevy::platform::collections::HashSet<_> = drawn.into_iter().collect();
+    let drawn: HashSet<_> = drawn.into_iter().collect();
     let below = TileId::containing(FINEST, frame.to_earth(viewer.position).0);
     let mut lowest = f32::MAX;
     let (mut leaving, mut entering, mut retired) = (Vec::new(), Vec::new(), Vec::new());
@@ -732,6 +739,29 @@ fn spawn_root(commands: &mut Commands, id: TileId, frame: &Frame) -> (Entity, En
     (root, visual)
 }
 
+/// How many blocks lie on each side of one: as far as the world is drawn and one more, because whether the
+/// last tiles lie on the edge depends on it.
+fn beside(block: TileId) -> UVec2 {
+    (REACH / block.size_m().as_vec2()).ceil().as_uvec2() + 1
+}
+
+/// The blocks that may be within reach from somewhere in `here`, each once.
+fn blocks_around(here: TileId) -> impl Iterator<Item = TileId> {
+    let up = beside(here).y;
+    (here.y.saturating_sub(up)..=(here.y + up).min((1 << COARSEST) - 1)).flat_map(move |y| {
+        // Rows can be of tiles of another width.
+        let first = TileId { x: 0, y, ..here };
+        let middle = (here.x * here.span() + here.span() / 2) / first.span();
+        let columns = first.columns();
+        // From either end of this block, which can be wider than those of the row.
+        let across = (beside(first).x + (here.span() / first.span()).saturating_sub(1)).min(columns / 2 - 1);
+        (middle + columns - across..=middle + columns + across).map(move |x| TileId {
+            x: x % columns,
+            ..first
+        })
+    })
+}
+
 /// Asks for the first missing page on the way to a block. False when a page is broken: nothing more will come.
 fn request_page(
     have: &mut HashMap<TileId, Handle<Page>>,
@@ -742,9 +772,8 @@ fn request_page(
     pages: &Assets<Page>,
     server: &AssetServer,
 ) -> bool {
-    let mut hash = release.roots.get(&block.ancestor(0));
-    for level in [0, 7, COARSEST] {
-        let id = block.ancestor(level);
+    let mut hash = release.roots.get(&block.ancestor(block.root_level()));
+    for id in pages_to(block) {
         let Some(h) = hash else { return false };
         let handle = have.entry(id).or_insert_with(|| {
             server
@@ -755,11 +784,7 @@ fn request_page(
                 .load(object(h, "page"))
         });
         match pages.get(&*handle) {
-            Some(page) if level < COARSEST => {
-                hash = page
-                    .children
-                    .get(&block.ancestor(if level == 0 { 7 } else { COARSEST }))
-            }
+            Some(page) if id.level < COARSEST => hash = page.children.get(&block.ancestor(id.level + SUBTREE_LEVELS)),
             Some(_) => return false,
             None if server.load_state(&*handle).is_failed() => {
                 match broken.get(&id) {
@@ -784,6 +809,51 @@ fn request_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_block_under_a_root_the_world_lacks_is_off_the_map() {
+        let (pages, place) = (Assets::<Page>::default(), DVec2::new(20.0, 60.5));
+        let root = TileId::containing(7, place);
+        let mut streaming = Streaming::default();
+        assert_eq!(streaming.ground(place, &pages), Ground::Coming, "no world yet");
+        streaming.roots = Some(HashSet::from_iter([root]));
+        assert_eq!(streaming.ground(place, &pages), Ground::Coming);
+        streaming.roots = Some(default());
+        assert_eq!(streaming.ground(place, &pages), Ground::Unknown);
+    }
+
+    #[test]
+    fn no_block_within_reach_is_left_out_where_tiles_widen() {
+        for lat in [38.0, 60.4, 60.468, 60.469, 60.55, -75.93, 75.94, -82.97, 83.9] {
+            for lon in [-179.999, 20.013] {
+                let place = DVec2::new(lon, lat);
+                let (here, frame) = (TileId::containing(COARSEST, place), Frame::at(place));
+                let blocks: Vec<_> = blocks_around(here).collect();
+                let found: HashSet<_> = blocks.iter().copied().collect();
+                assert_eq!(found.len(), blocks.len(), "each once");
+                assert!(blocks.iter().all(|b| b.x < b.columns()));
+                for step in 0..720 {
+                    let (sin, cos) = (step as f32).to_radians().sin_cos();
+                    for metres in [0.0, 900.0, 5000.0, REACH] {
+                        let there = frame.to_earth(Vec3::new(sin * metres, 0.0, cos * metres)).0;
+                        assert!(
+                            found.contains(&TileId::containing(COARSEST, there)),
+                            "{lat}: {step} {metres}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_blocks_pages_begin_at_the_root_of_its_tree() {
+        let levels = |lat| {
+            let block = TileId::containing(COARSEST, DVec2::new(20.0, lat));
+            pages_to(block).map(|id| id.level).collect::<Vec<_>>()
+        };
+        assert_eq!((levels(60.4), levels(60.5)), (vec![0, 7, 14], vec![7, 14]));
+    }
 
     #[test]
     fn a_tile_is_replaced_only_by_tiles_that_have_their_paint() {

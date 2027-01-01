@@ -179,7 +179,7 @@ fn tiles(debug: Res<Debug>, streaming: Res<Streaming>, frame: Res<Frame>, mut gi
         return;
     }
     for (id, floor) in streaming.drawn() {
-        let (place, size) = (frame.tile(id), id.size_m().as_vec2());
+        let (place, bend, size) = (frame.tile(id), id.bend(), id.size_m().as_vec2());
         // A little inside, so that neighbours are told apart.
         let (near, far) = (size * 0.01, size * 0.99);
         let corners = [
@@ -189,7 +189,7 @@ fn tiles(debug: Res<Debug>, streaming: Res<Streaming>, frame: Res<Frame>, mut gi
             (near.x, far.y),
             (near.x, near.y),
         ]
-        .map(|(x, z)| place * Vec3::new(x, floor + 1.0, z));
+        .map(|(x, z)| place * bend.place(Vec3::new(x, floor + 1.0, z)));
         gizmos.linestrip(corners, color(id.level));
     }
 }

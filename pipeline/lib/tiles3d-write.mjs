@@ -23,7 +23,7 @@ import { MeshoptEncoder } from "meshoptimizer";
 import { GltfWriter } from "./glb-writer.mjs";
 import { MASK_SIZE, WATER_MASK_CLASS, WATER_MASK_SAMPLER, WATER_MASK_TEXTURE, checkMaskValues, isFenceSheet, isGlass, isVertexColoured, parseGlb, readSubtree, readTile } from "./glb-read.mjs";
 import { WGS84 } from "./projection.mjs";
-import { BAND_ROWS, T_LEVELS, inBand, contentUri, parentTile, subtreeUri, tileBounds, tileId, tileSizeM, childTiles } from "./quad-grid.mjs";
+import { BAND_ROWS, T_LEVELS, childTiles, contentUri, gridTile, inBand, isRoot, parentTile, parseTileId, rootOf, span, tileBounds, tileId, tileSizeM, tilesBeside, uriIn } from "./quad-grid.mjs";
 
 await MeshoptEncoder.ready;
 
@@ -636,25 +636,46 @@ const AVAILABLE_LEVELS = 19;
 const ROOT_ERROR = 26214.4;
 const HEIGHTS = [-4096, 12288];
 
+/** The grid level of a root's tile and its sides in degrees (quad-grid.mjs rootOf). */
+function rootTile(root) {
+  if (root === "w" || root === "e") return { L: 0, bounds: tileBounds(0, root === "w" ? 0 : 1, 0) };
+  const { L, x, y } = gridTile(root, 0, 0, 0);
+  return { L, bounds: tileBounds(L, x, y) };
+}
+/** How many levels a root's tree has, down to T0. */
+const levelsOf = (root) => AVAILABLE_LEVELS - rootTile(root).L;
+
+/** A root's grid level, L, and its tile in tileset.json: an implicit quadtree over its part of the Earth. */
+export function implicitRoot(root) {
+  const { L, bounds: { west, south, east, north } } = rootTile(root);
+  return { L, tile: {
+    boundingVolume: { region: [...[west, south, east, north].map((v) => (v / 180) * Math.PI), ...HEIGHTS] },
+    geometricError: ROOT_ERROR / 2 ** L,
+    refine: "REPLACE",
+    content: { uri: `${root}/t/{level}/{x}/{y}.glb` },
+    implicitTiling: { subdivisionScheme: "QUADTREE", subtreeLevels: SUBTREE_LEVELS, availableLevels: levelsOf(root), subtrees: { uri: `${root}/s/{level}/{x}/{y}.subtree` } },
+  } };
+}
+
 const morton = (x, y) => {
   let m = 0;
   for (let b = 0; b < 16; b += 1) m += ((x >> b) & 1) * 2 ** (2 * b) + ((y >> b) & 1) * 2 ** (2 * b + 1);
   return m;
 };
 
+// The page of `root` at its level L0; avail and content: the tiles there are and those with a file, by their files' names (contentUri).
 function subtreeBytes(avail, content, root, L0, sx, sy) {
   const nTile = (4 ** SUBTREE_LEVELS - 1) / 3;
   const tileBits = new Uint8Array(Math.ceil(nTile / 8));
   const contentBits = new Uint8Array(Math.ceil(nTile / 8));
   const childBits = new Uint8Array(Math.ceil(4 ** SUBTREE_LEVELS / 8));
   let [nt, nc, nk] = [0, 0, 0];
-  const grid = (L, ix) => (root === "w" ? ix : ix + 2 ** L);
   for (let d = 0; d < SUBTREE_LEVELS; d += 1) {
     const L = L0 + d;
     const off = (4 ** d - 1) / 3;
     for (let i = 0; i < 2 ** d; i += 1) {
       for (let j = 0; j < 2 ** d; j += 1) {
-        const key = tileId(L, grid(L, sx * 2 ** d + i), sy * 2 ** d + j);
+        const key = uriIn(root, "t", L, sx * 2 ** d + i, sy * 2 ** d + j);
         const bit = off + morton(i, j);
         if (avail.has(key)) (tileBits[bit >> 3] |= 1 << (bit & 7)), (nt += 1);
         if (content.has(key)) (contentBits[bit >> 3] |= 1 << (bit & 7)), (nc += 1);
@@ -663,11 +684,11 @@ function subtreeBytes(avail, content, root, L0, sx, sy) {
   }
   const children = [];
   const Lc = L0 + SUBTREE_LEVELS;
-  if (Lc < AVAILABLE_LEVELS) {
+  if (Lc < levelsOf(root)) {
     for (let i = 0; i < 2 ** SUBTREE_LEVELS; i += 1) {
       for (let j = 0; j < 2 ** SUBTREE_LEVELS; j += 1) {
         const [ix, iy] = [sx * 2 ** SUBTREE_LEVELS + i, sy * 2 ** SUBTREE_LEVELS + j];
-        if (avail.has(tileId(Lc, grid(Lc, ix), iy))) {
+        if (avail.has(uriIn(root, "t", Lc, ix, iy))) {
           const bit = morton(i, j);
           childBits[bit >> 3] |= 1 << (bit & 7);
           nk += 1;
@@ -705,8 +726,8 @@ function subtreeBytes(avail, content, root, L0, sx, sy) {
 
 /**
  * The world tree round the tiles: writes, into an empty or new folder <out>, tileset.json, every tile's
- * GLB at its root's template and the subtree files (L0 for both roots, L7,
- * L14). tiles: [{ L, x, y, glb (bytes) or openWater: true }] at tile levels T0..T4; metadata:
+ * GLB at its root's template and the subtree files (L0 for both hemispheres, L7,
+ * L14; a widened band's roots, those there are tiles in, begin at L7). tiles: [{ L, x, y, glb (bytes) or openWater: true }] at tile levels T0..T4; metadata:
  * { water_level_m (left out: no water), level_vertical_tolerance_m [5], level_skirt_m [5],
  * draw_hysteresis_m, starts: [{ name, lat, lon, height_m, heading_deg }]
  * (at least one; the first is the default) }. block: this is the build of one
@@ -726,14 +747,12 @@ export function writeWorld({ out, tiles, metadata, block = false }) {
   if (!num(m.draw_hysteresis_m)) throw new Error("world: draw_hysteresis_m is required, a number");
   if (!Array.isArray(m.starts) || (m.starts.length === 0 && !block)) throw new Error("world: at least one start is required (the first is the default)");
   for (const s of m.starts) if (typeof s.name !== "string" || !s.name || ![s.lat, s.lon, s.height_m, s.heading_deg].every(num)) throw new Error(`world: start ${JSON.stringify(s)} needs a name, lat, lon, height_m and heading_deg`);
-  const content = new Set();
   const built = new Set();
   for (const t of tiles) {
     if (!T_LEVELS.includes(t.L)) throw new Error(`world: tile ${tileId(t.L, t.x, t.y)} is at no tile level (grid levels ${T_LEVELS.join(", ")})`);
     const id = tileId(t.L, t.x, t.y);
     if (built.has(id)) throw new Error(`world: tile ${id} given twice`);
     built.add(id);
-    if (!t.openWater) content.add(id);
   }
   for (const t of tiles) {
     const id = tileId(t.L, t.x, t.y);
@@ -753,8 +772,15 @@ export function writeWorld({ out, tiles, metadata, block = false }) {
     }
   }
   if (!tiles.some((t) => t.L === 16)) throw new Error("world: no built cell (no level-2 tile)");
-  const avail = new Set(["0/0/0", "0/1/0"]);
-  for (const t of tiles) for (let L = t.L, x = t.x, y = t.y; L >= 0; L -= 1, x = Math.floor(x / 2), y = Math.floor(y / 2)) avail.add(tileId(L, x, y));
+  const avail = new Set(["w", "e"].map((root) => uriIn(root, "t", 0, 0, 0)));
+  for (const t of tiles) for (let up = t; ; up = parentTile(up.L, up.x, up.y)) {
+    avail.add(contentUri(up.L, up.x, up.y));
+    if (isRoot(up.L, up.y)) break;
+  }
+  const files = new Set(tiles.filter((t) => !t.openWater).map((t) => contentUri(t.L, t.x, t.y)));
+  const order = (a, b) => a.y - b.y || a.x - b.x;
+  const bands = [...new Set(tiles.map((t) => rootOf(t.L, t.x, t.y).root))].filter((root) => root !== "w" && root !== "e").map(parseTileId).sort(order).map((t) => tileId(t.L, t.x, t.y));
+  const roots = ["w", "e", ...bands];
   // A water mask only where the world has water.
   if (!water) for (const t of tiles) if (parseGlb(t.glb).json.extensions?.EXT_structural_metadata?.propertyTextures !== undefined) throw new Error(`world: tile ${tileId(t.L, t.x, t.y)} carries a water mask, and the world has no water_level_m (no water)`);
   if (existsSync(out) && readdirSync(out).length) throw new Error(`world: ${out} already holds files: the world is written into an empty folder (never over another)`);
@@ -766,13 +792,12 @@ export function writeWorld({ out, tiles, metadata, block = false }) {
   };
   for (const t of tiles) if (!t.openWater) put(contentUri(t.L, t.x, t.y), t.glb);
   let subtrees = 0;
-  for (const root of ["w", "e"]) {
+  for (const root of roots) {
     const queue = [[0, 0, 0]];
     while (queue.length) {
       const [L, sx, sy] = queue.shift();
-      const { bytes, children } = subtreeBytes(avail, content, root, L, sx, sy);
-      const x = root === "w" ? sx : sx + 2 ** L;
-      const path = subtreeUri(L, x, sy);
+      const { bytes, children } = subtreeBytes(avail, files, root, L, sx, sy);
+      const path = uriIn(root, "s", L, sx, sy);
       put(path, bytes);
       // Clients only visit a subset. Check every page before publishing the
       // manifest, against the complete hierarchy validated above.
@@ -783,11 +808,11 @@ export function writeWorld({ out, tiles, metadata, block = false }) {
       if (page.childSubtrees() !== children.length || children.some(([, i, j]) => !page.childSubtree(i % width, j % width))) {
         throw new Error(`world: ${path} has incorrect child availability`);
       }
-      for (let d = 0; d < SUBTREE_LEVELS && L + d < AVAILABLE_LEVELS; d++) {
+      for (let d = 0; d < SUBTREE_LEVELS && L + d < levelsOf(root); d++) {
         const n = 2 ** d;
         for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-          const id = tileId(L + d, x * n + i, sy * n + j);
-          if (page.available(d, i, j) !== avail.has(id) || page.content(d, i, j) !== content.has(id)) {
+          const id = uriIn(root, "t", L + d, sx * n + i, sy * n + j);
+          if (page.available(d, i, j) !== avail.has(id) || page.content(d, i, j) !== files.has(id)) {
             throw new Error(`world: ${path} has incorrect availability for ${id}`);
           }
         }
@@ -822,13 +847,7 @@ export function writeWorld({ out, tiles, metadata, block = false }) {
       boundingVolume: { region: [-Math.PI, -Math.PI / 2, Math.PI, Math.PI / 2, ...HEIGHTS] },
       geometricError: 2 * ROOT_ERROR,
       refine: "REPLACE",
-      children: ["w", "e"].map((r, k) => ({
-        boundingVolume: { region: [k === 0 ? -Math.PI : 0, -Math.PI / 2, k === 0 ? 0 : Math.PI, Math.PI / 2, ...HEIGHTS] },
-        geometricError: ROOT_ERROR,
-        refine: "REPLACE",
-        content: { uri: `${r}/t/{level}/{x}/{y}.glb` },
-        implicitTiling: { subdivisionScheme: "QUADTREE", subtreeLevels: SUBTREE_LEVELS, availableLevels: AVAILABLE_LEVELS, subtrees: { uri: `${r}/s/{level}/{x}/{y}.subtree` } },
-      })),
+      children: roots.map((root) => implicitRoot(root).tile),
     },
   };
   writeFileSync(join(out, "tileset.json"), `${JSON.stringify(tileset, null, 1)}\n`);
@@ -867,12 +886,34 @@ function solidPoints(m) {
 }
 
 /**
+ * How two tiles measure the side they share. from(one, q): where a point at q
+ * on one's side lies on the other's. The same q, but where the grid widens:
+ * there the wider tile has two neighbours, each along half of its side, and
+ * the two round one point each to its own steps: slack(one): how many steps
+ * of the other's their q may then differ. reach: the steps from a point that
+ * still count as at it.
+ */
+function alongBoth(t, u) {
+  const wide = new Map([t, u].map((tile) => [tile, span(tile.L, tile.y)]));
+  const other = (one) => (one === t ? u : t);
+  const ratio = (one) => wide.get(one) / wide.get(other(one));
+  if (ratio(t) === 1) return { from: (_, q) => q, slack: () => 0, reach: 1 + 1e-7 };
+  return {
+    from: (one, q) => ((one.x * wide.get(one) - other(one).x * wide.get(other(one))) / wide.get(other(one))) * Q_MAX + q * ratio(one),
+    // Half a step of each, and the half millimetre by which the build's line may lie off the true one (sideFractions).
+    slack: (one) => (1 + ratio(one)) / 2 + (0.5 * Q_MAX) / (tileSizeM(other(one).L, other(one).y).W * 1000),
+    reach: 2,
+  };
+}
+
+/**
  * Points on a shared side that only one of two same-level neighbours puts
  * there (a T-junction): tiles [{ L, x, y, glb }], with the T2 tiles (grid
  * level 16) of the cells built: a cell is built where its T2 tile is given
  * (has content: docs/TILES3D_FORMAT.md, a cell is full). For each pair
- * sharing a side (a's east side or a's north side), the ground's and water's
- * points on it compared by their position along the side (q), on the
+ * sharing a side (a's east side or a's north side; where the grid widens, a
+ * wider tile shares each half of one with a tile of its own), the ground's and water's
+ * points on it compared by their position along the side (q; alongBoth), on the
  * stretches where the cells on both sides are built (docs/TILES3D_DECISIONS.md
  * D25): a side is max(1, 2^(16 - L)) stretches, one per cell along it (a T0
  * to T2 tile lies in one cell); a point within one 16-bit step of a cell line
@@ -905,6 +946,11 @@ export function sideMismatches(tiles, water) {
     return [x0 + j, side === "south" ? y0 : y0 + k - 1];
   };
   const stretchesOf = (L) => 2 ** Math.max(0, 16 - L);
+  // The cell along a tile's side at q.
+  const cellOn = (t, side, q) => {
+    const k = stretchesOf(t.L);
+    return cellAt(t, side, Math.min(k - 1, Math.floor((q * k) / Q_MAX)));
+  };
   // The stretches a point at q lies on: one, or the two beside a cell line within one step of it.
   const stretchesAt = (q, k) => {
     const s = (q * k) / Q_MAX;
@@ -964,24 +1010,33 @@ export function sideMismatches(tiles, water) {
   const found = [];
   for (const t of tiles) {
     const a = tileId(t.L, t.x, t.y);
-    const cols = 2 ** (t.L + 1);
-    const k = stretchesOf(t.L);
-    for (const [side, bx, by, mine, theirs] of [["east", (t.x + 1) % cols, t.y, "east", "west"], ["north", t.x, t.y + 1, "north", "south"]]) {
-      const b = tileId(t.L, bx, by);
+    const beside = tilesBeside(t.L, t.x, t.y);
+    for (const [side, us, mine, theirs] of [["east", beside.east, "east", "west"], ["north", beside.north, "north", "south"]]) for (const u of us) {
+      const b = tileId(u.L, u.x, u.y);
       if (!sides.has(b)) continue;
-      const u = { L: t.L, x: bx, y: by };
+      const along = alongBoth(t, u);
       // A point needs a partner where the cells on both sides of the stretch it lies on are built.
-      const shared = (q) => stretchesAt(q, k).some((j) => isBuilt(cellAt(t, mine, j)) && isBuilt(cellAt(u, theirs, j)));
-      const gaps = (A, B) => [...A].filter(([q]) => !B.has(q) && shared(q)).map(([q, { h }]) => Math.abs(h - lineAt(B, q)) * 1000);
+      const shared = (one, other, q, [mySide, itsSide]) => [-1, 1].some((way) => {
+        const near = q + way * along.reach, there = along.from(one, near);
+        return near >= 0 && near <= Q_MAX && there >= 0 && there <= Q_MAX && isBuilt(cellOn(one, mySide, near)) && isBuilt(cellOn(other, itsSide, there));
+      });
+      // The points of B, by its q, that q on A's side is: the same q, but for its rounding where one tile is wider than the other.
+      const partners = (one, B, q) => {
+        const there = along.from(one, q), slack = along.slack(one);
+        return slack === 0 ? (B.has(there) ? [there] : []) : [...B.keys()].filter((p) => Math.abs(p - there) <= slack);
+      };
+      const gaps = (one, other, A, B, names) => [...A].filter(([q]) => !partners(one, B, q).length && shared(one, other, q, names)).map(([q, { h }]) => Math.abs(h - lineAt(B, along.from(one, q))) * 1000);
       const [A, B] = [sides.get(a)[mine], sides.get(b)[theirs]];
-      const [ga, gb] = [gaps(A, B), gaps(B, A)];
+      const [ga, gb] = [gaps(t, u, A, B, [mine, theirs]), gaps(u, t, B, A, [theirs, mine])];
       const allowed = (rounding.get(a) + rounding.get(b)) * 1000 + 1e-6;
       const apart = [];
       for (const [q, m] of A) {
-        const n = B.get(q);
-        if (!n || !shared(q)) continue;
-        const both = [...CUT_ON_SIDES].filter((kind) => kind in m && kind in n);
-        const gap = 1000 * (both.length ? Math.max(...both.map((kind) => Math.abs(m[kind] - n[kind]))) : Math.min(...("water" in m ? n : m).solid.map((h) => Math.abs(h - ("water" in m ? m : n).water))));
+        const there = partners(t, B, q).map((p) => B.get(p));
+        if (!there.length || !shared(t, u, q, [mine, theirs])) continue;
+        const gap = Math.min(...there.map((n) => {
+          const both = [...CUT_ON_SIDES].filter((kind) => kind in m && kind in n);
+          return 1000 * (both.length ? Math.max(...both.map((kind) => Math.abs(m[kind] - n[kind]))) : Math.min(...("water" in m ? n : m).solid.map((h) => Math.abs(h - ("water" in m ? m : n).water))));
+        }));
         if (gap > allowed) apart.push(gap);
       }
       if (ga.length || gb.length || apart.length) found.push({ a, b, side, only_a: ga.length, only_b: gb.length, apart: apart.length, gap_mm: Math.round(Math.max(...ga, ...gb, ...apart) * 1000) / 1000 });

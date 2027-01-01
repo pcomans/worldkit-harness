@@ -16,7 +16,7 @@ Distances keep their edges sharp when enlarged. objects.json places what stands 
 street. A folder can hold several areas: painting one leaves the others. Everything is listed with its evidence: "mapped", or "inferred" by rule.
 A study tool: nothing in the build reads its output.
 """
-import details
+import details, grid
 import json, math, random, sys, zlib
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -464,9 +464,9 @@ def fill(d, geom, to, value):
 def paint(args):
     (level, x, y), out = args
     P = PLAN
-    side = 180 / 2 ** level
-    west, north = P.flat((x * side - 180, (y + 1) * side - 90))
-    wide, high = side * P.mx, side * P.my
+    w, s, e, n = grid.bounds(level, x, y)
+    west, north = P.flat((w, n))
+    wide, high = (e - w) * P.mx, (n - s) * P.my
     reach = .5 * 2 ** (18 - level)
     here = lambda m: box(west - m, north - high - m, west + wide + m, north + m)
     if not here(EDGE_M).intersects(P.road): return None
@@ -550,11 +550,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     plan = Plan(data, bounds, lat); ready(plan)
     print(f"{len(plan.roads)} roads, {len(plan.white)} white, {len(plan.yellow)} yellow marks, {len(plan.objects)} objects; no place for: {plan.unplaced}")
-    w, s, e, n = bounds
-    jobs = []
-    for level in LEVELS:
-        k = 2 ** level / 180
-        jobs += [((level, x, y), out) for x in range(int((w + 180) * k), int((e + 180) * k) + 1) for y in range(int((s + 90) * k), int((n + 90) * k) + 1)]
+    jobs = [((level, x, y), out) for level in LEVELS for x, y in grid.touching(level, *bounds)]
     import multiprocessing as mp
     with ProcessPoolExecutor(4, mp_context=mp.get_context("fork")) as pool:
         done = [t for t in pool.map(paint, jobs, chunksize=2) if t]

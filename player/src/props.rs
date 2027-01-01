@@ -1224,7 +1224,7 @@ mod tests {
     /// The two surfaces of the tree in one structure mesh, one primitive per material, or just the first.
     fn structure_file(surfaces: usize) -> Vec<u8> {
         let bytes = tree_file();
-        let crate::tile::Glb { mut json, bin } = crate::tile::Glb::open(&bytes).unwrap();
+        let crate::tile::Glb { mut json, bin, .. } = crate::tile::Glb::open(&bytes).unwrap();
         let mut second = json["meshes"].as_array_mut().unwrap().pop().unwrap();
         let parts = json["meshes"][0]["primitives"].as_array_mut().unwrap();
         parts.push(second["primitives"][0].take());

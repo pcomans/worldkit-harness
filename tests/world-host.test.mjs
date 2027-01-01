@@ -21,6 +21,9 @@ function memory() {
 
 const tileset = (format = FORMAT_VERSION) => JSON.stringify({metadata:{properties:{format_version:format}}});
 
+// A page at each level of a hemisphere, over its south-west corner north of the equator.
+const PAGES = ["/s/0/0/0.subtree", "/s/7/0/64.subtree", "/s/14/0/8192.subtree"];
+
 function build(change, swatches = () => ({}), streets = { streets: {} }, format) {
   const objects = new Map();
   const add = bytes => {
@@ -30,9 +33,9 @@ function build(change, swatches = () => ({}), streets = { streets: {} }, format)
   };
   const pages = new Map();
   for (const side of ["w","e"]) {
-    for (const level of [0,7,14]) pages.set(side+"/s/"+level+"/0/0.subtree",
+    for (const page of PAGES) pages.set(side+page,
       {bytes:Buffer.from("availability"), tiles:{}, streets:{}});
-    pages.get(side+"/s/14/0/0.subtree").tiles[side+"/t/14/0/0.glb"] =
+    pages.get(side+PAGES[2]).tiles[side+"/t/14/0/8192.glb"] =
       add(side === "e" ? change : "unchanged");
   }
   return planWorld(objects,pages,{tileset:add(tileset(format)),library:add("library"),assets:add(JSON.stringify({models:{},swatches:swatches(add),...streets}))});
@@ -151,7 +154,7 @@ test("a world is published with its streets, each map on the page of its tile, a
     files[group][name] = digest(bytes);
   };
   put("assets", "materials.json", '{"materials":{}}');
-  // East tile 18/5/6 is column 2^18 + 5 of the grid. The other map's tile is not in this world.
+  // East tile 18/5/131078 is column 2^18 + 5 of the grid. The other map's tile is not in this world.
   const hero = "models/cars/car-example-hero.glb";
   const wheel = "models/cars/car-example-hero-wheel.glb";
   put("assets", hero);
@@ -162,16 +165,16 @@ test("a world is published with its streets, each map on the page of its tile, a
   for (const path of [tree, ...levels, unused]) put("assets", path);
   const kinds = new Map([[1,[{models:[{file:"example/0.glb"}]}]], [2,[{lods},{lods:[{file:"other-0.glb"}]}]]]);
   const objects = [1,2].map(kind => ({kind,variant:0,model:0}));
-  const map = "streets/18_262149_6";
+  const map = "streets/18_262149_131078";
   for (const name of [map + ".webp", map + ".dir.png", map + ".detail.png", "streets/18_1_1.webp"]) put("assets", name);
   put("assets", "streets/objects.json", JSON.stringify([{kind:"car-example"}, {kind:"bench"}]));
-  const tiles = ["e/t/18/5/6.glb", "e/t/18/5/7.glb"];
+  const tiles = ["e/t/18/5/131078.glb", "e/t/18/5/131079.glb"];
   put("tiles", "tileset.json", tileset());
   for (const name of ["library.json", ...tiles]) put("tiles", name);
   writeFileSync(join(root, "release.json"), JSON.stringify({ files }));
   const prepare = () => hostedPlan(root, temporaryDir(), (_root, _files, observer) => {
-    for (const side of ["w", "e"]) for (const level of [0, 7, 14]) observer.page(`${side}/s/${level}/0/0.subtree`, Buffer.from(side + level));
-    for (const tile of tiles) observer.tile("e/s/14/0/0.subtree", tile, { asset: { extras: { objects } } }, kinds);
+    for (const side of ["w", "e"]) for (const page of PAGES) observer.page(side + page, Buffer.from(side + page));
+    for (const tile of tiles) observer.tile("e" + PAGES[2], tile, { asset: { extras: { objects } } }, kinds);
   });
   assert.throws(prepare, /car-example-hero-wheel.glb/u);
   put("assets", wheel);

@@ -12,7 +12,7 @@ import { digest, inventory, verify } from "./file-inventory.mjs";
 import { readSubtree } from "./glb-read.mjs";
 import { OBJECT_LIBRARY_FILE } from "./object-models.mjs";
 import { createProjection } from "./projection.mjs";
-import { contentUri, subtreeUri, tileId, tileSizeM } from "./quad-grid.mjs";
+import { contentUri, span, subtreeUri, tileId, tileSizeM, tilesRound } from "./quad-grid.mjs";
 import { seaTiles } from "./sea-tiles.mjs";
 import { outward } from "./start-stretch.mjs";
 import { tileApart } from "./tile-apart.mjs";
@@ -41,11 +41,16 @@ function tilesOf(dir, block) {
   return tiles;
 }
 
+// How far T0 tile (x, y)'s west side lies east of block (x0, y0)'s, and how wide a T0 tile of the block is, both in T0 tiles where none is widened.
+function eastOf(x0, y0, x, y) {
+  const round = 2 ** 19, wide = span(14, y0), off = x * span(18, y) - 16 * x0 * wide;
+  return { off: ((off + round / 2) % round + round) % round - round / 2, wide };
+}
+
 /** Whether a point of a T0 tile beside a block, in the tile's frame (metres east and south of its north-west corner), lies in the half next to the block. */
 export function halfNextTo(block, { L, x, y }) {
-  const [, x0, y0] = parse(block).map((v) => v * 16);
-  const { W, H } = tileSizeM(L, y), east = (x - x0 + 1 + 2 ** 19) % 2 ** 19;
-  return ([px, , pz]) => (east === 0 ? px >= W / 2 : east === 17 ? px <= W / 2 : true) && (y < y0 ? pz <= H / 2 : y === y0 + 16 ? pz >= H / 2 : true);
+  const [, x0, y0] = parse(block), { W, H } = tileSizeM(L, y), { off, wide } = eastOf(x0, y0, x, y);
+  return ([px, , pz]) => (off < 0 ? px >= W / 2 : off >= 16 * wide ? px <= W / 2 : true) && (y < 16 * y0 ? pz <= H / 2 : y === 16 * (y0 + 1) ? pz >= H / 2 : true);
 }
 
 /** Each block's build also draws its neighbour's tiles, from the same map and
@@ -67,9 +72,12 @@ function refuseDifferingCopies(blocks, sea, built, near_m, bare) {
   const toBuild = new Set();
   for (const b of blocks) for (const other of others) {
     if (other === b.block || !b.world.grid_cells.some((cell) => blockOf(...parse(cell)) === other)) continue;
-    const [, x0, y0] = parse(b.block).map((v) => v * 16);
-    const wide = 2 ** 19;
-    const touches = ({ L, x, y }) => L === 18 && (x - x0 + 1 + wide) % wide <= 17 && y >= y0 - 1 && y <= y0 + 16;
+    const [, x0, y0] = parse(b.block);
+    const touches = ({ L, x, y }) => {
+      if (L !== 18 || y < 16 * y0 - 1 || y > 16 * (y0 + 1)) return false;
+      const { off, wide } = eastOf(x0, y0, x, y);
+      return off >= -span(L, y) && off <= 16 * wide;
+    };
     const copies = tilesOf(b.dir, other).filter((t) => touches(t) && built.has(tileId(16, t.x >> 2, t.y >> 2)));
     const differing = copies.map((t) => [tileId(t.L, t.x, t.y), t]).filter(([id, t]) => !alike(t, own.get(id), halfNextTo(b.block, t))).map(([id]) => id);
     if (differing.length && seaOnly.has(other)) toBuild.add(other);
@@ -181,7 +189,7 @@ export function joinBlocks(builds) {
     if (lost.length) throw new Error(`cells ${lost.join(", ")}: in the build of block ${b.block}, and not in their own block's`);
     const beside = b.world.grid_cells.filter(b.mine).flatMap((cell) => {
       const [L, x, y] = parse(cell);
-      return [-1, 0, 1].flatMap((i) => [-1, 0, 1].map((j) => tileId(L, (x + i + 2 ** (L + 1)) % 2 ** (L + 1), y + j)));
+      return tilesRound(L, x, y).map((t) => tileId(L, t.x, t.y));
     });
     const without = [...new Set(beside)].filter((cell) => built.has(cell) && !b.holds.has(cell));
     if (without.length) throw new Error(`block ${b.block} was built without the cells ${without.join(", ")} beside it: add them to its build's --cells`);
