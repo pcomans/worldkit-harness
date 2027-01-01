@@ -1,7 +1,7 @@
 //! The published world as a Bevy asset source.
 //!
 //! `world://<sha256>.<kind>` is an immutable object. The reader fetches it, checks
-//! its digest and keeps it on disk; everything else (sharing, unloading) is Bevy's.
+//! its digest and keeps it on disk (the store has it deflated); everything else (sharing, unloading) is Bevy's.
 //! `world://<sha256>/<first byte>-<bytes>.<kind>` is a part of one: small tiles share a file.
 
 use std::{
@@ -32,7 +32,7 @@ use crate::{
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// Of the channel and the release (tools/lib/world-host.mjs). No other is read.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// Registers `world://` for a channel URL or a build's folder. Add before `DefaultPlugins`.
 pub struct WorldSourcePlugin {
@@ -81,6 +81,11 @@ impl Plugin for WorldSourcePlugin {
             }),
         );
     }
+}
+
+/// Where the store has an object, as `objectAt` in tools/lib/world-host.mjs puts it there.
+fn object_at(name: &str) -> PathBuf {
+    Path::new("objects").join(format!("{name}.deflate"))
 }
 
 fn cache_dir() -> Option<PathBuf> {
@@ -286,12 +291,11 @@ impl WorldReader {
             }
             return Ok(bytes);
         }
-        let url = if path.starts_with("releases") {
-            self.base.join(path)
+        let bytes = if path.starts_with("releases") {
+            self.ask(self.base.join(path)).await?
         } else {
-            self.base.join("objects").join(name)
+            inflate(self.ask(self.base.join(object_at(name))).await?).await?
         };
-        let bytes = self.ask(url).await?;
         if digest(&bytes).await? != name {
             return Err(failed(format!(
                 "world object {name}: its bytes do not match its digest"
@@ -363,6 +367,36 @@ pub fn opened(channel: &str) -> std::io::Result<()> {
 #[cfg(not(target_arch = "wasm32"))]
 async fn digest(bytes: &[u8]) -> Result<String, AssetReaderError> {
     Ok(hex(&Sha256::digest(bytes)))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn inflate(bytes: Vec<u8>) -> Result<Vec<u8>, AssetReaderError> {
+    let mut whole = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::DeflateDecoder::new(&bytes[..]), &mut whole)?;
+    Ok(whole)
+}
+
+/// The browser does this itself, faster than a program in it.
+#[cfg(target_arch = "wasm32")]
+async fn inflate(bytes: Vec<u8>) -> Result<Vec<u8>, AssetReaderError> {
+    use wasm_bindgen::{JsCast, prelude::*};
+    // web-sys has it, but only for programs built with its unstable parts.
+    #[wasm_bindgen]
+    extern "C" {
+        type DecompressionStream;
+        #[wasm_bindgen(constructor, catch)]
+        fn new(format: &str) -> Result<DecompressionStream, JsValue>;
+    }
+    let whole = async {
+        let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(&bytes[..]));
+        drop(bytes);
+        let packed = web_sys::Blob::new_with_u8_array_sequence(&parts)?.stream();
+        let whole = packed.pipe_through(DecompressionStream::new("deflate-raw")?.unchecked_ref());
+        let whole = web_sys::Response::new_with_opt_readable_stream(Some(&whole))?;
+        wasm_bindgen_futures::JsFuture::from(whole.array_buffer()?).await
+    };
+    let whole = whole.await.map_err(|e: JsValue| failed(format!("inflate: {e:?}")))?;
+    Ok(js_sys::Uint8Array::new(&whole).to_vec())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -729,9 +763,9 @@ impl Page {
         })
     }
 
-    /// The page to read after this one, which is `own`'s, on the way to a coarsest tile, and its file.
-    pub fn next(&self, own: TileId, block: TileId) -> Option<(TileId, &String)> {
-        let mut below = (own.level + 1..=COARSEST).map(|level| block.ancestor(level));
+    /// The page to read after this one, which is `own`'s, on the way to that of a tile, and its file.
+    pub fn next(&self, own: TileId, tile: TileId) -> Option<(TileId, &String)> {
+        let mut below = (own.level + 1..=COARSEST.min(tile.level)).map(|level| tile.ancestor(level));
         below.find_map(|id| Some((id, self.children.get(&id)?)))
     }
 }
@@ -909,6 +943,8 @@ mod tests {
         #[derive(Deserialize)]
         struct Hosted {
             release: String,
+            /// Where the store has one of the files.
+            address: String,
             files: HashMap<String, String>,
             tiles: HashMap<String, String>,
             streets: HashMap<String, HashMap<String, String>>,
@@ -921,6 +957,9 @@ mod tests {
             let bytes = base64::engine::general_purpose::STANDARD.decode(bytes).unwrap();
             std::fs::write(cache.join(name), bytes).unwrap();
         }
+        let name = Path::new(&hosted.address).file_stem().unwrap().to_str().unwrap();
+        assert!(hosted.files.contains_key(name));
+        assert_eq!(object_at(name), Path::new(&hosted.address));
         let reader = reader(Some(cache.clone()));
         let text = |name: &str| String::from_utf8(read(&reader, name).unwrap()).unwrap();
 
@@ -970,6 +1009,17 @@ mod tests {
             assert_eq!(page_of(id).tiles[&id], Content::OpenWater);
         }
         std::fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn a_file_comes_out_as_it_was_before_the_store_had_it_deflated() {
+        // `deflateRawSync("one tile, another tile, another tile")` in Node, as the publisher writes it.
+        let packed = base64::engine::general_purpose::STANDARD
+            .decode("y89LVSjJzEnVUUjMyy/JSC3CwgMA")
+            .unwrap();
+        let whole = bevy::tasks::block_on(inflate(packed.clone())).unwrap();
+        assert_eq!(whole, b"one tile, another tile, another tile");
+        assert!(bevy::tasks::block_on(inflate(packed[..packed.len() / 2].to_vec())).is_err());
     }
 
     #[test]

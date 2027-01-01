@@ -8,9 +8,11 @@ use bevy::{
     prelude::*,
 };
 
+/// The Earth's mean radius, metres.
+pub const EARTH_M: f64 = 6_371_000.0;
 /// The finest level (about 60 x 76 m), the only one with collision.
 pub const FINEST: u8 = 18;
-/// The coarsest level with content (about 1 x 1.2 km).
+/// The coarsest level near which one walks (about 1 x 1.2 km). Coarser ones are for a view from high up.
 pub const COARSEST: u8 = 14;
 
 /// As the meridians draw together the grid's tiles widen (docs/TILES3D_FORMAT.md, The grid): on lines of
@@ -92,7 +94,21 @@ impl TileId {
             leans: (DVec2::new(cos, 1.0) * turn).as_vec2(),
             north: (sin * round * turn.x * turn.x / 2.0) as f32,
             sinks: (DVec2::new(cos * round * turn.x * turn.x, turn.y) / 2.0).as_vec2(),
+            wide: (self.level < COARSEST).then_some(self),
         }
+    }
+
+    /// Longitude and latitude of a place in the tile's file.
+    fn lonlat(self, p: Vec3) -> DVec2 {
+        self.corner() + p.xz().as_dvec2() / self.size_m() * self.sides_deg() * DVec2::new(1.0, -1.0)
+    }
+
+    /// The place in it that is nearest to another, by longitude and latitude.
+    pub fn nearest(self, to: DVec2) -> DVec2 {
+        let (corner, sides) = (self.corner(), self.sides_deg());
+        let middle = corner.x + sides.x / 2.0;
+        let east = wrap(to.x - middle).clamp(-sides.x / 2.0, sides.x / 2.0);
+        DVec2::new(wrap(middle + east), to.y.clamp(corner.y - sides.y, corner.y))
     }
 
     /// Metres east and south of the tile's corner to a place in it.
@@ -198,6 +214,8 @@ pub struct Bend {
     leans: Vec2,
     north: f32,
     sinks: Vec2,
+    /// A tile so wide that each place in it has to be worked out.
+    wide: Option<TileId>,
 }
 
 impl Default for Bend {
@@ -209,6 +227,7 @@ impl Default for Bend {
             leans: Vec2::ZERO,
             north: 0.0,
             sinks: Vec2::ZERO,
+            wide: None,
         }
     }
 }
@@ -216,12 +235,21 @@ impl Default for Bend {
 impl Bend {
     /// From the file's metres east, up and south of the tile's corner to those of `Frame::tile`.
     pub fn place(self, p: Vec3) -> Vec3 {
+        if let Some(id) = self.wide {
+            return Frame::at(id.corner()).to_scene(id.lonlat(p), p.y as f64);
+        }
         let Vec3 { x, y, z } = p;
         Vec3::new(
             x * (self.east + self.widens * z + self.leans.x * y),
             y - self.sinks.x * x * x - self.sinks.y * z * z,
             z * (1.0 + self.leans.y * y) - self.north * x * x,
         )
+    }
+
+    /// A direction at a place in the file, as it is there on the Earth.
+    pub fn turn(self, p: Vec3, normal: Vec3) -> Vec3 {
+        let Some(id) = self.wide else { return normal };
+        Frame::at(id.corner()).orientation(id.lonlat(p)) * normal
     }
 }
 

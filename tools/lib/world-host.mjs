@@ -4,15 +4,25 @@ import { mkdirSync, readFileSync, statSync, writeFileSync, existsSync } from "no
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { digest, member } from "../../pipeline/lib/file-inventory.mjs";
 import { FORMAT_VERSION } from "../../pipeline/lib/tiles3d-write.mjs";
 import { isRoot, subtreeUri, tileOfUri } from "../../pipeline/lib/quad-grid.mjs";
 import { squares } from "./tile-bundles.mjs";
 
 const channel = "channels/v1.json";
-const VERSION = 3; // of the channel and the release. player/src/release.rs reads no other.
+const VERSION = 4; // of the channel and the release. player/src/release.rs reads no other.
 const encode = data => Buffer.from(JSON.stringify(data));
 const hash = /^[a-f0-9]{64}$/u;
+/** Where an object is kept: deflated, under the digest of what it holds. Two machines can deflate the same
+ * bytes differently, and a file that did not change must keep its name. */
+export const objectAt = id => `objects/${id}.deflate`;
+/** What the file at `path` holds. */
+function contents(path,bytes) {
+  if (!path.endsWith(".deflate")) return bytes;
+  try { return inflateRawSync(bytes); }
+  catch (error) { throw Error(`Remote digest mismatch ${path}: it does not inflate`,{cause:error}); }
+}
 // Every world has these pages, and one for each root of a widened band it has tiles in.
 const hemispheres = [subtreeUri(0,0,0),subtreeUri(0,1,0)];
 function add(objects, bytes, read = () => bytes) {
@@ -23,7 +33,7 @@ function add(objects, bytes, read = () => bytes) {
 
 /** The most a file of tiles, and one of pages, takes on the way to a player. Beyond what it needs a player
  * gets the rest of each file at the edge of what it can see, so these weigh its download against our uploads. */
-const TILES_SENT = 512<<10, PAGES_SENT = 96<<10;
+const TILES_SENT = 640<<10, PAGES_SENT = 96<<10;
 
 /** Puts the tiles of `pages`, each with its street map, into files that several share. */
 function bundleTiles(objects,pages) {
@@ -219,20 +229,20 @@ async function activate(store,plan,expected,write,beforeActivation) {
   const current = await store.read(channel);
   const previous = current ? JSON.parse(current.bytes).release : "new";
   if (previous !== expected || (current && !current.etag)) throw Error("Channel changed. Expected "+expected+", got "+previous);
-  async function ensure(key,id,read) {
+  async function ensure(key,id,read,pack = bytes => bytes) {
     let found = await store.read(key,id);
     if (!found && write) {
       const bytes = read();
       if (digest(bytes)!==id) throw Error("Local digest changed for "+key);
-      await store.write(key,bytes);
+      await store.write(key,pack(bytes));
       found = await store.read(key,id);
     }
     if (!found) throw Error("missing "+key);
-    if (found.verified!==id && digest(found.bytes)!==id) throw Error("Remote digest mismatch "+key);
+    if (found.verified!==id && digest(contents(key,found.bytes))!==id) throw Error("Remote digest mismatch "+key);
   }
   const entries = plan.objects.entries();
   async function worker() {
-    for (const [id,read] of entries) await ensure("objects/"+id,id,read);
+    for (const [id,read] of entries) await ensure(objectAt(id),id,read,bytes => deflateRawSync(bytes,{level:9}));
   }
   await Promise.all(Array.from({length:6},worker));
   await ensure("releases/"+plan.id+".json",plan.id,()=>plan.bytes);
@@ -249,19 +259,20 @@ export async function rollback(store,id,expected) {
   async function verified(key,sha) {
     if (!hash.test(sha)) throw Error("Invalid release or object ID");
     const item = await store.read(key);
-    if (!item || digest(item.bytes)!==sha) throw Error("Missing or corrupt "+key);
-    return item.bytes;
+    const bytes = item && contents(key,item.bytes);
+    if (!bytes || digest(bytes)!==sha) throw Error("Missing or corrupt "+key);
+    return bytes;
   }
   const bytes = await verified("releases/"+id+".json",id);
   const manifest = JSON.parse(bytes);
-  if (manifest.version!==VERSION) throw Error(`Release ${id} is version ${manifest.version}. This publisher, and the player that goes with it, read version ${VERSION}, whose tiles share files`);
+  if (manifest.version!==VERSION) throw Error(`Release ${id} is version ${manifest.version}. This publisher, and the player that goes with it, read version ${VERSION}, whose files are stored compressed`);
   if (!hemispheres.every(path => manifest.roots[path])) throw Error("Unknown hosted release");
   const objects = new Map();
   function requireObject(sha) {
     if (!hash.test(sha)) throw Error("Invalid dependency digest");
     objects.set(sha,null);
   }
-  const document = async sha => JSON.parse(await verified("objects/"+sha,sha));
+  const document = async sha => JSON.parse(await verified(objectAt(sha),sha));
   const format = (await document(manifest.tileset)).metadata?.properties?.format_version;
   if (format !== FORMAT_VERSION) throw Error(`Release ${id} has tile format ${format}, expected ${FORMAT_VERSION}`);
   requireObject(manifest.library);
@@ -341,7 +352,7 @@ export async function blobStore(prefix,receipts) {
           return null;
         });
         if (bytes) {
-          if (receipt && digest(bytes)===id) writeFileSync(receipt,id);
+          if (receipt && digest(contents(path,bytes))===id) writeFileSync(receipt,id);
           return {bytes,etag:meta.etag};
         }
         await new Promise(resolve=>setTimeout(resolve,500*2**attempt));

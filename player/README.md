@@ -76,8 +76,13 @@ street dressing and uses the simple driveable car.
 | `--streets off` | Plays without the lived-in streets: road textures, markings, parked cars and street furniture |
 | `--debug <text,camera,tiles,holes,unknown,reflections>` | Starts with these parts of the [Debug menu](#debug) on, any of them, with commas between |
 
+A teleport flies: up until both places are in view, across, and down, in 1.6 to 6 seconds. The farther, the
+higher. Any key or touch skips the rest. Above 5 km it takes a world [seen from
+space](../docs/BARE_LAND.md#seen-from-space); in any other, a jump that leads higher is a cut.
+
 `WK_PLACES` lists where play begins, on its first line, and where the Teleport menu can go, one
-`name: lat,lon[,height|ground[,heading[,pitch]]]` on each line. The shared
+`name: lat,lon[,height|ground[,heading[,pitch]]]` on each line. A line `[heading]` groups the places
+below it: the menu lists the heading, which opens its places. The shared
 world's list is kept in worldkit-places, so that every build of the player gets
 the same one; the Mac app and the browser version are not built without a list. They also
 need `WK_PICTURES`, a folder of JPEGs that the player shows in turn until there is ground to stand on:
@@ -138,6 +143,7 @@ Esc, then Debug, shows what helps to find faults in the world. In the browser,
 | Tile outlines (`tiles`, L) | The tiles drawn now, a color for each level |
 | Highlight holes (`holes`, P) | Bright green where the ground is missing |
 | False colors (`unknown`) | A plain ball for trees of unknown species, and orange for trees and ground the build guessed |
+| Jetpack speed | How fast the jetpack flies, from the usual 30 to 1,000 m/s. The world may load more slowly than you fly |
 | Level of detail | [How far away things are drawn how finely](#level-of-detail) |
 | Open this view in | Street View or Google Earth, in the web browser |
 

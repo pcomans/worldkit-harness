@@ -80,8 +80,10 @@ impl Day {
 pub fn plugin(app: &mut App) {
     app.insert_resource(app.world().resource::<Options>().time.unwrap_or_default())
         .insert_resource(GlobalAmbientLight::NONE)
+        // Above the air there is nothing behind it.
+        .insert_resource(ClearColor(Color::BLACK))
         .add_systems(Startup, sky)
-        .add_systems(Update, (pass, shine, light_from_sky).chain());
+        .add_systems(Update, (pass, shine, thin, light_from_sky).chain());
 }
 
 #[derive(Component)]
@@ -95,7 +97,8 @@ const HAZE_SCATTERS: f32 = 0.925;
 /// What the rest of the air takes from light that comes straight down.
 const AIR_DEPTH: Vec3 = Vec3::new(0.056, 0.137, 0.267);
 
-fn sky(mut commands: Commands, mut media: ResMut<Assets<ScatteringMedium>>) {
+/// The air, or only `part` of it.
+fn air(part: f32) -> ScatteringMedium {
     let mut air = ScatteringMedium::earth(256, 256);
     let haze = HAZE_DEPTH / HAZE_HEIGHT_M;
     air.terms.push(ScatteringTerm {
@@ -107,10 +110,33 @@ fn sky(mut commands: Commands, mut media: ResMut<Assets<ScatteringMedium>>) {
         // Narrow, or the sky around the sun turns white and the sun is lost in it.
         phase: PhaseFunction::Mie { asymmetry: 0.85 },
     });
+    air.with_density_multiplier(part)
+}
+
+/// From below the first height, metres, one looks through all of the air. Above the second it is as thin as it gets.
+const THINS: [f32; 2] = [3_000.0, 60_000.0];
+/// From space the light of the air outshines dark land. Published pictures have most of it taken out, and so has this.
+const THINNEST: f32 = 0.15;
+
+fn thin(
+    camera: Single<&Transform, With<Camera3d>>,
+    atmosphere: Single<&Atmosphere>,
+    mut media: ResMut<Assets<ScatteringMedium>>,
+    mut now: Local<Option<f32>>,
+) {
+    let part = ((camera.translation.y / THINS[0]).max(1.0).ln() / (THINS[1] / THINS[0]).ln()).min(1.0);
+    let part = THINNEST.powf(part);
+    if (now.unwrap_or(1.0) - part).abs() > 0.01 || (part == 1.0 && now.is_some_and(|now| now != 1.0)) {
+        *now = Some(part);
+        let _ = media.insert(&atmosphere.medium, air(part));
+    }
+}
+
+fn sky(mut commands: Commands, mut media: ResMut<Assets<ScatteringMedium>>) {
     commands.spawn(Atmosphere {
         // Streets, not open land.
         ground_albedo: Vec3::new(0.21, 0.19, 0.16),
-        ..Atmosphere::earth(media.add(air))
+        ..Atmosphere::earth(media.add(air(1.0)))
     });
     commands.spawn((
         Sun,
@@ -399,7 +425,14 @@ mod tests {
             let path = format!("bevy_pbr/atmosphere/{shader}.wesl");
             let text = bevy::tasks::block_on(async {
                 let mut bytes = Vec::new();
-                source.reader().read(path.as_ref()).await.unwrap().read_to_end(&mut bytes).await.unwrap();
+                source
+                    .reader()
+                    .read(path.as_ref())
+                    .await
+                    .unwrap()
+                    .read_to_end(&mut bytes)
+                    .await
+                    .unwrap();
                 String::from_utf8(bytes).unwrap()
             });
             assert!(text.contains(limit), "our Bevy no longer limits the light in {path}");

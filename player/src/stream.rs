@@ -12,7 +12,7 @@ use bevy::{
 use bevy_rapier3d::prelude::ColliderMassProperties;
 
 use crate::{
-    geo::{COARSEST, FINEST, Frame, TileId},
+    geo::{COARSEST, EARTH_M, FINEST, Frame, TileId},
     graphics::Graphics,
     haze::Haze,
     look::Surfaces,
@@ -25,6 +25,10 @@ use crate::{
 
 /// How far the world is drawn.
 pub const REACH: f32 = 10_000.0;
+/// A wide tile's points lie much farther apart than its heights are off, and along a coast that shows.
+const COASTS: f32 = 2.5;
+/// No ground is higher, metres.
+const HIGHEST_GROUND: f64 = 9_000.0;
 /// A tile refines when its simplification could show by more than this many pixels.
 const MAX_ERROR_PX: f32 = 1.0;
 /// The finest tiles, which carry the collision, are kept this near whatever the view.
@@ -32,6 +36,8 @@ pub const SOLID_REACH: f32 = 200.0;
 /// The surroundings a person takes in at once. What is this near and still on its way, they are told of.
 /// Less than `SOLID_REACH`, so that someone on the move is told only when the loading falls behind.
 pub const VICINITY: f32 = 150.0;
+/// An index page has the tiles of so many levels, and those below are in other pages.
+const PAGE_LEVELS: u8 = 7;
 const LEVELS: usize = (FINEST - COARSEST) as usize + 1;
 /// Refinement is undone a little farther out than it is done.
 const HYSTERESIS: f32 = 1.125;
@@ -137,6 +143,8 @@ impl Node {
 pub struct Streaming {
     /// The roots the world has, once it is known.
     roots: Option<HashSet<TileId>>,
+    /// Whether it has tiles for the view from high up: then it has them for the whole Earth, and no edge.
+    pub whole: bool,
     pages: HashMap<TileId, Handle<Page>>,
     /// When index pages failed to load.
     broken: HashMap<TileId, f32>,
@@ -221,18 +229,18 @@ impl Streaming {
         match self.page(id.ancestor(COARSEST), pages) {
             Found::Pending => Ground::Coming,
             Found::Nothing => Ground::Unknown,
-            Found::Page(page) if !page.tiles.contains_key(&id) => Ground::Unknown,
-            Found::Page(_) => match self.nodes.get(&id).map(|n| &n.state) {
-                Some(State::Ready { .. }) => Ground::Solid,
-                Some(State::Failed { .. }) => Ground::Failed,
-                _ => Ground::Coming,
+            Found::Page(page) => match underfoot(&page.tiles, id).map(|at| self.nodes.get(&at).map(|n| &n.state)) {
+                None => Ground::Unknown,
+                Some(Some(State::Ready { .. })) => Ground::Solid,
+                Some(Some(State::Failed { .. })) => Ground::Failed,
+                Some(_) => Ground::Coming,
             },
         }
     }
 
-    /// The index page with a coarsest tile, through those above it.
-    fn page<'a>(&self, block: TileId, pages: &'a Assets<Page>) -> Found<'a> {
-        let mut id = block.root();
+    /// The index page with a tile, through those above it.
+    fn page<'a>(&self, tile: TileId, pages: &'a Assets<Page>) -> Found<'a> {
+        let mut id = tile.root();
         if self.roots.as_ref().is_some_and(|roots| !roots.contains(&id)) {
             return Found::Nothing;
         }
@@ -240,10 +248,10 @@ impl Streaming {
             let Some(page) = self.pages.get(&id).and_then(|h| pages.get(h)) else {
                 return Found::Pending;
             };
-            if page.children.is_empty() {
+            if page.children.is_empty() || tile.level < id.level + PAGE_LEVELS {
                 return Found::Page(page);
             }
-            match page.next(id, block) {
+            match page.next(id, tile) {
                 Some((next, _)) => id = next,
                 None => return Found::Nothing,
             }
@@ -325,6 +333,13 @@ fn apart(id: TileId, frame: &Frame, viewer: &Viewer, top: Option<f32>) -> impl F
 
 /// Distance from the path the viewer is on to a tile.
 fn distance(id: TileId, frame: &Frame, viewer: &Viewer, top: Option<f32>) -> f32 {
+    if id.level < COARSEST {
+        // Too wide to be flat, and too far off for where the viewer will be in a moment.
+        // Its own top is no help: that is the Earth's curve.
+        let (here, height) = frame.to_earth(viewer.position);
+        let near = frame.to_scene(id.nearest(here), height.min(HIGHEST_GROUND));
+        return near.distance(viewer.position);
+    }
     let to = apart(id, frame, viewer, top);
     let ahead = viewer.velocity * LOOK_AHEAD_S;
     let steps = (ahead.length() / 100.0).ceil().clamp(1.0, 24.0) as u32;
@@ -336,10 +351,28 @@ fn distance(id: TileId, frame: &Frame, viewer: &Viewer, top: Option<f32>) -> f32
 /// The distance at which a level stops being good enough. Its geometric error halves with each level.
 fn refines_at(level: u8, viewer: &Viewer) -> f32 {
     let error_m = 26_214.4 / (1u32 << level) as f32;
-    let requested = (error_m * viewer.sharpness / MAX_ERROR_PX)
-        .max(viewer.detail_m)
-        .max(viewer.carried_m[(level - COARSEST) as usize]);
+    let requested =
+        (error_m * viewer.sharpness / MAX_ERROR_PX)
+            .max(viewer.detail_m)
+            .max(match level.checked_sub(COARSEST) {
+                Some(finer) => viewer.carried_m[finer as usize],
+                // All that is built is drawn as far as `REACH`, whatever is above it.
+                None => REACH,
+            });
     viewer.budget.reach(requested, SOLID_REACH)
+}
+
+/// The same for a tile this far away.
+fn gives_way_at(level: u8, d: f32, height: f32, viewer: &Viewer) -> f32 {
+    let at = refines_at(level, viewer);
+    if level >= COARSEST {
+        return at;
+    }
+    // From low down a coast is seen edge-on.
+    let coasts = (COASTS * height / d.max(1.0)).clamp(1.0, COASTS);
+    // The Earth hides what is past the horizon, and no mountain there stands out above it.
+    let horizon = |height: f64| (height * (2.0 * EARTH_M + height)).sqrt() as f32;
+    (at * coasts).min(horizon(height.max(0.0) as f64) + horizon(HIGHEST_GROUND))
 }
 
 /// What `carried_m` has to be for things of which each is in the tiles from one level on, and drawn so far.
@@ -367,10 +400,23 @@ fn standing(nodes: &HashMap<TileId, Node>, now: f32, these: impl Fn(TileId) -> b
     })
 }
 
+/// What the index says of a tile.
+#[derive(Clone, Copy)]
+enum Listed<'a> {
+    Tile(&'a Content),
+    Nothing,
+    /// Its page is on its way.
+    Coming,
+}
+
 struct Cut<'a> {
     frame: &'a Frame,
     viewer: &'a Viewer,
-    tiles: &'a HashMap<TileId, Content>,
+    /// The viewer's, above the sea.
+    height: f32,
+    tile: &'a dyn Fn(TileId) -> Listed<'a>,
+    /// The tiles whose pages are not there yet.
+    unlisted: &'a mut Vec<TileId>,
     now: f32,
     wanted: &'a mut Vec<(f32, TileId, Content)>,
     drawn: &'a mut Vec<TileId>,
@@ -379,17 +425,32 @@ struct Cut<'a> {
 
 impl Cut<'_> {
     fn visit(&mut self, nodes: &mut HashMap<TileId, Node>, id: TileId, draw: bool) {
-        let Some(content) = self.tiles.get(&id) else { return };
+        let Listed::Tile(content) = (self.tile)(id) else { return };
         let node = nodes.entry(id).or_default();
         let d = distance(id, self.frame, self.viewer, node.top());
         node.used = self.now;
+        let near = gives_way_at(id.level, d, self.height, self.viewer);
         if !matches!(node.state, State::Ready { .. }) {
-            self.wanted
-                .push((d / refines_at(id.level, self.viewer), id, content.clone()));
+            self.wanted.push((d / near, id, content.clone()));
         }
-        let near = refines_at(id.level, self.viewer) * if node.refined { HYSTERESIS } else { 1.0 };
-        node.refined =
-            id.level < FINEST && (d < near || self.viewer.budget.keep_children(node.refined, node.complete()));
+        let near = near * if node.refined { HYSTERESIS } else { 1.0 };
+        node.refined = id.level < FINEST
+            && id
+                .children()
+                .iter()
+                .any(|k| !matches!((self.tile)(*k), Listed::Nothing))
+            && (d < near || self.viewer.budget.keep_children(node.refined, node.complete()));
+        if node.refined && id.level < COARSEST {
+            // Far off something coarse is better than a gap.
+            for k in id.children() {
+                match (self.tile)(k) {
+                    Listed::Tile(_) => continue,
+                    Listed::Coming => self.unlisted.push(k),
+                    Listed::Nothing => {}
+                }
+                node.refined = false;
+            }
+        }
         let top = node.top();
         // What failed is not waited for: the message about it stays up until it comes.
         let mut coming = !matches!(node.state, State::Ready { .. }) && !node.lost;
@@ -398,7 +459,7 @@ impl Cut<'_> {
             let ready = id
                 .children()
                 .iter()
-                .all(|k| !self.tiles.contains_key(k) || nodes.get(k).is_some_and(Node::complete));
+                .all(|k| !matches!((self.tile)(*k), Listed::Tile(_)) || nodes.get(k).is_some_and(Node::complete));
             coming = !id.children().iter().any(|k| nodes.get(k).is_some_and(|n| n.lost));
             for k in id.children() {
                 self.visit(nodes, k, draw && ready);
@@ -412,6 +473,23 @@ impl Cut<'_> {
             *self.arriving |= coming && apart(id, self.frame, self.viewer, top)(self.viewer.position) < VICINITY;
         }
     }
+}
+
+/// Whether finer tiles were built under this one. Where none was, it is all there is.
+fn has_finer(tiles: &HashMap<TileId, Content>, id: TileId) -> bool {
+    id.level < FINEST && id.children().iter().any(|k| tiles.contains_key(k))
+}
+
+/// The tile one stands on at `id`: itself, or a coarser one that is all there is.
+fn underfoot(tiles: &HashMap<TileId, Content>, id: TileId) -> Option<TileId> {
+    let mut around = (COARSEST..=id.level).rev().map(|level| id.ancestor(level));
+    let nearest = around.find(|at| tiles.contains_key(at))?;
+    (!has_finer(tiles, nearest)).then_some(nearest)
+}
+
+/// Whether there is ground at `id`.
+fn covers(tiles: &HashMap<TileId, Content>, id: TileId) -> bool {
+    tiles.contains_key(&id) || underfoot(tiles, id).is_some()
 }
 
 /// So many tiles may be on their way when one more is asked for. `after` a building: that is close by and on
@@ -489,8 +567,8 @@ fn stream(
     let mut blocks: HashMap<TileId, Option<&Page>> = default();
     let mut wanted = Vec::new();
     let mut drawn = Vec::new();
+    let (mut near, mut unlisted) = (Vec::new(), Vec::new());
     streaming.pages_pending = false;
-    streaming.arriving = false;
     for block in blocks_around(here) {
         let far = distance(block, &frame, &viewer, None);
         if far > REACH + block.size_m().as_vec2().length() {
@@ -513,35 +591,71 @@ fn stream(
             }
             Found::Page(page) => {
                 blocks.insert(block, Some(page));
-                if far > REACH {
-                    continue;
+                if far <= REACH {
+                    near.push(block);
                 }
-                Cut {
-                    frame: &frame,
-                    viewer: &viewer,
-                    tiles: &page.tiles,
-                    now,
-                    wanted: &mut wanted,
-                    drawn: &mut drawn,
-                    arriving: &mut streaming.arriving,
-                }
-                .visit(&mut streaming.nodes, block, true);
             }
         }
+    }
+    // From the whole Earth down, if the world has that, else from each block.
+    let roots: Vec<_> = release.roots.keys().copied().filter(|root| root.level == 0).collect();
+    for root in &roots {
+        if let Found::Pending = streaming.page(*root, &pages) {
+            unlisted.push(*root);
+        }
+    }
+    streaming.whole = roots
+        .iter()
+        .any(|root| matches!(streaming.page(*root, &pages), Found::Page(page) if page.tiles.contains_key(root)));
+    let mut nodes = std::mem::take(&mut streaming.nodes);
+    let mut arriving = false;
+    let mut cut = Cut {
+        frame: &frame,
+        viewer: &viewer,
+        height: frame.to_earth(viewer.position).1 as f32,
+        tile: &|id| match streaming.page(id.ancestor(id.level.min(COARSEST)), &pages) {
+            Found::Page(page) => page.tiles.get(&id).map_or(Listed::Nothing, Listed::Tile),
+            Found::Pending => Listed::Coming,
+            Found::Nothing => Listed::Nothing,
+        },
+        unlisted: &mut unlisted,
+        now,
+        wanted: &mut wanted,
+        drawn: &mut drawn,
+        arriving: &mut arriving,
+    };
+    for top in if streaming.whole { roots } else { near } {
+        cut.visit(&mut nodes, top, true);
+    }
+    streaming.nodes = nodes;
+    streaming.arriving = arriving;
+    for tile in unlisted {
+        streaming.pages_pending |= request_page(
+            &mut streaming.pages,
+            &mut streaming.broken,
+            now,
+            tile,
+            release,
+            &pages,
+            &server,
+        );
     }
 
     // Blocks come within reach and leave it far off, where another count shows it soon enough.
     haze.look(here, beside(here), blocks.len(), |id| {
         let page = blocks.get(&id.ancestor(COARSEST))?;
-        Some(page.is_some_and(|page| page.tiles.contains_key(&id)))
+        Some(page.is_some_and(|page| covers(&page.tiles, id)))
     });
-    let street_map = |id: TileId| (*blocks.get(&id.ancestor(COARSEST))?)?.streets.get(&id);
+    let street_map = |id: TileId| {
+        let block = id.ancestor(id.level.min(COARSEST));
+        (*blocks.get(&block)?)?.streets.get(&id)
+    };
 
     // Move each wanted tile one step along, the most needed first.
     wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
     streaming.missing = wanted.len();
     // A tile is drawn once the four of its square are there, so what is nearby needs those beside it.
-    let first = |id: TileId| distance(id.ancestor((id.level - 1).max(COARSEST)), &frame, &viewer, None) < NEARBY;
+    let first = |id: TileId| distance(above(id), &frame, &viewer, None) < NEARBY;
     if !streaming.around && !streaming.pages_pending {
         let (stand, all) = standing(&streaming.nodes, now, first);
         streaming.near = Some((stand, all));
@@ -567,27 +681,23 @@ fn stream(
     let mut spawned = 0;
     for (_, id, content) in wanted {
         let close = || {
-            let parent = id.ancestor((id.level - 1).max(COARSEST));
+            let parent = above(id);
             let top = streaming.nodes.get(&parent).and_then(Node::top);
             distance(parent, &frame, &viewer, top) < SOLID_REACH * HYSTERESIS
         };
-        let required = || id.level == COARSEST || streaming.nodes[&id].refined || close();
+        let required = || id.level <= COARSEST || streaming.nodes[&id].refined || close();
         let allow = !phone || viewer.budget.admit(in_flight + 1) || required();
         let most = at_once(phone, streaming.around, building && !close());
+        let alone = match streaming.page(id.ancestor(id.level.min(COARSEST)), &pages) {
+            Found::Page(page) => !has_finer(&page.tiles, id),
+            _ => false,
+        };
         let node = streaming.nodes.get_mut(&id).unwrap();
         let next = match (&node.state, &content) {
             (State::Wanted, Content::OpenWater) if streets.ready() => {
                 let (root, visual) = spawn_root(&mut commands, id, &frame);
                 let level = release.water_level.unwrap_or(0.0);
-                surfaces.spawn_water(
-                    &mut commands,
-                    root,
-                    visual,
-                    id,
-                    level,
-                    id.level == FINEST,
-                    streets.water(),
-                );
+                surfaces.spawn_water(&mut commands, root, visual, id, level, alone, streets.water());
                 State::Ready {
                     root,
                     visual,
@@ -686,10 +796,13 @@ fn stream(
             root, visual, floor, ..
         } = &mut node.state
         {
-            if drawn.contains(id) && below.ancestor(id.level) == *id {
-                viewer.floor = *floor;
+            if drawn.contains(id) && id.level >= below.root_level() && below.ancestor(id.level) == *id {
+                // The lowest point of a wide tile says how far the Earth curves away, not where the ground is.
+                viewer.floor = if id.level >= COARSEST { *floor } else { 0.0 };
             }
-            lowest = lowest.min(*floor);
+            if id.level >= COARSEST {
+                lowest = lowest.min(*floor);
+            }
             let (root, visual) = (*root, *visual);
             if node.shown != was_shown {
                 if node.shown {
@@ -731,6 +844,11 @@ fn spawn_root(commands: &mut Commands, id: TileId, frame: &Frame) -> (Entity, En
     (root, visual)
 }
 
+/// The tile whose square is drawn at once: its parent, but a block and what is coarser stand for themselves.
+fn above(id: TileId) -> TileId {
+    id.ancestor(if id.level > COARSEST { id.level - 1 } else { id.level })
+}
+
 /// How many blocks lie on each side of one: as far as the world is drawn and one more, because whether the
 /// last tiles lie on the edge depends on it.
 fn beside(block: TileId) -> UVec2 {
@@ -754,22 +872,23 @@ fn blocks_around(here: TileId) -> impl Iterator<Item = TileId> {
     })
 }
 
-/// Asks for the first missing page on the way to a block. False when a page is broken: nothing more will come.
+/// Asks for the first missing page on the way to a tile. False when a page is broken: nothing more will come.
 fn request_page(
     have: &mut HashMap<TileId, Handle<Page>>,
     broken: &mut HashMap<TileId, f32>,
     now: f32,
-    block: TileId,
+    tile: TileId,
     release: &Release,
     pages: &Assets<Page>,
     server: &AssetServer,
 ) -> bool {
-    let root = block.root();
+    let root = tile.root();
     let mut next = release.roots.get(&root).map(|file| (root, file));
     while let Some((id, file)) = next {
         let handle = have.entry(id).or_insert_with(|| server.load(object(file, "page")));
         match pages.get(&*handle) {
-            Some(page) => next = page.next(id, block),
+            Some(_) if tile.level < id.level + PAGE_LEVELS => return false,
+            Some(page) => next = page.next(id, tile),
             None if server.load_state(&*handle).is_failed() => {
                 match broken.get(&id) {
                     None => {
@@ -922,7 +1041,9 @@ fn the_vicinity_is_arriving_while_a_coarser_tile_stands_in_for_it() {
         Cut {
             frame: &frame,
             viewer: &viewer,
-            tiles: &tiles,
+            height: 0.0,
+            tile: &|id| tiles.get(&id).map_or(Listed::Nothing, Listed::Tile),
+            unlisted: &mut Vec::new(),
             now: 1.0,
             wanted: &mut Vec::new(),
             drawn: &mut Vec::new(),
@@ -941,6 +1062,139 @@ fn the_vicinity_is_arriving_while_a_coarser_tile_stands_in_for_it() {
         ..default()
     };
     assert!(!arriving(100.0, still, again), "one that failed may never come");
+}
+
+#[test]
+fn what_lies_past_the_horizon_stays_coarse() {
+    let viewer = Viewer {
+        sharpness: 771.0,
+        ..default()
+    };
+    let at = |height| gives_way_at(4, 400_000.0, height, &viewer);
+    assert!(at(2.0) < 400_000.0, "{}", at(2.0));
+    assert!(at(20_000.0) > 400_000.0, "{}", at(20_000.0));
+    // Along the ground a coast 20 km away is a line, from above it is a shape.
+    let coast = |height| gives_way_at(10, 20_000.0, height, &viewer);
+    assert!(coast(2.0) < 20_000.0 && coast(20_000.0) > 20_000.0);
+}
+
+#[test]
+fn from_high_up_a_wide_tile_gives_way_only_to_four() {
+    let place = DVec2::new(10.0, 20.0);
+    let (frame, id) = (Frame::at(place), TileId::containing(9, place));
+    let drawn = |missing: Option<Listed<'static>>, height: f32| {
+        let viewer = Viewer {
+            position: Vec3::Y * height,
+            sharpness: 771.0,
+            ..default()
+        };
+        let content = Content::Glb("a".into());
+        let gone = std::cell::Cell::new(missing);
+        let ready = || Node {
+            state: State::Ready {
+                root: Entity::PLACEHOLDER,
+                visual: Entity::PLACEHOLDER,
+                floor: 0.0,
+                top: 0.0,
+            },
+            ..default()
+        };
+        let mut nodes: HashMap<_, _> = id.children().into_iter().chain([id]).map(|id| (id, ready())).collect();
+        let (mut drawn, mut unlisted) = (Vec::new(), Vec::new());
+        Cut {
+            frame: &frame,
+            viewer: &viewer,
+            height,
+            tile: &|k| match (k == id.children()[3], k.level) {
+                (true, _) if matches!(gone.get(), Some(Listed::Coming)) => Listed::Coming,
+                (true, _) if gone.get().is_some() => Listed::Nothing,
+                (_, 9 | 10) => Listed::Tile(&content),
+                _ => Listed::Nothing,
+            },
+            unlisted: &mut unlisted,
+            now: 1.0,
+            wanted: &mut Vec::new(),
+            drawn: &mut drawn,
+            arriving: &mut false,
+        }
+        .visit(&mut nodes, id, true);
+        (drawn, unlisted)
+    };
+    assert_eq!(drawn(None, 20_000.0).0.len(), 4);
+    assert_eq!(drawn(None, 200_000.0).0, [id], "from so high it is fine enough");
+    assert_eq!(
+        drawn(Some(Listed::Nothing), 20_000.0).0,
+        [id],
+        "three would leave a gap"
+    );
+    assert_eq!(
+        drawn(Some(Listed::Coming), 20_000.0),
+        (vec![id], vec![id.children()[3]])
+    );
+}
+
+#[test]
+fn a_coarsest_tile_with_nothing_finer_stays_when_one_stands_on_it() {
+    let place = DVec2::new(10.0, 20.0);
+    let (frame, id) = (Frame::at(place), TileId::containing(COARSEST, place));
+    let viewer = Viewer {
+        position: frame.to_scene(place, 0.0),
+        sharpness: 771.0,
+        ..default()
+    };
+    let drawn = |tiles: HashMap<TileId, Content>| {
+        let mut drawn = Vec::new();
+        Cut {
+            frame: &frame,
+            viewer: &viewer,
+            height: 0.0,
+            tile: &|id| tiles.get(&id).map_or(Listed::Nothing, Listed::Tile),
+            unlisted: &mut Vec::new(),
+            now: 1.0,
+            wanted: &mut Vec::new(),
+            drawn: &mut drawn,
+            arriving: &mut false,
+        }
+        .visit(&mut HashMap::default(), id, true);
+        drawn
+    };
+    let tile = |id| (id, Content::Glb("a".into()));
+    let alone: HashMap<_, _> = [tile(id)].into_iter().collect();
+    let cell = TileId::containing(16, place);
+    assert!(covers(&alone, cell), "the haze leaves it clear");
+    assert_eq!(drawn(alone), [id]);
+    let other = TileId { x: cell.x ^ 1, ..cell };
+    let built: HashMap<_, _> = [id, cell.ancestor(15), cell].map(tile).into_iter().collect();
+    assert!(
+        covers(&built, cell) && !covers(&built, other),
+        "where there are cells, a gap between them is one"
+    );
+    let spot = TileId::containing(FINEST, place);
+    assert_eq!(underfoot(&[tile(id)].into_iter().collect(), spot), Some(id));
+    assert_eq!(underfoot(&built, TileId::containing(FINEST, other.corner())), None);
+
+    // Beside built cells, a cell and a quarter that are all there is of their places.
+    let quarter = cell.ancestor(15);
+    let quarter = TileId {
+        x: quarter.x ^ 1,
+        ..quarter
+    };
+    let finer = cell.children().map(tile);
+    let joined: HashMap<_, _> = built
+        .into_iter()
+        .chain([tile(other), tile(quarter)])
+        .chain(finer)
+        .collect();
+    for lone in [other, quarter] {
+        let down = FINEST - lone.level;
+        let spot = TileId {
+            level: FINEST,
+            x: lone.x << down,
+            y: lone.y << down,
+        };
+        assert!(covers(&joined, spot.ancestor(16)), "the haze leaves it clear");
+        assert_eq!(underfoot(&joined, spot), Some(lone));
+    }
 }
 
 #[test]

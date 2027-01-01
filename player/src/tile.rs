@@ -258,6 +258,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
             y,
         };
         glb.bend = id.bend();
+        let alone = extras["alone"] == true;
         let mut parts: HashMap<Surface, Part> = default();
         let mut gardens = HashMap::new();
         let mut decks = vec![];
@@ -318,6 +319,18 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
             part.lay(plan);
             parts.push((surface, part));
         }
+        // Bare land, all there is of its place, is as solid as it looks.
+        let bare = if alone {
+            let (mut points, mut triangles) = (vec![], vec![]);
+            for (_, part) in &parts {
+                let first = points.len() as u32;
+                points.extend(&part.positions);
+                triangles.extend(part.indices.as_chunks::<3>().0.iter().map(|t| t.map(|i| first + i)));
+            }
+            Some(solid(points, triangles)?)
+        } else {
+            None
+        };
         // Each lets go of its corners as it is packed, before the solids take their room.
         let all = parts.iter().flat_map(|(_, part)| &part.positions);
         let tile = Aabb::enclosing(all).unwrap_or_default();
@@ -333,7 +346,7 @@ impl<const STREETS: bool> Job for Unpack<STREETS> {
                 }
             })
             .collect();
-        let mut colliders = Vec::new();
+        let mut colliders = Vec::from_iter(bare);
         for node in glb.list("nodes").filter(|_| id.level == FINEST) {
             let geometry = &node["extensions"]["KHR_physics_rigid_bodies"]["collider"]["geometry"];
             if !geometry.is_null() {
@@ -532,8 +545,8 @@ fn cliffs(parts: &mut Vec<(Surface, Part)>, id: TileId) {
     let plan = Plan::of(id);
     let mut faces = Part::default();
     // Roots hold the soil of a wood and of scrub, however steep: the map says what grows there, and it is
-    // not rock. What the map calls rock is drawn as rock already.
-    let settled = ["area_wood", "area_scrub", "area_rock"];
+    // not rock. What the map calls rock is drawn as rock already. Bare land would break into millions of faces.
+    let settled = ["area_wood", "area_scrub", "area_rock", crate::street::BARE_LAND];
     for (_, part) in parts
         .iter_mut()
         .filter(|(s, _)| open(s) && !settled.contains(&s.name.as_str()))
@@ -952,12 +965,15 @@ impl<'a> Glb<'a> {
     }
 
     fn positions(&self, node: &Value, primitive: &Value) -> Result<Vec<Vec3>, Error> {
+        let flat = self.flat(node, primitive)?;
+        Ok(flat.into_iter().map(|p| self.bend.place(p)).collect())
+    }
+
+    /// As they are in the file, before they are laid on the Earth.
+    fn flat(&self, node: &Value, primitive: &Value) -> Result<Vec<Vec3>, Error> {
         let (t, s) = (vec3(&node["translation"])?, vec3(&node["scale"])?);
         let raw = self.read::<_, 3>(&primitive["attributes"]["POSITION"], 5123, |b| u16_of(b) as f32)?;
-        Ok(raw
-            .into_iter()
-            .map(|p| self.bend.place(t + s * Vec3::from(p)))
-            .collect())
+        Ok(raw.into_iter().map(|p| t + s * Vec3::from(p)).collect())
     }
 
     /// The triangles one can stand on: those that face up and are no steeper than a ramp or stairs.
@@ -986,7 +1002,8 @@ impl<'a> Glb<'a> {
                 unit(&pbr["metallicFactor"]),
             ],
         };
-        let positions = self.positions(node, primitive)?;
+        let flat = self.flat(node, primitive)?;
+        let positions: Vec<_> = flat.iter().map(|p| self.bend.place(*p)).collect();
         let indices = self.indices(&primitive["indices"])?;
         if let Some(finish) = fence::sheet(&surface.name) {
             if node["name"] != "barriers_fence_0" {
@@ -1055,7 +1072,7 @@ impl<'a> Glb<'a> {
                 }
                 remap[i] = part.positions.len() as u32 - first;
             }
-            let normal = (Vec3::from(n) / scale).normalize_or(Vec3::Y);
+            let normal = self.bend.turn(flat[i], (Vec3::from(n) / scale).normalize_or(Vec3::Y));
             let (uv, tangent) = if let Some(axis) = basis.get(&i)
                 && normal.y > 0.99
             {
@@ -1538,6 +1555,28 @@ mod tests {
                 assert!((found - stands).abs() < 0.06, "{found} at {x}, {z}");
             }
         }
+    }
+
+    #[test]
+    fn a_bare_mountain_is_solid_as_drawn_and_has_no_ledges() {
+        let file = include_bytes!("../../tests/fixtures/bare-mountain.glb");
+        let tile = Unpack::<true>::run(file).unwrap();
+        let triangles: usize = tile.ground.len();
+        assert!(triangles < 1000, "{triangles} triangles");
+        assert_eq!(tile.colliders.len(), 1);
+        let solid = Collider::from(tile.colliders[0].clone());
+        let [a, b, c] = tile.ground[tile.ground.len() / 2];
+        let above = (a + b + c) / 3.0 + Vec3::Y * 100.0;
+        let down = solid.cast_local_ray(above, Vec3::NEG_Y, 1000.0, true).unwrap();
+        assert!((down - 100.0).abs() < 0.01, "{down}");
+
+        // Ground of the city's own, as steep, has them.
+        let text = br#""bare_land""#;
+        let at = file.windows(text.len()).position(|w| w == text).unwrap();
+        let mut built = file.to_vec();
+        built[at..at + text.len()].copy_from_slice(br#""terrain"  "#);
+        let tile = Unpack::<true>::run(&built).unwrap();
+        assert!(tile.parts.iter().any(|part| part.surface.name == INFERRED_CLIFF));
     }
 
     #[test]

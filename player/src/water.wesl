@@ -118,9 +118,10 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let pixel = max(length(dx), length(dy));
     let fine_pixel = max(pixel / ANISOTROPY, min(length(dx), length(dy)));
 
-    // The scene is flat where the viewer is, and the Earth falls away from it.
+    // The scene is flat where the viewer is, and the Earth falls away from it. Farther off this is not exact
+    // enough to tell a pond from the sea, and nobody else can.
     let height = in.world_position.y + dot(here, here) / (2.0 * EARTH_M);
-    let open = 1.0 - smoothstep(0.3, 1.0, abs(height - water.level));
+    let open = max(1.0 - smoothstep(0.3, 1.0, abs(height - water.level)), smoothstep(10000.0, 20000.0, length(here)));
     let fetch = mix(FETCH_SMALL, FETCH_OPEN, open);
 
     let bearing = radians(WIND_DEG);

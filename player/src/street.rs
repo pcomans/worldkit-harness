@@ -126,7 +126,7 @@ fn made_of(name: &str) -> Option<(u32, [f32; 4], u32)> {
         INFERRED_CLIFF => (1, [0.125, 0.119, 0.107, 0.93], 11),
         "area_rock" => (3, [0.125, 0.119, 0.107, 0.93], 5),
         "area_grass" | "area_park" | "area_leisure" => (2, [0.055, 0.072, 0.024, 0.94], 3),
-        "area_landuse" | "area_basin" => (2, [0.072, 0.068, 0.034, 0.95], 3),
+        "area_landuse" | "area_basin" | BARE_LAND => (2, [0.072, 0.068, 0.034, 0.95], 3),
         "area_wood" => (4, [0.078, 0.057, 0.037, 0.95], 6),
         "area_scrub" => (3, [0.150, 0.122, 0.083, 0.95], 7),
         "area_wetland" => (3, [0.062, 0.055, 0.040, 0.60], 7),
@@ -152,6 +152,8 @@ pub const LINED: &str = "area_concrete";
 pub const INFERRED_CLIFF: &str = "inferred_cliff";
 
 /// Ground the map says nothing about, where what the player infers is to stand out.
+/// Land from heights that cover the Earth: nothing finer shows a cliff on it, so it has none.
+pub const BARE_LAND: &str = "bare_land";
 pub const MARKED_TERRAIN: &str = "marked_terrain";
 
 /// What a surface means to the things that stand on it.
@@ -160,7 +162,7 @@ pub fn cover(name: &str) -> Option<Cover> {
         "road_vehicle" => Cover::Road,
         "road_pedestrian" | "area_paved" | "area_yard" | INFERRED_WALK => Cover::Paved,
         "area_grass" | "area_park" | "area_leisure" => Cover::Lawn,
-        "area_landuse" | "area_basin" => Cover::Rough,
+        "area_landuse" | "area_basin" | BARE_LAND => Cover::Rough,
         "area_wood" => Cover::Wood,
         "area_scrub" => Cover::Scrub,
         "area_wetland" => Cover::Marsh,

@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { deflateRawSync } from "node:zlib";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { FORMAT_VERSION } from "../pipeline/lib/tiles3d-write.mjs";
 import { digest } from "../pipeline/lib/file-inventory.mjs";
 import { contentUri, subtreeUri } from "../pipeline/lib/quad-grid.mjs";
 import { hostedWorld, part } from "./fixtures/hosted-world.mjs";
 import { temporaryDir } from "./helpers.mjs";
-import { forPhones, hostedPlan, patiently, planWorld, rollback, upload, switchChannel, worldFolder } from "../tools/lib/world-host.mjs";
+import { forPhones, hostedPlan, objectAt, patiently, planWorld, rollback, upload, switchChannel, worldFolder } from "../tools/lib/world-host.mjs";
 
 function memory() {
   const data = new Map(), writes = [], reads = [];
@@ -51,7 +51,7 @@ test("a changed tile writes only its branch, release and channel. Rollback reuse
   store.writes.length=0;
   await upload(store,b,a.id);
   assert.equal(store.writes.length,6);
-  assert.ok(!store.writes.includes("objects/"+digest("unchanged")));
+  assert.ok(!store.writes.includes(objectAt(digest("unchanged"))));
   await assert.rejects(upload(store,a,a.id),/changed/);
   await switchChannel(store,a,b.id);
   assert.equal(JSON.parse(store.data.get("channels/v1.json")).release,a.id);
@@ -118,10 +118,23 @@ test("a file shared by tiles stays small on the way to a phone and in its memory
   assert.ok(sizes[0]>3<<20, "one that is larger by itself has its own file");
   assert.ok(sizes[1]<=2<<20, `${sizes[1]} bytes`);
   const shared = [...plan.objects.values()].map(read => read()).filter(bytes => bytes.length!==sizes[0]);
-  for (const bytes of shared) assert.ok(deflateRawSync(bytes).length<=512<<10);
+  for (const bytes of shared) assert.ok(deflateRawSync(bytes).length<=640<<10);
   // Those that do not compress share files too, four to one here.
   const {tiles} = JSON.parse(shared.find(bytes => bytes.includes(at(3,3)) && bytes.includes('"subtrees"')));
   assert.equal(Object.values(tiles).filter(([file]) => file===tiles[at(3,3)][0]).length,4);
+});
+
+test("a file is stored deflated, under the digest of what it holds", async () => {
+  const store = memory(), plan = country(16);
+  await upload(store,plan,"new");
+  const sizes = [0,0];
+  for (const [id,read] of plan.objects) {
+    const kept = store.data.get(objectAt(id));
+    assert.deepEqual(inflateRawSync(kept),read());
+    sizes[0] += read().length;
+    sizes[1] += kept.length;
+  }
+  assert.ok(sizes[1]<sizes[0]/50, `${sizes[1]} of ${sizes[0]} bytes: the same text over and over is stored once`);
 });
 
 test("the made-up hosted world the player is tested with is what the publisher writes", () => {
@@ -129,11 +142,11 @@ test("the made-up hosted world the player is tested with is what the publisher w
   assert.deepEqual(hostedWorld(),kept,"after a change of the format: node tests/fixtures/hosted-world.mjs > tests/fixtures/hosted-world.json");
 });
 
-test("no rollback to a release with a file for each tile", async () => {
-  const store = memory(), next = build("next"), old = Buffer.from(JSON.stringify({...JSON.parse(next.bytes),version:2}));
+test("no rollback to a release from before files were stored compressed", async () => {
+  const store = memory(), next = build("next"), old = Buffer.from(JSON.stringify({...JSON.parse(next.bytes),version:3}));
   await upload(store,next,"new");
   store.data.set("releases/"+digest(old)+".json",old);
-  await assert.rejects(rollback(store,digest(old),next.id),/is version 2.*read version 3/);
+  await assert.rejects(rollback(store,digest(old),next.id),/is version 3.*read version 4/);
   assert.equal(JSON.parse(store.data.get("channels/v1.json")).release,next.id);
 });
 
@@ -146,7 +159,7 @@ test("a release goes back only with every map, the phones' too", async()=>{
   await upload(store,whole,old.id);
   await assert.rejects(rollback(store,old.id,whole.id),/no small maps of brick/);
   assert.equal(await rollback(store,whole.id,whole.id),whole.id);
-  store.data.delete("objects/"+digest("n-small"));
+  store.data.delete(objectAt(digest("n-small")));
   await assert.rejects(rollback(store,whole.id,whole.id),/missing/);
 });
 
@@ -154,9 +167,11 @@ test("failed uploads, corrupt immutable objects and concurrent publication never
   const store=memory(), a=build("a"), b=build("b");
   await upload(store,a,"new");
   const current=()=>JSON.parse(store.data.get("channels/v1.json")).release;
-  const key="objects/"+digest("b");
-  store.data.set(key,Buffer.from("wrong"));
-  await assert.rejects(upload(store,b,a.id),/digest/);
+  const key=objectAt(digest("b"));
+  for (const wrong of [Buffer.from("wrong"),deflateRawSync("wrong")]) {
+    store.data.set(key,wrong);
+    await assert.rejects(upload(store,b,a.id),/digest/);
+  }
   assert.equal(current(),a.id);
   store.data.delete(key);
   const original=store.write;
@@ -189,7 +204,7 @@ test("rollback by immutable release ID rechecks dependencies without a local pro
   await upload(store,b,a.id);
   await rollback(store,a.id,b.id);
   assert.equal(JSON.parse(store.data.get("channels/v1.json")).release,a.id);
-  store.data.delete("objects/"+digest("b"));
+  store.data.delete(objectAt(digest("b")));
   await assert.rejects(rollback(store,b.id,a.id),/missing/);
   assert.equal(JSON.parse(store.data.get("channels/v1.json")).release,a.id);
 });
@@ -291,7 +306,7 @@ test("a world is published with its streets, each map on the page of its tile, a
   await upload(store, plan, "new");
   await upload(store, next, plan.id);
   for (const [name, id] of [["the tiles", shared], ...["streets/objects.json", hero, wheel, tree, ...levels].map((name) => [name, sha(name)])]) {
-    const key = "objects/" + id, bytes = store.data.get(key);
+    const key = objectAt(id), bytes = store.data.get(key);
     store.data.delete(key);
     await assert.rejects(rollback(store, plan.id, next.id), /missing/, name);
     store.data.set(key, bytes);

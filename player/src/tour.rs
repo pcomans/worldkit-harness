@@ -20,8 +20,9 @@ use bevy_rapier3d::prelude::{
 use crate::{
     car::{Car, Lean},
     geo::Frame,
-    options::{Options, Place},
+    options::{Listed, Options, Place},
     stream::Streaming,
+    travel::Travel,
     walker::{GoTo, Look, Walker},
 };
 
@@ -118,7 +119,7 @@ pub fn play(
     walker: Single<(&Walker, &Transform, Option<&KinematicCharacterControllerOutput>)>,
     mut run: Local<Progress>,
     mut exit: MessageWriter<AppExit>,
-    (mut demo, mut go): (ResMut<Demo>, ResMut<GoTo>),
+    (mut demo, mut go, travel): (ResMut<Demo>, ResMut<GoTo>, Res<Travel>),
 ) {
     let stages = match (&options.tour, demo.0) {
         (Some(_), _) => STAGES,
@@ -154,7 +155,7 @@ pub fn play(
         return;
     };
     let Some(since) = run.since else {
-        if walker.held.is_none() && streaming.settled() {
+        if go.0.is_none() && !travel.on() && walker.held.is_none() && streaming.settled() {
             info!("tour: on the ground after {now:.1} s");
             begin(&mut run, now, at.translation.y, frame.to_earth(at.translation).0);
         } else if now > 90.0 && options.tour.is_some() {
@@ -233,8 +234,18 @@ pub fn play(
     begin(&mut run, now, at.translation.y, frame.to_earth(at.translation).0);
 }
 
-fn place_of(round: usize, places: &[(String, Place)]) -> Option<Place> {
-    places.get(round % places.len().max(1)).map(|(_, place)| *place)
+/// The demo stays among the places listed with the first.
+fn place_of(round: usize, places: &[Listed]) -> Option<Place> {
+    let with_first = places.iter().take_while(|listed| listed.group == places[0].group);
+    places.get(round % with_first.count().max(1)).map(|listed| listed.place)
+}
+
+#[test]
+fn the_demo_stays_among_the_places_under_the_first_heading() {
+    let places = crate::options::named("[Town]\nMill: 10,20\nPier: 11,21\n[Far]\nPeak: 30,40").unwrap();
+    let round = |n| place_of(n, &places);
+    assert_eq!((round(1), round(2)), (Some(places[1].place), Some(places[0].place)));
+    assert_eq!(place_of(0, &[]), None);
 }
 
 fn begin(run: &mut Progress, now: f32, height: f32, from: DVec2) {

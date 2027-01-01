@@ -39,6 +39,7 @@ mod tile;
 mod toast;
 mod touch;
 mod tour;
+mod travel;
 mod upload;
 mod verge;
 mod walker;
@@ -213,7 +214,7 @@ fn main() -> AppExit {
             return AppExit::from_code(2);
         }
     } else {
-        app.add_plugins((walker::plugin, car::plugin, menu::plugin, debug::plugin, touch::plugin))
+        app.add_plugins((walker::plugin, travel::plugin, car::plugin, menu::plugin, debug::plugin, touch::plugin))
             .add_plugins((toast::plugin, opening::plugin, arriving::plugin))
             .add_systems(Startup, notice)
             .init_resource::<tour::Demo>()

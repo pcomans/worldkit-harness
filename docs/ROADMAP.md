@@ -42,6 +42,16 @@ In order, each reached by making the harness better (AGENTS.md, The goal):
     covered water and the ground where a building is gone since the survey.
     Garage openings, the narrow stretch of a terrace and landmarks with a
     road through them join it if they are merged in time.
+  - **A land cover map for the ground between detailed places.**
+    [Bare land](BARE_LAND.md) knows only land, sea and height, so the whole
+    Earth looks green: deserts, ice and high mountains too. An open worldwide
+    map of forest, desert, ice and farmland would give each its own ground.
+    Green and blue is good enough until then (the owner, 2026-12-31).
+- **One set of names for the levels of detail.** The
+  [grid's levels](TILES3D_FORMAT.md#the-grid) count from 0, the whole Earth,
+  to 18, the finest, as Cesium's do. T0 to T4 name levels 18 to 14 a second
+  time and the other way round, so the whole Earth would be T18. Replace the
+  T names by the level numbers everywhere, in code, tests and docs.
 - **Unknown ground where the map has no area**: most of every city block,
   pier decks, about half of one island place (`scale-plan/issues/seen.tsv`).
 - **Bridges and interchanges as a player expects them.** The kinds of

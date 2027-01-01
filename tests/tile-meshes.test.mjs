@@ -103,7 +103,7 @@ test("no skirt from an edge inside the tile, one corner on a side, or the build'
 
 test("skirt depth must be positive; level a tile level; rect whole millimetres", () => {
   assert.throws(() => tileStage(square(), { ...opts(), skirt_m: 0 }), /skirt/);
-  assert.throws(() => tileStage(square(), { ...opts(), level: 5 }), /level/);
+  assert.throws(() => tileStage(square(), { ...opts(), level: 19 }), /level/);
   assert.throws(() => tileStage(square(), { ...opts(), rect: [0, 0, 10.5, 8] }), /rect/);
 });
 

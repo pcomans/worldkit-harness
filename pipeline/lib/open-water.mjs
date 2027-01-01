@@ -37,10 +37,14 @@ export function openWater(mesh, stage, water, rect) {
 }
 
 // A level-14 subtree contains the whole footprint of each playable tile.
-// x,y here are page-local coordinates, including in the east root.
+// x,y here are page-local coordinates, including in the east root. A tile with nothing finer is whole as it is.
+function whole(page, d, x, y) {
+  const finer = [0, 1, 2, 3].map((k) => [2 * x + (k & 1), 2 * y + (k >> 1)]).filter(([i, j]) => d < 2 && page.available(d + 1, i, j));
+  return page.available(d, x, y) && (!finer.length || (finer.length === 4 && finer.every(([i, j]) => whole(page, d + 1, i, j))));
+}
 export function waterRecipe(page, d, x, y, world) {
-  const height = world.water_level_m, skirt = world.level_skirt_m[4 - d];
-  if (!Number.isFinite(height) || !(skirt > 0) || !fullFootprint(14 + d, x, y, (i, j) => page.available(2, i, j)))
+  const height = world.water_level_m, skirt = world.level_skirt_m[4 - d], over = Math.max(0, d - 2);
+  if (!Number.isFinite(height) || !(skirt > 0) || !whole(page, d - over, x >> over, y >> over))
     throw Error("Invalid open water at subtree depth " + [d, x, y]);
   return { height: Math.round(height * 10000) / 10000, skirt };
 }

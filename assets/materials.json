@@ -6,6 +6,7 @@
     "terrain": {"colour":[1,0,1],"roughness":0.92,"metallic":0},
     "area_grass": {"colour":[0.42,0.58,0.3],"roughness":0.92,"metallic":0},
     "area_landuse": {"colour":[0.62,0.6,0.47],"roughness":0.92,"metallic":0},
+    "bare_land": {"colour":[0.62,0.6,0.47],"roughness":0.92,"metallic":0},
     "area_leisure": {"colour":[0.45,0.62,0.38],"roughness":0.92,"metallic":0},
     "area_park": {"colour":[0.38,0.55,0.3],"roughness":0.92,"metallic":0},
     "area_paved": {"colour":[0.55,0.55,0.53],"roughness":0.92,"metallic":0},

@@ -5,6 +5,7 @@
 // draws there; those cells are left out here, each cell coming from its own
 // block. Nothing is moved to make blocks fit: blocks that do not are refused.
 
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -153,6 +154,14 @@ export function joinedRecord(out, { assets: { commit, downloads, files }, ...rec
 
 /** What names a joined world: all of its record but the name itself. */
 export const joinedKey = ({ key, ...content }) => digest(JSON.stringify(content));
+
+/** The commit a checkout is at, for that record. */
+export function commitOf(repo) {
+  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
+  const edited = git("status", "--porcelain");
+  if (edited) throw new Error(`Commit first, the world's record names the commit. ${repo} has edits:\n${edited}`);
+  return git("rev-parse", "HEAD");
+}
 
 /**
  * builds: Map block ("14/<x>/<y>") -> the folder build-slice.mjs wrote.

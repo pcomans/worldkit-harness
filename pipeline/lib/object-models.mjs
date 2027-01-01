@@ -271,10 +271,16 @@ export function variantSolid(kind, variant, solids) {
 export const OBJECT_LIBRARY_VERSION = 3;
 export const OBJECT_LIBRARY_FILE = "library.json";
 
+/** The library of a world without objects. */
+export const NO_OBJECTS = {
+  format: "world-harness/object-library", version: OBJECT_LIBRARY_VERSION,
+  frame: "metres; +X right, +Y up, the front toward -Z; the anchor (the mapped node) at the origin on the ground. An object at heading h (degrees clockwise from north) is turned -h about +Y.",
+  kinds: [],
+};
+
 export function objectLibrary(treeModels, structures = [], solids = readSolids()) {
   return {
-    format: "world-harness/object-library", version: OBJECT_LIBRARY_VERSION,
-    frame: "metres; +X right, +Y up, the front toward -Z; the anchor (the mapped node) at the origin on the ground. An object at heading h (degrees clockwise from north) is turned -h about +Y.",
+    ...NO_OBJECTS,
     kinds: OBJECT_KINDS.map((k, index) => [k, index]).filter(([k]) => k.model).map(([k, index]) => ({
       kind: k.kind, index, radius_m: k.radius_m, levels: k.levels, draw_m: k.draw_m, shadow: k.shadow,
       variants: k.variants.map((v, vi) => {

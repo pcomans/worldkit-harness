@@ -7,20 +7,24 @@
 
 use bevy::{
     asset::RenderAssetUsages,
-    pbr::{AtmosphereEdge, AtmosphereSettings},
+    pbr::{AtmosphereEdge, AtmosphereMode, AtmosphereSettings},
     prelude::*,
     render::render_resource::{Extent3d, TextureDimension, TextureFormat},
 };
 
 use crate::{
     geo::{COARSEST, Frame, TileId},
-    stream::StreamSet,
+    stream::{StreamSet, Streaming},
 };
 
 /// What exists is asked at this level (about 240 x 300 m): finer gaps are holes, not the edge.
 const LEVEL: u8 = 16;
 /// The haze closes over this distance.
 const WIDTH: f32 = 220.0;
+/// From this height, metres, the air is worked out for each pixel.
+const HIGH: f32 = 2_500.0;
+/// So far off land is seen from below that, metres, where the world has no end.
+const FAR: f32 = 100_000.0;
 /// Cells along a block.
 const CELLS: u32 = 1 << (LEVEL - COARSEST);
 
@@ -132,12 +136,34 @@ fn show(
     mut haze: ResMut<Haze>,
     frame: Res<Frame>,
     mut images: ResMut<Assets<Image>>,
-    mut cameras: Query<&mut AtmosphereSettings>,
+    mut cameras: Query<(&mut AtmosphereSettings, &Transform)>,
+    streaming: Res<Streaming>,
 ) {
+    for (mut sky, at) in &mut cameras {
+        // The tables reach as far as the view from the ground does, and no farther up than the air.
+        let high = at.translation.y > HIGH;
+        let method = if high {
+            AtmosphereMode::Raymarched
+        } else {
+            AtmosphereMode::LookupTexture
+        };
+        if sky.rendering_method as u32 != method as u32 {
+            sky.rendering_method = method;
+        }
+        if streaming.whole && sky.edge.is_some() {
+            sky.edge = None;
+        }
+        if streaming.whole && sky.aerial_view_lut_max_distance != FAR {
+            sky.aerial_view_lut_max_distance = FAR;
+        }
+    }
+    if streaming.whole {
+        return;
+    }
     let Some((origin, texel)) = haze.place(&frame) else {
         return;
     };
-    for mut sky in &mut cameras {
+    for (mut sky, _) in &mut cameras {
         let mask = match &sky.edge {
             Some(edge) if !haze.changed => edge.mask.clone(),
             _ => {

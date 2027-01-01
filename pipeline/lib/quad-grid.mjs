@@ -221,7 +221,7 @@ export function createPlanLattice(projection) {
     return ys.get(k);
   };
   const tileLevel = (L) => {
-    if (!T_LEVELS.includes(L)) throw new Error(`plan lattice: grid level ${L} is not a tile level (T4 = 14 to T0 = 18)`);
+    checkLevel(L);
     return 2 ** (MAX_LEVEL - L);
   };
   return {

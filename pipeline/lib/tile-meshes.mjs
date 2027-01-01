@@ -83,7 +83,7 @@ const tenthMm = (m) => Math.round(m * HEIGHT_UNITS) / HEIGHT_UNITS;
  */
 export function tileStage(mesh, { level, rect, skirt_m, name }) {
   const where = name ?? "(unnamed)";
-  if (!Number.isInteger(level) || level < 0 || level > 4) fail(where, `level ${level}: a tile level, 0 to 4`);
+  if (!Number.isInteger(level) || level < 0 || level > 18) fail(where, `level ${level}: a tile level, 0 to 18`);
   if (!Array.isArray(rect) || rect.length !== 4 || !rect.every(Number.isInteger) || !(rect[0] < rect[2] && rect[1] < rect[3])) fail(where, `rect ${JSON.stringify(rect)}: [west, south, east, north] in whole plan millimetres`);
   if (!(typeof skirt_m === "number" && skirt_m > 0)) fail(where, `skirt depth ${skirt_m}: skirts hang under every tile edge at every level, so it is a depth above 0 m`);
   const palette = mesh.palette.map(({ key, material }) => {

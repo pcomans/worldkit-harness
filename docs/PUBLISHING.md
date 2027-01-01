@@ -143,6 +143,10 @@ before retrying. A failed upload can leave unreachable objects. Rerunning
 the command reuses verified objects. Never delete content used by open
 sessions or rollback targets.
 
+Nothing removes files that no release needs any more. After a change of the
+release version, publish into a new folder of the store, so the old one can go
+as a whole once no player reads it.
+
 Public channel changes can take [up to 60 seconds to propagate](https://vercel.com/docs/vercel-blob).
 A fresh session may briefly open the complete previous release. The
 publisher checks the channel after writing. If confirmation times out,
@@ -221,14 +225,20 @@ Keep the existing session open to confirm it remains on its original ID.
 | --- | --- |
 | `channels/v1.json` | Mutable reference with channel schema version and release ID |
 | `releases/<sha256>.json` | Immutable manifest with source revisions, the world tree's roots, tileset, library and asset index digests |
-| `objects/<sha256>` | Immutable JSON, index page, file of tiles, model or compressed texture |
+| `objects/<sha256>.deflate` | Immutable JSON, index page, file of tiles, model or compressed texture, stored deflated |
+
+**Objects are stored compressed**, as raw deflate, and the name is the digest of
+what the file holds, not of the compressed bytes: two machines can compress the
+same file differently, and it must not be uploaded again for that. Bare tiles and
+index pages are mostly the same text over and over. Compressed, a page is a
+hundredth of its size. The player checks the digest after it has unpacked a file.
 
 **Small tiles share a file.** An upload costs the same whatever its size, and
 the coarsest tiles of all land on Earth are many millions of a few kilobytes
 each. So [the publisher](../tools/lib/tile-bundles.mjs) puts the tiles of one
 level that lie in one square of the [grid](WORLD.md), each with the pictures of
 its street map, one after the other into one file. The square is the largest, of
-16 by 16 tiles at most, whose file holds at most 2 MB and takes about 512 KB at
+16 by 16 tiles at most, whose file holds at most 2 MB and takes about 640 KB at
 most on the way to a player, as the quickest deflate estimates it. A tile that is
 larger by itself has a file of its own. Nothing outside a square decides about it,
 so where nothing changed the files are the same and are not uploaded again. A new

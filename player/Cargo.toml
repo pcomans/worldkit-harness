@@ -32,13 +32,14 @@ icu_normalizer = { version = "2.4", default-features = false, features = ["compi
 unicode-segmentation = "1.14"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+flate2 = "1.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["http2", "rustls", "brotli", "gzip"] }
 sha2 = "0.11.3"
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["webgpu"] }
-web-sys = { version = "0.3", features = ["Crypto", "Document", "DomRect", "Element", "Location", "MediaQueryList", "Navigator", "SubtleCrypto", "UrlSearchParams", "Window"] }
+web-sys = { version = "0.3", features = ["Blob", "Crypto", "Document", "DomRect", "Element", "Location", "MediaQueryList", "Navigator", "ReadableStream", "ReadableWritablePair", "Response", "SubtleCrypto", "UrlSearchParams", "Window"] }
 js-sys = "0.3"
 postcard = { version = "1.2", default-features = false, features = ["use-std"] }
 wasm-bindgen = "0.2"

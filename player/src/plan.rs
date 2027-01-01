@@ -1,7 +1,7 @@
 //! The plan that patterns on the ground are laid out on: its textures, and the noise that says where it
 //! is worn, stained and overgrown.
 //!
-//! A place on it is metres from the corner of its region, a level-10 tile: measured from further off, an
+//! A place on it is metres from the corner of its region, a level-10 tile or a wider one itself: measured from further off, an
 //! f32 loses the detail of a texture. Every pattern fits a whole number of times into a region, and the
 //! cells of a noise are counted on from region to region, so none is cut off where the next begins.
 //!
@@ -68,7 +68,7 @@ impl Plan {
 
     /// The tile that a place on the plan is measured from.
     pub fn region(id: TileId) -> TileId {
-        id.ancestor(REGION)
+        id.ancestor(id.level.min(REGION))
     }
 
     /// A place on the plan, from metres east and south of the tile's corner.
@@ -136,6 +136,17 @@ mod tests {
     use super::*;
     use crate::geo::{COARSEST, FINEST};
 
+    #[test]
+    fn a_tile_wider_than_a_region_is_one_itself() {
+        for level in 0..REGION {
+            let id = TileId::containing(level, DVec2::new(40.0, 30.0));
+            let plan = Plan::of(id);
+            assert_eq!((Plan::region(id), plan.corner), (id, Vec2::ZERO));
+            let lies = plan.at(id.size_m().as_vec2()) / plan.size;
+            assert!(lies.abs_diff_eq(Vec2::ONE, 1e-3), "{level}: {lies}");
+        }
+    }
+
     /// Tiles of a level on both sides of a region's east side and of its south side, with a place on that side in each.
     fn across(level: u8, lonlat: DVec2, part: f32) -> [[(Plan, Vec2); 2]; 2] {
         let region = TileId::containing(REGION, lonlat);
@@ -161,7 +172,10 @@ mod tests {
     #[test]
     fn patterns_carry_on_from_region_to_region() {
         let widened = [(25.0, 65.0), (20.0, 77.0), (-40.0, -84.0)];
-        for lonlat in [(12.3, 40.2), (-122.4, 37.8), (-70.1, -20.3), (30.2, 58.1), (100.0, 0.1)].into_iter().chain(widened) {
+        for lonlat in [(12.3, 40.2), (-122.4, 37.8), (-70.1, -20.3), (30.2, 58.1), (100.0, 0.1)]
+            .into_iter()
+            .chain(widened)
+        {
             for level in [COARSEST, FINEST] {
                 for part in [0.0, 0.21, 0.5, 0.83] {
                     for [(a, p), (b, q)] in across(level, lonlat.into(), part) {

@@ -14,7 +14,7 @@ import { requireVertical } from "./datum.mjs";
 import { placeSources, terrainAreas } from "./place.mjs";
 import { invariant } from "./util.mjs";
 
-const TAG = Object.freeze({
+export const TAG = Object.freeze({
   width: 256,
   height: 257,
   bitsPerSample: 258,
@@ -49,7 +49,7 @@ const RASTER_PIXEL_IS_POINT = 2;
 // Lowest and highest points of Earth's surface, rounded outward (metres).
 const PLAUSIBLE_ELEVATION_M = [-11_000, 9_000];
 
-function readField(view, little, entry) {
+export function readField(view, little, entry) {
   const type = view.getUint16(entry + 2, little);
   const count = view.getUint32(entry + 4, little);
   const size = TYPE_BYTES[type];

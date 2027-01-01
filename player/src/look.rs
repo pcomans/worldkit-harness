@@ -83,7 +83,8 @@ pub fn spawn_camera(commands: &mut Commands, own: impl Bundle) {
         Projection::Perspective(PerspectiveProjection {
             fov: 70f32.to_radians(),
             near: 0.1,
-            far: REACH * 2.0,
+            // Past the far side of the Earth: it only says what is left out.
+            far: 1e8,
             ..default()
         }),
         AtmosphereSettings {

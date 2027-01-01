@@ -1,4 +1,3 @@
-import { fullFootprint } from "./open-water.mjs";
 // The build's tile writer: the one tile format
 // (docs/TILES3D_FORMAT.md). tileGlb writes one tile's GLB from its stage
 // tile (the drawn triangles by node kind, in the place frame, and its water
@@ -14,7 +13,7 @@ import { fullFootprint } from "./open-water.mjs";
 import { checkFacade } from "./runtime-buildings.mjs";
 import { FACADE } from "./structure-models.mjs";
 import { checkLights } from "./architectural-lights.mjs";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 
@@ -23,7 +22,7 @@ import { MeshoptEncoder } from "meshoptimizer";
 import { GltfWriter } from "./glb-writer.mjs";
 import { MASK_SIZE, WATER_MASK_CLASS, WATER_MASK_SAMPLER, WATER_MASK_TEXTURE, checkMaskValues, isFenceSheet, isGlass, isVertexColoured, parseGlb, readSubtree, readTile } from "./glb-read.mjs";
 import { WGS84 } from "./projection.mjs";
-import { BAND_ROWS, T_LEVELS, childTiles, contentUri, gridTile, inBand, isRoot, parentTile, parseTileId, rootOf, span, tileBounds, tileId, tileSizeM, tilesBeside, uriIn } from "./quad-grid.mjs";
+import { BAND_ROWS, T_LEVELS, childTiles, contentUri, gridTile, inBand, isRoot, parentTile, parseTileId, rootOf, span, tileBounds, tileId, tileSizeM, tilesBeside, tilesUnder, uriIn } from "./quad-grid.mjs";
 
 await MeshoptEncoder.ready;
 
@@ -278,13 +277,12 @@ export function keepOffMm(rectMm, linesMm) {
  * millimetres), projection (the place's, projection.mjs), materials
  * (assets/materials.json's `materials`). Returns the GLB's bytes.
  */
-export function tileGlb(stageTile, { L, x, y, rectMm, projection, materials }) {
+export function tileGlb(stageTile, { L, x, y, rectMm, projection, materials, alone = false }) {
   const id = tileId(L, x, y);
   const where = `tile ${id}`;
-  const T = T_LEVELS.indexOf(L);
-  if (T < 0) throw new Error(`${where}: grid level ${L} is no tile level (T0 to T4 are grid levels ${T_LEVELS.join(", ")})`);
+  const T = T_LEVELS[0] - L;
   if (stageTile.level !== T) throw new Error(`${where}: the stage tile is level ${stageTile.level}, tile ${id} is T${T}`);
-  if (!inBand(L, y)) throw new Error(`${where}: outside the built band (whole cell rows ${BAND_ROWS[0]} to ${BAND_ROWS[1] - 1}, about 84° S to 84° N): the world is not built there`);
+  if (L >= 14 && !inBand(L, y)) throw new Error(`${where}: outside the built band (whole cell rows ${BAND_ROWS[0]} to ${BAND_ROWS[1] - 1}, about 84° S to 84° N): the world is not built there`);
   // The rectangle must be the tile's under the place's projection (each line rounded to the millimetre).
   const lines = tileLinesMm(L, x, y, projection);
   if (!Array.isArray(rectMm) || rectMm.length !== 4 || rectMm.some((v, k) => !(Math.abs(v - lines[k]) <= 0.5 + 1e-6))) throw new Error(`${where}: the rectangle ${JSON.stringify(rectMm)} (plan mm) is not tile ${id}'s (${lines.map((v) => v.toFixed(1)).join(", ")}) under the place's projection`);
@@ -315,7 +313,7 @@ export function tileGlb(stageTile, { L, x, y, rectMm, projection, materials }) {
   const w = new GltfWriter({ meshopt: true });
   const J = w.json;
   J.asset.generator = "worldkit pipeline";
-  J.asset.extras = { tile: id };
+  J.asset.extras = { tile: id, ...(alone && { alone }) };
   if (stageTile.lights !== undefined) {
     if (T !== 0) throw Error(where + ": lights require T0");
     checkLights(stageTile.lights, where + ": lights");
@@ -671,7 +669,7 @@ function subtreeBytes(avail, content, root, L0, sx, sy) {
   const childBits = new Uint8Array(Math.ceil(4 ** SUBTREE_LEVELS / 8));
   let [nt, nc, nk] = [0, 0, 0];
   for (let d = 0; d < SUBTREE_LEVELS; d += 1) {
-    const L = L0 + d;
+    const L = L0 + d, above = nt;
     const off = (4 ** d - 1) / 3;
     for (let i = 0; i < 2 ** d; i += 1) {
       for (let j = 0; j < 2 ** d; j += 1) {
@@ -681,6 +679,7 @@ function subtreeBytes(avail, content, root, L0, sx, sy) {
         if (content.has(key)) (contentBits[bit >> 3] |= 1 << (bit & 7)), (nc += 1);
       }
     }
+    if (nt === above) break; // no tile stands without its parent
   }
   const children = [];
   const Lc = L0 + SUBTREE_LEVELS;
@@ -725,7 +724,7 @@ function subtreeBytes(avail, content, root, L0, sx, sy) {
 }
 
 /**
- * The world tree round the tiles: writes, into an empty or new folder <out>, tileset.json, every tile's
+ * The world tree round the tiles (`alone: true`: a T4, T3 or T2 tile of a place with nothing finer, whole; `from`: a file to copy, in place of `glb`): writes, into an empty or new folder <out>, tileset.json, every tile's
  * GLB at its root's template and the subtree files (L0 for both hemispheres, L7,
  * L14; a widened band's roots, those there are tiles in, begin at L7). tiles: [{ L, x, y, glb (bytes) or openWater: true }] at tile levels T0..T4; metadata:
  * { water_level_m (left out: no water), level_vertical_tolerance_m [5], level_skirt_m [5],
@@ -733,7 +732,7 @@ function subtreeBytes(avail, content, root, L0, sx, sy) {
  * (at least one; the first is the default) }. block: this is the build of one
  * block, no world yet: it may have no start. Refused: a tile at no tile
  * level or given twice, a tile below T4 without its parent tile, a cell (T2)
- * without all four of its T1 and sixteen T0 tiles, a T0 or T1 tile without
+ * without all four of its T1 and sixteen T0 tiles unless it stands alone, a T0 or T1 tile without
  * its cell, a tile with a water mask in a world without water_level_m,
  * missing or malformed metadata.
  */
@@ -747,31 +746,42 @@ export function writeWorld({ out, tiles, metadata, block = false }) {
   if (!num(m.draw_hysteresis_m)) throw new Error("world: draw_hysteresis_m is required, a number");
   if (!Array.isArray(m.starts) || (m.starts.length === 0 && !block)) throw new Error("world: at least one start is required (the first is the default)");
   for (const s of m.starts) if (typeof s.name !== "string" || !s.name || ![s.lat, s.lon, s.height_m, s.heading_deg].every(num)) throw new Error(`world: start ${JSON.stringify(s)} needs a name, lat, lon, height_m and heading_deg`);
-  const built = new Set();
+  const built = new Set(), alone = new Set();
   for (const t of tiles) {
-    if (!T_LEVELS.includes(t.L)) throw new Error(`world: tile ${tileId(t.L, t.x, t.y)} is at no tile level (grid levels ${T_LEVELS.join(", ")})`);
+    if (!(t.L >= 0 && t.L <= T_LEVELS[0])) throw new Error(`world: tile ${tileId(t.L, t.x, t.y)} is at no level (0 to ${T_LEVELS[0]})`);
     const id = tileId(t.L, t.x, t.y);
     if (built.has(id)) throw new Error(`world: tile ${id} given twice`);
     built.add(id);
+    if (t.alone) alone.add(id);
   }
+  const given = (c) => built.has(tileId(c.L, c.x, c.y));
+  // Whether the tiles given leave no part of a tile unbuilt.
+  const whole = (t) => given(t) && (t.L >= 16 || alone.has(tileId(t.L, t.x, t.y)) || childTiles(t.L, t.x, t.y).every(whole));
   for (const t of tiles) {
     const id = tileId(t.L, t.x, t.y);
     if (t.openWater) {
       if (!water) throw Error("world: open water " + id + " requires water_level_m");
       if (t.glb || !(m.level_skirt_m[18 - t.L] > 0)) throw Error("world: invalid open water " + id);
-      if (!fullFootprint(t.L, t.x, t.y, (x, y) => built.has(tileId(16, x, y))))
+      if (!whole(t.L > 16 ? { L: 16, x: t.x >> (t.L - 16), y: t.y >> (t.L - 16) } : t))
         throw Error("world: incomplete open water footprint " + id);
     }
     if (t.L > 14) {
       const p = parentTile(t.L, t.x, t.y);
       if (!built.has(tileId(p.L, p.x, p.y))) throw new Error(`world: tile ${id} has no parent tile ${tileId(p.L, p.x, p.y)}`);
     }
-    if (t.L === 16) {
+    if (t.L === 16 && !t.alone) {
       const missing = childTiles(16, t.x, t.y).flatMap((c) => [c, ...childTiles(c.L, c.x, c.y)]).filter((c) => !built.has(tileId(c.L, c.x, c.y)));
       if (missing.length) throw new Error(`world: cell ${id} is not whole: ${missing.length} of its T1 and T0 tiles are missing (${missing.slice(0, 3).map((c) => tileId(c.L, c.x, c.y)).join(", ")}…)`);
     }
   }
-  if (!tiles.some((t) => t.L === 16)) throw new Error("world: no built cell (no level-2 tile)");
+  for (const t of tiles) {
+    if (t.L < 14 && t.openWater) throw new Error(`world: tile ${tileId(t.L, t.x, t.y)} has no file, and only from level 14 on is that open water`);
+    if (t.L < 14 || (t.L > 16 && !t.alone)) continue;
+    const finer = t.L < 18 && childTiles(t.L, t.x, t.y).some(given);
+    if (t.alone && (t.L > 16 || finer)) throw new Error(`world: tile ${tileId(t.L, t.x, t.y)} is not alone: only a T4, T3 or T2 tile with nothing finer can be`);
+    if (!t.alone && !finer) throw new Error(`world: tile ${tileId(t.L, t.x, t.y)} has no cells and is not said to be alone`);
+  }
+  if (!tiles.some((t) => t.L === 16 || t.alone)) throw new Error("world: no built cell (no level-2 tile)");
   const avail = new Set(["w", "e"].map((root) => uriIn(root, "t", 0, 0, 0)));
   for (const t of tiles) for (let up = t; ; up = parentTile(up.L, up.x, up.y)) {
     avail.add(contentUri(up.L, up.x, up.y));
@@ -782,7 +792,7 @@ export function writeWorld({ out, tiles, metadata, block = false }) {
   const bands = [...new Set(tiles.map((t) => rootOf(t.L, t.x, t.y).root))].filter((root) => root !== "w" && root !== "e").map(parseTileId).sort(order).map((t) => tileId(t.L, t.x, t.y));
   const roots = ["w", "e", ...bands];
   // A water mask only where the world has water.
-  if (!water) for (const t of tiles) if (parseGlb(t.glb).json.extensions?.EXT_structural_metadata?.propertyTextures !== undefined) throw new Error(`world: tile ${tileId(t.L, t.x, t.y)} carries a water mask, and the world has no water_level_m (no water)`);
+  if (!water) for (const t of tiles) if (parseGlb(t.glb ?? readFileSync(t.from)).json.extensions?.EXT_structural_metadata?.propertyTextures !== undefined) throw new Error(`world: tile ${tileId(t.L, t.x, t.y)} carries a water mask, and the world has no water_level_m (no water)`);
   if (existsSync(out) && readdirSync(out).length) throw new Error(`world: ${out} already holds files: the world is written into an empty folder (never over another)`);
   mkdirSync(out, { recursive: true });
   const put = (rel, bytes) => {
@@ -790,7 +800,13 @@ export function writeWorld({ out, tiles, metadata, block = false }) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, bytes);
   };
-  for (const t of tiles) if (!t.openWater) put(contentUri(t.L, t.x, t.y), t.glb);
+  for (const t of tiles) {
+    if (t.openWater) continue;
+    if (t.glb) { put(contentUri(t.L, t.x, t.y), t.glb); continue; }
+    const file = join(out, contentUri(t.L, t.x, t.y));
+    mkdirSync(dirname(file), { recursive: true });
+    copyFileSync(t.from, file, constants.COPYFILE_FICLONE); // takes no room where the disk can share it
+  }
   let subtrees = 0;
   for (const root of roots) {
     const queue = [[0, 0, 0]];
@@ -934,7 +950,7 @@ function alongBoth(t, u) {
  * water tile, which has no file, is its four corners at the level `water`.
  */
 export function sideMismatches(tiles, water) {
-  const built = new Set(tiles.filter((t) => t.L === 16).map((t) => `${t.x}/${t.y}`));
+  const built = new Set(tiles.flatMap((t) => (t.L === 16 ? [t] : t.alone ? tilesUnder(t.L, t.x, t.y, 16) : [])).map((t) => `${t.x}/${t.y}`));
   const isBuilt = ([cx, cy]) => built.has(`${cx}/${cy}`);
   // The cell along tile t's side at stretch j (west and east sides: j from
   // the north, as q runs; north and south sides: j from the west).
@@ -972,7 +988,7 @@ export function sideMismatches(tiles, water) {
     const s = { west: new Map(), east: new Map(), north: new Map(), south: new Map() };
     let step = 0;
     if (t.openWater) for (const side of Object.values(s)) for (const q of [0, Q_MAX]) side.set(q, { h: water, water, solid: [water] });
-    else for (const m of readTile(t.glb, t).meshes()) {
+    else for (const m of readTile(t.glb ?? readFileSync(t.from), t).meshes()) {
       if (!CUT_ON_SIDES.has(m.kind)) continue;
       step = Math.max(step, m.scale[1]);
       const solid = solidPoints(m);

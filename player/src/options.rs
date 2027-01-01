@@ -28,9 +28,17 @@ pub struct Options {
     /// For a scripted run, which does not follow what the person chose in the menu.
     pub graphics: Option<Graphics>,
     /// Where the menu can take the person, besides the world's own start.
-    pub places: Vec<(String, Place)>,
+    pub places: Vec<Listed>,
     /// Whether the world is the one that came with the list.
     pub places_here: bool,
+}
+
+/// A place the menu can go to, and the heading it is listed under, if any.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    pub group: Option<String>,
+    pub name: String,
+    pub place: Place,
 }
 
 /// A view of the Earth, as a geographic link carries it.
@@ -73,17 +81,28 @@ impl Place {
     }
 }
 
-/// A place on each line, `name: lat,lon[,height|ground[,heading[,pitch]]]`; `#` begins a remark.
-fn named(text: &str) -> Result<Vec<(String, Place)>, String> {
+/// A place on each line, `name: lat,lon[,height|ground[,heading[,pitch]]]`; `#` begins a remark. A line
+/// `[heading]` groups the places below it: the menu shows the heading first and opens it to them.
+pub fn named(text: &str) -> Result<Vec<Listed>, String> {
+    let mut group = None;
     text.lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| {
+        .filter_map(|line| {
+            let heading = line.strip_prefix('[').and_then(|line| line.strip_suffix(']'));
+            if let Some(heading) = heading {
+                group = Some(heading.trim().to_owned());
+                return None;
+            }
+            Some((group.clone(), line))
+        })
+        .map(|(group, line)| {
             let (name, place) = line
                 .split_once(':')
                 .ok_or(format!("WK_PLACES: {line:?} is not <name>: <place>"))?;
             let place = Place::parse(place).map_err(|e| format!("WK_PLACES: {name}: {e}"))?;
-            Ok((name.trim().to_owned(), place))
+            let name = name.trim().to_owned();
+            Ok(Listed { group, name, place })
         })
         .collect()
 }
@@ -123,7 +142,7 @@ impl Options {
         self.places
             .first()
             .filter(|_| self.places_here)
-            .map(|(_, place)| *place)
+            .map(|listed| listed.place)
     }
 
     pub fn read(mut args: impl Iterator<Item = String>) -> Result<Self, String> {
@@ -256,13 +275,29 @@ mod tests {
     fn a_list_of_places_keeps_its_order_and_names_the_wrong_line() {
         let list = named("# made up\nMill: 10,20,ground,90\n\n Far pier : 11,21\n").unwrap();
         assert_eq!(
-            list.iter().map(|p| p.0.as_str()).collect::<Vec<_>>(),
+            list.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
             ["Mill", "Far pier"]
         );
-        assert_eq!(list[0].1.lonlat, DVec2::new(20.0, 10.0));
+        assert_eq!(list[0].place.lonlat, DVec2::new(20.0, 10.0));
         assert!(named("").unwrap().is_empty());
         assert!(named("Mill: 95,20").unwrap_err().contains("Mill"));
         assert!(named("Mill").is_err());
+    }
+
+    #[test]
+    fn places_below_a_heading_belong_to_it() {
+        let list =
+            named("Mill: 10,20\n[Far away]\nPier: 11,21\n# a remark\nDune: 12,22\n[ Farther ]\nReef: 13,23").unwrap();
+        let listed: Vec<_> = list.iter().map(|p| (p.group.as_deref(), p.name.as_str())).collect();
+        assert_eq!(
+            listed,
+            [
+                (None, "Mill"),
+                (Some("Far away"), "Pier"),
+                (Some("Far away"), "Dune"),
+                (Some("Farther"), "Reef")
+            ]
+        );
     }
 
     #[test]
@@ -285,7 +320,7 @@ mod tests {
         };
         assert_eq!(o.first_place(), None);
         o.places = named("Mill: 10,20\nPier: 11,21").unwrap();
-        assert_eq!(o.first_place(), Some(o.places[0].1));
+        assert_eq!(o.first_place(), Some(o.places[0].place));
         // Tests run without WK_WORLD_CHANNEL, so any named world is another.
         let args = ["--world", "https://example.test/channels/v1.json"];
         o.places_here = Options::read(args.map(String::from).into_iter()).unwrap().places_here;

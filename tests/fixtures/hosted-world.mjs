@@ -4,7 +4,7 @@
 //   node tests/fixtures/hosted-world.mjs > tests/fixtures/hosted-world.json
 import { digest } from "../../pipeline/lib/file-inventory.mjs";
 import { contentUri, subtreeUri } from "../../pipeline/lib/quad-grid.mjs";
-import { planWorld } from "../../tools/lib/world-host.mjs";
+import { objectAt, planWorld } from "../../tools/lib/world-host.mjs";
 
 /** A subtree file with these tiles, each [levels below its root, x, y in it], and no more. */
 function subtree(tiles) {
@@ -48,7 +48,7 @@ export function hostedWorld() {
   const plan = planWorld(new Map(), pages, {});
   const files = { [plan.id]: plan.bytes.toString("base64") };
   for (const id of [...plan.objects.keys()].sort()) files[id] = plan.objects.get(id)().toString("base64");
-  return { about: "A made-up world as it is hosted, by tests/fixtures/hosted-world.mjs: each file by its digest, and what its tiles and street maps say.", release: plan.id, files, tiles, streets, water };
+  return { about: "A made-up world as it is hosted, by tests/fixtures/hosted-world.mjs: each file by its digest, where the store has one of them, and what its tiles and street maps say.", release: plan.id, address: objectAt([...plan.objects.keys()].sort()[0]), files, tiles, streets, water };
 }
 
 if (import.meta.main) console.log(JSON.stringify(hostedWorld(), null, 1));

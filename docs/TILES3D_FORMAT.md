@@ -101,8 +101,7 @@ from level 7 down the tiles there are wider in degrees and a row has fewer
 
 The lines between are lines of level 7, so of every finer level, and a
 wide tile's sides are lines of the narrow ones: on such a line one wide tile
-has two narrow ones beside it. Levels 0 to 6 have no content and do not
-widen. `pipeline/lib/quad-grid.mjs`, `player/src/geo.rs` and
+has two narrow ones beside it. Levels 0 to 6 do not widen. `pipeline/lib/quad-grid.mjs`, `player/src/geo.rs` and
 `tools/street-study/grid.py` implement this rule and are held to one table,
 `tests/fixtures/grid-cases.json`. The builder stops at 84° (`BAND_ROWS`):
 its local plan does not hold nearer a pole.
@@ -151,8 +150,9 @@ and offSides both take. The build refuses a world tree
 whose neighbours still differ on a side, naming both tiles and the side
 (refuseDifferingSides); a reader may rely on it. **The side two tiles share
 is where the cells on both sides are built** (D25, 2026-12-04): a T3 or T4
-tile holds ground and water only over its built cells (a cell is full where
-its T2 tile has content, Subtrees), so along a T3 side (two cells)
+tile holds ground and water only over its built cells and its squares of bare
+land (Subtrees: a cell counts as built here where it or a square over it is
+available), so along a T3 side (two cells)
 or T4 side (four) the points are identical on each stretch where the cell on
 each side is built, a stretch's ends included (a point within one 16-bit
 step of a cell line lies on both stretches beside it). Beside a cell not
@@ -249,23 +249,34 @@ of 8 bytes) with `availableCount`. Bits are in Morton order per level, levels
 one after another from the subtree's root, bit i in byte i/8 at bit i mod 8.
 
 - Levels 0 to 13 are available where a built tile lies below, without
-  content.
+  content. In a world [seen from space](BARE_LAND.md#seen-from-space) they have
+  content, and lie also where nothing finer does: levels 0 to 3 cover the Earth.
 - Levels 14 to 18 use the two existing availability bits at each address.
 
 | Tile | Content | Meaning |
 | --- | --- | --- |
 | 0 | 0 | Unbuilt. Keep the unknown ground. |
 | 1 | 1 | Built. Read the GLB at the template URI. A failed read is an error. |
-| 1 | 0 | Built open water. Generate it locally, with no file request. |
+| 1 | 0 | From level 14 on, built open water. Generate it locally, with no file request. At levels 0 to 13, nothing of its own: see what is below. |
 | 0 | 1 | Invalid. |
 
 Every available tile has an available parent except at the roots. A cell is
-full exactly when its T2 tile is available. It has all four T1 and sixteen
-T0 descendants available. Selection, edge walls and refinement use tile
+full when its T2 tile is available with finer tiles under it. It then has all
+four T1 and sixteen T0 descendants available. Selection, edge walls and refinement use tile
 availability. Each address has its own content bit. A water parent says
 nothing about the content of its children.
 
-An open-water address requires every T2 cell it covers to be built, a
+**A T4, T3 or T2 tile may stand alone:** available, with none of its four
+children. It is then all there is of its place, land or open water, and covers
+its whole rectangle ([bare land](BARE_LAND.md)). A reader keeps it at any
+distance, as there is nothing to refine it to. Its file says so
+(`asset.extras.alone`), and a reader makes what it draws solid: it has no
+collider nodes. Where a T4 tile has some cells built, each of its other squares
+may be such a tile, a T3 or a T2; the T4 and T3 tiles over them then draw that
+ground too. A square without a tile is unbuilt ground.
+
+An open-water address requires its whole footprint: every square of it, down to
+cells, is built or a tile that stands alone. It also requires a
 finite `water_level_m` and a positive `level_skirt_m[T]`. The builder checks
 the original triangles, skirts, collision and shared sides before omitting
 a file. Only a complete flat rectangle of two `sea:outside` triangles at
@@ -312,6 +323,8 @@ view on a multiple of 8 bytes; codecs `0xA0` (attributes), `0xE1`
   with a collider (every T0 tile with a mesh).
 - **asset.extras**: `{ "tile": "L/x/y" }`, the tile's own address. The
   build's reader refuses a tile whose address is not the one it asked for.
+  `"alone": true` beside it: there is no finer tile of this place, so it is
+  the ground one stands on.
 
 ### Node tree and placement
 

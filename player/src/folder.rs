@@ -193,20 +193,20 @@ impl FolderReader {
                 let at = id.uri('s');
                 children.insert(format!("{at}.subtree"), format!("tiles/{at}").into());
             }
-        } else {
-            for id in marked(root, &bytes, "contentAvailability", 0..=FINEST - root.level)? {
-                let at = id.uri('t');
-                tiles.insert(format!("{at}.glb"), json!([files.len()]));
-                files.push(format!("tiles/{at}"));
-                let map = format!("{}_{}_{}", id.level, id.x, id.y);
-                if self.streets.join(format!("{map}.webp")).exists() {
-                    files.push(format!("streets/{map}"));
-                    let map = json!([files.len() - 1]);
-                    streets.insert(
-                        format!("{at}.glb"),
-                        json!({ "paint": map, "direction": map, "detail": map }),
-                    );
-                }
+        }
+        let levels = (FINEST - root.level).min(SUBTREE_LEVELS - 1);
+        for id in marked(root, &bytes, "contentAvailability", 0..=levels)? {
+            let at = id.uri('t');
+            tiles.insert(format!("{at}.glb"), json!([files.len()]));
+            files.push(format!("tiles/{at}"));
+            let map = format!("{}_{}_{}", id.level, id.x, id.y);
+            if self.streets.join(format!("{map}.webp")).exists() {
+                files.push(format!("streets/{map}"));
+                let map = json!([files.len() - 1]);
+                streets.insert(
+                    format!("{at}.glb"),
+                    json!({ "paint": map, "direction": map, "detail": map }),
+                );
             }
         }
         let subtree = base64::engine::general_purpose::STANDARD.encode(bytes);

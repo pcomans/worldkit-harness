@@ -2,15 +2,15 @@
 // sharing files (tools/lib/world-host.mjs), in two made-up worlds. Nothing is published.
 //
 //   node tests/bench/tile-bundles.mjs
-import { brotliCompressSync, constants } from "node:zlib";
+import { deflateRawSync } from "node:zlib";
 import { digest } from "../../pipeline/lib/file-inventory.mjs";
 import { contentUri, subtreeUri, tileOfUri, tileSizeM, tilesUnder } from "../../pipeline/lib/quad-grid.mjs";
 import { planWorld, upload } from "../../tools/lib/world-host.mjs";
 
 const PRICE = { put: 5 / 1e6, look: 0.4 / 1e6 }; // dollars: https://vercel.com/docs/vercel-blob/usage-and-pricing
 const sent = new Map();
-/** Bytes on the way to a player: the store sends objects with Brotli. Level 4 stands in for its setting. */
-const wire = (id, read) => sent.get(id) ?? sent.set(id, brotliCompressSync(read(), { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }).length).get(id);
+/** Bytes as the publisher stores them, and on the way to a player. */
+const wire = (id, read) => sent.get(id) ?? sent.set(id, deflateRawSync(read(), { level: 9 }).length).get(id);
 const random = (seed) => () => ((seed = (Math.imul(seed ^ (seed >>> 15), 1 | seed) + 0x6d2b79f5) | 0) >>> 0) / 2 ** 32;
 
 const noise = (bytes, roll, mask = 0xffffffff) => {
@@ -60,7 +60,7 @@ function counting() {
     if (!data.get(key).seen) asked.look++;
     data.get(key).seen = true;
     return { etag: data.get(key).id, ...(id ? { verified: data.get(key).id } : { bytes: data.get(key).bytes }) };
-  }, async write(key, bytes) { asked.put++; data.set(key, { id: digest(bytes), bytes: key.startsWith("channels") ? bytes : null }); } };
+  }, async write(key, bytes) { asked.put++; data.set(key, { id: /[a-f0-9]{64}/u.exec(key)?.[0] ?? digest(bytes), bytes: key.startsWith("channels") ? bytes : null }); } };
 }
 
 /** The tiles a player at the middle of tile (x, y) of the finest level draws or asks for, as player/src/stream.rs chooses them. */
@@ -105,7 +105,7 @@ for (const [name, made, spots] of [
   console.log(`  after:  ${first.put} uploads, ${first.look} looks, ${cost(first.put, first.look)}; ${again} looks to publish it again; planned in ${took | 0} ms`);
   const sizes = [...plan.objects].map(([, read]) => read().length).sort((a, b) => a - b), ways = [...plan.objects].map(([id, read]) => wire(id, read)).sort((a, b) => a - b);
   const about = (v) => `mean ${v.reduce((a, b) => a + b) / v.length | 0}, middle ${v[v.length >> 1]}, most ${v.at(-1)}`;
-  console.log(`  bytes a file: ${about(sizes)}; as sent: ${about(ways)}`);
+  console.log(`  bytes a file: ${about(sizes)}; as stored and sent: ${about(ways)}`);
   // After: which file holds each tile, and which page names it.
   const now = new Map(), leaf = new Map();
   for (const [id, read] of plan.objects) {

@@ -13,8 +13,8 @@ const WHOLE = 2 << 20;
  * pack(items): a group's file. Returns [{ L, x, y, items }]: the square, and what lies in it.
  */
 export function squares(items,sent,pack) {
-  // The store compresses what it sends, mostly with Brotli. The quickest deflate comes out somewhat larger,
-  // and tells the many small tiles that are the same text over and over from those full of points.
+  // Files are stored and sent deflated. The quickest deflate comes out somewhat larger, and tells the many
+  // small tiles that are the same text over and over from those full of points.
   const fits = group => {
     if (group.length===1) return true;
     if (group.reduce((sum,item)=>sum+item.size,0)>WHOLE) return false;

@@ -927,6 +927,11 @@ test("pack a build with its models, check every byte, and refuse what is damaged
   writeFileSync(join(joined,"out/assets",model),"unexpected");
   assert.throws(() => pack(joined,store),/Changed file/);
   const library = JSON.parse(readFileSync(join(tiles,"library.json")));
+  // Bare land has no trees and nothing on its streets, at any level.
+  writeFileSync(join(tiles,"library.json"),JSON.stringify({...library,kinds:[]}));
+  assert.ok(existsSync(publish(build,store,meta)));
+  writeFileSync(join(tiles,"library.json"),JSON.stringify({...library,kinds:undefined}));
+  assert.throws(() => publish(build,store,meta),/Invalid library/);
   delete library.kinds[0].draw_m;
   writeFileSync(join(tiles,"library.json"),JSON.stringify(library));
   assert.throws(() => publish(build,store,meta),/draw_m/);

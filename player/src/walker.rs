@@ -12,6 +12,7 @@ use bevy_rapier3d::prelude::*;
 
 use crate::{
     car::Car,
+    debug::Debug,
     geo::Frame,
     graphics::Graphics,
     jetpack::{self, Flight},
@@ -21,14 +22,15 @@ use crate::{
     options::{Options, Place},
     release::{Page, Release},
     stream::{Carried, Ground, StreamSet, Streaming, Viewer, World_},
+    travel,
 };
 
 pub const HALF_HEIGHT: f32 = 0.9;
 const RADIUS: f32 = 0.3;
 const WALK: f32 = 4.0;
 const RUN: f32 = 7.0;
-/// The jetpack, m/s.
-const JET: f32 = 30.0;
+/// The jetpack, m/s, unless the Debug menu says otherwise.
+pub const JET: f32 = 30.0;
 const GRAVITY: f32 = 14.0;
 
 /// Where the menu wants the person next.
@@ -45,7 +47,10 @@ pub fn plugin(app: &mut App) {
             (
                 enter,
                 dress,
-                (turn, walk).chain().run_if(in_state(Screen::Playing)),
+                (turn, walk)
+                    .chain()
+                    .run_if(in_state(Screen::Playing))
+                    .run_if(not(travel::under_way)),
                 animate,
                 ApplyDeferred,
             )
@@ -56,7 +61,10 @@ pub fn plugin(app: &mut App) {
         // travel, and the person shakes against it as frame times vary.
         .add_systems(
             PostUpdate,
-            follow.after(PhysicsSet::Writeback).before(TransformSystems::Propagate),
+            follow
+                .run_if(not(travel::under_way))
+                .after(PhysicsSet::Writeback)
+                .before(TransformSystems::Propagate),
         );
 }
 
@@ -139,7 +147,7 @@ fn spawn(mut commands: Commands, server: Res<AssetServer>) {
 
 /// Goes to the place asked for once the release says where the world begins.
 /// Takes the person somewhere: to the start once the world is open, and wherever the menu says after that.
-fn enter(
+pub fn enter(
     world: Option<Res<World_>>,
     releases: Res<Assets<Release>>,
     options: Res<Options>,
@@ -203,6 +211,7 @@ pub fn walk(
     keys: Res<ButtonInput<KeyCode>>,
     viewer: Res<Viewer>,
     look: Res<Look>,
+    debug: Res<Debug>,
     frame: Res<Frame>,
     streaming: Res<Streaming>,
     pages: Res<Assets<Page>>,
@@ -251,7 +260,7 @@ pub fn walk(
     let floor = |from: Vec3| {
         rapier
             .as_ref()
-            .and_then(|r| r.cast_ray(from, -Vec3::Y, 3000.0, true, only_solids))
+            .and_then(|r| r.cast_ray(from, -Vec3::Y, 1e7, true, only_solids))
             .map(|(_, d)| from.y - d)
     };
     if walker.held.is_some() {
@@ -282,11 +291,13 @@ pub fn walk(
     let up = axis(KeyCode::Space, KeyCode::KeyC);
     let aim = ahead * Quat::from_rotation_x(look.pitch) * input + Vec3::Y * up;
     walker.flying = up > 0.0 || walker.flying && !(grounded && aim.y < -0.3);
+    // A great speed is shed as quickly as a small one, in the air and after coming down.
+    let brake = walker.velocity.length() * 1.5;
     let (target, rate) = if walker.flying {
-        (aim.clamp_length_max(1.0) * JET, JET * 1.5)
+        (aim.clamp_length_max(1.0) * debug.flight, brake.max(debug.flight * 1.5))
     } else {
         let speed = if keys.pressed(KeyCode::ShiftLeft) { RUN } else { WALK };
-        (ahead * input * speed + Vec3::Y * walker.velocity.y, 60.0)
+        (ahead * input * speed + Vec3::Y * walker.velocity.y, brake.max(60.0))
     };
     let mut velocity = walker.velocity.move_towards(target, rate * dt);
     if !walker.flying {
@@ -334,7 +345,7 @@ pub fn follow(
     }
     camera.rotation = Quat::from_rotation_y(look.yaw) * Quat::from_rotation_x(look.pitch);
     viewer.position = at.translation;
-    if walker.held.is_some() {
+    if walker.held.is_some() && !look.fixed {
         // What is awaited is the ground, however high the wait.
         viewer.position.y = viewer.floor;
     }
@@ -653,6 +664,62 @@ mod tests {
             app.world().get::<Transform>(body).unwrap().translation,
             Vec3::NEG_Y * HALF_HEIGHT
         );
+    }
+
+    #[test]
+    fn the_jetpack_flies_as_fast_as_the_debug_menu_says_and_soon_slows_down() {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            AssetPlugin::default(),
+            bevy::mesh::MeshPlugin,
+            RapierPhysicsPlugin::<NoUserData>::default(),
+        ))
+        .init_asset::<Page>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<Viewer>()
+        .init_resource::<Look>()
+        .init_resource::<Debug>()
+        .init_resource::<Streaming>()
+        .insert_resource(Frame::at(bevy::math::DVec2::ZERO))
+        .insert_resource(crate::STEP)
+        .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+            std::time::Duration::from_secs_f32(1.0 / 60.0),
+        ))
+        .add_systems(Update, walk);
+        app.finish();
+        app.cleanup();
+        let person = app
+            .world_mut()
+            .spawn((
+                Walker {
+                    velocity: Vec3::ZERO,
+                    driving: false,
+                    flying: true,
+                    entered: true,
+                    held: None,
+                    landing: false,
+                },
+                Transform::from_xyz(0.0, 1000.0, 0.0),
+                Collider::capsule_y(HALF_HEIGHT - RADIUS, RADIUS),
+                RigidBody::KinematicPositionBased,
+                KinematicCharacterController::default(),
+            ))
+            .id();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        let mut after = |speed: f32, seconds: u32| {
+            app.world_mut().resource_mut::<Debug>().flight = speed;
+            for _ in 0..seconds * 60 {
+                app.update();
+            }
+            app.world().get::<Walker>(person).unwrap().velocity.length()
+        };
+        assert!((after(JET, 2) - JET).abs() < 0.1);
+        assert!((after(1000.0, 2) - 1000.0).abs() < 0.1);
+        assert!((after(JET, 3) - JET).abs() < 0.1);
     }
 
     #[test]

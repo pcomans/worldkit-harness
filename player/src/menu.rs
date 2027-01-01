@@ -24,7 +24,7 @@ use crate::{
     release::Release,
     stream::World_,
     tour::Demo,
-    walker::GoTo,
+    walker::{self, GoTo},
 };
 
 #[derive(States, Default, Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -33,6 +33,7 @@ pub enum Screen {
     Playing,
     Paused,
     Places,
+    Group,
     Time,
     Controls,
     Graphics,
@@ -57,7 +58,9 @@ pub fn plugin(app: &mut App) {
         .add_systems(OnExit(Screen::Playing), (stop_world, stop))
         .add_systems(OnEnter(Screen::Playing), go_on)
         .add_systems(OnEnter(Screen::Paused), paused)
+        .init_resource::<Group>()
         .add_systems(OnEnter(Screen::Places), places)
+        .add_systems(OnEnter(Screen::Group), group)
         .add_systems(OnEnter(Screen::Time), time_of_day)
         .add_systems(OnEnter(Screen::Controls), controls)
         .add_systems(OnEnter(Screen::Graphics), graphics)
@@ -96,6 +99,7 @@ fn keys(
     {
         next.set(match screen.get() {
             Screen::Paused => Screen::Playing,
+            Screen::Group => Screen::Places,
             _ => Screen::Paused,
         });
     }
@@ -180,13 +184,33 @@ fn places(mut commands: Commands, options: Res<Options>, world: Option<Res<World
         if options.first_place().is_none() {
             button(&mut commands, panel, "Start", Does::Teleport(release.start()));
         }
-        for (name, place) in &options.places {
-            button(&mut commands, panel, name, Does::Teleport(*place));
+        for (i, listed) in options.places.iter().enumerate() {
+            match &listed.group {
+                None => button(&mut commands, panel, &listed.name, Does::Teleport(listed.place)),
+                // Once for each heading, at its first place.
+                Some(group) if options.places[..i].iter().all(|p| p.group != listed.group) => {
+                    button(&mut commands, panel, group, Does::Open(i))
+                }
+                Some(_) => continue,
+            };
         }
     } else {
         words(&mut commands, panel, "The world is still opening.", 17.0, Color::WHITE);
     }
     button(&mut commands, panel, "Back", Does::Go(Screen::Paused)).insert(AutoFocus);
+}
+
+/// The heading whose places are shown, by the first of them in the list.
+#[derive(Resource, Default)]
+struct Group(usize);
+
+fn group(mut commands: Commands, options: Res<Options>, opened: Res<Group>) {
+    let heading = &options.places[opened.0].group;
+    let panel = page(&mut commands, Screen::Group, heading.as_deref().unwrap_or_default());
+    for listed in options.places.iter().filter(|p| p.group == *heading) {
+        button(&mut commands, panel, &listed.name, Does::Teleport(listed.place));
+    }
+    button(&mut commands, panel, "Back", Does::Go(Screen::Places)).insert(AutoFocus);
 }
 
 const THUMB: f32 = 24.0;
@@ -335,6 +359,16 @@ fn credits(mut commands: Commands) {
         "DataSF, Bureau of Urban Forestry",
         "San Francisco Department of Emergency Management",
         "",
+        // The font has no signs for copyright and trademark.
+        "Land beyond the cities: produced using Copernicus",
+        "WorldDEM(TM)-90 (c) DLR e.V. 2010-2014 and",
+        "(c) Airbus Defence and Space GmbH 2014-2018",
+        "provided under COPERNICUS by the European Union",
+        "and ESA; all rights reserved",
+        "The organisations in charge of the Copernicus",
+        "programme by law or by delegation do not incur any",
+        "liability for any use of the Copernicus WorldDEM(TM)-90",
+        "",
         "WorldKit artwork, CC BY 4.0",
         "Microsoft Rocketbox, MIT",
         "Bevy, MIT or Apache 2.0",
@@ -350,6 +384,8 @@ fn credits(mut commands: Commands) {
 enum Does {
     Go(Screen),
     Teleport(Place),
+    /// Shows the places under the heading that this one of the list has.
+    Open(usize),
     Choose(fn(&mut Graphics)),
     Debug(fn(&mut Debug)),
     Demo,
@@ -367,7 +403,7 @@ fn act(
     mut debug: ResMut<Debug>,
     frame: Res<Frame>,
     camera: Single<&Transform, With<Camera3d>>,
-    mut go: ResMut<GoTo>,
+    (mut go, mut opened): (ResMut<GoTo>, ResMut<Group>),
     mut demo: ResMut<Demo>,
     mut exit: MessageWriter<AppExit>,
 ) {
@@ -376,6 +412,10 @@ fn act(
         Ok(Does::Teleport(place)) => {
             go.0 = Some(*place);
             next.set(Screen::Playing);
+        }
+        Ok(Does::Open(first)) => {
+            opened.0 = *first;
+            next.set(Screen::Group);
         }
         Ok(Does::Demo) => {
             demo.0 = Some(0);
@@ -585,6 +625,19 @@ fn debug(mut commands: Commands) {
         &[
             ("Off", Does::Debug(|d| d.unknown = false)),
             ("On", Does::Debug(|d| d.unknown = true)),
+        ],
+    );
+    choices(
+        &mut commands,
+        panel,
+        "Jetpack speed",
+        "Meters a second. The world may load more slowly than you fly.",
+        &[
+            ("30", Does::Debug(|d| d.flight = walker::JET)),
+            ("150", Does::Debug(|d| d.flight = 150.0)),
+            ("300", Does::Debug(|d| d.flight = 300.0)),
+            ("600", Does::Debug(|d| d.flight = 600.0)),
+            ("1000", Does::Debug(|d| d.flight = 1000.0)),
         ],
     );
     choices(

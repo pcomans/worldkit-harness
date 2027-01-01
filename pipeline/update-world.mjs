@@ -28,9 +28,9 @@
 // Whatever else changed in WK_WORLD_ROOT since the world was built, another
 // building's look say, is not in the output: it is named at the end.
 
-import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
+import { commitOf } from "./lib/join-blocks.mjs";
 import { updateWorld } from "./lib/update-world.mjs";
 
 const [from, out] = process.argv.slice(2);
@@ -39,12 +39,6 @@ if (!from || !out || !root) {
   console.error("usage: WK_WORLD_ROOT=<places checkout> node pipeline/update-world.mjs <finished world> <output-dir>");
   process.exit(2);
 }
-const commitOf = (repo) => {
-  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8" }).trim();
-  const edited = git("status", "--porcelain");
-  if (edited) throw new Error(`Commit first, the world's record names the commit. ${repo} has edits:\n${edited}`);
-  return git("rev-parse", "HEAD");
-};
 const { trees, landmarks, waiting, tiles, of, kinds, left } = updateWorld({ from, out, root, world: commitOf(root), assets: process.env.WK_ASSETS, harness: commitOf(join(import.meta.dirname, "..")) });
 const others = kinds.filter(([was, is]) => was !== is);
 console.log(`updated the world: ${tiles} of ${of} tiles changed; ${trees} trees stand in it, ${others.reduce((sum, [, , n]) => sum + n, 0)} are of another kind now; landmarks in place of buildings: ${landmarks.join(", ") || "none"}`);

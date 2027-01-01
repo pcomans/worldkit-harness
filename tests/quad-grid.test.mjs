@@ -86,7 +86,7 @@ test("the plan lattice: lines in whole plan millimetres at T0's resolution, shar
   // Neighbours share their line.
   assert.equal(lattice.rect(18, x, y)[2], lattice.rect(18, x + 1, y)[0]);
   assert.equal(lattice.rect(18, x, y)[3], lattice.rect(18, x, y + 1)[1]);
-  assert.throws(() => lattice.rect(13, 0, 0), /T4/);
+  assert.throws(() => lattice.rect(19, 0, 0), /level 19/);
 });
 
 test("the plan lattice's cell at a plan point: the tile whose lattice rectangle holds it, west and south sides in, east and north out", async () => {
@@ -107,7 +107,7 @@ test("the plan lattice's cell at a plan point: the tile whose lattice rectangle 
     assert.deepEqual(at(e - 0.1, n - 0.1), t);
     assert.deepEqual(at(w - 0.1, s - 0.1), { x: t.x - 1, y: t.y - 1 });
   }
-  assert.throws(() => lattice.at(13, [0, 0]), /T4/);
+  assert.throws(() => lattice.at(19, [0, 0]), /level 19/);
 });
 
 test("the tiles under a tile at a finer level, west to east, south to north", async () => {

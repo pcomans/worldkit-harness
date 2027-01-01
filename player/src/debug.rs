@@ -23,6 +23,8 @@ pub struct Debug {
     pub unknown: bool,
     /// Screen-space reflections on smooth architecture for this session.
     pub reflections: bool,
+    /// How fast the jetpack flies, m/s.
+    pub flight: f32,
 }
 
 impl Default for Debug {
@@ -34,6 +36,7 @@ impl Default for Debug {
             holes: false,
             unknown: false,
             reflections: false,
+            flight: crate::walker::JET,
         }
     }
 }
