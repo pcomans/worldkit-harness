@@ -142,7 +142,7 @@ impl<'a> Wall<'a, '_> {
         if t.name.trim().is_empty() || (edge.display.is_some() && edge.end - edge.start < REPEAT_AT) {
             return;
         }
-        let ink = Ink::Over(if mount == Mount::Masonry { self.color } else { f.trim(t) });
+        let ink = Ink::Over(self.color);
         let (mut bottom, mut upper) = (top - band_height, top);
         let mut w = last - first;
         let mut panels = Vec::new();

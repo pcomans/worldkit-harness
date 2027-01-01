@@ -971,6 +971,94 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn street_level_windows_share_a_floor_on_both_slopes() {
+        let mut f: Facade = serde_json::from_value(sample()).unwrap();
+        f.volumes[0].fronts[0].shops.clear();
+        for grade in [vec![0., 0.5, 1.], vec![1., 0.5, 0.]] {
+            f.volumes[0].fronts[0].grade = grade;
+            for level in 0..3 {
+                let l = f.layout(level);
+                let mut windows: Vec<_> = l
+                    .parts
+                    .iter()
+                    .filter(|p| p.key == "pair" && p.at.translation.y < 4.)
+                    .collect();
+                assert_eq!(windows.len(), 3);
+                let first = windows.pop().unwrap();
+                assert!(first.at.translation.y > 1.);
+                assert!(
+                    windows
+                        .iter()
+                        .all(|p| p.at.translation.y == first.at.translation.y && p.at.scale.y == first.at.scale.y)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn street_level_downhill_windows_only_fill_exposed_bays() {
+        let mut f: Facade = serde_json::from_value(sample()).unwrap();
+        let front = &mut f.volumes[0].fronts[0];
+        front.shops.clear();
+        front.grade = vec![0., 4.];
+        let layout = f.layout(0);
+        let lower: Vec<_> = layout
+            .parts
+            .iter()
+            .filter(|p| p.key == "pair" && p.at.translation.y < 4.)
+            .collect();
+        assert_eq!(lower.len(), 1);
+        assert!(lower[0].at.translation.x < -2.5);
+    }
+
+    #[test]
+    fn street_level_threshold_clears_a_crest_inside_the_door() {
+        let mut f: Facade = serde_json::from_value(sample()).unwrap();
+        let front = &mut f.volumes[0].fronts[0];
+        front.shops.clear();
+        front.grade = vec![0., 0., 0., 0., 0., 0.1, 0.3, 0.1, 0., 0., 0.];
+        for level in 0..3 {
+            let l = f.layout(level);
+            let door = l.parts.iter().find(|p| p.key == "portal").unwrap();
+            assert!(door.at.translation.y > 0.3);
+            let support = l
+                .parts
+                .iter()
+                .find(|p| p.key == "plaster" && (p.at.scale.x - 1.65).abs() < 0.001)
+                .unwrap();
+            let top = support.at.translation.y + support.at.scale.y;
+            assert!(top > 0.3);
+            let gap = door.at.translation.y - top;
+            if level < 2 {
+                assert!((0.005..0.012).contains(&gap));
+            } else {
+                assert!(gap.abs() < 0.001);
+            }
+            assert!(l.parts.iter().any(|p| p.key == "chalk"
+                && p.at.scale.x == 10.
+                && p.at.translation.y > 3.
+                && p.at.translation.y < 3.4));
+        }
+    }
+
+    #[test]
+    fn street_level_shop_sign_uses_the_facade_as_its_background() {
+        let mut f = single_business("cafe", &["espresso", "cafe1"]);
+        f.finish = "slate".into();
+        f.volumes[0].top = 13.;
+        f.volumes[0].fronts[0].shops[0].tenant.seed = 4;
+        for level in 0..2 {
+            let l = f.layout(level);
+            assert!(
+                l.parts
+                    .iter()
+                    .any(|p| p.key == "slate" && (p.at.translation.z - 0.086).abs() < 0.001)
+            );
+            assert!(l.signs.iter().any(|s| matches!(s.ink, layout::Ink::Over("slate"))));
+        }
+    }
+
+    #[test]
     fn only_the_tile_in_view_asks_for_a_shared_building() {
         use crate::structures::{Instance, select};
         use bevy::gltf::GltfMesh;
@@ -2016,11 +2104,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn distant_display_reuses_a_window_bank_and_keeps_the_block_paint() {
+    fn distant_display_reuses_a_window_bank_and_keeps_the_wall_finish() {
         let f: Facade = serde_json::from_value(sample()).unwrap();
         let far = f.layout(2);
         assert_eq!(far.parts.iter().filter(|p| p.key == "streetBay").count(), 2);
-        assert!(far.parts.iter().any(|p| p.key == "trim" && p.paint.is_some()));
+        assert_eq!(
+            far.parts
+                .iter()
+                .filter(|p| p.key == "chalk" && (p.at.translation.z - 0.045).abs() < 0.001)
+                .count(),
+            2
+        );
         assert!(far.parts.iter().all(|p| !matches!(
             p.key.as_str(),
             "lightDoor" | "splay2" | "wood4-2" | "wide4-2" | "steel4-2"

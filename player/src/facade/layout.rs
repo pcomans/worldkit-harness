@@ -185,7 +185,7 @@ impl Volume {
                 displays: Vec::new(),
             };
             if let Some(edge) = fronts.next_if(|front| front.edge == i) {
-                wall.front(f, edge, base, rows);
+                wall.front(f, edge, base, rows, high);
             } else {
                 wall.block(color, 0., self.bottom, 0., wall.width, self.top - self.bottom, 0.06);
                 if level < 3 && self.windows.binary_search(&i).is_ok() {
@@ -215,6 +215,11 @@ impl Front {
         if span < 2.61 {
             return None;
         }
+        let (low, high) = self.grade_range(x, span, width);
+        (high - low <= 0.19 && head - high >= 2.08).then_some(low)
+    }
+
+    fn grade_range(&self, x: f32, span: f32, width: f32) -> (f32, f32) {
         let a = self.ground(x, width);
         let b = self.ground(x + span, width);
         let (mut low, mut high) = (a.min(b), a.max(b));
@@ -226,7 +231,7 @@ impl Front {
                 high = high.max(h);
             }
         }
-        (high - low <= 0.19 && head - high >= 2.08).then_some(low)
+        (low, high)
     }
 
     fn ground(&self, x: f32, width: f32) -> f32 {
@@ -501,6 +506,7 @@ impl<'a> Wall<'a, '_> {
                 "wide4-2" | "wood4-2" | "steel4-2" => Some(2.59),
                 "shallow2" | "splay2" | "lightDoor" => Some(3.13),
                 "suiteWell" => Some(1.),
+                "portal" => Some(2.74),
                 _ => None,
             };
             if let Some(h) = height {
@@ -571,7 +577,7 @@ impl<'a> Wall<'a, '_> {
         );
     }
 
-    fn front(&mut self, f: &'a Facade, edge: &'a Front, base: f32, rows: u8) {
+    fn front(&mut self, f: &'a Facade, edge: &'a Front, base: f32, rows: u8, high: f32) {
         self.depth = edge.depth;
         let w = self.width;
         if self.level == 3 {
@@ -603,7 +609,7 @@ impl<'a> Wall<'a, '_> {
             let tenant = &self.volume.fronts[owner].shops[index].tenant;
             self.shop(f, edge, tenant, edge.start, edge.end, base);
         } else if edge.shops.is_empty() && edge.suites.is_empty() {
-            self.residential(edge, base);
+            self.residential(edge, base, high);
         } else {
             // A broad, deep building with one street entrance under
             // several floors needs independent access upstairs. Use the
@@ -1061,38 +1067,62 @@ impl<'a> Wall<'a, '_> {
         }
     }
 
-    fn residential(&mut self, edge: &Front, base: f32) {
+    fn residential(&mut self, edge: &Front, base: f32, high: f32) {
         let w = edge.end - edge.start;
         let n = (w / 2.85).round().max(1.) as usize;
         let step = w / n as f32;
-        let door = if edge.edge == 0 && step >= 1.058 { n / 2 } else { n };
+        let entry = if edge.edge == 0 && step >= 1.058 {
+            let x = edge.start + (n / 2) as f32 * step + step / 2.;
+            let dw = 1.65f32.min(step - 0.16);
+            let left = x - dw / 2.;
+            let ground = edge.grade_range(left, dw, self.width).1 + 0.04;
+            let head = (ground + 2.94).min(base - 0.13);
+            // One continuous course over the doorway avoids a differently
+            // scaled patch of siding in the middle of the wall.
+            self.block(self.color, edge.start, head, 0., w, base - head, 0.07);
+            self.block(
+                self.color,
+                edge.start,
+                self.foot,
+                0.,
+                left - edge.start,
+                head - self.foot,
+                0.07,
+            );
+            self.block(
+                self.color,
+                left + dw,
+                self.foot,
+                0.,
+                edge.end - left - dw,
+                head - self.foot,
+                0.07,
+            );
+            self.block("plaster", left, self.foot, 0., dw, ground - self.foot, 0.83);
+            self.part("portal", [x, ground, 0.], [dw / 1.65, (head - ground) / 2.74, 1.]);
+            Some(head)
+        } else {
+            self.block(self.color, edge.start, self.foot, 0., w, base - self.foot, 0.07);
+            None
+        };
+        // Continue one floor grid around the volume. A hill can expose
+        // another storey downhill, but never tilt an individual row.
+        let sill = high + 0.61;
+        let height = (base - sill - 0.28).min(2.20);
+        let pitch = 3.0;
         for j in 0..n {
             let a = edge.start + j as f32 * step;
             let x = a + step / 2.;
-            let ground = edge.ground(x, self.width);
-            if j == door {
-                let dw = 1.65f32.min(step - 0.16);
-                let head = (ground + 2.94).min(base - 0.13);
-                self.block(self.color, a, self.foot, 0., (step - dw) / 2., base - self.foot, 0.07);
-                self.block(
-                    self.color,
-                    x + dw / 2.,
-                    self.foot,
-                    0.,
-                    (step - dw) / 2.,
-                    base - self.foot,
-                    0.07,
-                );
-                self.block(self.color, x - dw / 2., head, 0., dw, base - head, 0.83);
-                self.block(self.color, x - dw / 2., self.foot, 0., dw, ground - self.foot, 0.83);
-                self.part("portal", [x, ground, 0.], [dw / 1.65, (head - ground) / 2.74, 1.]);
+            let clear = if let Some(head) = entry.filter(|_| j == n / 2) {
+                head + 0.72
             } else {
-                self.block(self.color, a, self.foot, 0., step, base - self.foot, 0.07);
-                self.part(
-                    "pair",
-                    [x, ground + 0.61, 0.21],
-                    [step * 0.72 / 1.92, ((base - ground - 0.89) / 1.87).min(1.18), 1.],
-                );
+                // Include the projecting sill in the sidewalk clearance.
+                edge.grade_range(a, step, self.width).1 + 0.30
+            };
+            let mut y = sill;
+            while y >= clear {
+                self.part("pair", [x, y, 0.21], [step * 0.72 / 1.92, height / 1.87, 1.]);
+                y -= pitch;
             }
         }
     }
@@ -1228,7 +1258,7 @@ impl<'a> Wall<'a, '_> {
             // At this distance only the field of glass, the general
             // pitch of its divisions and the canopy silhouette read.
             // Keep the same sign band and the break between tenants.
-            self.block(color, first, self.foot, 0.045, last - first, top - self.foot, 0.14);
+            self.block(self.color, first, self.foot, 0.045, last - first, top - self.foot, 0.14);
             let banks = (w / 7.8).round().clamp(1., 12.) as usize;
             let step = w / banks as f32;
             for i in 0..banks {
@@ -1252,7 +1282,7 @@ impl<'a> Wall<'a, '_> {
             return;
         }
         for (x, span) in [(first, start - first), (end, last - end)] {
-            self.block(color, x, self.foot, 0.035, span, head - self.foot, 0.05);
+            self.block(self.color, x, self.foot, 0.035, span, head - self.foot, 0.05);
             self.block("iron", x, self.foot, 0.041, span, high + 0.24 - self.foot, 0.05);
         }
         let [l, r] = self.volume.joints(edge.edge);
@@ -1260,15 +1290,9 @@ impl<'a> Wall<'a, '_> {
         let r = if last == self.width { r } else { 0. };
         let run = |d: f32| (first - l * d, last - first + (l + r) * d);
         let (x, length) = run(0.086);
-        let fill = if matches!(
-            mount,
-            Mount::Hanging | Mount::Glass | Mount::Awning | Mount::Tent | Mount::Masonry
-        ) {
-            self.color
-        } else {
-            color
-        };
-        self.block(fill, x, head, 0.086, length, band, 0.11);
+        // Carry the wall finish around the corner and behind the name.
+        // Keep tenant paint on the narrow joinery and recessed lining.
+        self.block(self.color, x, head, 0.086, length, band, 0.11);
         self.block(color, start, head, -0.026, w, band, (self.depth - 0.1).min(1.07));
         if self.level < 2 {
             let (x, length) = run(0.162);
@@ -1380,12 +1404,12 @@ impl<'a> Wall<'a, '_> {
                 .map(|(_, r, _)| *r);
             let sill = interior.map_or(grade + 0.03, |r| r.floor) + if food { 0.36 } else { 0.29 };
             // Glazed tile is a low accent under a few diner windows. On hills
-            // keep the full plinth in the block's paint, even on the uphill end.
+            // keep the full plinth in the building's finish, even on the uphill end.
             let tiled = food
                 && high - self.foot <= 0.28
                 && sill - self.foot <= 0.68
                 && (seed / 5) % 12 < if f.cuteness > 0.77 { 2 } else { 1 };
-            let bulkhead = if tiled { "tile" } else { color };
+            let bulkhead = if tiled { "tile" } else { self.color };
             // A lined display needs a solid base. A through opening only
             // needs the front wall. A deep plinth cuts off chair legs.
             let thickness = if interior.is_some() { 0.13 } else { 1.15 };
