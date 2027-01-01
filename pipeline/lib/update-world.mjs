@@ -39,6 +39,7 @@ import { PALETTE } from "./look-file.mjs";
 import { KIND_INDEX, objectKind } from "./object-kinds.mjs";
 import { OBJECT_LIBRARY_FILE, objectLibrary, readSolids } from "./object-models.mjs";
 import { readOsmFeatures } from "./osm.mjs";
+import { checkAuthoredOpening, PassageObstruction } from "./building-clearance.mjs";
 import { openingPlan, readAsDrawn } from "./passages.mjs";
 import { classify } from "./classify.mjs";
 import { groundUnder, keysInDisc } from "./slice.mjs";
@@ -174,9 +175,8 @@ export function refuseMovedLandmarks(before, after) {
   if (moved.length) throw new Error(`the landmark${moved.length > 1 ? "s" : ""} ${moved.join(", ")} of the world went or moved in the asset library: that needs a build`);
 }
 
-// A standalone sculpture changes no surface. Sample the actual triangles
-// in each finished tile, whose heights differ after simplification.
-function standSculptures(bytes, tile, members, projection) {
+// Sample the actual triangles in the finished tile, after simplification.
+function tileGround(bytes, tile, projection) {
   const { L, x, y } = tile, read = readTile(bytes, tile);
   const { W, H } = tileSizeM(L, y);
   const lines = tileLinesMm(L, x, y, projection);
@@ -196,12 +196,33 @@ function standSculptures(bytes, tile, members, projection) {
       }
     }
   }
+  const mesh = { vertices, triangles };
+  return ([east, north]) => {
+    const u = uOf(east), v = vOf(-north), point = [u * W, -v * H];
+    return { mesh, point, u, v, sample: groundUnder(mesh, point) };
+  };
+}
+
+// A passage can cross tile boundaries. Read only the finest tiles it touches.
+function passageGround(from, lattice, projection, tiles) {
+  const readers = new Map();
+  return (east, north) => {
+    const L = T_LEVELS[0], { x, y } = lattice.at(L, [east, north]);
+    const name = contentUri(L, x, y);
+    if (!tiles[name]) return null;
+    if (!readers.has(name)) readers.set(name, tileGround(readFileSync(join(from, "tiles", name)), { L, x, y }, projection));
+    const { sample } = readers.get(name)([east, north]);
+    return Number.isFinite(sample?.height) && !sample.key.startsWith("sea") ? sample.height : null;
+  };
+}
+
+function standSculptures(bytes, tile, members, projection) {
+  const ground = tileGround(bytes, tile, projection);
   return members.map(o => {
-    const u = uOf(o.at[0]), v = vOf(-o.at[1]), point = [u * W, -v * H];
-    const mesh = { vertices, triangles };
+    const { mesh, point, u, v, sample } = ground(o.at);
+    const height = sample?.height;
     if (keysInDisc(mesh, point, STRUCTURE.radius_m).some(key => key.startsWith("sea")))
       throw Error(o.id + ": sculpture on water");
-    const height = groundUnder(mesh, point)?.height;
     if (!Number.isFinite(height) || u < 0 || u > 1 || v < 0 || v > 1) throw Error(o.id + ": no ground for sculpture");
     return { kind: o.kind_index, variant: o.variant_index, model: o.model_index, flags: o.flags,
       heading: headingUnits(o.heading_deg), scale: o.scale, at: [u, Math.round(height * 10000) / 10000, v] };
@@ -275,11 +296,11 @@ function drawnOf(mapFeatures) {
  * folder in the places repository, whose file changed -> the building files its
  * tiles hold it by, no more than one where a landmark stands): [{ key,
  * footprint, others, lamps, near, object, stood, middle, folder }] as
- * replace-building.mjs takes them, or { key, folder, was, waits: why only a
- * build can place it }: the build checks a passage through it against the ground, and
- * draws its surfaces in every tile they reach. variants: the library's
- * landmarks. Refused as a build refuses it (resolve-building-files.mjs). */
-export function newLandmarks(root, place, projection, folders, variants) {
+ * replace-building.mjs takes them, or { key, folder, was, waits } for an
+ * uncleared passage or changed surfaces. Check passages on the finished
+ * ground. Only a build can draw new surfaces across the affected tiles.
+ * variants: the library's landmarks. Refused as a build refuses it. */
+export function newLandmarks(root, place, projection, folders, variants, groundHeight) {
   const files = [...folders].map(([folder, was]) => ({ folder, was, key: basename(folder), path: join(root, folder, "building.json") }))
     .filter(({ path }) => existsSync(path) && modelOf(readFileSync(path, "utf8")));
   if (!files.length) return [];
@@ -293,7 +314,10 @@ export function newLandmarks(root, place, projection, folders, variants) {
   });
   const mapFeatures = map.filter((f) => around.some((box) => boundsOverlap(box, boxOf(f))));
   const { partsNotDrawn, overlaps, outlines, plan, ruled } = drawnOf(mapFeatures);
-  const openingsPlanned = openingPlan(plan.passages.filter((p) => p.status === "drawn"), outlines);
+  const drawn = plan.passages.filter((p) => p.status === "drawn");
+  const openingsPlanned = openingPlan(drawn, outlines);
+  const ways = new Map(drawn.map(({ key, width_m }) => [key, { width_m }]));
+  for (const { source_key, tags } of mapFeatures) if (ways.has(source_key)) ways.get(source_key).tags = tags;
   const fitted = (paths) => resolveBuildingFiles({
     site: { projection, mapFeatures, piers: { decks: [] }, elsewhere: () => false },
     world: { tree: { buildingFiles: paths, buildingFolders: new Map(files.map((f) => [f.key, f])) } },
@@ -314,9 +338,17 @@ export function newLandmarks(root, place, projection, folders, variants) {
   };
   const fileBuildings = fitted(Object.fromEntries(files.map(({ key, path }) => [key, path])));
   return files.map(({ key, folder, was }) => {
-    if (openingsPlanned.has(key)) return { key, folder, was, waits: "a road or path runs through it" };
     const { raw, building, fit, footprint, middle } = fileBuildings.get(key);
-    const { near, model, landscape } = buildingFileSolids(raw, building, fit, { far: false });
+    const solids = buildingFileSolids(raw, building, fit, { far: false });
+    const { near, model, landscape } = solids;
+    if (openingsPlanned.has(key)) {
+      try {
+        checkAuthoredOpening(key, solids, openingsPlanned.get(key), ways, groundHeight);
+      } catch (error) {
+        if (!(error instanceof PassageObstruction)) throw error;
+        return { key, folder, was, waits: "a road or path runs through it" };
+      }
+    }
     // The shell lives in one tile per level. Its garden may span many.
     // Compare after fitting so a change of base or frame counts as a move.
     const { landscape: old, ...previous } = thenOf(key, was);
@@ -457,14 +489,15 @@ export function updateWorld({ from, out, root, world, assets: repo, harness, pla
     write(name, updated);
     changed.add(name);
   }
-  const { landmarks = [], waiting = [] } = Object.groupBy(newLandmarks(root, place, projection, folders, structures.filter(isLandmark)), ({ waits }) => (waits ? "waiting" : "landmarks"));
+  const lattice = createPlanLattice(projection);
+  const groundHeight = passageGround(from, lattice, projection, tiles);
+  const { landmarks = [], waiting = [] } = Object.groupBy(newLandmarks(root, place, projection, folders, structures.filter(isLandmark), groundHeight), ({ waits }) => (waits ? "waiting" : "landmarks"));
   const materials = tileMaterials(MATERIALS, PALETTE, readSwatchLibrary(PALETTE, join(out, "assets/textures/swatches")));
   // Models are taken over whole: one that changed under its old name would be drawn where the building of then stands.
   const modelIn = ({ kinds }, name) => kinds.find((k) => k.index === LANDMARK.index)?.variants.find((v) => v.name === name);
   for (const { folder, was, waits } of waiting) for (const name of was.map(modelOf).filter(Boolean))
     if (!isDeepStrictEqual(modelIn(before, name), modelIn(after, name))) throw new Error(`${folder}: a build has to place it (${waits}), and the model ${name} it stands with changed: give the new model a new name`);
   for (const { folder } of [...landmarks, ...waiting]) for (const path of left) if (dirname(path) === folder) left.delete(path);
-  const lattice = createPlanLattice(projection);
   for (const { middle, folder, ...building } of landmarks) {
     const [stands, facade] = [{ L: 18, ...lattice.at(18, middle) }, facades.get(building.key)?.at];
     // The map may have been corrected since. What stands in the tile it names now is another building.

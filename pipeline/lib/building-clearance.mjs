@@ -1,6 +1,7 @@
 // Rule d for authored buildings. Check both shipped forms, including vertical
 // faces that vanish in a polygon union. Work in plan east/north and height.
 import { bounds, clipLine, pointInMultiPolygon, pointInRing } from "./geometry.mjs";
+import { openingCeilings } from "./passages.mjs";
 import { tilePoint } from "./tile-meshes.mjs";
 
 function cut(points, h, side) {
@@ -72,6 +73,17 @@ function blocked(triangles, ribbon, bottom, top) {
   return probes.some((p) => p.count !== 0);
 }
 
+// Only these failures can defer a landmark. Invalid geometry must still stop the update.
+export class PassageObstruction extends Error {}
+
+// Authored openings must clear the entire corridor, without cutting into the model
+// or limiting headroom to the height of the map box. A model has only near solids.
+export function checkAuthoredOpening(key, solids, planned, ways, groundHeight) {
+  const checks = openingCeilings(planned, ways, groundHeight, { top_m: Infinity, underside_m: null });
+  checkBuildingClearance(key, solids, checks, solids.model ? ["near"] : ["near", "far"]);
+  return checks;
+}
+
 /** forms: which of the building's solids are held to the passages. A form asked for and missing fails. */
 export function checkBuildingClearance(key, solids, pieces, forms = ["near", "far"]) {
   for (const form of forms) {
@@ -79,10 +91,10 @@ export function checkBuildingClearance(key, solids, pieces, forms = ["near", "fa
     const triangles = faces(solids[form]);
     for (const piece of pieces) {
       const where = key + " " + form + " form, passage " + piece.way + " piece " + piece.n;
-      if (!piece.floor_m) throw new Error(where + ": no ground to verify clearance");
+      if (!piece.floor_m) throw new PassageObstruction(where + ": no ground to verify clearance");
       const [lo, hi] = piece.floor_m;
       if (blocked(triangles, piece.ribbon, lo, hi + piece.clearance_m)) {
-        throw new Error(where + ": solid blocks required clearance from " + lo + " to " + (hi + piece.clearance_m) + " m");
+        throw new PassageObstruction(where + ": solid blocks required clearance from " + lo + " to " + (hi + piece.clearance_m) + " m");
       }
     }
   }

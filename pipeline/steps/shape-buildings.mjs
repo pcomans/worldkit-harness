@@ -2,11 +2,10 @@ import { buildingsInParts, roofTagged } from "../lib/building-parts.mjs";
 import { fitCheck, openRing, readBuildingFile } from "../lib/building-file.mjs";
 import { farSurfaces, prepareLook, streetFaces } from "../lib/look-facade.mjs";
 import { generateMember } from "../lib/member-file.mjs";
-import { checkBuildingClearance } from "../lib/building-clearance.mjs";
+import { checkAuthoredOpening } from "../lib/building-clearance.mjs";
 import { buildingFileSolids } from "../lib/building-draw.mjs";
 import { classify } from "../lib/classify.mjs";
 import { area, bounds, centroid, clipLine, distanceToLine, signedRingArea } from "../lib/geometry.mjs";
-import { openingCeilings } from "../lib/passages.mjs";
 import { mappedSupport } from "../lib/piers.mjs";
 import { LEVELS } from "../lib/slice.mjs";
 import { round3 } from "../lib/util.mjs";
@@ -300,13 +299,7 @@ export function shapeBuildings({ runtime = false, decks, site, world, layers, fi
   const { openingsOf, pieceList, openedList, passageOf } = masses.open(bandsOf, (key, planned, ways) => {
     const file = fileBuildings.get(key);
     if (!file || file.look) return null;
-    // An authored opening must already clear the entire corridor. Never
-    // cut a second opening into it or cap headroom at the map box height.
-    const checks = openingCeilings(planned, ways, groundHeight, { top_m: Infinity, underside_m: null });
-    // A building with its own model has no far form. Its near form is what a
-    // player meets; the model drawn over it is not checked.
-    checkBuildingClearance(key, file.solids, checks, file.building.model ? ["near"] : ["near", "far"]);
-    return checks;
+    return checkAuthoredOpening(key, file.solids, planned, ways, groundHeight);
   });
   // The looks dressed (docs/LOOKS.md; wiring step W1): each look's building
   // file generated from the build's own shapes, never a stored massing: the

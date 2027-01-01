@@ -456,7 +456,8 @@ test("a finished world is given new tree kinds, sizes, models and street paint: 
   commit(PLACES);
   assert.throws(() => update(finishedThen("never", never)), /w37: the landmark is not in it as its building file of then puts it there/);
   writeBuilding(34, TOWER, 11, "made-up-tower");
-  // A path through a new landmark: only a build knows the room it has.
+  // Both solids span the passage height. A blocked model must stay pending.
+  writeBuilding(35, KIOSK, 24, "made-up-hall", 0);
   const map = join(STREET, "place.osm"), mapped = readFileSync(map), drawn = temporaryDir();
   const passages = [...WAYS, ...BUILDINGS, { id: 42, points: [[-55, 10], [-55, 28]], tags: { highway: "footway", tunnel: "building_passage" } },
     { id: 43, points: [[-68, 10], [-68, 28]], tags: { highway: "footway", tunnel: "building_passage" } }];
@@ -465,6 +466,14 @@ test("a finished world is given new tree kinds, sizes, models and street paint: 
   commit(PLACES);
   const through = (...keys) => keys.map((key) => [key, "a road or path runs through it"]);
   assert.deepEqual(update(was, "passage").waiting.sort(), through("w35", "w37"));
+  // Raise the kiosk clear of the footway. The other building still blocks its passage.
+  writeBuilding(35, KIOSK, 5, "made-up-hall", 22);
+  commit(PLACES);
+  const high = update(join(root, "passage"), "above-passage");
+  assert.deepEqual(high.landmarks, ["w35"]);
+  assert.deepEqual(high.waiting, through("w37"));
+  writeBuilding(35, KIOSK, 5, "made-up-hall");
+  commit(PLACES);
   // The map of now has the shop reach over a tile's edge: in the tile that names, another building stands.
   const longer = ring(4, 64, 10, 100);
   writeObjectsPlace(drawn, { ways: [...WAYS, ...BUILDINGS.map((b) => (b.id === 38 ? { ...b, points: closed(longer) } : b))] });

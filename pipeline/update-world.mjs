@@ -19,8 +19,8 @@
 // all, the one tile of each level such a building is in (lib/update-world.mjs),
 // assets/trees/, assets/models/structures/ and assets/streets/.
 // tools/world-release.mjs publishes it as it does the first.
-// A building whose new model only a build can place, with a passage through it or
-// other surfaces, stays as it stands and is named: a later update or build brings it.
+// A building with changed surfaces or a passage whose clearance cannot be
+// verified on the finished ground stays as it stands. The next update retries it.
 // What else only a build can answer is refused: a tree that came, went or moved,
 // a landmark that is a plain building again. New structures (assets/models/structures/)
 // other than these sculptures may be in the library before a build places them. Benches, hydrants and the other objects
