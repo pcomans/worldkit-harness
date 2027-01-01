@@ -14,6 +14,7 @@ bevy_rapier3d = { version = "0.37.0", default-features = false, features = ["dim
 bevy_3d_tiles_prepare = "0.3.2"
 # Its simplifier, in Rust for the same reason. "experimental" is the feature that holds it.
 meshopt-rs = { version = "0.1.2", features = ["experimental"] }
+async-lock = "3.5"
 base64 = "0.23.1"
 bytemuck = "1.25"
 half = "2.7.1"
@@ -37,7 +38,6 @@ tokio = { version = "1", default-features = false, features = ["rt-multi-thread"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["webgpu"] }
-async-lock = "3.5"
 web-sys = { version = "0.3", features = ["Crypto", "Document", "DomRect", "Element", "Location", "MediaQueryList", "Navigator", "SubtleCrypto", "UrlSearchParams", "Window"] }
 js-sys = "0.3"
 postcard = { version = "1.2", default-features = false, features = ["use-std"] }

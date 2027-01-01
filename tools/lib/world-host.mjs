@@ -1,15 +1,16 @@
 // Content addressing is a transport layer over the existing implicit grid.
 // The private acquisition receipt never leaves this machine.
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { digest, member } from "../../pipeline/lib/file-inventory.mjs";
 import { FORMAT_VERSION } from "../../pipeline/lib/tiles3d-write.mjs";
 import { isRoot, subtreeUri, tileOfUri } from "../../pipeline/lib/quad-grid.mjs";
+import { squares } from "./tile-bundles.mjs";
 
 const channel = "channels/v1.json";
-const VERSION = 2; // of the channel and the release. player/src/release.rs reads no other.
+const VERSION = 3; // of the channel and the release. player/src/release.rs reads no other.
 const encode = data => Buffer.from(JSON.stringify(data));
 const hash = /^[a-f0-9]{64}$/u;
 // Every world has these pages, and one for each root of a widened band it has tiles in.
@@ -20,18 +21,68 @@ function add(objects, bytes, read = () => bytes) {
   return id;
 }
 
-// Each immutable page owns its native availability bytes, its tile inventory with
-// their street maps, and just the hashes of its direct descendants. Write children first.
+/** The most a file of tiles, and one of pages, takes on the way to a player. Beyond what it needs a player
+ * gets the rest of each file at the edge of what it can see, so these weigh its download against our uploads. */
+const TILES_SENT = 512<<10, PAGES_SENT = 96<<10;
+
+/** Puts the tiles of `pages`, each with its street map, into files that several share. */
+function bundleTiles(objects,pages) {
+  const items = [...pages.values()].flatMap(page => Object.entries(page.tiles).map(([path,tile]) => {
+    const parts = [tile,...Object.values(page.streets[path] ?? {})];
+    return {...tileOfUri(path),page,path,parts,size:parts.reduce((sum,part)=>sum+part.size,0)};
+  }));
+  const pack = group => Buffer.concat(group.flatMap(({parts}) => parts).map(({id,read,size}) => {
+    const bytes = read();
+    if (bytes.length!==size || digest(bytes)!==id) throw Error("Local digest changed for "+id);
+    return bytes;
+  }));
+  for (const {items:group} of squares(items,TILES_SENT,pack)) {
+    const read = () => pack(group), file = add(objects,read(),read);
+    let at = 0;
+    // Where a tile has a file of its own, that file is the tile.
+    const alone = group.length===1 && group[0].parts.length===1;
+    const place = ({size}) => { at += size; return alone ? [file] : [file,at-size,size]; };
+    for (const {page,path} of group) {
+      page.tiles[path] = place(page.tiles[path]);
+      if (page.streets[path]) page.streets[path] = Object.fromEntries(Object.entries(page.streets[path]).map(([kind,part]) => [kind,place(part)]));
+    }
+  }
+}
+
+/** The index of what lies under some subtrees: their native availability bytes, their tiles with their street
+ * maps, and the files of the next pages. A tile is [file, first byte, bytes], or [file] alone: a place in `files`. */
+function pageOf(paths,pages) {
+  const files = new Map(), page = {subtrees:{},files:[],tiles:{},streets:{},children:{}};
+  const place = ([file,...range]) => {
+    if (!files.has(file)) files.set(file,page.files.push(file)-1);
+    return [files.get(file),...range];
+  };
+  for (const path of paths) {
+    const {bytes,tiles,streets,children} = pages.get(path);
+    page.subtrees[path] = bytes.toString("base64");
+    for (const [tile,part] of Object.entries(tiles)) page.tiles[tile] = place(part);
+    for (const [tile,map] of Object.entries(streets)) page.streets[tile] = Object.fromEntries(Object.entries(map).map(([kind,part]) => [kind,place(part)]));
+    Object.assign(page.children,children);
+  }
+  return encode(page);
+}
+
+/** Bundles the tiles of `pages`, subtree path to { bytes, tiles, streets }, and the pages that name them, into
+ * `objects`. Each tile and each picture of its street map is { id, size, read }. Writes children first. */
 export function planWorld(objects,pages,manifest) {
+  bundleTiles(objects,pages);
   const roots = {};
   for (const level of [14,7,0]) {
-    for (const [path,page] of pages) {
-      const {L,x,y} = tileOfUri(path) ?? {};
-      if (L !== level) continue;
-      const id = add(objects,encode({subtree:page.bytes.toString("base64"),tiles:page.tiles,streets:page.streets,children:page.children ?? {}}));
+    const items = [...pages.keys()].map(path => ({...tileOfUri(path),path})).filter(({L}) => L===level);
+    // Only the last pages are many. Those above them are one for each subtree.
+    const groups = level===14
+      ? squares(items.map(item => ({...item,size:pageOf([item.path],pages).length})),PAGES_SENT,group => pageOf(group.map(({path}) => path),pages))
+      : items.map(item => ({...item,items:[item]}));
+    for (const {L,x,y,items:group} of groups) {
+      const id = add(objects,pageOf(group.map(({path}) => path),pages)), path = subtreeUri(L,x,y);
       if (isRoot(L,y)) roots[path] = id;
       else {
-        const parent = pages.get(subtreeUri(L-7,x>>7,y>>7));
+        const parent = pages.get(subtreeUri(level-7,group[0].x>>7,group[0].y>>7));
         (parent.children ??= {})[path] = id;
       }
     }
@@ -97,10 +148,13 @@ function swatches(ids,assets,textures,files,objects) {
 export function hostedPlan(root,textures,validate) {
   const objects = new Map(), pages = new Map(), streamed = {}, used = new Set();
   const packed = JSON.parse(readFileSync(member(root,"release.json")));
-  const file = (group,path) => {
-    const read = () => readFileSync(member(join(root,group),path));
-    const id = packed.files[group][path];
+  const part = (group,path) => {
+    const from = member(join(root,group),path), id = packed.files[group][path];
     if (!hash.test(id)) throw Error("Unverified file "+path);
+    return {id,size:statSync(from).size,read:() => readFileSync(from)};
+  };
+  const file = (group,path) => {
+    const {id,read} = part(group,path);
     objects.set(id,read);
     return id;
   };
@@ -120,11 +174,11 @@ export function hostedPlan(root,textures,validate) {
         const paths = tree ? ["trees/" + tree.file] : (v.lods ?? []).map(m => "models/structures/" + m.file);
         for (const name of paths) streamed[name] ??= file("assets",name);
       }
-      pages.get(page).tiles[path] = file("tiles",path);
+      pages.get(page).tiles[path] = part("tiles",path);
       const {L,x,y} = tileOfUri(path);
       const map = `streets/${L}_${x}_${y}`;
       if (packed.files.assets[map+".webp"])
-        pages.get(page).streets[path] = {paint:file("assets",map+".webp"),direction:file("assets",map+".dir.png"),detail:file("assets",map+".detail.png")};
+        pages.get(page).streets[path] = {paint:part("assets",map+".webp"),direction:part("assets",map+".dir.png"),detail:part("assets",map+".detail.png")};
     }
   });
   // What stands on the streets. A world whose streets nobody painted has no lists.
@@ -200,7 +254,8 @@ export async function rollback(store,id,expected) {
   }
   const bytes = await verified("releases/"+id+".json",id);
   const manifest = JSON.parse(bytes);
-  if (manifest.version!==VERSION || !hemispheres.every(path => manifest.roots[path])) throw Error("Unknown hosted release");
+  if (manifest.version!==VERSION) throw Error(`Release ${id} is version ${manifest.version}. This publisher, and the player that goes with it, read version ${VERSION}, whose tiles share files`);
+  if (!hemispheres.every(path => manifest.roots[path])) throw Error("Unknown hosted release");
   const objects = new Map();
   function requireObject(sha) {
     if (!hash.test(sha)) throw Error("Invalid dependency digest");
@@ -224,8 +279,7 @@ export async function rollback(store,id,expected) {
   for (const sha of pages) {
     const page = await document(sha);
     for (const child of Object.values(page.children)) pages.add(child);
-    Object.values(page.tiles).forEach(requireObject);
-    for (const map of Object.values(page.streets)) Object.values(map).forEach(requireObject);
+    page.files.forEach(requireObject);
   }
   return switchChannel(store,{id,objects,bytes},expected);
 }

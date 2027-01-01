@@ -1,19 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { deflateRawSync } from "node:zlib";
 import { FORMAT_VERSION } from "../pipeline/lib/tiles3d-write.mjs";
 import { digest } from "../pipeline/lib/file-inventory.mjs";
+import { contentUri, subtreeUri } from "../pipeline/lib/quad-grid.mjs";
+import { hostedWorld, part } from "./fixtures/hosted-world.mjs";
 import { temporaryDir } from "./helpers.mjs";
 import { forPhones, hostedPlan, patiently, planWorld, rollback, upload, switchChannel, worldFolder } from "../tools/lib/world-host.mjs";
 
 function memory() {
-  const data = new Map(), writes = [];
-  return {data, writes, async read(key) {
+  const data = new Map(), writes = [], reads = [];
+  return {data, writes, reads, async read(key) {
+    reads.push(key);
     const bytes = data.get(key);
     return bytes ? {bytes,etag:digest(bytes)} : null;
   }, async write(key,bytes,etag) {
-    if ((await this.read(key))?.etag !== etag) throw Error("conflict");
+    const now = data.get(key);
+    if ((now && digest(now)) !== etag) throw Error("conflict");
     writes.push(key);
     data.set(key,bytes);
   }};
@@ -35,8 +40,7 @@ function build(change, swatches = () => ({}), streets = { streets: {} }, format)
   for (const side of ["w","e"]) {
     for (const page of PAGES) pages.set(side+page,
       {bytes:Buffer.from("availability"), tiles:{}, streets:{}});
-    pages.get(side+PAGES[2]).tiles[side+"/t/14/0/8192.glb"] =
-      add(side === "e" ? change : "unchanged");
+    pages.get(side+PAGES[2]).tiles[side+"/t/14/0/8192.glb"] = part(side === "e" ? change : "unchanged");
   }
   return planWorld(objects,pages,{tileset:add(tileset(format)),library:add("library"),assets:add(JSON.stringify({models:{},swatches:swatches(add),...streets}))});
 }
@@ -51,6 +55,86 @@ test("a changed tile writes only its branch, release and channel. Rollback reuse
   await assert.rejects(upload(store,a,a.id),/changed/);
   await switchChannel(store,a,b.id);
   assert.equal(JSON.parse(store.data.get("channels/v1.json")).release,a.id);
+});
+
+/** `n` by `n` coarsest tiles, each `size` bytes of text that differs only in its number. `change`: tiles with other text. */
+function country(n, {size = 6000, change = {}, backwards = false} = {}) {
+  const pages = new Map(), page = () => ({bytes:Buffer.from("availability"), tiles:{}, streets:{}});
+  for (const x of [0,1]) pages.set(subtreeUri(0,x,0),page());
+  const places = Array.from({length:n*n},(_,i) => [1024+i%n, 8192+Math.floor(i/n)]);
+  for (const [x,y] of backwards ? places.toReversed() : places) {
+    const path = contentUri(14,x,y), block = page();
+    block.tiles[path] = part(change[path] ?? path.padEnd(size,"a made-up tile. "));
+    pages.set(subtreeUri(14,x,y),block);
+    pages.set(subtreeUri(7,x>>7,y>>7),page());
+  }
+  const objects = new Map(), add = text => { objects.set(digest(text),()=>Buffer.from(text)); return digest(text); };
+  return planWorld(objects,pages,{tileset:add(tileset()),library:add("library"),assets:add(JSON.stringify({models:{},swatches:{},streets:{}}))});
+}
+
+/** Every tile and picture of a plan, as a player finds them: down the pages from the roots. */
+function found(plan) {
+  const out = {}, files = new Map();
+  const read = id => files.get(id) ?? files.set(id,plan.objects.get(id)()).get(id);
+  const visit = id => {
+    const {files,tiles,streets,children} = JSON.parse(read(id));
+    const text = ([file,at = 0,size]) => read(files[file]).toString("utf8",at,size && at+size);
+    for (const [path,place] of Object.entries(tiles)) out[path] = text(place);
+    for (const [path,map] of Object.entries(streets)) for (const [kind,place] of Object.entries(map)) out[path+" "+kind] = text(place);
+    Object.values(children).forEach(visit);
+  };
+  Object.values(JSON.parse(plan.bytes).roots).forEach(visit);
+  return out;
+}
+
+test("a country of small tiles is few uploads, and a changed tile writes its square again and no other", async () => {
+  const store = memory(), plan = country(64);
+  await upload(store,plan,"new");
+  // 16 squares of tiles and as many of pages, a page between and two roots, three shared files, the release and the channel.
+  assert.equal(store.writes.length,16+16+1+2+3+2);
+  // Each is looked for, and read back once written. The channel is read once before.
+  assert.equal(store.reads.length,2*(store.writes.length-1)+1);
+  const tiles = found(plan);
+  assert.equal(Object.keys(tiles).length,64*64);
+  for (const [path,text] of Object.entries(tiles)) assert.ok(text.startsWith(path) && text.length===6000);
+  assert.deepEqual(country(64,{backwards:true}).bytes,plan.bytes);
+
+  const path = contentUri(14,1024+20,8192+40);
+  store.writes.length = store.reads.length = 0;
+  const next = country(64,{change:{[path]:"another tile"}});
+  await upload(store,next,plan.id);
+  assert.equal(store.writes.length,6);
+  assert.deepEqual(found(next),{...tiles,[path]:"another tile"});
+});
+
+test("a file shared by tiles stays small on the way to a phone and in its memory", () => {
+  const noise = (seed,size) => Buffer.concat(Array.from({length:Math.ceil(size/32)},(_,i) => Buffer.from(digest(seed+i),"hex"))).toString("latin1");
+  const text = {}, at = (i,j) => contentUri(14,1024+i,8192+j);
+  for (let i=0;i<4;i++) for (let j=0;j<4;j++) text[at(i,j)] = noise(at(i,j),50<<10);
+  text[at(9,9)] = noise("large",3<<20);
+  const plan = country(16,{change:text}), all = found(plan);
+  for (const [path,bytes] of Object.entries(text)) assert.equal(digest(all[path]),digest(Buffer.from(bytes).toString("utf8")));
+  const sizes = [...plan.objects.values()].map(read => read().length).sort((a,b) => b-a);
+  assert.ok(sizes[0]>3<<20, "one that is larger by itself has its own file");
+  assert.ok(sizes[1]<=2<<20, `${sizes[1]} bytes`);
+  const shared = [...plan.objects.values()].map(read => read()).filter(bytes => bytes.length!==sizes[0]);
+  for (const bytes of shared) assert.ok(deflateRawSync(bytes).length<=512<<10);
+  // Those that do not compress share files too, four to one here.
+  const {tiles} = JSON.parse(shared.find(bytes => bytes.includes(at(3,3)) && bytes.includes('"subtrees"')));
+  assert.equal(Object.values(tiles).filter(([file]) => file===tiles[at(3,3)][0]).length,4);
+});
+
+test("the made-up hosted world the player is tested with is what the publisher writes", () => {
+  const kept = JSON.parse(readFileSync(new URL("./fixtures/hosted-world.json",import.meta.url)));
+  assert.deepEqual(hostedWorld(),kept,"after a change of the format: node tests/fixtures/hosted-world.mjs > tests/fixtures/hosted-world.json");
+});
+
+test("no rollback to a release with a file for each tile", async () => {
+  const store = memory(), next = build("next"), old = Buffer.from(JSON.stringify({...JSON.parse(next.bytes),version:2}));
+  await upload(store,next,"new");
+  store.data.set("releases/"+digest(old)+".json",old);
+  await assert.rejects(rollback(store,digest(old),next.id),/is version 2.*read version 3/);
+  assert.equal(JSON.parse(store.data.get("channels/v1.json")).release,next.id);
 });
 
 test("a release goes back only with every map, the phones' too", async()=>{
@@ -192,7 +276,10 @@ test("a world is published with its streets, each map on the page of its tile, a
   const manifest = JSON.parse(plan.bytes);
   const down = id => { const page = read(id); return Object.values(page.children).length ? down(Object.values(page.children)[0]) : page; };
   const sha = name => files.assets[name];
-  assert.deepEqual(down(manifest.roots["e/s/0/0/0.subtree"]).streets, { [tiles[0]]: { paint: sha(map + ".webp"), direction: sha(map + ".dir.png"), detail: sha(map + ".detail.png") } });
+  const maps = { paint: map + ".webp", direction: map + ".dir.png", detail: map + ".detail.png" };
+  assert.deepEqual(found(plan), { ...Object.fromEntries(tiles.map((name) => [name, name])), ...Object.fromEntries(Object.entries(maps).map(([kind, name]) => [`${tiles[0]} ${kind}`, name])) });
+  const page = down(manifest.roots["e/s/0/0/0.subtree"]), shared = page.files[page.streets[tiles[0]].paint[0]];
+  assert.deepEqual(page.files, [shared], "two tiles and a street map in one file");
   assert.deepEqual(read(manifest.assets).models, Object.fromEntries([tree,...levels].map(path => [path,sha(path)])));
   assert.ok(!plan.objects.has(sha(unused)));
   assert.deepEqual(read(manifest.assets).streets, { objects: sha("streets/objects.json"), models: {
@@ -203,8 +290,8 @@ test("a world is published with its streets, each map on the page of its tile, a
   const store = memory(), next = build("next");
   await upload(store, plan, "new");
   await upload(store, next, plan.id);
-  for (const name of [map + ".dir.png", map + ".detail.png", "streets/objects.json", hero, wheel, tree, ...levels]) {
-    const key = "objects/" + sha(name), bytes = store.data.get(key);
+  for (const [name, id] of [["the tiles", shared], ...["streets/objects.json", hero, wheel, tree, ...levels].map((name) => [name, sha(name)])]) {
+    const key = "objects/" + id, bytes = store.data.get(key);
     store.data.delete(key);
     await assert.rejects(rollback(store, plan.id, next.id), /missing/, name);
     store.data.set(key, bytes);

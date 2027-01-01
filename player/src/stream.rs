@@ -18,7 +18,7 @@ use crate::{
     look::Surfaces,
     options::Options,
     props::Props,
-    release::{Content, Page, PageLoader, Release, SUBTREE_LEVELS, object},
+    release::{Content, Page, Release, object},
     street::{FADE, Streets, Undressed},
     tile::Tile,
 };
@@ -230,33 +230,25 @@ impl Streaming {
         }
     }
 
-    /// The index page of a coarsest tile, through its parents.
+    /// The index page with a coarsest tile, through those above it.
     fn page<'a>(&self, block: TileId, pages: &'a Assets<Page>) -> Found<'a> {
-        let root = block.ancestor(block.root_level());
-        if self.roots.as_ref().is_some_and(|roots| !roots.contains(&root)) {
+        let mut id = block.root();
+        if self.roots.as_ref().is_some_and(|roots| !roots.contains(&id)) {
             return Found::Nothing;
         }
-        let mut found = Found::Nothing;
-        for id in pages_to(block) {
-            if let Found::Page(parent) = found
-                && !parent.children.contains_key(&id)
-            {
-                return Found::Nothing;
-            }
-            found = match self.pages.get(&id).and_then(|h| pages.get(h)) {
-                Some(page) => Found::Page(page),
-                None => return Found::Pending,
+        loop {
+            let Some(page) = self.pages.get(&id).and_then(|h| pages.get(h)) else {
+                return Found::Pending;
             };
+            if page.children.is_empty() {
+                return Found::Page(page);
+            }
+            match page.next(id, block) {
+                Some((next, _)) => id = next,
+                None => return Found::Nothing,
+            }
         }
-        found
     }
-}
-
-/// The tiles whose index pages lead to a block's, from the root of its tree down to the block.
-fn pages_to(block: TileId) -> impl Iterator<Item = TileId> {
-    (block.root_level()..=COARSEST)
-        .step_by(SUBTREE_LEVELS as usize)
-        .map(move |level| block.ancestor(level))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -772,20 +764,12 @@ fn request_page(
     pages: &Assets<Page>,
     server: &AssetServer,
 ) -> bool {
-    let mut hash = release.roots.get(&block.ancestor(block.root_level()));
-    for id in pages_to(block) {
-        let Some(h) = hash else { return false };
-        let handle = have.entry(id).or_insert_with(|| {
-            server
-                .load_builder()
-                .with_settings(move |s: &mut <PageLoader as bevy::asset::AssetLoader>::Settings| {
-                    *s = Some((id.level, id.x, id.y))
-                })
-                .load(object(h, "page"))
-        });
+    let root = block.root();
+    let mut next = release.roots.get(&root).map(|file| (root, file));
+    while let Some((id, file)) = next {
+        let handle = have.entry(id).or_insert_with(|| server.load(object(file, "page")));
         match pages.get(&*handle) {
-            Some(page) if id.level < COARSEST => hash = page.children.get(&block.ancestor(id.level + SUBTREE_LEVELS)),
-            Some(_) => return false,
+            Some(page) => next = page.next(id, block),
             None if server.load_state(&*handle).is_failed() => {
                 match broken.get(&id) {
                     None => {
@@ -844,15 +828,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_blocks_pages_begin_at_the_root_of_its_tree() {
-        let levels = |lat| {
-            let block = TileId::containing(COARSEST, DVec2::new(20.0, lat));
-            pages_to(block).map(|id| id.level).collect::<Vec<_>>()
-        };
-        assert_eq!((levels(60.4), levels(60.5)), (vec![0, 7, 14], vec![7, 14]));
     }
 
     #[test]

@@ -2,10 +2,12 @@
 //!
 //! `world://<sha256>.<kind>` is an immutable object. The reader fetches it, checks
 //! its digest and keeps it on disk; everything else (sharing, unloading) is Bevy's.
+//! `world://<sha256>/<first byte>-<bytes>.<kind>` is a part of one: small tiles share a file.
 
 use std::{
+    collections::VecDeque,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -28,6 +30,9 @@ use crate::{
 };
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
+
+/// Of the channel and the release (tools/lib/world-host.mjs). No other is read.
+pub const VERSION: u32 = 3;
 
 /// Registers `world://` for a channel URL or a build's folder. Add before `DefaultPlugins`.
 pub struct WorldSourcePlugin {
@@ -71,6 +76,7 @@ impl Plugin for WorldSourcePlugin {
                     base: base.clone().into(),
                     cache: cache_dir(),
                     closed_until: Mutex::new(None),
+                    shared: default(),
                 })))
             }),
         );
@@ -116,7 +122,15 @@ struct WorldReader {
     cache: Option<PathBuf>,
     /// The store turned us away: nothing is asked of it before this moment.
     closed_until: Mutex<Option<Instant>>,
+    /// The files whose parts were asked for lately, the last one first.
+    shared: Mutex<VecDeque<(String, Arc<SharedFile>)>>,
 }
+
+/// Those who ask for its parts at the same time wait for one fetch, and hear of one failure.
+type SharedFile = async_lock::OnceCell<Result<Vec<u8>, AssetReaderError>>;
+
+/// So much of the shared files stays in memory for the parts asked for next. A shared file is 2 MB at most; one tile with its pictures can be more.
+const SHARED_BYTES: usize = 16 << 20;
 
 /// How long to stay away from a store that refuses us without saying for how long.
 const STAY_AWAY: Duration = Duration::from_secs(60);
@@ -259,6 +273,76 @@ impl WorldReader {
             Err(e) => Err(failed(e.to_string())),
         }
     }
+
+    /// An immutable object, from the disk or the store.
+    async fn whole(&self, path: &Path, name: &str) -> Result<Vec<u8>, AssetReaderError> {
+        let kept = self.cache.as_ref().map(|c| c.join(name));
+        if let Some(bytes) = kept.as_ref().and_then(|k| std::fs::read(k).ok())
+            && digest(&bytes).await? == name
+        {
+            // Its age is the time since it was last used.
+            if let Some(file) = kept.and_then(|k| std::fs::File::options().append(true).open(k).ok()) {
+                let _ = file.set_modified(std::time::SystemTime::now());
+            }
+            return Ok(bytes);
+        }
+        let url = if path.starts_with("releases") {
+            self.base.join(path)
+        } else {
+            self.base.join("objects").join(name)
+        };
+        let bytes = self.ask(url).await?;
+        if digest(&bytes).await? != name {
+            return Err(failed(format!(
+                "world object {name}: its bytes do not match its digest"
+            )));
+        }
+        if let Some(kept) = &kept {
+            // Two loads of one object may run at once.
+            static PART: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let part = kept.with_extension(format!(
+                "{}-{}.part",
+                std::process::id(),
+                PART.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(kept.parent().unwrap())?;
+            std::fs::write(&part, &bytes)?;
+            std::fs::rename(&part, kept)?;
+        }
+        Ok(bytes)
+    }
+
+    async fn part(&self, file: &str, at: usize, size: usize) -> Result<Vec<u8>, AssetReaderError> {
+        let shared = {
+            let mut lately = self.shared.lock().unwrap();
+            let known = lately.iter().position(|(name, _)| name == file);
+            let known = known.and_then(|i| lately.remove(i));
+            let known = known.unwrap_or_else(|| (file.to_owned(), default()));
+            lately.push_front(known.clone());
+            known.1
+        };
+        let bytes = shared.get_or_init(|| self.whole(file.as_ref(), file)).await;
+        let mut room = SHARED_BYTES;
+        self.shared.lock().unwrap().retain(|(_, file)| match file.get() {
+            None => true,
+            Some(Err(_)) => false,
+            Some(Ok(bytes)) => {
+                let fits = bytes.len() <= room;
+                room = room.saturating_sub(bytes.len());
+                fits
+            }
+        });
+        let bytes = bytes.as_ref().map_err(Clone::clone)?;
+        let part = bytes.get(at..at.saturating_add(size)).map(<[u8]>::to_vec);
+        part.ok_or_else(|| failed(format!("world object {file} has no {size} bytes at {at}")))
+    }
+}
+
+/// The file, first byte and length that `<file>/<first byte>-<bytes>.<kind>` names.
+fn part(path: &Path) -> Option<(&str, usize, usize)> {
+    let (at, size) = path.file_stem()?.to_str()?.split_once('-')?;
+    let file = path.parent()?.to_str().filter(|file| !file.is_empty())?;
+    Some((file, at.parse().ok()?, size.parse().ok()?))
 }
 
 fn kept_channel(objects: &Path, url: &str) -> PathBuf {
@@ -345,40 +429,10 @@ impl AssetReader for WorldReader {
                 None => answer?,
             }));
         }
-        let kept = self.cache.as_ref().map(|c| c.join(name));
-        if let Some(bytes) = kept.as_ref().and_then(|k| std::fs::read(k).ok())
-            && digest(&bytes).await? == name
-        {
-            // Its age is the time since it was last used.
-            if let Some(file) = kept.and_then(|k| std::fs::File::options().append(true).open(k).ok()) {
-                let _ = file.set_modified(std::time::SystemTime::now());
-            }
-            return Ok(VecReader::new(bytes));
-        }
-        let url = if path.starts_with("releases") {
-            self.base.join(path)
-        } else {
-            self.base.join("objects").join(name)
-        };
-        let bytes = self.ask(url).await?;
-        if digest(&bytes).await? != name {
-            return Err(failed(format!(
-                "world object {name}: its bytes do not match its digest"
-            )));
-        }
-        if let Some(kept) = &kept {
-            // Two loads of one object may run at once.
-            static PART: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-            let part = kept.with_extension(format!(
-                "{}-{}.part",
-                std::process::id(),
-                PART.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
-            std::fs::create_dir_all(kept.parent().unwrap())?;
-            std::fs::write(&part, &bytes)?;
-            std::fs::rename(&part, kept)?;
-        }
-        Ok(VecReader::new(bytes))
+        Ok(VecReader::new(match part(path) {
+            Some((file, at, size)) => self.part(file, at, size).await?,
+            None => self.whole(path, name).await?,
+        }))
     }
 
     async fn read_meta<'a>(&'a self, path: &'a Path) -> Result<impl Reader + 'a, AssetReaderError> {
@@ -473,8 +527,8 @@ pub struct StreetLists {
     pub rocks: Option<String>,
 }
 
-/// The two pictures of what is painted on one tile's streets.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+/// The pictures of what is painted on one tile's streets.
+#[derive(Clone, Debug, PartialEq)]
 pub struct StreetMap {
     pub paint: String,
     pub direction: String,
@@ -520,9 +574,9 @@ impl AssetLoader for ReleaseLoader {
             &ctx.read_asset_bytes(format!("world://releases/{}.json", channel.release))
                 .await?,
         )?;
-        if channel.version != 2 || manifest.version != 2 {
+        if channel.version != VERSION || manifest.version != VERSION {
             return Err(format!(
-                "this world is version {} and {}, and this player reads version 2",
+                "this world is version {} and {}, and this player reads version {VERSION}",
                 channel.version, manifest.version
             )
             .into());
@@ -612,7 +666,7 @@ pub enum Content {
     OpenWater,
 }
 
-/// One page of the sparse index: seven levels of availability below its root.
+/// One page of the sparse index: the pages below it, or the tiles of one or more coarsest tiles beside each other.
 #[derive(Asset, TypePath)]
 pub struct Page {
     pub children: HashMap<TileId, String>,
@@ -621,37 +675,66 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn parse(root: TileId, bytes: &[u8]) -> Result<Self, Error> {
+    pub fn parse(bytes: &[u8]) -> Result<Self, Error> {
+        /// One of `files`, or a part of it: `[file]` or `[file, first byte, bytes]`.
+        type Place = Vec<usize>;
         #[derive(Deserialize)]
         struct Raw {
-            subtree: String,
-            #[serde(default)]
-            tiles: HashMap<String, String>,
-            #[serde(default)]
+            subtrees: HashMap<String, String>,
+            files: Vec<String>,
+            tiles: HashMap<String, Place>,
+            streets: HashMap<String, Map>,
             children: HashMap<String, String>,
-            streets: HashMap<String, StreetMap>,
+        }
+        #[derive(Deserialize)]
+        struct Map {
+            paint: Place,
+            direction: Place,
+            detail: Place,
         }
         let raw: Raw = serde_json::from_slice(bytes)?;
-        let mut tiles: HashMap<_, _> = addressed(raw.tiles)?
-            .into_iter()
-            .map(|(id, e)| (id, Content::Glb(e)))
-            .collect();
-        if root.level == COARSEST {
-            let subtree = base64::engine::general_purpose::STANDARD.decode(raw.subtree)?;
-            for id in marked(root, &subtree, "tileAvailability", 0..=FINEST - root.level)? {
-                tiles.entry(id).or_insert(Content::OpenWater);
+        let name = |place: Place| {
+            let file = place.first().and_then(|file| raw.files.get(*file));
+            match (file, place.as_slice()) {
+                (Some(file), [_]) => Ok(file.clone()),
+                (Some(file), [_, at, size]) => Ok(format!("{file}/{at}-{size}")),
+                _ => Err(format!("an index page has no file at {place:?}")),
+            }
+        };
+        let mut tiles = HashMap::default();
+        for (id, place) in addressed(raw.tiles)? {
+            tiles.insert(id, Content::Glb(name(place)?));
+        }
+        let mut streets = HashMap::default();
+        for (id, map) in addressed(raw.streets)? {
+            let map = StreetMap {
+                paint: name(map.paint)?,
+                direction: name(map.direction)?,
+                detail: name(map.detail)?,
+            };
+            streets.insert(id, map);
+        }
+        for (root, subtree) in addressed(raw.subtrees)? {
+            if root.level == COARSEST {
+                let subtree = base64::engine::general_purpose::STANDARD.decode(subtree)?;
+                for id in marked(root, &subtree, "tileAvailability", 0..=FINEST - root.level)? {
+                    tiles.entry(id).or_insert(Content::OpenWater);
+                }
             }
         }
         Ok(Self {
             children: addressed(raw.children)?,
             tiles,
-            streets: addressed(raw.streets)?,
+            streets,
         })
     }
-}
 
-/// How many levels a subtree covers; the next ones begin below them.
-pub const SUBTREE_LEVELS: u8 = 7;
+    /// The page to read after this one, which is `own`'s, on the way to a coarsest tile, and its file.
+    pub fn next(&self, own: TileId, block: TileId) -> Option<(TileId, &String)> {
+        let mut below = (own.level + 1..=COARSEST).map(|level| block.ancestor(level));
+        below.find_map(|id| Some((id, self.children.get(&id)?)))
+    }
+}
 
 /// The addresses a 3D Tiles 1.1 subtree marks in one of its lists, this many levels below its root.
 pub fn marked(
@@ -726,19 +809,13 @@ pub struct PageLoader;
 
 impl AssetLoader for PageLoader {
     type Asset = Page;
-    type Settings = Option<(u8, u32, u32)>;
+    type Settings = ();
     type Error = Error;
 
-    async fn load(
-        &self,
-        reader: &mut dyn Reader,
-        root: &Self::Settings,
-        _: &mut LoadContext<'_>,
-    ) -> Result<Page, Error> {
+    async fn load(&self, reader: &mut dyn Reader, _: &(), _: &mut LoadContext<'_>) -> Result<Page, Error> {
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
-        let (level, x, y) = root.ok_or("an index page is loaded by its address")?;
-        Page::parse(TileId { level, x, y }, &bytes)
+        Page::parse(&bytes)
     }
 
     fn extensions(&self) -> &[&str] {
@@ -807,14 +884,130 @@ mod tests {
         url
     }
 
+    fn reader(cache: Option<PathBuf>) -> WorldReader {
+        WorldReader {
+            base: default(),
+            cache,
+            closed_until: Mutex::new(None),
+            shared: default(),
+        }
+    }
+
+    /// What a loader gets for this name.
+    fn read(reader: &WorldReader, name: &str) -> Result<Vec<u8>, AssetReaderError> {
+        bevy::tasks::block_on(async {
+            let mut bytes = Vec::new();
+            let path = Path::new(name.trim_start_matches("world://"));
+            let mut file = reader.read(path).await?;
+            file.read_to_end(&mut bytes).await?;
+            Ok(bytes)
+        })
+    }
+
+    #[test]
+    fn every_tile_and_street_map_the_publisher_bundled_is_found_from_the_release() {
+        #[derive(Deserialize)]
+        struct Hosted {
+            release: String,
+            files: HashMap<String, String>,
+            tiles: HashMap<String, String>,
+            streets: HashMap<String, HashMap<String, String>>,
+            water: Vec<String>,
+        }
+        let hosted: Hosted = serde_json::from_str(include_str!("../../tests/fixtures/hosted-world.json")).unwrap();
+        let cache = std::env::temp_dir().join(format!("worldkit-hosted-test-{}", std::process::id()));
+        std::fs::create_dir_all(&cache).unwrap();
+        for (name, bytes) in &hosted.files {
+            let bytes = base64::engine::general_purpose::STANDARD.decode(bytes).unwrap();
+            std::fs::write(cache.join(name), bytes).unwrap();
+        }
+        let reader = reader(Some(cache.clone()));
+        let text = |name: &str| String::from_utf8(read(&reader, name).unwrap()).unwrap();
+
+        let release: serde_json::Value =
+            serde_json::from_str(&text(&format!("releases/{}.json", hosted.release))).unwrap();
+        assert_eq!(release["version"], VERSION);
+        let roots: HashMap<String, String> = serde_json::from_value(release["roots"].clone()).unwrap();
+        let roots = addressed(roots).unwrap();
+        let page_of = |id: TileId| {
+            let root = id.root();
+            let mut at = (root, roots[&root].clone());
+            loop {
+                let page = Page::parse(text(&object(&at.1, "page")).as_bytes()).unwrap();
+                match page.next(at.0, id.ancestor(COARSEST)) {
+                    Some((next, file)) => at = (next, file.clone()),
+                    None => break page,
+                }
+            }
+        };
+        for (path, expected) in &hosted.tiles {
+            let id = TileId::from_uri(path).unwrap();
+            let page = page_of(id);
+            let Content::Glb(file) = &page.tiles[&id] else {
+                panic!("{path} has a file");
+            };
+            assert_eq!(&text(&object(file, "tile")), expected);
+            match hosted.streets.get(path) {
+                None => assert!(!page.streets.contains_key(&id)),
+                Some(expected) => {
+                    let map = &page.streets[&id];
+                    for (kind, file) in [
+                        ("paint", &map.paint),
+                        ("direction", &map.direction),
+                        ("detail", &map.detail),
+                    ] {
+                        assert_eq!(text(&object(file, kind)), expected[kind]);
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            (hosted.tiles.len(), hosted.streets.len(), hosted.water.len()),
+            (6, 1, 1)
+        );
+        for path in &hosted.water {
+            let id = TileId::from_uri(path).unwrap();
+            assert_eq!(page_of(id).tiles[&id], Content::OpenWater);
+        }
+        std::fs::remove_dir_all(&cache).unwrap();
+    }
+
+    #[test]
+    fn a_shared_file_is_read_once_and_one_that_failed_again() {
+        let cache = std::env::temp_dir().join(format!("worldkit-shared-test-{}", std::process::id()));
+        std::fs::create_dir_all(&cache).unwrap();
+        let reader = reader(Some(cache.clone()));
+        // Only the disk is asked.
+        *reader.closed_until.lock().unwrap() = Some(Instant::now() + Duration::from_secs(3600));
+        let keep = |bytes: &[u8]| {
+            let name = hex(&Sha256::digest(bytes));
+            std::fs::write(cache.join(&name), bytes).unwrap();
+            name
+        };
+        let name = keep(b"one tile, another");
+        let (first, second) = (format!("{name}/0-8.tile"), format!("{name}/10-7.tile"));
+        std::fs::rename(cache.join(&name), cache.join("away")).unwrap();
+        assert!(read(&reader, &first).is_err(), "the disk does not have it");
+        std::fs::rename(cache.join("away"), cache.join(&name)).unwrap();
+        assert_eq!(read(&reader, &first).unwrap(), b"one tile");
+        std::fs::remove_file(cache.join(&name)).unwrap();
+        assert_eq!(read(&reader, &second).unwrap(), b"another");
+        let problem = read(&reader, &format!("{name}/10-8.tile")).unwrap_err().to_string();
+        assert!(problem.contains("no 8 bytes at 10"), "{problem}");
+
+        // Others take its place in memory, and no more than there is room for.
+        for i in 0..20 {
+            read(&reader, &format!("{}/0-1.tile", keep(&vec![i; SHARED_BYTES / 8]))).unwrap();
+        }
+        assert_eq!(reader.shared.lock().unwrap().len(), 8);
+        assert!(read(&reader, &first).is_err());
+        std::fs::remove_dir_all(&cache).unwrap();
+    }
+
     #[test]
     fn a_store_that_refuses_is_left_alone_and_a_missing_file_is_not_a_refusal() {
         let ask = |answer| {
-            let reader = WorldReader {
-                base: default(),
-                cache: None,
-                closed_until: Mutex::new(None),
-            };
+            let reader = reader(None);
             assert!(reader.may_ask().is_ok());
             assert!(bevy::tasks::block_on(reader.get(store(answer))).is_err());
             let left = reader.closed_until.lock().unwrap().map(|c| c - Instant::now());
@@ -877,11 +1070,13 @@ mod tests {
             y: 9020,
         };
         let page = serde_json::json!({
-            "subtree": base64::engine::general_purpose::STANDARD.encode(subtree(&bits)),
-            "tiles": { "w/t/14/10/9020.glb": "abc" },
+            "subtrees": { "w/s/14/10/9020.subtree": base64::engine::general_purpose::STANDARD.encode(subtree(&bits)) },
+            "files": ["abc"],
+            "tiles": { "w/t/14/10/9020.glb": [0] },
             "streets": {},
+            "children": {},
         });
-        let page = Page::parse(root, page.to_string().as_bytes()).unwrap();
+        let page = Page::parse(page.to_string().as_bytes()).unwrap();
         assert_eq!(page.tiles.get(&root), Some(&Content::Glb("abc".into())));
         assert_eq!(
             page.tiles.get(&TileId {
@@ -895,9 +1090,20 @@ mod tests {
     }
 
     #[test]
+    fn a_tile_at_no_file_of_its_page_is_a_fault() {
+        for place in ["[1]", "[]", "[0, 5]", "[0, 5, 6, 7]"] {
+            let page = format!(
+                r#"{{ "subtrees": {{}}, "files": ["abc"], "tiles": {{ "w/t/14/1/9002.glb": {place} }}, "streets": {{}}, "children": {{}} }}"#
+            );
+            let problem = Page::parse(page.as_bytes()).err().unwrap().to_string();
+            assert!(problem.contains("no file at"), "{problem}");
+        }
+    }
+
+    #[test]
     fn a_world_from_before_worlds_brought_their_streets_is_refused() {
-        let root = TileId { level: 21, x: 0, y: 0 };
-        let page = Page::parse(root, br#"{ "subtree": "", "tiles": {} }"#).err().unwrap();
+        let page = Page::parse(br#"{ "subtrees": {}, "files": [], "tiles": {}, "children": {} }"#);
+        let page = page.err().unwrap();
         assert!(page.to_string().contains("streets"), "{page}");
         let assets = serde_json::from_str::<Assets>(r#"{ "models": {}, "swatches": {} }"#)
             .err()

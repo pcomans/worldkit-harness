@@ -117,6 +117,11 @@ impl TileId {
         if self.span() > 1 { BAND } else { 0 }
     }
 
+    /// The root over it in the world's tree, where the pages on the way to it begin.
+    pub fn root(self) -> Self {
+        self.ancestor(self.root_level())
+    }
+
     pub fn ancestor(self, level: u8) -> Self {
         assert!(level >= self.root_level(), "{self:?} has no ancestor at level {level}");
         let up = self.level - level;

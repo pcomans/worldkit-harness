@@ -141,8 +141,14 @@ test("every tile, its sides and its file as the table the player is held to has 
     assert.deepEqual(tileBounds(L, x, y), sides);
     assert.equal(contentUri(L, x, y), file);
     assert.deepEqual(tileOfUri(file), { L, x, y });
+    assert.deepEqual(tileOfUri(subtreeUri(L, x, y)), { L, x, y });
     assert.deepEqual(parseTileId(tileId(L, x, y)), { L, x, y });
   }
+});
+
+test("a file that is no tile's names none, and an address that is not in the tree is refused", () => {
+  for (const other of ["w/t/14/5/9006.subtree", "n/t/14/5/9006.glb", "tileset.json"]) assert.equal(tileOfUri(other), null);
+  for (const outside of ["w/t/3/8/0.glb", "w/t/19/0/0.glb", "w/t/14/1/2.glb"]) assert.throws(() => tileOfUri(outside));
 });
 
 test("no tile is much narrower or wider than high, and each row of tiles goes once round the Earth", () => {

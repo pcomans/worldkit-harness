@@ -61,7 +61,8 @@ way. If any block fails its own checks the joined world is an early preview:
 its `preview-id` names the blocks and every file.
 New tree kinds, models or sizes need no build: [update the trees of the
 finished world](TREE_MODELS.md#new-trees-in-a-finished-world) and pack the result. Players
-then download only the tiles with changed trees and the models they meet.
+then download only [the files](#runtime-files-and-caching) of the tiles with
+changed trees and the models they meet.
 The same goes for a [landmark in place of a
 building](STRUCTURE_MODELS.md#a-landmark-in-a-finished-world).
 
@@ -131,8 +132,10 @@ Record the printed release ID and channel URL. Publication verifies the
 packed world, compresses its textures, uploads missing content,
 then verifies public reads. Local verification receipts under
 `$STORE/.host-verified` bind a public URL and ETag to a verified SHA-256.
-A repeat run checks metadata and skips matching payloads. A fresh machine
-may need to read back all existing objects once.
+A repeat run checks metadata and skips matching payloads. A machine without
+the receipts looks up and downloads every object already in the store once.
+For a large world that is most of the cost: when publishing from a sandbox,
+keep this folder somewhere that outlives it.
 
 The final channel write uses the previous ETag, or create-only semantics
 on first publication. If another publisher wins, inspect the new release
@@ -202,7 +205,8 @@ The command walks the retained public graph and verifies its dependencies
 before changing the channel. It needs no source checkout of the old world
 and no rebuilt tiles. `WK_WORLD_CHANNEL` names the world, as for publishing.
 A release of an earlier version is refused, and so is one without the small
-maps phones need.
+maps phones need. Going back past a new version takes the harness checkout and
+the player of that time, both together.
 
 ```sh
 node tools/world-release.mjs rollback "$STORE" "$TARGET" "$EXPECTED"
@@ -217,17 +221,40 @@ Keep the existing session open to confirm it remains on its original ID.
 | --- | --- |
 | `channels/v1.json` | Mutable reference with channel schema version and release ID |
 | `releases/<sha256>.json` | Immutable manifest with source revisions, the world tree's roots, tileset, library and asset index digests |
-| `objects/<sha256>` | Immutable JSON, subtree page, GLB or compressed texture |
+| `objects/<sha256>` | Immutable JSON, index page, file of tiles, model or compressed texture |
 
-Each sparse page contains its subtree availability bytes, child page
-hashes, and tile and street map entries keyed by [grid address](WORLD.md).
-A painted tile's street entry has three object hashes, `paint` (WebP),
-`direction` (PNG) and `detail` (RGBA PNG). The shared artwork for the
-detail map lives in the world's `finish.street` swatch.
-Each tile names its own dependencies. Changing a single level-18 tile changes that object
-and its three index pages. The new manifest and channel bring the total to
-six writes when other files stay identical. A geometry change can also
+**Small tiles share a file.** An upload costs the same whatever its size, and
+the coarsest tiles of all land on Earth are many millions of a few kilobytes
+each. So [the publisher](../tools/lib/tile-bundles.mjs) puts the tiles of one
+level that lie in one square of the [grid](WORLD.md), each with the pictures of
+its street map, one after the other into one file. The square is the largest, of
+16 by 16 tiles at most, whose file holds at most 2 MB and takes about 512 KB at
+most on the way to a player, as the quickest deflate estimates it. A tile that is
+larger by itself has a file of its own. Nothing outside a square decides about it,
+so where nothing changed the files are the same and are not uploaded again. A new
+Node with another zlib can divide a square at the limit differently: a few uploads more.
+
+A page of the index lists, by [grid address](WORLD.md):
+
+| Entry | Contents |
+| --- | --- |
+| `subtrees` | The availability bytes of each subtree it covers |
+| `children` | The hashes of the pages below it, each under the square it covers |
+| `files` | The hashes of the files its tiles are in |
+| `tiles` | Where each tile is: `[file, first byte, bytes]`, or `[file]` for all of it. `file` counts in `files` |
+| `streets` | The same for the pictures of a painted tile: `paint` (WebP), `direction` (PNG) and `detail` (RGBA PNG) |
+
+There is a page for each root and each level 7 square. The pages of the coarsest
+tiles, level 14, share files by square as the tiles do, up to 96 KB on the way.
+The shared artwork for the detail map lives in the world's `finish.street` swatch.
+
+The player fetches a whole file, checks it against its hash and takes the tile
+out. It keeps the files used last in memory, 16 MB at most, for the tiles it asks for next.
+Changing a single level-18 tile changes its file, which holds the tiles beside
+it, and its index pages: three, or two where tiles are widened. The new manifest
+and channel bring the total to six writes, or five, when other files stay identical. A geometry change can also
 change coarser meshes. Those changed bytes get new identities too.
+`node tests/bench/tile-bundles.mjs` counts uploads and downloads in made-up worlds.
 
 The asset index maps tree model files to GLB hashes, and swatches to the
 metres one repeat covers, the hashes of their three maps, and under `small`
@@ -236,7 +263,7 @@ the streets when they have been painted. `streets.models` maps each
 close car body and wheel filename to a GLB hash. The player requests
 these as the car comes into view and retains the basic model until both
 files arrive. The release check follows every model hash during rollback.
-The player fetches only the dependencies of requested tiles. Embedded
+The player fetches only the files and models of requested tiles. Embedded
 tree textures and baked geometry stay inside their GLBs. Repeated uses
 share the same objects.
 

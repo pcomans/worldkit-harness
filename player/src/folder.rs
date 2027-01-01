@@ -13,9 +13,12 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     geo::{COARSEST, FINEST, TileId},
-    release::{Error, SUBTREE_LEVELS, failed, hex, marked},
+    release::{Error, VERSION, failed, hex, marked},
     street::{DETAIL, DIRECTION, PAINT},
 };
+
+/// How many levels a subtree covers; the next ones begin below them.
+const SUBTREE_LEVELS: u8 = 7;
 
 pub struct FolderReader {
     /// `tiles/` of the build's output.
@@ -45,9 +48,9 @@ impl FolderReader {
         let (name, kind) = path.rsplit_once('.').ok_or("a world file has a kind")?;
         let made = |value: Value| Ok(serde_json::to_vec(&value)?);
         match (path, name.split_once('/')) {
-            ("channels/v1.json", _) => made(json!({ "version": 2, "release": "folder" })),
+            ("channels/v1.json", _) => made(json!({ "version": VERSION, "release": "folder" })),
             ("releases/folder.json", _) => made(json!({
-                "version": 2,
+                "version": VERSION,
                 "tileset": "tiles/tileset",
                 "library": "tiles/library",
                 "assets": "assets",
@@ -179,6 +182,7 @@ impl FolderReader {
         let bytes = read(&self.tiles.join(at).with_extension("subtree"))?;
         let root = TileId::from_uri(&format!("{at}.subtree")).ok_or_else(|| format!("{at}: not an index address"))?;
         let (mut tiles, mut children, mut streets) = (Map::new(), Map::new(), Map::new());
+        let mut files = Vec::new();
         if root.level < COARSEST {
             for id in marked(
                 root,
@@ -192,10 +196,12 @@ impl FolderReader {
         } else {
             for id in marked(root, &bytes, "contentAvailability", 0..=FINEST - root.level)? {
                 let at = id.uri('t');
-                tiles.insert(format!("{at}.glb"), format!("tiles/{at}").into());
+                tiles.insert(format!("{at}.glb"), json!([files.len()]));
+                files.push(format!("tiles/{at}"));
                 let map = format!("{}_{}_{}", id.level, id.x, id.y);
                 if self.streets.join(format!("{map}.webp")).exists() {
-                    let map = format!("streets/{map}");
+                    files.push(format!("streets/{map}"));
+                    let map = json!([files.len() - 1]);
                     streets.insert(
                         format!("{at}.glb"),
                         json!({ "paint": map, "direction": map, "detail": map }),
@@ -204,7 +210,8 @@ impl FolderReader {
             }
         }
         let subtree = base64::engine::general_purpose::STANDARD.encode(bytes);
-        Ok(json!({ "subtree": subtree, "tiles": tiles, "children": children, "streets": streets }))
+        let subtrees = json!({ format!("{at}.subtree"): subtree });
+        Ok(json!({ "subtrees": subtrees, "files": files, "tiles": tiles, "children": children, "streets": streets }))
     }
 }
 
@@ -359,9 +366,9 @@ mod tests {
 
         let release = json_of(&reader, "releases/folder.json");
         let mut at = release["roots"]["e/s/0/0/0.subtree"].as_str().unwrap().to_owned();
-        let page = |at: &str, root| Page::parse(root, &reader.answer(&format!("{at}.page")).unwrap()).unwrap();
+        let page = |at: &str| Page::parse(&reader.answer(&format!("{at}.page")).unwrap()).unwrap();
         for level in [0, 7] {
-            let page = page(&at, block.ancestor(level));
+            let page = page(&at);
             assert_eq!((page.children.len(), page.tiles.len()), (1, 0));
             at = page.children[&block.ancestor(level + 7)].clone();
         }
@@ -371,9 +378,9 @@ mod tests {
             y: (107 << 7) + 1,
         };
         let root = release["roots"]["7/36/107/s/0/0/0.subtree"].as_str().unwrap();
-        let below = page(root, far.ancestor(7)).children[&far].clone();
-        assert_eq!(page(&below, far).tiles.len(), 1);
-        let page = page(&at, block);
+        let below = page(root).children[&far].clone();
+        assert_eq!(page(&below).tiles.len(), 1);
+        let page = page(&at);
         let [south_west, south_east, north_west, _] = block.children();
         assert_eq!(page.tiles.len(), 3);
         assert_eq!(page.tiles[&north_west], Content::OpenWater);
@@ -419,8 +426,7 @@ mod tests {
             hurt("\"byteLength\":688", "\"byteLength\":  8"),
         );
         let page = build.reader().answer(&format!("{at}.page")).unwrap();
-        let block = TileId::from_uri("e/s/14/389/11526.subtree").unwrap();
-        let problem = Page::parse(block, &page).err().unwrap().to_string();
+        let problem = Page::parse(&page).err().unwrap().to_string();
         assert!(problem.contains("tileAvailability is cut short"), "{problem}");
     }
 
