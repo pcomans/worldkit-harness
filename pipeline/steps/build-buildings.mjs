@@ -11,7 +11,7 @@ import { cellsTouched, locationOfPlan, squareOfPoints } from "../lib/world-tree.
 /** Assign the buildings drawn from their files to quarters, and list what was drawn. */
 export function buildBuildings({
   site: { projection, cellRect, cellIndex, gridIdAt, codes },
-  world: { tree, kindOf },
+  world: { tree, kindOf, pieces = [] },
   layers: { allBuildings, areas },
   files: { fileBuildings },
   plans: { nearGridM, groundHeight },
@@ -67,6 +67,13 @@ export function buildBuildings({
   // (quarterLookSolids): from T1 to T4 its building is its record's boxes in
   // the look's colours (the records above; docs/LOOKS.md, From afar).
   const quarterFileSolids = new Map(); // quarter name -> [{ key, near, far, area_m2 }] (heroes)
+  for (const { piece, ground, mesh } of pieces) {
+    if (!piece.model) continue;
+    const quarter = ownerAt(...centroid(ground.footprint));
+    if (!quarter) continue; // A cut-down build, reported by placePieces.
+    if (!quarterFileSolids.has(quarter.name)) quarterFileSolids.set(quarter.name, []);
+    quarterFileSolids.get(quarter.name).push({ key: piece.id, model: piece.model, near: mesh });
+  }
   const quarterLookSolids = new Map(); // quarter name -> [{ key, near }] (looks)
   const contextFileSolids = new Map(); // context cell code -> [...]
   // Detached parking shares the member owner. Its pads are painted on the

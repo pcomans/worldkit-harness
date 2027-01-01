@@ -80,7 +80,7 @@ const OUTSIDE_M = 0.02;
 export const SOLID_BELOW_M = 30;
 export const SOLID_ABOVE_M = 50;
 
-const FIELDS = ["format", "version", "id", "note", "footprint", "max_move_m", "replaces", "under", "touches", "ground", "solids"];
+const FIELDS = ["format", "version", "id", "note", "footprint", "max_move_m", "replaces", "under", "touches", "ground", "solids", "model"];
 const isPoint = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
 const isRing = (ring) => Array.isArray(ring) && ring.length >= 3 && ring.every(isPoint);
 const isColour = (c) => typeof c === "string" && /^#[0-9a-f]{6}$/iu.test(c);
@@ -125,7 +125,10 @@ export function evidenceFault(evidence) {
  */
 export function readPiece(path, projection) {
   invariant(projection?.toPlan, `${path}: a piece file is read with the place's projection (its points are [lon, lat])`);
-  const file = JSON.parse(readFileSync(path, "utf8"));
+  return parsePiece(JSON.parse(readFileSync(path, "utf8")), projection, path);
+}
+
+export function parsePiece(file, projection, path) {
   invariant(file != null && typeof file === "object" && !Array.isArray(file), `${path}: a piece must be an object`);
   invariant(file.version !== 1, `${path}: version 1 of the piece file holds plan x, z, which this harness no longer reads; version ${PIECE_VERSION} holds every point as [lon, lat] (docs/PIECES.md): migrate the file`);
   invariant(file.format === PIECE_FORMAT && file.version === PIECE_VERSION, `${path}: format must be "${PIECE_FORMAT}", version ${PIECE_VERSION}`);
@@ -137,6 +140,12 @@ export function readPiece(path, projection) {
     invariant(isLonLat(p), `${path}: ${field} must be [lon, lat] points (degrees), not ${JSON.stringify(p)}`);
     return toWorld(p);
   });
+  if (file.model != null) {
+    const p = file.model.position;
+    invariant(Array.isArray(p) && p.length === 3 && isLonLat(p.slice(0, 2)), `${path}: model.position needs [lon, lat, elevation]`);
+    const [x, z] = toWorld(p);
+    piece.model = { ...file.model, position: [x, p[2], z] };
+  }
   validatePiece(piece, path);
   return piece;
 }
@@ -148,7 +157,13 @@ export function readPiece(path, projection) {
  */
 export function pieceToFile(piece, projection) {
   invariant(projection?.toLonLat, "pieceToFile: the place's projection (a piece file's points are [lon, lat])");
-  return mapPiecePoints(piece, ([x, z]) => projection.toLonLat([x, -z]).map((v) => Number(v.toFixed(9))));
+  const ll = ([x, z]) => projection.toLonLat([x, -z]).map((v) => Number(v.toFixed(9)));
+  const file = mapPiecePoints(piece, ll);
+  if (piece.model) {
+    const [x, h, z] = piece.model.position;
+    file.model = { ...piece.model, position: [...ll([x, z]), h] };
+  }
+  return file;
 }
 
 const isLonLat = (p) => isPoint(p) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90;
@@ -252,6 +267,16 @@ export function validatePiece(piece, label = "piece") {
   const footprintFault = ringFault(piece.footprint, MIN_WIDTH_M.footprint);
   invariant(footprintFault == null, `${name}: its footprint is not a simple polygon: ${footprintFault}`);
   invariant(Number.isFinite(piece.max_move_m) && piece.max_move_m >= 0, `${name}: max_move_m must be a number of metres, at least 0: the largest move off the survey its ground makes anywhere in its footprint`);
+  if (piece.model !== undefined) {
+    const m = piece.model;
+    invariant(m && Object.keys(m).every(k => ["name", "position", "heading_deg"].includes(k)) &&
+      typeof m.name === "string" && /^[a-z0-9][a-z0-9-]*$/u.test(m.name) &&
+      Number.isFinite(m.heading_deg) && m.heading_deg >= 0 && m.heading_deg < 360 &&
+      Array.isArray(m.position) && m.position.length === 3 && m.position.every(Number.isFinite) &&
+      pointInRing([m.position[0], m.position[2]], piece.footprint),
+    `${name}: model needs a name, position inside the footprint and heading_deg in [0, 360)`);
+    invariant(piece.solids?.length, `${name}: a model needs collision solids`);
+  }
   invariant(piece.replaces === undefined || isKeys(piece.replaces), `${name}: replaces must be a list of map keys, each once`);
   invariant(piece.under === undefined || isKeys(piece.under), `${name}: under must be a list of map keys, each once`);
   invariant(piece.touches === undefined || isKeys(piece.touches), `${name}: touches must be a list of unsolved spots' ids, each once`);

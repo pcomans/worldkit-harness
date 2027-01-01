@@ -567,3 +567,16 @@ test("a compatible facade refresh keeps existing placements and refuses a change
   }
   assert.throws(() => updatedLibrary(before, { kinds: [] }), /facade.*needs a build/);
 });
+
+test("an update can change the drawing of a piece without reshaping its ground", async () => {
+  const { pieceLandmark } = await import("../pipeline/lib/update-world.mjs");
+  const ring = [[0,0],[0,8],[6,8],[6,0]];
+  const piece = { id: "gate", ground: [], max_move_m: 0, footprint: ring,
+    solids: [{ colour: "#bbbbbb", prism: { ring, bottom: 0, top: 10 } }] };
+  const now = { ...piece, model: { name: "portal", position: [3,0,4], heading_deg: 0 } };
+  const change = fields => pieceLandmark("gate", piece, { ...now, ...fields }, [{name: "portal"}]);
+  assert.deepEqual(change({}).middle, [3,-4]);
+  assert.throws(() => change({ max_move_m: 1 }), /gate.*needs a build/);
+  assert.throws(() => change({ ground: [{ polygon: [] }] }), /gate.*needs a build/);
+  assert.throws(() => change({ solids: [{ ...piece.solids[0], prism: { ring, bottom: 0, top: 300 } }] }), /gate.*needs a build/);
+});

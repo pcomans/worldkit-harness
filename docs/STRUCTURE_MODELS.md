@@ -157,7 +157,7 @@ of the visual level.
 
 ## Landmarks
 
-A single building can take its drawing from the same library. Its model is a
+A [piece](PIECES.md#a-blender-landmark-on-a-piece) or a single building can take its drawing from the same library. Its model is a
 variant of the family `landmark`: four levels as above, `bounds_m` (what it
 fills in its own frame, Y up) and no collision boxes.
 

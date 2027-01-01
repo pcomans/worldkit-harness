@@ -30,3 +30,69 @@ test("a coarse tile's box is taken out by its outline, and refused if its neighb
   // One beside it that touches along a wall, where the building itself is too small to be drawn.
   assert.equal(put(lot(10, 20)), boxes(drawn(lot(10, 20))));
 });
+
+import { pieceMesh } from "../pipeline/lib/pieces.mjs";
+
+test("a piece is replaced only when all old triangles match exactly once", () => {
+  const L = 18, tile = { L, ...tileAt(L, ...projection.toLonLat([0, 0])) };
+  const rectMm = tileLinesMm(L, tile.x, tile.y, projection).map(Math.round), options = { projection, materials: MATERIALS };
+  const [x, z] = [(rectMm[0] + rectMm[2]) / 2000, -(rectMm[1] + rectMm[3]) / 2000];
+  const box = (a, top) => pieceMesh({ solids: [{ colour: "#908880", prism: {
+    ring: [[a,z],[a+3,z],[a+3,z+4],[a,z+4]], bottom: 1, top,
+  } }] });
+  const old = box(x, 8), other = box(x + 6, 8);
+  const put = (...pieces) => {
+    const stage = tileStage({ palette: [], vertices: [], triangles: [], barriers: [], decks: [], pieces, buildings: [], objects: [] },
+      { level: 0, rect: rectMm, skirt_m: 1, name: "test" });
+    const bytes = tileGlb(stage, { ...tile, rectMm, ...options });
+    return readTile(replaceBuilding(bytes, tile, { key: "gate", oldPiece: old, near: box(x, 10),
+      object: { kind_index: LANDMARK.index, variant_index: 0, model_index: 0, flags: 0, heading: 0, scale: 1, position: [x,1,z] } }, options), tile);
+  };
+  const made = put(old, other);
+  assert.equal(made.meshes().find(m => m.kind === "pieces").triangles.length, 12);
+  assert.equal(made.collision().filter(c => c.unseen).length, 1);
+  assert.throws(() => put(box(x, 7), other), /gate.*needs a build/);
+  assert.throws(() => put(old, old), /gate.*needs a build/);
+});
+
+test("only the missing bar paths can be removed, leaving the roadway and other paths alone", async () => {
+  const { removedBars } = await import("../pipeline/lib/replace-building.mjs");
+  const p = [[2,0,1],[2,0,3]], q = [[5,0,1],[5,0,3]];
+  const part = { id: "legs", kind: "bar", paths: [p,q] };
+  const before = { roadways: [{ width_m: 10 }], parts: [part] };
+  const now = { ...before, parts: [{ ...part, paths: [p] }] };
+  assert.deepEqual(removedBars(before, now), [{part, path:q}]);
+  for (const change of [{ roadways: [] }, { parts: [{ ...part, paths: [p,p] }] }, { parts: [{ ...part, colour: "#000000" }] }])
+    assert.equal(removedBars(before, { ...now, ...change }), null);
+});
+
+test("a bar split across two tiles needs every painted face on both sides", async () => {
+  const { createPlanLattice } = await import("../pipeline/lib/quad-grid.mjs");
+  const { removeBridgeBars } = await import("../pipeline/lib/replace-building.mjs");
+  const { memberMesh } = await import("../pipeline/lib/bridge-members.mjs");
+  const { clipSolidToRect, lineDigest } = await import("../pipeline/lib/decks.mjs");
+  const lattice = createPlanLattice(projection), L = 18, cell = lattice.at(L,[0,0]);
+  const [left, bottom] = lattice.rect(L,cell.x,cell.y), x = left/1000, y = bottom/1000+30;
+  const line = [[x-10,y],[x+10,y]], lines = new Map([["w1",line]]);
+  const part = { kind:"bar", id:"leg", way:"w1", size_m:[4,2], colour:"#808080", through_level:0 };
+  const road = { ways:[{ key:"w1",line_digest:lineDigest(line) }], width_m:10, u_m:0 };
+  const bar = { part, path:[[10,0,"water"],[10,0,1]], road };
+  const run = (wrong) => {
+    let written = 0;
+    removeBridgeBars([bar],{ projection, water:1, lines, read(tile) {
+      const rectMm = lattice.rect(L,tile.x,tile.y);
+      const draw = (at,colour) => clipSolidToRect(memberMesh(part,[[x,0,-at],[x,12,-at]],colour,[0,0,-1]),rectMm);
+      const pieces = [draw(y,[wrong && tile.x === cell.x ? 127 : 128,128,128]),draw(y+6,[128,128,128])];
+      const stage = tileStage({ palette:[],vertices:[],triangles:[],barriers:[],decks:[],pieces,buildings:[],objects:[] },
+        { level:0,rect:rectMm,skirt_m:1,name:"span" });
+      return tileGlb(stage,{ ...tile,rectMm,projection,materials:MATERIALS });
+    }, write(tile,bytes) {
+      const mesh = readTile(bytes,tile).meshes().find(m => m.kind === "pieces");
+      assert.equal(mesh.triangles.length,14);
+      written++;
+    } });
+    return written;
+  };
+  assert.equal(run(false),2);
+  assert.throws(() => run(true),/leg.*needs a build/);
+});

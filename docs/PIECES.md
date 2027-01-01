@@ -321,7 +321,43 @@ retaining wall a piece replaces says so in its item's `did` in `todo.json`
 (not drawn as the map's line there, made by hand in the piece's
 footprint).
 
+## A Blender landmark on a piece
+
+Use the [landmark library](STRUCTURE_MODELS.md#landmarks) for the drawing.
+A piece can name one model for all its solids.
+
+```json
+"model": { "name": "stone-gate", "position": [-29.9985, 39.9982, 18], "heading_deg": 25 }
+```
+
+The anchor is longitude, latitude and absolute elevation in metres, inside
+the footprint. Heading is clockwise from north for the model's forward
+axis (Blender +Y), in [0, 360). At zero its X points east. The model uses
+the same four levels, distance rules and library index as a building.
+The tile of the footprint centroid owns it at each level. With a model,
+`solids` are required and serve only as the finest collision and the
+existing ground and support checks. Match them to the Blender collision
+mesh. Colours do not paint the model.
+
+A finished-world update can substitute a model where the old solids
+match exactly once in all three drawn tiles, or replace a landmark that
+stands as recorded. Keep the footprint, ground inputs and vertical extent
+unchanged. The update requires no patches and zero allowed ground movement.
+Check the actual seats, ground and clearances in the finished world. An
+update does not run the build's field and deck support checks.
+
+If a supporting structure also drew a duplicate envelope, remove its
+redundant bar paths in the structure source. The updater handles only
+pure deletions of straight vertical or transverse bars at one station
+on a straight segment. The roadways must be unchanged. Every old painted
+face has to match uniquely after clipping across all tiles and levels.
+A failed match stops the update. Other structure edits remain pending.
+The finished record tracks applied removals by structure file and places
+commit in `updated.member_sources` so a later update cannot remove them twice.
+
 ## The solids (pieces.mjs `pieceMesh`)
+
+Without a model, the solids supply both drawing and collision.
 
 Prisms and faces become triangles, counter-clockwise seen from outside (a
 closed solid's signed volume is its volume), grouped by colour. They ship

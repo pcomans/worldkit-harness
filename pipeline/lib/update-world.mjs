@@ -43,12 +43,14 @@ import { checkAuthoredOpening, PassageObstruction } from "./building-clearance.m
 import { openingPlan, readAsDrawn } from "./passages.mjs";
 import { classify } from "./classify.mjs";
 import { groundUnder, keysInDisc } from "./slice.mjs";
-import { loadPlace, placeClip } from "./place.mjs";
+import { loadPlace, placeClip, placeWater } from "./place.mjs";
 import { squareTree } from "./planted-trees.mjs";
+import { parsePiece, pieceGround, pieceMesh } from "./pieces.mjs";
 import { createProjection } from "./projection.mjs";
 import { shopsOfNow } from "./shops-of-now.mjs";
+import { readStructureFile } from "./structure-file.mjs";
+import { removedBars, removeBridgeBars, replaceBuilding, replacePlainWalls } from "./replace-building.mjs";
 import { T_LEVELS, contentUri, createPlanLattice, tileOfUri, tileSizeM, tileId } from "./quad-grid.mjs";
-import { replaceBuilding, replacePlainWalls } from "./replace-building.mjs";
 import { FLAGS, drawnAs, headingUnits, objectLooks } from "./street-objects.mjs";
 import { facadeInventory } from "./facade-inventory.mjs";
 import { FACADE, LANDMARK, STRUCTURE, isLandmark, landmarkObject, placeStructures, readStructures, retainForLand } from "./structure-models.mjs";
@@ -379,6 +381,25 @@ export function refuseOtherSpots(repo, folders, lists, before, after) {
   return changed.filter((path) => !isList(path));
 }
 
+/** Reuse only unshaped ground and the existing vertical envelope. As for
+ * buildings, the author checks the new collision against its neighbours. */
+export function pieceLandmark(path, beforePiece, piece, variants) {
+  const landInputs = ({ model, note, solids, ...land }) => land;
+  if (!isDeepStrictEqual(landInputs(beforePiece), landInputs(piece)) || piece.ground?.length || piece.max_move_m !== 0)
+    throw new Error(`${path}: changed or shaped ground under a piece: that needs a build`);
+  const key = piece.id, middle = centroid(pieceGround(piece).footprint);
+  const old = pieceMesh(beforePiece);
+  const next = pieceMesh(piece);
+  const heights = mesh => mesh.positions.map(p => p[1]);
+  const was = heights(old), now = heights(next);
+  if (Math.min(...was) !== Math.min(...now) || Math.max(...was) !== Math.max(...now))
+    throw new Error(`${path}: the vertical extent of the piece changed: that needs a build`);
+  const prior = beforePiece.model
+    ? { stood: { near: old, object: landmarkObject(key, beforePiece.model, variants) } }
+    : { oldPiece: old };
+  return { key, middle, folder: dirname(path), near: next, object: landmarkObject(key, piece.model, variants), ...prior };
+}
+
 /**
  * The finished world `from` with the trees and landmarks of now, in the new folder `out`:
  * what pipeline/update-world.mjs says. root: the places checkout, at commit
@@ -407,7 +428,8 @@ export function updateWorld({ from, out, root, world, assets: repo, harness, pla
   const isBuildings = (path) => /\/buildings\/[^/]+\/[^/]+$/u.test(path);
   const left = new Set(built.flatMap(since));
   const waited = record.updated?.waiting ?? {};
-  const folders = new Map([...[...left, ...(record.updated ? since(record.updated.world) : [])].filter(isBuildings).map(dirname), ...Object.keys(waited)].map((folder) => [folder, null]));
+  const changedFiles = new Set([...left, ...(record.updated ? since(record.updated.world) : [])]);
+  const folders = new Map([...[...changedFiles].filter(isBuildings).map(dirname), ...Object.keys(waited)].map((folder) => [folder, null]));
   // The landmarks that stand in the world: one with the same file now is not left out, and stays as it is.
   // Any other building is as it was built: an update leaves its new file out.
   for (const folder of folders.keys()) {
@@ -493,6 +515,28 @@ export function updateWorld({ from, out, root, world, assets: repo, harness, pla
   const groundHeight = passageGround(from, lattice, projection, tiles);
   const { landmarks = [], waiting = [] } = Object.groupBy(newLandmarks(root, place, projection, folders, structures.filter(isLandmark), groundHeight), ({ waits }) => (waits ? "waiting" : "landmarks"));
   const materials = tileMaterials(MATERIALS, PALETTE, readSwatchLibrary(PALETTE, join(out, "assets/textures/swatches")));
+  // An ordinary piece belongs to the land commit. A landmark already
+  // installed by an update belongs to the last drawn commit instead.
+  const variants = structures.filter(isLandmark);
+  for (const path of changedFiles) {
+    if (!/\/pieces\/[^/]+\/piece\.json$/u.test(path)) continue;
+    const now = textAt(root, world, path);
+    const previous = commits => [...new Set(commits.map(commit => textAt(root, commit, path)))];
+    const shown = previous(drawn);
+    const was = shown.some(file => file && modelOf(file)) ? shown : previous(built);
+    if (!(now && modelOf(now)) && !was.some(file => file && modelOf(file))) continue;
+    if (!now || !modelOf(now) || was.length !== 1 || !was[0])
+      throw new Error(`${path}: missing or inconsistent landmark piece: that needs a build`);
+    const folder = dirname(path);
+    if (now === was[0]) {
+      for (const file of left) if (dirname(file) === folder) left.delete(file);
+      continue;
+    }
+    if (basename(folder) !== JSON.parse(now).id) throw new Error(`${path}: piece id must match its folder`);
+    const beforePiece = parsePiece(JSON.parse(was[0]), projection, path);
+    const piece = parsePiece(JSON.parse(now), projection, path);
+    landmarks.push(pieceLandmark(path, beforePiece, piece, variants));
+  }
   // Models are taken over whole: one that changed under its old name would be drawn where the building of then stands.
   const modelIn = ({ kinds }, name) => kinds.find((k) => k.index === LANDMARK.index)?.variants.find((v) => v.name === name);
   for (const { folder, was, waits } of waiting) for (const name of was.map(modelOf).filter(Boolean))
@@ -513,6 +557,48 @@ export function updateWorld({ from, out, root, world, assets: repo, harness, pla
       write(name, replaceBuilding(readFileSync(join(out, "tiles", name)), tile, { ...building, facade: extent }, { projection, materials }));
       changed.add(name);
     }
+  }
+  // The last update's commit may contain unbuilt edits. Only a removal
+  // applied by this updater changes which structure stands in the tiles.
+  const memberSources = { ...record.updated?.member_sources };
+  for (const path of new Set([...changedFiles, ...Object.keys(memberSources)])) {
+    if (!/\/structures\/[^/]+\/structure\.json$/u.test(path)) continue;
+    const commits = memberSources[path] ? [memberSources[path]] : built;
+    const old = [...new Set(commits.map(commit => textAt(root, commit, path)))];
+    const current = textAt(root, world, path);
+    if (memberSources[path] && old[0] !== current) left.add(path);
+    if (old.length !== 1 || !old[0] || !current) continue;
+    const folder = dirname(path);
+    if (old[0] !== current) {
+      const parse = (file, commit) => {
+        const body = readStructureFile(JSON.parse(file), path, basename(folder));
+        if (body.made_by) {
+          const script = join(folder, body.made_by.script);
+          const source = textAt(root, commit, script);
+          if (!source || digest(source) !== body.made_by.sha256) throw Error(`${script}: wrong generator digest`);
+          delete body.made_by.sha256;
+        }
+        return body;
+      };
+      const before = parse(old[0], commits[0]), now = parse(current, world);
+      const removed = removedBars(before, now);
+      if (!removed?.length) continue;
+      const bars = removed.map(item => ({
+        ...item, road: before.roadways.find(r => r.id === item.part.along),
+      }));
+      const keys = new Set(bars.map(b => b.part.way));
+      const lines = new Map(mapOf(place, projection).filter(f => keys.has(f.source_key)).map(f => [f.source_key, f.line]));
+      const uri = t => contentUri(t.L,t.x,t.y);
+      removeBridgeBars(bars, {
+        projection, water: placeWater(place), lines,
+        read: t => readFileSync(join(out, "tiles", uri(t))),
+        write: (t, bytes) => { write(uri(t), bytes); changed.add(uri(t)); },
+      });
+      memberSources[path] = world;
+    }
+    left.delete(path);
+    const script = JSON.parse(current).made_by?.script;
+    if (script && memberSources[path] && textAt(root,world,join(folder,script)) === textAt(root,memberSources[path],join(folder,script))) left.delete(join(folder,script));
   }
   // Replace the old walls after tenant refresh but before seating fixtures.
   // Each saved plan belongs to one finest tile. Refuse stale assignments.
@@ -538,7 +624,7 @@ export function updateWorld({ from, out, root, world, assets: repo, harness, pla
     else changed.add(name);
   }
   const assets = { ...Object.fromEntries(Object.entries(release.files.assets).filter(([name]) => !isTaken(name))), ...Object.fromEntries(TAKEN.filter((folder) => existsSync(join(out, "assets", folder))).flatMap((folder) => Object.entries(inventory(join(out, "assets", folder))).map(([name, sha]) => [`${folder}/${name}`, sha]))) };
-  const updated = { ...record, updated: { harness, world, assets: pin.commit, ...(waiting.length && { waiting: Object.fromEntries(waiting.map(({ folder }) => [folder, drawnAt(folder)])) }) }, release: { ...release, files: { assets, tiles } } };
+  const updated = { ...record, updated: { harness, world, assets: pin.commit, ...(Object.keys(memberSources).length && { member_sources: memberSources }), ...(waiting.length && { waiting: Object.fromEntries(waiting.map(({ folder }) => [folder, drawnAt(folder)])) }) }, release: { ...release, files: { assets, tiles } } };
   writeFileSync(join(out, "complete.json"), JSON.stringify({ key: joinedKey(updated), ...updated }, null, 1));
   const kinds = [...counts].map(([step, n]) => [...JSON.parse(step), n]).sort((a, b) => b[2] - a[2]);
   return { trees: kinds.reduce((sum, [, , n]) => sum + n, 0), landmarks: landmarks.map(({ key }) => key), waiting: waiting.map(({ key, waits }) => [key, waits]), tiles: changed.size, of: Object.keys(tiles).filter((name) => name.endsWith(".glb")).length, kinds, left: [...left] };

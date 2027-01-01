@@ -225,7 +225,7 @@ export function sideFractions([w0, s0, e0, n0], lines) {
 }
 
 /** A fraction of the tile's side (u or v) as q, over the rectangle grown by `grow` whole tiles (span 2 grow + 1). */
-const quantizeSide = (f, grow, span) => Math.round(((f + grow) * Q_MAX) / span) + 0;
+export const quantizeSide = (f, grow, span) => Math.round(((f + grow) * Q_MAX) / span) + 0;
 
 /**
  * How far ground must stay off each side of a tile, not on it, so the

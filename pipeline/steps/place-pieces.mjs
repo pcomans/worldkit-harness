@@ -12,7 +12,7 @@ export function placePieces({
   // whole by whichever of them is drawn (as a building).
   const quarterPieces = new Map([...quarterSupports].map(([name, solids]) => [name, [...solids]])); // quarter name -> piece meshes
   const piecesNotShipped = []; // a cut-down build's pieces whose solids it does not ship
-  for (const { ground, mesh } of pieces) {
+  for (const { ground, mesh, piece } of pieces) {
     const [x, y] = centroid(ground.footprint);
     const quarter = ownerAt(x, y);
     // A cut-down build that does not build the piece's quarter does not ship
@@ -30,6 +30,7 @@ export function placePieces({
       continue;
     }
     if (!quarter) throw new Error(`the piece ${ground.id}: its footprint's centroid lies in no full quarter of the build`);
+    if (piece.model) continue; // Drawn with the other landmarks, including its collision.
     if (!quarterPieces.has(quarter.name)) quarterPieces.set(quarter.name, []);
     quarterPieces.get(quarter.name).push({ id: ground.id, ...mesh });
     console.log(`piece ${ground.id}: ${mesh.groups.reduce((n, g) => n + g.triangles.length, 0)} triangles of solids, in ${quarter.name}`);

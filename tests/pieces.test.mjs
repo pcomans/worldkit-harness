@@ -862,3 +862,16 @@ test("a piece file is [lon, lat] (version 2): readPiece takes each point to the 
   writeFileSync(path, JSON.stringify({ ...file, solids: [{ ...file.solids[0], prism: { ...file.solids[0].prism, ring: [[480.2, 1500.3], ...file.solids[0].prism.ring.slice(1)] } }, file.solids[1]] }));
   assert.throws(() => readPiece(path, projection), /solids\[0\] \("wall"\)\.prism\.ring.*\[lon, lat\]/u);
 });
+
+test("a modeled piece anchors a landmark in the same frame as its collision", () => {
+  const projection = createProjection(ORIGIN), path = join(temporaryDir(), "piece.json");
+  const body = { colour: "#808080", prism: { ring: [[24, -8], [26, -8], [26, 8], [24, 8]], bottom: 5, top: 12 } };
+  const plan = { ...piece(FOOTPRINT, FLOOR), solids: [body], model: { name: "cut-stone", position: [25, 5, -1], heading_deg: 37 } };
+  const file = pieceToFile(plan, projection);
+  writeFileSync(path, JSON.stringify(file));
+  assert.deepEqual(file.model.position, [...projection.toLonLat([25, 1]).map(n => +n.toFixed(9)), 5]);
+  assert.deepEqual(readPiece(path, projection).model.position.map(Math.round), [25, 5, -1]);
+  for (const model of [null, { ...plan.model, heading_deg: 360 }, { ...plan.model, draw: true }])
+    assert.throws(() => validatePiece({ ...plan, model }), /model/);
+  assert.throws(() => validatePiece({ ...plan, solids: [] }), /collision/);
+});

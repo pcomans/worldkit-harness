@@ -10,11 +10,14 @@ import { MeshoptDecoder } from "meshoptimizer";
 import { distanceToLine, pointInMultiPolygon } from "./geometry.mjs";
 import { MASK_SIZE, parseGlb, readTile } from "./glb-read.mjs";
 import { GltfWriter } from "./glb-writer.mjs";
-import { T_LEVELS, tileId, tileSizeM } from "./quad-grid.mjs";
+import { memberMesh } from "./bridge-members.mjs";
+import { clipSolidToRect, lineDigest, slabRows, stationsOf } from "./decks.mjs";
+import { colourOf } from "./structure-file.mjs";
+import { createPlanLattice, T_LEVELS, tileId, tileSizeM } from "./quad-grid.mjs";
 import { checkFacade } from "./runtime-buildings.mjs";
 import { FACADE } from "./structure-models.mjs";
-import { tileStage } from "./tile-meshes.mjs";
-import { tileGlb, tileLinesMm } from "./tiles3d-write.mjs";
+import { tilePoint, tileStage } from "./tile-meshes.mjs";
+import { colorShort, quantizeSide, sideFractions, tileGlb, tileLinesMm } from "./tiles3d-write.mjs";
 
 const EDGE_M = 0.1; // a corner on the outline, stored in the coarsest tile's steps
 const INSIDE_M = 0.5; // further in than this, nothing but the building stands
@@ -109,10 +112,13 @@ function landmarkTile(tile, { near, object }, projection, materials) {
  * its lights, a tile that draws it as one with another, and one that does not
  * hold the landmark `stood` exactly.
  */
-export function replaceBuilding(bytes, tile, { key, footprint, others, lamps, near, object, stood, facade }, { projection, materials }) {
+export function replaceBuilding(bytes, tile, { key, footprint, others, lamps, near, object, stood, facade, oldPiece }, { projection, materials }) {
   const where = `tile ${tileId(tile.L, tile.x, tile.y)}: ${key}`;
   const opened = reopen(bytes);
   if (stood) takeOutLandmark(opened.writer, bytes, landmarkTile(tile, stood, projection, materials), tile, where);
+  else if (oldPiece) {
+    if (tile.L >= 16) takeOutPiece(opened, bytes, tile, [oldPiece], projection, where);
+  }
   else {
     const upper = facade === "ground" && tile.L === T_LEVELS[0];
     takeOutFacade(opened.writer, key, where, facade === "whole" || upper);
@@ -121,6 +127,175 @@ export function replaceBuilding(bytes, tile, { key, footprint, others, lamps, ne
   graft(opened.writer, landmarkTile(tile, { near, object }, projection, materials));
   prune(opened.writer);
   return opened.writer.finish();
+}
+
+// Only deletion is supported. A path edit, addition or change of roadway
+// would need the deck plan. The generator digest is checked by the caller.
+export function removedBars(before, after) {
+  const { parts, ...oldBody } = before, { parts: next, ...body } = after;
+  if (!isDeepStrictEqual(oldBody, body)) return null;
+  const lost = [];
+  let index = 0;
+  for (const part of parts) {
+    const now = next[index]?.id === part.id ? next[index++] : null;
+    if (now && isDeepStrictEqual(part, now)) continue;
+    if (part.kind !== "bar" || (now && !isDeepStrictEqual({ ...now, paths: part.paths }, part))) return null;
+    let j = 0;
+    for (const path of part.paths) {
+      if (isDeepStrictEqual(path, now?.paths[j])) j++;
+      else lost.push({ part, path });
+    }
+    if (now && j !== now.paths.length) return null;
+  }
+  if (index !== next.length) return null;
+  return lost;
+}
+
+const faceKey = (a, b, c) => a < b && a < c ? [a,b,c].join(";") : b < c ? [b,c,a].join(";") : [c,a,b].join(";");
+const corner = (p, v) => p.q.subarray(3*v, 3*v+3).join();
+const paint = rgb => [...rgb.map(c => colorShort(c / 255)), 65535].join();
+
+function pieceGrid(tile, projection, m) {
+  const lines = tileLinesMm(tile.L, tile.x, tile.y, projection);
+  const { uOf, vOf } = sideFractions(lines.map(Math.round), lines);
+  const side = f => quantizeSide(f, m.n, 2 * m.n + 1);
+  return point => {
+    const [x, y, z] = tilePoint(point);
+    return [side(uOf(x)), Math.round((y - m.translation[1]) / m.scale[1]), side(vOf(z))];
+  };
+}
+
+// A bar across a single station has one unknown, the old deck elevation.
+// Use its stored corners to bound that elevation. Clip at T0 as build-decks
+// does, including for coarser tiles. Accept only a unique set of stored
+// faces, with every triangle accounted for across all its levels.
+export function removeBridgeBars(bars, { projection, water, lines, read, write }) {
+  const lattice = createPlanLattice(projection), tiles = new Map();
+  const paints = new Set(bars.map(({ part }) => paint(colourOf(part.colour))));
+  function target(L, x, y) {
+    const id = tileId(L,x,y);
+    if (!tiles.has(id)) {
+      const tile = { L,x,y }, bytes = read(tile), decoded = readTile(bytes,tile);
+      const m = decoded.meshes().find(m => m.kind === "pieces");
+      if (!m) throw Error(`${id}: missing structure members: that needs a build`);
+      const faces = new Map(), heights = new Map();
+      for (const p of m.primitives) {
+        if (!p.colors) continue;
+        for (let i = 0; i < p.indices.length; i += 3) {
+          const vs = p.indices.subarray(i,i+3);
+          if (!vs.every(v => decoded.features[p.feature_ids[v]].key === "")) continue;
+          const colour = p.colors.subarray(4*vs[0],4*vs[0]+4).join();
+          if (!paints.has(colour)) continue;
+          if (!vs.every(v => p.colors.subarray(4*v,4*v+4).join() === colour)) continue;
+          const key = faceKey(...Array.from(vs,v => corner(p,v)));
+          faces.set(key, faces.has(key) ? null : colour);
+          if (L === 18) for (const v of vs) {
+            const [a,b,c] = p.q.subarray(3*v,3*v+3), tag = [a,c,colour].join();
+            if (!heights.has(tag)) heights.set(tag,new Set());
+            heights.get(tag).add(m.translation[1]+b*m.scale[1]);
+          }
+        }
+      }
+      tiles.set(id,{ tile, bytes, faces, heights, step: m.scale[1], grid: pieceGrid(tile,projection,m), meshes: [] });
+    }
+    return tiles.get(id);
+  }
+  for (const { part, path, road } of bars) {
+    const [[station,u,h],[end,v,k]] = path;
+    const fail = () => { throw Error(`${part.id} at ${station}: cannot prove the old bar: that needs a build`); };
+    const line = lines.get(part.way);
+    if (!line || lineDigest(line) !== road.ways.find(w => w.key === part.way)?.line_digest ||
+        path.length !== 2 || station !== end || (u !== v && h !== k) || (h === "water" && water == null) || !Number.isFinite(k)) fail();
+    const stations = stationsOf(line);
+    const rows = slabRows({ stations, width_m: road.width_m },stations.map((_,i)=>i), { u_m: road.u_m });
+    const i = rows.findIndex(r => r.x.s >= station), a = rows[i-1], b = rows[i];
+    if (!a || !b || Math.hypot(a.n[0]-b.n[0],a.n[1]-b.n[1]) > 1e-8) fail();
+    const f = (station-a.x.s)/(b.x.s-a.x.s);
+    const mix = (p,q) => p.map((z,j) => z+f*(q[j]-z));
+    const [east,north] = mix(a.c,b.c), [dx,dy] = mix(a.n,b.n);
+    const rgb = colourOf(part.colour), colour = paint(rgb);
+    const make = z => memberMesh(part,path.map(([,off,lift]) =>
+      [east+off*dx, lift === "water" ? water-1 : z+lift, -north-off*dy]),rgb,[dx,0,-dy]);
+    const sample = make(h === "water" ? water+1-k : 0);
+    const cells = sample.positions.map(([x,,z]) => lattice.at(18,[x,-z]));
+    const xs = cells.map(t=>t.x), ys = cells.map(t=>t.y), cuts = [];
+    for (let x=Math.min(...xs); x<=Math.max(...xs); x++) for (let y=Math.min(...ys); y<=Math.max(...ys); y++) {
+      const rect = lattice.rect(18,x,y);
+      if (!clipSolidToRect(sample,rect)) continue;
+      const levels = T_LEVELS.slice(0,sample.through+1).map(L => {
+        const d = 2**(18-L);
+        return target(L,Math.floor(x/d),Math.floor(y/d));
+      });
+      cuts.push({rect,levels});
+    }
+    // Last end of the member is deck-relative. Search its quantization
+    // interval at finer than the tile stage's 0.1 mm height precision.
+    const point = sample.positions[4], cell = cells[4], fine = target(18,cell.x,cell.y);
+    const [qx,,qz] = fine.grid(point), matches = new Map();
+    const offset = point[1] - (h === "water" ? water+1-k : 0);
+    for (const height of fine.heights.get([qx,qz,colour].join()) ?? []) {
+      const span = Math.ceil((fine.step/2+.00005)*100000);
+      search: for (let j=-span;j<=span;j++) {
+        const z = height-offset+j/100000;
+        if (h === "water" && z+k <= water-1) continue;
+        const mesh = make(z), chosen = [], keys = [];
+        for (const {rect,levels} of cuts) {
+          const cut = clipSolidToRect(mesh,rect);
+          if (!cut) continue search;
+          for (const level of levels) {
+            const points = cut.positions.map(p=>level.grid(p).join());
+            for (const [a,b,c] of cut.groups[0].triangles) {
+              const key = faceKey(points[a],points[b],points[c]);
+              if (level.faces.get(key) !== colour) continue search;
+              keys.push(key);
+            }
+            chosen.push([level,cut]);
+          }
+        }
+        matches.set(keys.join("|"),chosen);
+      }
+    }
+    if (matches.size !== 1 || !cuts.length) fail();
+    for (const [level,cut] of matches.values().next().value) level.meshes.push(cut);
+  }
+  for (const [id,{tile,bytes,meshes}] of tiles) {
+    const opened = reopen(bytes);
+    takeOutPiece(opened,bytes,tile,meshes,projection,id);
+    prune(opened.writer);
+    write(tile,opened.writer.finish());
+  }
+}
+
+// Pieces on the land have no feature key. Match the complete old mesh in
+// this tile's quantization, including winding and colour. A second match
+// is ambiguous even when it belongs to a neighbour with identical paint.
+function takeOutPiece(opened, bytes, tile, meshes, projection, where) {
+  const read = readTile(bytes, tile), m = read.meshes().find(part => part.kind === "pieces");
+  const refuse = () => { throw new Error(`${where}: cannot identify the old piece exactly once: that needs a build`); };
+  if (!m) refuse();
+  const grid = pieceGrid(tile, projection, m), wanted = new Map();
+  for (const mesh of meshes) {
+    const points = mesh.positions.map(p => grid(p).join());
+    for (const group of mesh.groups) {
+      const colour = paint(group.colour);
+      for (const [a,b,c] of group.triangles) {
+        const face = faceKey(points[a], points[b], points[c]);
+        if (wanted.has(face)) refuse();
+        wanted.set(face, colour);
+      }
+    }
+  }
+  const found = new Set();
+  removeFaces(opened, read, m, corner, (p, v, t) => {
+    if (read.features[p.feature_ids[v]].key !== "") return false;
+    const face = faceKey(corner(p,v), corner(p,p.indices[t+1]), corner(p,p.indices[t+2]));
+    if (!wanted.has(face)) return false;
+    if (found.has(face) || !p.colors || !p.indices.subarray(t,t+3).every(i =>
+      p.colors.subarray(4*i,4*i+4).join() === wanted.get(face))) refuse();
+    found.add(face);
+    return true;
+  });
+  if (!found.size || found.size !== wanted.size) refuse();
 }
 
 // Remove the kit and its runtime collider. A photo description may own the storeys above it.
