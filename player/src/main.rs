@@ -348,6 +348,29 @@ fn on_foot() -> &'static str {
     }
 }
 
+/// What holds the player. Past the last ground to stand on, a world seen from space goes on, only coarser: one
+/// can fly there, so nothing is said, but a car stops.
+fn why_held(held: Option<Ground>, driving: bool, whole: bool) -> Option<&'static str> {
+    match held? {
+        Ground::Coming | Ground::Solid => Some("The ground here is still arriving..."),
+        Ground::Failed => Some("This piece of the world could not be fetched. Trying again..."),
+        Ground::Unknown if !whole => Some("The map ends here."),
+        Ground::Unknown => driving.then_some("The car can't go any farther here. Get out to fly on."),
+    }
+}
+
+#[test]
+fn the_map_ends_only_where_no_land_goes_on() {
+    let past = |driving, whole| why_held(Some(Ground::Unknown), driving, whole);
+    assert_eq!(past(false, true), None, "flying on over coarser land");
+    assert!(past(true, true).is_some_and(|why| why.contains("car")));
+    assert_eq!(
+        [false, true].map(|driving| past(driving, false)),
+        [Some("The map ends here."); 2]
+    );
+    assert!(why_held(Some(Ground::Failed), false, true).is_some());
+}
+
 /// Says why the player is being held, or for a while which keys do what.
 fn say(
     mut notice: Single<&mut Text, With<Notice>>,
@@ -355,6 +378,7 @@ fn say(
     options: Res<options::Options>,
     demo: Res<tour::Demo>,
     opening: Res<opening::Opening>,
+    streaming: Res<stream::Streaming>,
     time: Res<Time>,
     mut shown: Local<(bool, bool, f32)>,
 ) {
@@ -365,11 +389,9 @@ fn say(
     if (shown.0, shown.1) != now {
         *shown = (now.0, now.1, 0.0);
     }
-    let line = match walker.held {
+    let line = match why_held(walker.held, walker.driving, streaming.whole) {
         _ if options.shot.is_some() => "",
-        Some(Ground::Coming) | Some(Ground::Solid) => "The ground here is still arriving...",
-        Some(Ground::Failed) => "This piece of the world could not be fetched. Trying again...",
-        Some(Ground::Unknown) => "The map ends here.",
+        Some(why) => why,
         None => {
             shown.2 += time.delta_secs();
             match shown.0 {
