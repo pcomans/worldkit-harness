@@ -9,7 +9,7 @@
 // The output is the same world with the trees a build would give it now, and
 // with every building that has got a landmark's model since drawn by it, and
 // every landmark whose building file changed as the file says now. Storefronts
-// stay where they are, with the goods and finish this checkout's rules give
+// stay where they are and as they are faced, with the goods this checkout's rules give
 // them now (lib/shops-of-now.mjs). The painted streets and the signs, signals and
 // cars along them are the pin's (assets/streets/). New standalone sculptures use the finished ground
 // in each of the two nearest levels. A building's

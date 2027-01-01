@@ -277,7 +277,7 @@ test("a finished world is given new tree kinds, sizes, models and street paint: 
   writeBuilding(29, GLAZED, 12, "made-up-hall");
   const now = commit(PLACES);
   await Promise.all([build(THEN, join(root, "then")), build(PLACES, join(root, "now"))]);
-  // The shops of then sold other things behind another wall, by the rules of then.
+  // The shops of then sold other things, by the rules of then.
   let dated = 0;
   const asBuilt = inventory(join(root, "then/tiles"));
   for (const name of Object.keys(asBuilt).filter((path) => path.endsWith(".glb"))) {
@@ -286,7 +286,7 @@ test("a finished world is given new tree kinds, sizes, models and street paint: 
       dated += 1;
       const old = JSON.parse(JSON.stringify(facade));
       for (const { tenant } of old.volumes.flatMap((v) => v.fronts.flatMap((f) => [...f.shops, ...f.suites]))) tenant.stock = ["bakery0"];
-      return { ...old, finish: facade.finish === "slate" ? "brick" : "slate" };
+      return old;
     }));
   }
   assert.equal(dated, 11);
@@ -296,7 +296,7 @@ test("a finished world is given new tree kinds, sizes, models and street paint: 
   const refitted = updateWorld({ from: was, out: join(root, "refitted"), root: THEN, world: then, assets: ASSETS, harness: HARNESS });
   assert.deepEqual([refitted.landmarks, refitted.left], [[], []]);
   assert.deepEqual(inventory(join(root, "refitted/tiles")), asBuilt);
-  // Below walls that no look describes any more, the finish is the one it had.
+  // A look that is gone leaves the finish as it was.
   const below = (dir) => Object.keys(inventory(join(dir, "tiles"))).filter((path) => path.endsWith(".glb"))
     .flatMap((name) => shown(join(dir, "tiles"), name).objects.map((o) => JSON.parse(o))).find((o) => o.facade?.key === "w29").facade;
   unlinkSync(join(THEN, relative(PLACES, join(glazed, "look.json"))));
@@ -536,14 +536,11 @@ test("landmarks may be added to the library, and those of the world keep their n
   assert.throws(() => refuseMovedLandmarks(having("a", "b"), having("a")), /the landmark b of the world/);
 });
 
-test("a storefront keeps its finish below walls that no look of now describes", () => {
+test("an update keeps the finish of a building's front, whatever the map says of its walls now", () => {
   const outline = [[0, 0], [10, 0], [10, 10], [0, 10]];
-  const building = { source_key: "w1", tags: { building: "yes" }, area: [[[...outline, outline[0]]]] };
+  const building = { source_key: "w1", tags: { building: "yes", "building:material": "stucco" }, area: [[[...outline, outline[0]]]] };
   const refit = shopsOfNow([building], { ruled: [{ feature: building }] });
-  const facade = { key: "w1", finish: "brick", volumes: [] };
-  assert.equal(refit(facade, null).facade.finish, "brick");
-  // Without such walls the storefront is the whole building, and the map decides.
-  assert.equal(refit(facade).facade.finish, "auto");
+  for (const finish of ["auto", "brick"]) assert.equal(refit({ key: "w1", finish, volumes: [] }).facade.finish, finish);
 });
 
 test("a compatible facade refresh keeps existing placements and refuses a changed layout or missing level", () => {

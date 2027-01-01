@@ -20,7 +20,7 @@
 // the ground, in no tile: they are those of the pin now.
 
 import { execFileSync } from "node:child_process";
-import { constants, cpSync, existsSync, globSync, mkdirSync, mkdtempDisposableSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { constants, cpSync, existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -35,7 +35,7 @@ import { digest, fileDigest, inventory, verify } from "./file-inventory.mjs";
 import { bounds, boundsOverlap, centroid, orient, pointInMultiPolygon } from "./geometry.mjs";
 import { parseGlb, readTile } from "./glb-read.mjs";
 import { joinedKey } from "./join-blocks.mjs";
-import { PALETTE, readLook } from "./look-file.mjs";
+import { PALETTE } from "./look-file.mjs";
 import { KIND_INDEX, objectKind } from "./object-kinds.mjs";
 import { OBJECT_LIBRARY_FILE, objectLibrary, readSolids } from "./object-models.mjs";
 import { readOsmFeatures } from "./osm.mjs";
@@ -427,16 +427,11 @@ export function updateWorld({ from, out, root, world, assets: repo, harness, pla
   const nameIn = (library, tree) => variantIn(library, tree).name;
   const find = treeFinder(lists.entries.values(), projection, looks, (tree) => variantIn(before, tree));
   const changed = new Set(), facades = new Map(); // facade key -> { at: its tile at level 18, now: its storefront of now }
-  const lookPaths = new Map(globSync("**/buildings/*/look.json", { cwd: place.world }).map((path) => [basename(dirname(path)), join(place.world, path)]));
   let shops; // reads the map: only a world with storefronts needs it
-  const refit = (facade, bytes, at) => {
+  const refit = (facade, at) => {
     const map = shops ? null : mapOf(place, projection);
     shops ??= shopsOfNow(map, drawnOf(map));
-    const under = readTile(bytes, at).features.some((f) => f.key === facade.key), path = lookPaths.get(facade.key);
-    // The walls above are of then: a look that changed since does not describe them,
-    // and one borrowed from another building is in no file of theirs.
-    const look = under ? (path && !left.has(inRepo(path)) ? readLook(json(path), path) : null) : undefined;
-    const { facade: now, gone } = shops(facade, look);
+    const { facade: now, gone } = shops(facade);
     for (const name of gone) left.add(`${facade.key}: the business ${name || "without a name"} is not one there by the map and rules of now`);
     kit.check(now);
     facades.set(facade.key, { at, now });
@@ -453,7 +448,7 @@ export function updateWorld({ from, out, root, world, assets: repo, harness, pla
       }
       return now;
     }, (facade) => {
-      if (at.L === 18) refit(facade, bytes, at);
+      if (at.L === 18) refit(facade, at);
       return facades.get(facade.key).now;
     }, additions.has(name) ? standSculptures(bytes, at, additions.get(name), projection) : [], roofVariants);
     roofTiles.push({...at, name, glb: updated});
