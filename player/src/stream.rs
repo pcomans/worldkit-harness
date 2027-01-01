@@ -117,6 +117,8 @@ enum State {
 
 #[derive(Default)]
 struct Node {
+    /// The local footprint is fixed until the scene origin moves. Height and the viewer's path are not.
+    footprint: Option<(Vec2, Vec2)>,
     state: State,
     used: f32,
     /// Whether it is in the cut that is drawn now.
@@ -321,11 +323,13 @@ fn rebase(
     }
 }
 
+fn footprint(id: TileId, frame: &Frame) -> (Vec2, Vec2) {
+    let corner = frame.to_scene(id.corner(), 0.0).xz();
+    (corner, corner + id.size_m().as_vec2())
+}
+
 /// How far places are from a tile, treating it as a block up to its `top`.
-fn apart(id: TileId, frame: &Frame, viewer: &Viewer, top: Option<f32>) -> impl Fn(Vec3) -> f32 {
-    let corner = frame.to_scene(id.corner(), 0.0);
-    let size = id.size_m().as_vec2();
-    let (min, max) = (corner.xz(), corner.xz() + size);
+fn apart((min, max): (Vec2, Vec2), viewer: &Viewer, top: Option<f32>) -> impl Fn(Vec3) -> f32 + use<> {
     // Heights are not known before a tile loads; below 100 m the plan distance decides.
     let low = viewer.floor + 100.0;
     let top = top.unwrap_or(low).max(low);
@@ -344,7 +348,11 @@ fn distance(id: TileId, frame: &Frame, viewer: &Viewer, top: Option<f32>) -> f32
         let near = frame.to_scene(id.nearest(here), height.min(HIGHEST_GROUND));
         return near.distance(viewer.position);
     }
-    let to = apart(id, frame, viewer, top);
+    along_path(footprint(id, frame), viewer, top)
+}
+
+fn along_path(bounds: (Vec2, Vec2), viewer: &Viewer, top: Option<f32>) -> f32 {
+    let to = apart(bounds, viewer, top);
     let ahead = viewer.velocity * LOOK_AHEAD_S;
     let steps = (ahead.length() / 100.0).ceil().clamp(1.0, 24.0) as u32;
     (0..=steps)
@@ -429,44 +437,60 @@ struct Cut<'a> {
 
 impl Cut<'_> {
     fn visit(&mut self, nodes: &mut HashMap<TileId, Node>, id: TileId, draw: bool) {
-        let Listed::Tile(content) = (self.tile)(id) else { return };
+        if let Listed::Tile(content) = (self.tile)(id) {
+            self.visit_tile(nodes, id, content, draw);
+        }
+    }
+
+    fn visit_tile(&mut self, nodes: &mut HashMap<TileId, Node>, id: TileId, content: &Content, draw: bool) {
         let node = nodes.entry(id).or_default();
-        let d = distance(id, self.frame, self.viewer, node.top());
+        let top = node.top();
+        let bounds = *node.footprint.get_or_insert_with(|| footprint(id, self.frame));
+        let d = if id.level < COARSEST {
+            distance(id, self.frame, self.viewer, top)
+        } else {
+            along_path(bounds, self.viewer, top)
+        };
         node.used = self.now;
         let near = gives_way_at(id.level, d, self.height, self.viewer);
         if !matches!(node.state, State::Ready { .. }) {
             self.wanted.push((d / near, id, content.clone()));
         }
         let near = near * if node.refined { HYSTERESIS } else { 1.0 };
-        node.refined = id.level < FINEST
-            && id
-                .children()
-                .iter()
-                .any(|k| !matches!((self.tile)(*k), Listed::Nothing))
-            && (d < near || self.viewer.budget.keep_children(node.refined, node.complete()));
-        if node.refined && id.level < COARSEST {
-            // Far off something coarse is better than a gap.
-            for k in id.children() {
-                match (self.tile)(k) {
-                    Listed::Tile(_) => continue,
-                    Listed::Coming => self.unlisted.push(k),
-                    Listed::Nothing => {}
+        // The index cannot change during this traversal. Use the same four answers for
+        // coverage, readiness and descent, and skip the index entirely beyond the split.
+        let refine = id.level < FINEST && (d < near || self.viewer.budget.keep_children(node.refined, node.complete()));
+        let children = refine
+            .then(|| id.children().map(|k| (k, (self.tile)(k))))
+            .filter(|listed| {
+                if id.level >= COARSEST {
+                    return listed.iter().any(|(_, entry)| !matches!(entry, Listed::Nothing));
                 }
-                node.refined = false;
-            }
-        }
-        let top = node.top();
+                // Far off something coarse is better than a gap. Request every missing page.
+                let mut complete = true;
+                for &(k, entry) in listed {
+                    match entry {
+                        Listed::Tile(_) => continue,
+                        Listed::Coming => self.unlisted.push(k),
+                        Listed::Nothing => {}
+                    }
+                    complete = false;
+                }
+                complete
+            });
+        node.refined = children.is_some();
         // What failed is not waited for: the message about it stays up until it comes.
         let mut coming = !matches!(node.state, State::Ready { .. }) && !node.lost;
-        if node.refined {
+        if let Some(children) = children {
             // The children cover the tile only when every one that exists is ready, with its paint and stones.
-            let ready = id
-                .children()
+            let ready = children
                 .iter()
-                .all(|k| !matches!((self.tile)(*k), Listed::Tile(_)) || nodes.get(k).is_some_and(Node::complete));
-            coming = !id.children().iter().any(|k| nodes.get(k).is_some_and(|n| n.lost));
-            for k in id.children() {
-                self.visit(nodes, k, draw && ready);
+                .all(|(k, entry)| !matches!(entry, Listed::Tile(_)) || nodes.get(k).is_some_and(Node::complete));
+            coming = !children.iter().any(|(k, _)| nodes.get(k).is_some_and(|n| n.lost));
+            for (k, entry) in children {
+                if let Listed::Tile(child) = entry {
+                    self.visit_tile(nodes, k, child, draw && ready);
+                }
             }
             if ready {
                 return;
@@ -474,7 +498,7 @@ impl Cut<'_> {
         }
         if draw {
             self.drawn.push(id);
-            *self.arriving |= coming && apart(id, self.frame, self.viewer, top)(self.viewer.position) < VICINITY;
+            *self.arriving |= coming && apart(bounds, self.viewer, top)(self.viewer.position) < VICINITY;
         }
     }
 }
@@ -525,6 +549,11 @@ fn stream(
     (mut visibility, mut buildings): (Query<&mut Visibility, With<TileVisual>>, crate::structures::TileChange),
     (undressed, submitted): (Query<(), With<Undressed>>, Option<Res<crate::upload::Submitted>>),
 ) {
+    if frame.is_changed() {
+        for node in streaming.nodes.values_mut() {
+            node.footprint = None;
+        }
+    }
     let Some(release) = releases.get(&world.0) else { return };
     let now = time.elapsed_secs();
     let streaming = &mut *streaming;
@@ -617,10 +646,18 @@ fn stream(
         frame: &frame,
         viewer: &viewer,
         height: frame.to_earth(viewer.position).1 as f32,
-        tile: &|id| match streaming.page(id.ancestor(id.level.min(COARSEST)), &pages) {
-            Found::Page(page) => page.tiles.get(&id).map_or(Listed::Nothing, Listed::Tile),
-            Found::Pending => Listed::Coming,
-            Found::Nothing => Listed::Nothing,
+        tile: &|id| {
+            let block = id.ancestor(id.level.min(COARSEST));
+            let found = match blocks.get(&block) {
+                Some(Some(page)) => Found::Page(page),
+                Some(None) => Found::Nothing,
+                None => streaming.page(block, &pages),
+            };
+            match found {
+                Found::Page(page) => page.tiles.get(&id).map_or(Listed::Nothing, Listed::Tile),
+                Found::Pending => Listed::Coming,
+                Found::Nothing => Listed::Nothing,
+            }
         },
         unlisted: &mut unlisted,
         now,
@@ -806,7 +843,7 @@ fn stream(
             ..
         } = &mut node.state
         {
-            if drawn.contains(id) && id.level >= below.root_level() && below.ancestor(id.level) == *id {
+            if node.shown && id.level >= below.root_level() && below.ancestor(id.level) == *id {
                 viewer.floor = if relief.is_empty() {
                     *floor
                 } else {
@@ -828,7 +865,7 @@ fn stream(
             if !keep {
                 retired.push(root);
             } else if let Ok(mut v) = visibility.get_mut(visual) {
-                v.set_if_neq(if drawn.contains(id) {
+                v.set_if_neq(if node.shown {
                     Visibility::Inherited
                 } else {
                     Visibility::Hidden
@@ -1084,12 +1121,16 @@ fn the_vicinity_is_arriving_while_a_coarser_tile_stands_in_for_it() {
         };
         let mut nodes: HashMap<_, _> = tiles.keys().map(|id| (*id, ready())).collect();
         nodes.insert(coarse.children()[0], child);
+        let listed = std::cell::RefCell::new(HashSet::<TileId>::default());
         let mut arriving = false;
         Cut {
             frame: &frame,
             viewer: &viewer,
             height: 0.0,
-            tile: &|id| tiles.get(&id).map_or(Listed::Nothing, Listed::Tile),
+            tile: &|id| {
+                assert!(listed.borrow_mut().insert(id), "listed {id:?} twice in one traversal");
+                tiles.get(&id).map_or(Listed::Nothing, Listed::Tile)
+            },
             unlisted: &mut Vec::new(),
             now: 1.0,
             wanted: &mut Vec::new(),
