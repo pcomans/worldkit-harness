@@ -4,8 +4,8 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -20,6 +20,7 @@ import { tileApart } from "../pipeline/lib/tile-apart.mjs";
 import { tileGlb, writeWorld } from "../pipeline/lib/tiles3d-write.mjs";
 import { pinOf } from "../tools/world-assets.mjs";
 import { pack, previewId } from "../tools/world-release.mjs";
+import { landFiles } from "../tools/lib/place-files.mjs";
 import { temporaryDir } from "./helpers.mjs";
 
 const MATERIALS = JSON.parse(readFileSync(new URL("../assets/materials.json", import.meta.url), "utf8")).materials;
@@ -80,9 +81,27 @@ const [WORLD, ASSETS] = ["made-up-world", "made-up-assets"].map((name) => join(r
 mkdirSync(WORLD);
 mkdirSync(join(ASSETS, "trees/made-up"), { recursive: true });
 writeFileSync(join(ASSETS, "trees/made-up/0.glb"), "tree");
-for (const args of [["init", "-q"], ["add", "."], ["-c", "user.name=made up", "-c", "user.email=made@up.test", "commit", "-qm", "made up"]]) execFileSync("git", args, { cwd: ASSETS });
+const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=made up", "-c", "user.email=made@up.test", ...args], { cwd, encoding: "utf8" }).trim();
+git(ASSETS, "init", "-q");
+git(ASSETS, "add", ".");
+git(ASSETS, "commit", "-qm", "made up");
 const pin = pinOf(ASSETS);
-writeFileSync(join(WORLD, "assets.lock.json"), JSON.stringify(pin));
+const PLACE = "made-up";
+/** Writes files of the world ({ path: text, or null to take it away }) and commits them: { places, shared }, as a build from that commit records them. */
+function committed(files) {
+  for (const [path, text] of Object.entries(files)) {
+    if (text === null) { rmSync(join(WORLD, path)); continue; }
+    mkdirSync(dirname(join(WORLD, path)), { recursive: true });
+    writeFileSync(join(WORLD, path), text);
+  }
+  git(WORLD, "add", ".");
+  git(WORLD, "commit", "-qm", "made up");
+  const places = git(WORLD, "rev-parse", "HEAD");
+  return { places, shared: landFiles(WORLD, places, PLACE).shared };
+}
+git(WORLD, "init", "-q");
+const FIRST = committed({ "assets.lock.json": JSON.stringify(pin), [`${PLACE}/place.json`]: JSON.stringify({ origin: projection.origin, world: "world" }), [`${PLACE}/world/catalog.json`]: "{}" });
+const blocksOf = (dirs) => builtBlocks(dirs, WORLD);
 const JOIN = fileURLToPath(new URL("../pipeline/join-blocks.mjs", import.meta.url));
 const joinAs = (out, ...dirs) => execFileSync(process.execPath, [JOIN, out, ...dirs], { encoding: "utf8", env: { ...process.env, WK_WORLD_ROOT: WORLD, WK_ASSETS: ASSETS } });
 
@@ -91,7 +110,7 @@ function stored(name, block, out, changed = {}) {
   const dir = join(root, name);
   mkdirSync(dir);
   cpSync(out, join(dir, "out"), { recursive: true });
-  const inputs = { harness: COMMIT, places: COMMIT, release: { assets: pin.commit, downloads: digest("downloads"), files: { assets: { "materials.json": fileDigest(fileURLToPath(new URL("../assets/materials.json", import.meta.url))), "trees/made-up/0.glb": digest("tree") }, tiles: inventory(join(dir, "out/tiles")) } }, place: "made-up", shared: "b", look: "d", onLand: {}, data: { files: 1, sha256: "c" }, toolchain: { node: "v0" }, flags: ["--grade", ...(block ? [`--block=${block}`] : []), "--start=made-up"] };
+  const inputs = { harness: COMMIT, place: PLACE, ...FIRST, release: { assets: pin.commit, downloads: digest("downloads"), files: { assets: { "materials.json": fileDigest(fileURLToPath(new URL("../assets/materials.json", import.meta.url))), "trees/made-up/0.glb": digest("tree") }, tiles: inventory(join(dir, "out/tiles")) } }, look: "d", onLand: {}, data: { files: 1, sha256: "c" }, toolchain: { node: "v0" }, flags: ["--grade", ...(block ? [`--block=${block}`] : []), "--start=made-up"] };
   writeFileSync(join(dir, "complete.json"), JSON.stringify({ key: name, ...inputs, ...changed }));
   return dir;
 }
@@ -118,7 +137,7 @@ test("two blocks become one world: each cell from its own block's build, once", 
 test("a block whose tiles changed after its build is not joined, nor one built with other assets than the world pins", () => {
   const edited = stored("edited", WEST, west);
   writeFileSync(join(edited, "out/tiles", contentUri(18, 16 * X + 15, 16 * Y + 8)), "edited");
-  assert.throws(() => builtBlocks([edited]), /Changed file/);
+  assert.throws(() => blocksOf([edited]), /Changed file/);
   const { release } = JSON.parse(readFileSync(join(stored("as-built", WEST, west), "complete.json"), "utf8"));
   assert.throws(() => joinAs(join(root, "other-assets"), stored("other", WEST, west, { release: { ...release, assets: COMMIT } })), /pins the assets of/);
 });
@@ -130,7 +149,7 @@ test("a joined world is packed for publishing, one with failing blocks by the na
   const release = pack(good, releases);
   const manifest = JSON.parse(readFileSync(join(release, "release.json"), "utf8"));
   assert.deepEqual(manifest.joined.map(({ block, key }) => [block, key]), [[WEST, "good-west"], [EAST, "good-east"]]);
-  assert.deepEqual(manifest.world, [COMMIT, "b".repeat(40)]);
+  assert.deepEqual(manifest.world, [FIRST.places, "b".repeat(40)]);
   assert.deepEqual(readdirSync(join(release, "assets")), ["materials.json", "trees"]);
 
   joinAs(poor, stored("poor-west", WEST, west, { verdict: "2 made-up checks failed" }), stored("poor-east", EAST, east));
@@ -173,35 +192,88 @@ test("a join names the sea it makes bare of a bridge the map has, not of a cable
 
 test("a join refuses builds of other code or data, a build of no block, and a block given twice", () => {
   const first = stored("first", WEST, west);
-  assert.throws(() => builtBlocks([first, stored("other-code", EAST, east, { harness: "d" })]), new RegExp(`blocks ${WEST} and ${EAST} were built with a different harness: "${COMMIT}" and "d"`));
-  assert.throws(() => builtBlocks([first, stored("other-data", EAST, east, { data: { files: 1, sha256: "e" } })]), /a different data/);
-  assert.throws(() => builtBlocks([first, stored("whole", null, east)]), /whole is not the build of a block/);
-  assert.throws(() => builtBlocks([first, first]), new RegExp(`block ${WEST} is given twice`));
+  assert.throws(() => blocksOf([first, stored("other-code", EAST, east, { harness: "d" })]), new RegExp(`blocks ${WEST} and ${EAST} were built with a different harness: "${COMMIT}" and "d"`));
+  assert.throws(() => blocksOf([first, stored("other-data", EAST, east, { data: { files: 1, sha256: "e" } })]), /a different data/);
+  assert.throws(() => blocksOf([first, stored("whole", null, east)]), /whole is not the build of a block/);
+  assert.throws(() => blocksOf([first, first]), new RegExp(`block ${WEST} is given twice`));
 });
 
 test("a join takes blocks of two commits where a block built by both has the same tiles", () => {
   const [older, newer] = [COMMIT, "d".repeat(40)];
   const first = stored("older-west", WEST, west), last = stored("newer-east", EAST, east, { harness: newer });
-  const { builds, record } = builtBlocks([first, stored("newer-west", WEST, west, { harness: newer }), last]);
+  const { builds, record } = blocksOf([first, stored("newer-west", WEST, west, { harness: newer }), last]);
   assert.deepEqual([...builds], [[WEST, join(first, "out")], [EAST, join(last, "out")]]);
   assert.deepEqual([record.harness, record.alike, record.joined.length], [older, [{ block: WEST, builds: [{ harness: older, key: "older-west" }, { harness: newer, key: "newer-west" }] }], 2]);
-  assert.throws(() => builtBlocks([first, stored("failing-west", WEST, west, { harness: newer, verdict: "made up" }), last]), /does not build it alike: .*its verdict differ/);
-  assert.equal(builtBlocks([first]).record.alike, undefined);
+  assert.throws(() => blocksOf([first, stored("failing-west", WEST, west, { harness: newer, verdict: "made up" }), last]), /does not build it alike: .*its verdict differ/);
+  assert.equal(blocksOf([first]).record.alike, undefined);
   const other = build(join(root, "other-west"), WEST, { inside: 1 });
   const release = { ...JSON.parse(readFileSync(join(first, "complete.json"), "utf8")).release, files: { assets: {}, tiles: inventory(join(other, "tiles")) } };
   const { assets } = JSON.parse(readFileSync(join(first, "complete.json"), "utf8")).release.files;
   const changed = stored("changed-west", WEST, other, { harness: newer, release: { ...release, files: { ...release.files, assets } } });
-  assert.throws(() => builtBlocks([first, changed, last]), new RegExp(`block ${WEST} is given twice, and the code of ${older} and of ${newer} does not build it alike: [1-9][0-9]* tile files differ`));
+  assert.throws(() => blocksOf([first, changed, last]), new RegExp(`block ${WEST} is given twice, and the code of ${older} and of ${newer} does not build it alike: [1-9][0-9]* tile files differ`));
 });
 
 test("a join takes blocks built before and after an edit to a building only one of them holds, and refuses it when both do", () => {
   const building = (cell, sha256) => ({ onLand: { "made-up/buildings/w1": { cells: [cell], sha256 } } });
   const [inner, border] = [tileId(16, 4 * X + 1, 4 * Y), tileId(16, 4 * X + 3, 4 * Y)];
   const pair = (name, mine, theirs) => [stored(`${name}-west`, WEST, west, mine), stored(`${name}-east`, EAST, east, theirs)];
-  assert.equal(builtBlocks(pair("apart", building(inner, "new"), {})).builds.size, 2);
-  assert.equal(builtBlocks(pair("same", building(border, "new"), building(border, "new"))).builds.size, 2);
-  assert.throws(() => builtBlocks(pair("edited", building(border, "new"), building(border, "old"))), /were built with different files in made-up.buildings.w1: build the older one again/);
-  assert.throws(() => builtBlocks(pair("removed", {}, building(border, "old"))), /different files in made-up.buildings.w1/);
+  assert.equal(blocksOf(pair("apart", building(inner, "new"), {})).builds.size, 2);
+  assert.equal(blocksOf(pair("same", building(border, "new"), building(border, "new"))).builds.size, 2);
+  assert.throws(() => blocksOf(pair("edited", building(border, "new"), building(border, "old"))), /were built with different files in made-up.buildings.w1: build the older one again/);
+  assert.throws(() => blocksOf(pair("removed", {}, building(border, "old"))), /different files in made-up.buildings.w1/);
+});
+
+test("a join takes blocks built before a change to the land in cells they do not hold, and names those to build again", () => {
+  const at = (x, y) => tileId(16, 4 * X + x, 4 * Y + y);
+  const tunnel = (cell, text) => ({ [`${PLACE}/world/${cell}/structures/tunnel/structure.json`]: text });
+  // The west build holds its own four columns and the east one's first; the east build its own and the west's last.
+  const inWest = at(1, 0), inBoth = [at(3, 0), at(4, 0)];
+  const older = (name) => [stored(`land-${name}-west`, WEST, west), stored(`land-${name}-east`, EAST, east)];
+  const rebuilt = (name, which, now) => blocksOf([[WEST, west], [EAST, east]].map(([block, out]) => stored(`land-${name}-${block === WEST ? "west" : "east"}`, block, out, which.includes(block) ? now : {})));
+  const again = (...blocks) => new RegExp(`Build again ${blocks.join(", ")}: .*structures/tunnel`);
+
+  let now = committed(tunnel(inWest, "a tunnel"));
+  assert.throws(() => blocksOf(older("none-built")), again(WEST));
+  const { record } = rebuilt("one", [WEST], now);
+  assert.deepEqual(record.joined.map(({ block, places }) => [block, places]), [[WEST, now.places], [EAST, FIRST.places]]);
+  assert.equal(record.land, now.places);
+  // Changed once more, and then gone: what was built from the change before is too old as well.
+  const before = now;
+  now = committed(tunnel(inWest, "a longer tunnel"));
+  assert.throws(() => rebuilt("changed", [WEST], before), again(WEST));
+  now = committed(tunnel(inWest, null));
+  assert.throws(() => rebuilt("gone", [WEST], before), again(WEST));
+  assert.equal(blocksOf(older("as-before")).builds.size, 2);
+  // The place's sea is read from the first block: one that knows the land of now.
+  const late = blocksOf([stored("land-late-west", WEST, west), stored("land-late-east", EAST, east, committed(tunnel(at(6, 0), "a tunnel")))]);
+  assert.deepEqual([...late.builds.keys()], [EAST, WEST]);
+  committed(tunnel(at(6, 0), null));
+
+  for (const cell of inBoth) {
+    now = committed(tunnel(cell, "a tunnel"));
+    assert.throws(() => rebuilt(`border-${cell.replaceAll("/", "-")}`, [WEST], now), again(EAST));
+    assert.equal(rebuilt(`both-${cell.replaceAll("/", "-")}`, [WEST, EAST], now).builds.size, 2);
+    committed(tunnel(cell, null));
+  }
+
+  // In cells no block given holds it would be missing, and the record would say it is there.
+  now = committed(tunnel(at(40, 0), "a tunnel"));
+  assert.throws(() => rebuilt("nowhere", [WEST], now), /no block given holds the cells of .*structures.tunnel/);
+  committed(tunnel(at(40, 0), null));
+
+  // In a square of several cells its coverage says which.
+  const wide = `${PLACE}/world/${tileId(15, 2 * X, 2 * Y)}/decks/w1`;
+  committed({ [`${wide}/profile.json`]: "{}", [`${wide}/coverage.json`]: JSON.stringify([at(1, 1), at(0, 1)]) });
+  assert.throws(() => blocksOf(older("wide")), new RegExp(`Build again ${WEST}: .*decks/w1`));
+  assert.throws(() => committed({ [`${wide}/coverage.json`]: null }), /decks.w1: no coverage.json/);
+  committed({ [`${wide}/profile.json`]: null });
+
+  // Any other file of the place is every block's.
+  now = committed({ [`${PLACE}/world/catalog.json`]: "[]" });
+  assert.throws(() => rebuilt("everywhere", [WEST], now), new RegExp(`block ${EAST} was built with another ${PLACE}/world/catalog.json, which is every block's`));
+  committed({ [`${PLACE}/world/catalog.json`]: "{}" });
+  // A record that does not tell the truth about its commit.
+  assert.throws(() => blocksOf([stored("untrue", WEST, west, { shared: "f".repeat(64) })]), new RegExp(`block ${WEST}: its record .* not .* at ${FIRST.places}`));
 });
 
 test("a block's build holds its own cells and the place's cells round it", () => {

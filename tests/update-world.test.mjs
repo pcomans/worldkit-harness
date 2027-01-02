@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -363,6 +363,19 @@ test("a finished world is given new tree kinds, sizes, models and street paint: 
   assert.equal(again.tiles, 0);
   assert.deepEqual(again.landmarks, []); // they stand already
   assert.deepEqual(again.left, ["street/notes.md", `assets/${swatch}`]);
+
+  // A tunnel the join took in, built in the blocks that hold it alone (join-blocks.mjs, its record's `land`), is in the world though the other blocks are older. One changed since is not.
+  const tunnel = (name) => `${relative(PLACES, dirname(dirname(SELECTION)))}/${EAST_CELL}/structures/${name}/notes.md`;
+  const dug = (name, text) => { mkdirSync(dirname(join(PLACES, tunnel(name))), { recursive: true }); writeFileSync(join(PLACES, tunnel(name)), text); return commit(PLACES, tunnel(name)); };
+  dug("kept", "a tunnel");
+  const land = dug("changed", "a tunnel");
+  const { key: _, ...joined } = readJson(join(out, "complete.json"));
+  const mixed = { ...joined, joined: [...joined.joined, { block: "14/0/1", key: "made up too", places: land, verdict: "" }], land };
+  const tunnelled = join(root, "tunnelled");
+  cpSync(out, tunnelled, { recursive: true });
+  writeFileSync(join(tunnelled, "complete.json"), JSON.stringify({ key: joinedKey(mixed), ...mixed }));
+  const since = updateWorld({ from: tunnelled, out: join(root, "since"), root: PLACES, world: dug("changed", "a longer tunnel"), assets: ASSETS, harness: "b".repeat(40) });
+  assert.deepEqual(since.left.filter((path) => path.includes("/structures/")), [tunnel("changed")]);
 
   // A landmark that stands is drawn as its file is now, and back again.
   const update = (from, name = `refused-${Math.random()}`) => updateWorld({ from, out: join(root, name), root: PLACES, world: git(PLACES, "rev-parse", "HEAD"), assets: ASSETS, harness: HARNESS });

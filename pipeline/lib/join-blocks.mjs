@@ -19,6 +19,7 @@ import { outward } from "./start-stretch.mjs";
 import { tileApart } from "./tile-apart.mjs";
 import { refuseDifferingSides } from "./tile-sides.mjs";
 import { FORMAT_VERSION } from "./tiles3d-write.mjs";
+import { landFiles } from "../../tools/lib/place-files.mjs";
 
 // The most the ground may step where two blocks meet, as near as a car comes
 // to it: a centimetre is not seen, and a tile's skirt closes it.
@@ -87,20 +88,50 @@ function refuseDifferingCopies(blocks, sea, built, near_m, bare) {
   if (toBuild.size) throw new Error(`more than sea is drawn in ${[...toBuild].join(", ")}, where no block is given: build these too${bare.length ? ` (the map has a bridge or a pier in the sea of ${bare.join(", ")})` : ""}`);
 }
 
+/** Refuses blocks built before the land they hold changed. A bridge, a structure, a
+ * piece or a decision on a spot names the cells it stands in (landFiles), and every
+ * block that holds one of them, its own or round it, has to be built from the files
+ * of `now`. Farther off such a file reaches a block only along a road or a bridge.
+ * That leads through the blocks built again, and joinBlocks refuses them where what
+ * they draw at their sides is not what the older ones do. One in cells that no block read holds would be missing. Any other file of the land is every block's.
+ * read: [{ block, places, shared, holds }]; root: the places' checkout. */
+function refuseOlderLand(read, root, place, now) {
+  const at = new Map(), older = new Map();
+  for (const { block, places, shared, holds } of read) {
+    if (shared === now.shared) continue;
+    if (!at.has(places)) at.set(places, landFiles(root, places, place));
+    const was = at.get(places);
+    if (was.shared !== shared) throw new Error(`block ${block}: its record names land files (${shared}) that are not those this join reads at ${places}, which it says it was built from (${was.shared}): the record is wrong, or what counts as land (tools/lib/place-files.mjs) has changed since`);
+    const differing = (a, b, said) => [...new Set([...a.keys(), ...b.keys()])].filter((name) => said(a.get(name)) !== said(b.get(name)));
+    const [all] = differing(was.everywhere, now.everywhere, (blob) => blob);
+    if (all) throw new Error(`block ${block} was built with another ${all}, which is every block's: build them all again`);
+    const heldBy = (name, blocks) => [was, now].some(({ folders }) => folders.get(name)?.cells.some((cell) => blocks.some((b) => b.holds.has(cell))));
+    const changed = differing(was.folders, now.folders, (folder) => folder?.sha256), nowhere = changed.filter((name) => !heldBy(name, read));
+    if (nowhere.length) throw new Error(`no block given holds the cells of ${nowhere.sort().join(", ")}, which changed since block ${block} was built: give the blocks that do, or correct its coverage.json`);
+    const held = changed.filter((name) => heldBy(name, [{ holds }]));
+    if (held.length) older.set(block, held);
+  }
+  if (older.size) throw new Error(`the land changed in cells that blocks hold since they were built. Build again ${[...older.keys()].sort().join(", ")}: ${[...new Set([...older.values()].flat())].sort().join(", ")}`);
+}
+
 /** The blocks main-build.mjs built in `dirs`: { builds: Map block -> its output,
  * failing: [[block, verdict]] of those that fail their own checks, record: what
- * joinedRecord() keeps of them }. Refused: tiles changed since the block was built. Each must have been built from the same code, place, data and tools, and from the
+ * joinedRecord() keeps of them }. root: the places' checkout, at the commit the world is of, which the record
+ * names (`land`). Refused: tiles changed since the block was built. Each must have been built from the same code, place, data and tools, from the
+ * land's files of that commit in the cells it holds (refuseOlderLand), and from the
  * same files of every building and tree that both hold (tools/lib/place-files.mjs): one
  * edited since asks for the blocks that hold it to be built again, no others.
  * Code changed since, to build a block that stopped, say, does too, unless it is
  * shown to change nothing: a block given twice, built by the older code and by the
  * newer, with the same tiles file for file and the same verdict. Its first is joined.
  * More such blocks show more. The record names them, with both builds (`alike`). */
-export function builtBlocks(dirs) {
+export function builtBlocks(dirs, root) {
+  const world = commitOf(root);
   const blocks = new Map();
   const given = new Map();
   const failing = [];
   const joined = [];
+  const read = [];
   const alike = []; // the blocks two commits built alike
   let first;
   for (const dir of dirs) {
@@ -113,12 +144,14 @@ export function builtBlocks(dirs) {
     if (!shipped) throw new Error(`block ${block}: its build names no assets, so what it draws with is not known (main-build.mjs)`);
     verify(join(dir, "out", "tiles"), shipped.files.tiles);
     const assets = { commit: shipped.assets, downloads: shipped.downloads, files: shipped.files.assets };
-    const from = { harness, place, shared, look, data, toolchain, assets, flags: flags.filter((flag) => !flag.startsWith("--block=")) };
+    const from = { harness, place, look, data, toolchain, assets, flags: flags.filter((flag) => !flag.startsWith("--block=")) };
     first ??= { block, from };
     for (const [what, value] of Object.entries(from)) {
       if (what === "harness") continue; // below, once all are read
       if (JSON.stringify(value) !== JSON.stringify(first.from[what])) throw new Error(`blocks ${first.block} and ${block} were built with a different ${what}: ${JSON.stringify(first.from[what]).slice(0, 300)} and ${JSON.stringify(value).slice(0, 300)}`);
     }
+    const holds = new Set(JSON.parse(readFileSync(join(dir, "out", "world.json"), "utf8")).grid_cells);
+    read.push({ block, places, shared, holds });
     if (twin) {
       const [a, b] = [twin.tiles, shipped.files.tiles];
       const other = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((path) => JSON.stringify(a[path]) !== JSON.stringify(b[path])).sort();
@@ -128,7 +161,7 @@ export function builtBlocks(dirs) {
     }
     joined.push({ block, key, places, verdict });
     blocks.set(block, join(dir, "out"));
-    given.set(block, { harness, key, verdict, tiles: shipped.files.tiles, onLand, holds: new Set(JSON.parse(readFileSync(join(dir, "out", "world.json"), "utf8")).grid_cells) });
+    given.set(block, { harness, key, verdict, tiles: shipped.files.tiles, onLand, holds });
     if (verdict) failing.push([block, verdict]);
   }
   const commits = new Set([first.from.harness]);
@@ -137,8 +170,12 @@ export function builtBlocks(dirs) {
   for (const [block, { onLand }] of given) for (const [other, there] of given) for (const [path, { cells, sha256 }] of Object.entries(onLand)) {
     if (there.onLand[path]?.sha256 !== sha256 && cells.some((cell) => there.holds.has(cell))) throw new Error(`blocks ${block} and ${other} were built with different files in ${path}: build the older one again`);
   }
-  const { shared, look, assets, ...from } = first.from;
-  return { builds: blocks, failing, record: { joined, ...from, ...(alike.length ? { alike } : {}), assets } };
+  const now = landFiles(root, world, first.from.place);
+  refuseOlderLand(read, root, first.from.place, now);
+  const { look, assets, ...from } = first.from;
+  // joinBlocks reads what is the whole place's, its sea, from the first: one built from the land of now.
+  const old = new Map(read.map(({ block, shared }) => [block, shared !== now.shared]));
+  return { builds: new Map([...blocks].sort(([a], [b]) => old.get(a) - old.get(b))), failing, record: { joined, ...from, land: world, ...(alike.length ? { alike } : {}), assets } };
 }
 
 /** A joined world's complete.json: the blocks it was made of and every file it

@@ -5,7 +5,9 @@
 // Each block is a T4 tile, built on any machine by tools/main-build.mjs
 // --block. A block build is its folder in that store, with complete.json: the
 // code, place, data and tools it names must be the same for all, and so must a
-// building's files in the blocks that hold it. The output
+// building's files in the blocks that hold it. A block may be older than a change
+// to the land, a tunnel say, in cells it does not hold: the join names those that
+// have to be built again. WK_WORLD_ROOT is committed at the world joined. The output
 // holds what the player reads (tiles/, and assets/ as the world at WK_WORLD_ROOT
 // pins them, read from WK_ASSETS), world.json, and complete.json, with which
 // tools/world-release.mjs publishes it; the builds' lists (todo.json,
@@ -31,9 +33,9 @@ if (!out || !dirs.length) {
   console.error("usage: node pipeline/join-blocks.mjs <output-dir> <block build> [...]");
   process.exit(2);
 }
-const { builds, failing, record } = builtBlocks(dirs.map((dir) => resolve(dir)));
 const root = process.env.WK_WORLD_ROOT;
-if (!root) throw new Error("Set WK_WORLD_ROOT to the world the blocks were built from: the joined world ships its assets");
+if (!root) throw new Error("Set WK_WORLD_ROOT to the world the blocks were built from: the joined world has its land and ships its assets");
+const { builds, failing, record } = builtBlocks(dirs.map((dir) => resolve(dir)), root);
 const pinned = JSON.parse(readFileSync(join(root, "assets.lock.json"), "utf8")).commit;
 if (pinned !== record.assets.commit) throw new Error(`${root} pins the assets of ${pinned}, and the blocks were built with those of ${record.assets.commit}`);
 if (existsSync(out)) throw new Error(`${out} exists: name a new folder`);

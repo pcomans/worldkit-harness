@@ -356,8 +356,24 @@ building folders of the cells it holds and no others
 ([place-files.mjs](../tools/lib/place-files.mjs)), so a rule cannot read one
 farther off. Give the cloud command for every block with their `--to` folder
 and `--harness=<the commit they were built from>`: it says `REUSED` for a block
-that would come out the same, without starting a machine. Then join. Any other
-file of the place, such as a bridge's or the assets pin, is every block's.
+that would come out the same, without starting a machine. Then join.
+
+**After an edit to the land in one spot**, a tunnel dug or a bridge's profile
+(`decks/`, `pieces/`, `spots/` and `structures/`), the blocks that hold its cells,
+their own or round them, are built again and the others stay. Such a file is given to every block,
+for a road or a bridge may carry what it does farther. So give
+the command only for those blocks, with a `--to` folder of their own and
+`--harness=<the commit the others were built from>`. To hear which they are, commit
+the edit and give the join all the finished blocks with `WK_WORLD_ROOT` at that
+commit: it names them and stops. Then join the new ones with the rest. What a road or a bridge carries
+on leads through the sides of the blocks built again, where the join refuses a step or a
+neighbour drawn otherwise (below): then build that neighbour again too. An older block
+may still grade such a road, inside, as it was before the edit.
+Keep the edit to the land apart from edits to
+buildings and the assets pin: the pin must stay that of the other blocks, and
+[update-world.mjs](../pipeline/update-world.mjs) brings new models into the joined world afterwards.
+
+Any other file of the place, such as its `place.json`, the measured decks or the assets pin, is every block's.
 
 **After a change of the code**, every block is built again, unless the change is
 shown to leave the others as they are: a fix for a block that stopped, say. Build
@@ -369,6 +385,7 @@ refuses them otherwise.
 [The
 join](../pipeline/lib/join-blocks.mjs) refuses builds of different code,
 places, data or tools, or of different files of a building both hold, by the record each build keeps (`complete.json`), a
+block older than an edit to the land in its cells, such an edit in cells no block given holds, a
 block built without a neighbouring cell the world has, any step where two
 blocks meet that could be seen (over 1 cm; in the two farthest levels, over
 what the level keeps to its surface), open water included, a point there that

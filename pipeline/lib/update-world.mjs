@@ -35,6 +35,7 @@ import { digest, fileDigest, inventory, verify } from "./file-inventory.mjs";
 import { bounds, boundsOverlap, centroid, orient, pointInMultiPolygon } from "./geometry.mjs";
 import { parseGlb, readTile } from "./glb-read.mjs";
 import { joinedKey } from "./join-blocks.mjs";
+import { LAND_AT } from "../../tools/lib/place-files.mjs";
 import { PALETTE } from "./look-file.mjs";
 import { KIND_INDEX, objectKind } from "./object-kinds.mjs";
 import { OBJECT_LIBRARY_FILE, objectLibrary, readSolids } from "./object-models.mjs";
@@ -427,6 +428,9 @@ export function updateWorld({ from, out, root, world, assets: repo, harness, pla
   const filesAt = (commits, folder) => [...new Set(commits.flatMap((commit) => textAt(root, commit, `${folder}/building.json`) ?? []))];
   const isBuildings = (path) => /\/buildings\/[^/]+\/[^/]+$/u.test(path);
   const left = new Set(built.flatMap(since));
+  // Blocks older than a tunnel may be joined with those that hold it, built anew (join-blocks.mjs): it stands in the world as `land` has it.
+  const landOf = record.land ? [record.land] : built, sinceLand = new Set(landOf.flatMap(since));
+  for (const path of left) if (LAND_AT.test(relative(inRepo(place.world), path)) && !sinceLand.has(path)) left.delete(path);
   const waited = record.updated?.waiting ?? {};
   const changedFiles = new Set([...left, ...(record.updated ? since(record.updated.world) : [])]);
   const folders = new Map([...[...changedFiles].filter(isBuildings).map(dirname), ...Object.keys(waited)].map((folder) => [folder, null]));
@@ -523,7 +527,7 @@ export function updateWorld({ from, out, root, world, assets: repo, harness, pla
     const now = textAt(root, world, path);
     const previous = commits => [...new Set(commits.map(commit => textAt(root, commit, path)))];
     const shown = previous(drawn);
-    const was = shown.some(file => file && modelOf(file)) ? shown : previous(built);
+    const was = shown.some(file => file && modelOf(file)) ? shown : previous(landOf);
     if (!(now && modelOf(now)) && !was.some(file => file && modelOf(file))) continue;
     if (!now || !modelOf(now) || was.length !== 1 || !was[0])
       throw new Error(`${path}: missing or inconsistent landmark piece: that needs a build`);
